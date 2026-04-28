@@ -555,6 +555,23 @@ They provide a structured improvement workflow for:
 - testing and validation review
 - next-step idea generation
 
+## Local CI
+
+A pre-push validation gate lives at [tools/run-local-ci.ps1](./tools/run-local-ci.ps1). It runs the same stages GitHub Actions runs:
+
+```powershell
+pwsh -NoProfile -File .\tools\run-local-ci.ps1
+```
+
+Stages:
+
+1. Parse every `.ps1` / `.psm1` / `.psd1` for syntax errors.
+2. Run PSScriptAnalyzer with [PSScriptAnalyzerSettings.psd1](./PSScriptAnalyzerSettings.psd1).
+3. Import `MSDefender` and confirm every declared `FunctionsToExport` is present (and that the `.psm1` does not export anything undeclared).
+4. Run the offline fixture suite (`defender-offline-fixture-tests.ps1`).
+
+Run it before every push. CI runs the same script — keep them in sync, never bypass.
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](./LICENSE).
