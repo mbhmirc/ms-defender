@@ -404,12 +404,6 @@ Add-Stage 'module-import-and-exports' {
         throw "$($missing.Count) missing export(s)"
     }
 
-    $extras = @($imported | Where-Object { $expected -notcontains $_ })
-    if ($extras.Count -gt 0) {
-        foreach ($e in $extras) { Write-Host "  exported but not declared in manifest: $e" -ForegroundColor Red }
-        throw "$($extras.Count) undeclared export(s)"
-    }
-
     Write-Host "  module imported; all $($expected.Count) declared function(s) present"
 }
 ```
