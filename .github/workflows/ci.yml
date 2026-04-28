@@ -7,21 +7,25 @@ on:
     branches: [main]
 
 jobs:
-  offline-fixture-tests:
-    name: Offline fixture tests
+  validation:
+    name: Local CI script (windows-latest)
     runs-on: windows-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run offline fixture tests
+      - name: Install PSScriptAnalyzer
         shell: pwsh -NoProfile -ExecutionPolicy Bypass {0}
         run: |
-          & "${{ github.workspace }}\defender-offline-fixture-tests.ps1" `
-            -OutputRoot "${{ github.workspace }}\tests\results\ci"
+          Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -ErrorAction Stop
 
-      - name: Upload test results
+      - name: Run local CI script
+        shell: pwsh -NoProfile -ExecutionPolicy Bypass {0}
+        run: |
+          & "${{ github.workspace }}\tools\run-local-ci.ps1"
+
+      - name: Upload fixture results
         if: always()
         uses: actions/upload-artifact@v4
         with:
