@@ -10,6 +10,7 @@ jobs:
   validation:
     name: Local CI script (windows-latest)
     runs-on: windows-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -25,10 +26,10 @@ jobs:
         run: |
           & "${{ github.workspace }}\tools\run-local-ci.ps1"
 
-      - name: Upload fixture results
+      - name: Upload validation results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: offline-fixture-results
+          name: validation-results
           path: tests/results/ci/
           if-no-files-found: warn
