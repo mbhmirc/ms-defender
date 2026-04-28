@@ -97,4 +97,31 @@ Add-Stage 'psscriptanalyzer-baseline' {
     Write-Host "  no findings against the baseline rule set"
 }
 
+Add-Stage 'module-import-and-exports' {
+    $manifestPath = Join-Path $script:RepoRoot 'MSDefender\MSDefender.psd1'
+    if (-not (Test-Path $manifestPath)) {
+        throw "module manifest not found: $manifestPath"
+    }
+
+    # Read the manifest's expected exports without importing.
+    $manifestData = Import-PowerShellDataFile -Path $manifestPath
+    $expected     = @($manifestData.FunctionsToExport)
+    if (-not $expected -or $expected.Count -eq 0) {
+        throw "manifest declares no FunctionsToExport"
+    }
+
+    # Force-import in a child scope so we don't pollute the host session.
+    $imported = & {
+        Import-Module $manifestPath -Force -ErrorAction Stop
+        Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
+    }
+
+    $missing = @($expected | Where-Object { $imported -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        foreach ($m in $missing) { Write-Host "  missing exported function: $m" -ForegroundColor Red }
+        throw "$($missing.Count) missing export(s)"
+    }
+    Write-Host "  module imported; all $($expected.Count) declared function(s) present"
+}
+
 Invoke-Stages
