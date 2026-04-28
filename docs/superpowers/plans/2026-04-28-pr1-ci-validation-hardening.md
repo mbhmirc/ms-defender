@@ -192,13 +192,32 @@ exits non-zero on any failure. Stages added in subsequent commits."
 
 **Why:** A typo or unclosed brace can hide for hours otherwise. `[Parser]::ParseFile` is cheap and catches it instantly.
 
-- [ ] **Step 1: Add the stage**
+- [ ] **Step 1: Add the helper and the stage**
 
-In `tools/run-local-ci.ps1`, **immediately before** the line `Invoke-Stages` (and after the comment block about stages), insert:
+A `Test-RepoPathExcluded` helper (inserted between `Add-Stage` and `Invoke-Stages`) returns `$true` for any path under `tests/results/`, keeping generated artifacts out of parse and lint checks. Stage 1 filters through it via `Where-Object`.
+
+In `tools/run-local-ci.ps1`, insert the helper immediately after the `Add-Stage` function definition and before `Invoke-Stages`:
+
+```powershell
+function Test-RepoPathExcluded {
+    param([Parameter(Mandatory)] [string] $FullPath)
+    # Generated/output trees that hand-written code never lives in.
+    $excludedSegments = @(
+        [IO.Path]::DirectorySeparatorChar + 'tests' + [IO.Path]::DirectorySeparatorChar + 'results' + [IO.Path]::DirectorySeparatorChar
+    )
+    foreach ($seg in $excludedSegments) {
+        if ($FullPath -like "*$seg*") { return $true }
+    }
+    return $false
+}
+```
+
+Then, **immediately before** the line `Invoke-Stages` (and after the comment block about stages), insert the stage:
 
 ```powershell
 Add-Stage 'parse-all-powershell-files' {
-    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File)
+    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File |
+        Where-Object { -not (Test-RepoPathExcluded $_.FullName) })
     $errors = [System.Collections.Generic.List[string]]::new()
     foreach ($file in $files) {
         $tokens = $null
@@ -303,8 +322,15 @@ Add-Stage 'psscriptanalyzer-baseline' {
     }
 
     Import-Module PSScriptAnalyzer -ErrorAction Stop
-    $findings = Invoke-ScriptAnalyzer -Path $script:RepoRoot -Recurse -Settings $settingsPath
-    if ($findings) {
+    # Enumerate files explicitly so Test-RepoPathExcluded can filter them.
+    # Invoke-ScriptAnalyzer -Recurse cannot be path-filtered after the fact.
+    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File |
+        Where-Object { -not (Test-RepoPathExcluded $_.FullName) })
+    $findings = @()
+    foreach ($file in $files) {
+        $findings += @(Invoke-ScriptAnalyzer -Path $file.FullName -Settings $settingsPath)
+    }
+    if ($findings.Count -gt 0) {
         foreach ($f in $findings) {
             $col = if ($f.Column) { $f.Column } else { 1 }
             Write-Host ("  {0}:{1}:{2} [{3}] {4}" -f $f.ScriptPath, $f.Line, $col, $f.RuleName, $f.Message) -ForegroundColor Red

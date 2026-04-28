@@ -19,6 +19,18 @@ function Add-Stage {
     $script:Stages.Add([pscustomobject]@{ Name = $Name; Action = $Action }) | Out-Null
 }
 
+function Test-RepoPathExcluded {
+    param([Parameter(Mandatory)] [string] $FullPath)
+    # Generated/output trees that hand-written code never lives in.
+    $excludedSegments = @(
+        [IO.Path]::DirectorySeparatorChar + 'tests' + [IO.Path]::DirectorySeparatorChar + 'results' + [IO.Path]::DirectorySeparatorChar
+    )
+    foreach ($seg in $excludedSegments) {
+        if ($FullPath -like "*$seg*") { return $true }
+    }
+    return $false
+}
+
 function Invoke-Stages {
     foreach ($stage in $script:Stages) {
         Write-Host ''
@@ -49,7 +61,8 @@ function Invoke-Stages {
 # Stages 1-4 ship in PR 1. Stages 5-8 are added in later PRs per the Phase 1 spec.
 
 Add-Stage 'parse-all-powershell-files' {
-    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File)
+    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File |
+        Where-Object { -not (Test-RepoPathExcluded $_.FullName) })
     $errors = [System.Collections.Generic.List[string]]::new()
     foreach ($file in $files) {
         $tokens = $null
@@ -86,7 +99,12 @@ Add-Stage 'psscriptanalyzer-baseline' {
     }
 
     Import-Module PSScriptAnalyzer -ErrorAction Stop
-    $findings = @(Invoke-ScriptAnalyzer -Path $script:RepoRoot -Recurse -Settings $settingsPath)
+    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File |
+        Where-Object { -not (Test-RepoPathExcluded $_.FullName) })
+    $findings = @()
+    foreach ($file in $files) {
+        $findings += @(Invoke-ScriptAnalyzer -Path $file.FullName -Settings $settingsPath)
+    }
     if ($findings.Count -gt 0) {
         foreach ($f in $findings) {
             $col = if ($f.Column) { $f.Column } else { 1 }
