@@ -491,12 +491,12 @@ In `tools/run-local-ci.ps1`, immediately after the Stage 3 `Add-Stage` block, in
 
 ```powershell
 Add-Stage 'offline-fixture-suite' {
-    $script  = Join-Path $script:RepoRoot 'defender-offline-fixture-tests.ps1'
-    $output  = Join-Path $script:RepoRoot 'tests\results\ci'
-    if (-not (Test-Path $script)) {
-        throw "fixture script not found: $script"
+    $fixtureScript = Join-Path $script:RepoRoot 'defender-offline-fixture-tests.ps1'
+    $output        = Join-Path $script:RepoRoot 'tests\results\ci'
+    if (-not (Test-Path $fixtureScript)) {
+        throw "fixture script not found: $fixtureScript"
     }
-    & pwsh -NoProfile -ExecutionPolicy Bypass -File $script -OutputRoot $output
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $fixtureScript -OutputRoot $output
     if ($LASTEXITCODE -ne 0) {
         throw "fixture suite exited $LASTEXITCODE"
     }

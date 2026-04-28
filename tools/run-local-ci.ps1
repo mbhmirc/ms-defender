@@ -147,4 +147,17 @@ Add-Stage 'module-import-and-exports' {
     Write-Host "  module imported; all $($expected.Count) declared function(s) present"
 }
 
+Add-Stage 'offline-fixture-suite' {
+    $fixtureScript = Join-Path $script:RepoRoot 'defender-offline-fixture-tests.ps1'
+    $output        = Join-Path $script:RepoRoot 'tests\results\ci'
+    if (-not (Test-Path $fixtureScript)) {
+        throw "fixture script not found: $fixtureScript"
+    }
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $fixtureScript -OutputRoot $output
+    if ($LASTEXITCODE -ne 0) {
+        throw "fixture suite exited $LASTEXITCODE"
+    }
+    Write-Host "  fixture suite passed; output at $output"
+}
+
 Invoke-Stages
