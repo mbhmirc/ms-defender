@@ -76,4 +76,25 @@ Add-Stage 'parse-all-powershell-files' {
     Write-Host "  parsed $($files.Count) file(s) cleanly"
 }
 
+Add-Stage 'psscriptanalyzer-baseline' {
+    $settingsPath = Join-Path $script:RepoRoot 'PSScriptAnalyzerSettings.psd1'
+    if (-not (Test-Path $settingsPath)) {
+        throw "settings file not found: $settingsPath"
+    }
+    if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+        throw "PSScriptAnalyzer module not installed. Install with: Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force"
+    }
+
+    Import-Module PSScriptAnalyzer -ErrorAction Stop
+    $findings = @(Invoke-ScriptAnalyzer -Path $script:RepoRoot -Recurse -Settings $settingsPath)
+    if ($findings.Count -gt 0) {
+        foreach ($f in $findings) {
+            $col = if ($f.Column) { $f.Column } else { 1 }
+            Write-Host ("  {0}:{1}:{2} [{3}] {4}" -f $f.ScriptPath, $f.Line, $col, $f.RuleName, $f.Message) -ForegroundColor Red
+        }
+        throw "$($findings.Count) lint finding(s)"
+    }
+    Write-Host "  no findings against the baseline rule set"
+}
+
 Invoke-Stages
