@@ -9,8 +9,16 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $libPath = Join-Path $scriptDir 'defender-report-lib.ps1'
 $compareScript = Join-Path $scriptDir 'defender-compare.ps1'
-if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("tests\results\offline_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+$resultsRoot = Join-Path $scriptDir 'tests\results'
+$outputRootExplicit = $PSBoundParameters.ContainsKey('OutputRoot') -and $OutputRoot
+if (-not $outputRootExplicit) {
+    # No explicit -OutputRoot. Clean prior local runs (timestamped offline_* folders only)
+    # to keep the working tree tidy. Explicit paths from CI / users are never touched.
+    if (Test-Path $resultsRoot) {
+        Get-ChildItem -Path $resultsRoot -Directory -Filter 'offline_*' |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $OutputRoot = Join-Path $resultsRoot ("offline_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
 }
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 
