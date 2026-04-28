@@ -198,15 +198,23 @@ In `tools/run-local-ci.ps1`, **immediately before** the line `Invoke-Stages` (an
 
 ```powershell
 Add-Stage 'parse-all-powershell-files' {
-    $files = Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File
+    $files = @(Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File)
     $errors = [System.Collections.Generic.List[string]]::new()
     foreach ($file in $files) {
         $tokens = $null
         $parseErrors = $null
-        [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+        try {
+            # Discard the AST; we only want $parseErrors. Tokens/AST aren't used by this stage.
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+        } catch {
+            $errors.Add("$($file.FullName):1:1 I/O error reading file: $_") | Out-Null
+            continue
+        }
         if ($parseErrors.Count -gt 0) {
             foreach ($e in $parseErrors) {
-                $errors.Add("$($file.FullName): $($e.Message) (line $($e.Extent.StartLineNumber))") | Out-Null
+                $col = if ($e.Extent -and $e.Extent.StartColumnNumber) { $e.Extent.StartColumnNumber } else { 1 }
+                $line = if ($e.Extent -and $e.Extent.StartLineNumber) { $e.Extent.StartLineNumber } else { 1 }
+                $errors.Add("$($file.FullName):${line}:${col} $($e.Message)") | Out-Null
             }
         }
     }
@@ -298,7 +306,8 @@ Add-Stage 'psscriptanalyzer-baseline' {
     $findings = Invoke-ScriptAnalyzer -Path $script:RepoRoot -Recurse -Settings $settingsPath
     if ($findings) {
         foreach ($f in $findings) {
-            Write-Host ("  {0}:{1} [{2}] {3}" -f $f.ScriptPath, $f.Line, $f.RuleName, $f.Message) -ForegroundColor Red
+            $col = if ($f.Column) { $f.Column } else { 1 }
+            Write-Host ("  {0}:{1}:{2} [{3}] {4}" -f $f.ScriptPath, $f.Line, $col, $f.RuleName, $f.Message) -ForegroundColor Red
         }
         throw "$($findings.Count) lint finding(s)"
     }
