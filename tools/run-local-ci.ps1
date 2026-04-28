@@ -106,14 +106,18 @@ Add-Stage 'module-import-and-exports' {
     # Read the manifest's expected exports without importing.
     $manifestData = Import-PowerShellDataFile -Path $manifestPath
     $expected     = @($manifestData.FunctionsToExport)
-    if (-not $expected -or $expected.Count -eq 0) {
+    if ($expected.Count -eq 0) {
         throw "manifest declares no FunctionsToExport"
     }
 
-    # Force-import in a child scope so we don't pollute the host session.
+    # Force-import to enumerate, then unload so the host session stays clean.
     $imported = & {
         Import-Module $manifestPath -Force -ErrorAction Stop
-        Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
+        try {
+            Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
+        } finally {
+            Remove-Module MSDefender -Force -ErrorAction SilentlyContinue
+        }
     }
 
     $missing = @($expected | Where-Object { $imported -notcontains $_ })
@@ -121,6 +125,13 @@ Add-Stage 'module-import-and-exports' {
         foreach ($m in $missing) { Write-Host "  missing exported function: $m" -ForegroundColor Red }
         throw "$($missing.Count) missing export(s)"
     }
+
+    $extras = @($imported | Where-Object { $expected -notcontains $_ })
+    if ($extras.Count -gt 0) {
+        foreach ($e in $extras) { Write-Host "  exported but not declared in manifest: $e" -ForegroundColor Red }
+        throw "$($extras.Count) undeclared export(s)"
+    }
+
     Write-Host "  module imported; all $($expected.Count) declared function(s) present"
 }
 
