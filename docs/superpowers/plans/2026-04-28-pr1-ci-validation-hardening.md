@@ -403,8 +403,12 @@ In `tools/run-local-ci.ps1`, immediately after the Stage 2 `Add-Stage` block, in
 ```powershell
 Add-Stage 'module-import-and-exports' {
     $manifestPath = Join-Path $script:RepoRoot 'MSDefender\MSDefender.psd1'
+    $psm1Path     = Join-Path $script:RepoRoot 'MSDefender\MSDefender.psm1'
     if (-not (Test-Path $manifestPath)) {
         throw "module manifest not found: $manifestPath"
+    }
+    if (-not (Test-Path $psm1Path)) {
+        throw "module psm1 not found: $psm1Path"
     }
 
     # Read the manifest's expected exports without importing.
@@ -414,9 +418,24 @@ Add-Stage 'module-import-and-exports' {
         throw "manifest declares no FunctionsToExport"
     }
 
-    # Force-import to enumerate, then unload so the host session stays clean.
+    # Manifest import: Get-Command returns the FunctionsToExport-filtered set,
+    # so this catches functions declared in the manifest but not actually
+    # defined / exported by the .psm1 ($missing below).
     $imported = & {
         Import-Module $manifestPath -Force -ErrorAction Stop
+        try {
+            Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
+        } finally {
+            Remove-Module MSDefender -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Direct .psm1 import bypasses the FunctionsToExport whitelist, so
+    # Get-Command returns Export-ModuleMember's full output. This is what
+    # makes the $extras check meaningful — through the manifest, the filter
+    # would mask any undeclared exports.
+    $exportedByPsm1 = & {
+        Import-Module $psm1Path -Force -ErrorAction Stop
         try {
             Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
         } finally {
@@ -430,9 +449,20 @@ Add-Stage 'module-import-and-exports' {
         throw "$($missing.Count) missing export(s)"
     }
 
+    $extras = @($exportedByPsm1 | Where-Object { $expected -notcontains $_ })
+    if ($extras.Count -gt 0) {
+        foreach ($e in $extras) { Write-Host "  exported but not declared in manifest: $e" -ForegroundColor Red }
+        throw "$($extras.Count) undeclared export(s)"
+    }
+
     Write-Host "  module imported; all $($expected.Count) declared function(s) present"
 }
 ```
+
+Stage 3 runs two checks:
+
+1. **Missing check** — imports via the manifest (which applies the `FunctionsToExport` whitelist), then asserts every declared name is present. Catches functions listed in the manifest that the `.psm1` doesn't actually define or export.
+2. **Extras check** — imports the `.psm1` directly (bypassing the manifest filter), then asserts every name returned by `Export-ModuleMember` is also declared in the manifest. Catches functions the `.psm1` silently exports without the manifest knowing.
 
 - [ ] **Step 2: Run the script and confirm the stage passes**
 
@@ -441,39 +471,29 @@ pwsh -NoProfile -File .\tools\run-local-ci.ps1
 echo $LASTEXITCODE
 ```
 
-Expected: stage 1 and 2 pass, then `module imported; all 9 declared function(s) present`, then `[summary] OK`. Exit 0.
+Expected: stages 1 and 2 pass, then `module imported; all 9 declared function(s) present`, then `[summary] OK`. Exit 0.
 
-- [ ] **Step 3: Inject a missing-export bug and confirm the stage fails**
+- [ ] **Step 3: Inject bugs and confirm the stage fails**
 
-Edit `MSDefender/MSDefender.psd1` and rename `Test-MsDefenderOfflineFixtures` to `Test-MsDefenderOfflineFixturesXYZ` in the `FunctionsToExport` list. Save.
+**Missing check:** Edit `MSDefender/MSDefender.psd1` and rename `Test-MsDefenderOfflineFixtures` to `Test-MsDefenderOfflineFixturesXYZ` in the `FunctionsToExport` list. Save. Run CI. Expected: stage 3 fails with `missing exported function: Test-MsDefenderOfflineFixturesXYZ`. Exit 1. Restore: `git checkout -- MSDefender/MSDefender.psd1`.
 
-Run:
-
-```powershell
-pwsh -NoProfile -File .\tools\run-local-ci.ps1
-echo $LASTEXITCODE
-```
-
-Expected: stage 3 fails with `missing exported function: Test-MsDefenderOfflineFixturesXYZ`. Exit 1.
-
-Restore:
-
-```powershell
-git checkout -- MSDefender/MSDefender.psd1
-pwsh -NoProfile -File .\tools\run-local-ci.ps1
-echo $LASTEXITCODE
-```
-
-Expected: exit code `0`.
+**Extras check:** Add `function ExtraTest-NotInManifest { 'hello' }` near the top of `MSDefender/MSDefender.psm1` and add `ExtraTest-NotInManifest,` to the `Export-ModuleMember` list at the bottom. Run CI. Expected: stage 3 fails with `exported but not declared in manifest: ExtraTest-NotInManifest`. Exit 1. Restore: `git checkout -- MSDefender/MSDefender.psm1`.
 
 - [ ] **Step 4: Commit**
 
 ```bash
 git add tools/run-local-ci.ps1
-git commit -m "Local CI: stage 3 — module import + exported-function presence
+git commit -m "Local CI: extras check via direct .psm1 import (Stage 3)
 
-Reads MSDefender.psd1, imports the module, and asserts every
-declared FunctionsToExport entry is actually exported."
+Re-introduces the undeclared-export check that was dropped in 797ff13
+as dead code. The new version imports MSDefender.psm1 directly to
+bypass the manifest's FunctionsToExport whitelist, so the comparison
+against \$expected is meaningful: a function exported via
+Export-ModuleMember in the .psm1 that is not also listed in the
+manifest now fails Stage 3.
+
+Confirmed by adding a test export not declared in the manifest and
+verifying Stage 3 reports 'exported but not declared in manifest'."
 ```
 
 ---

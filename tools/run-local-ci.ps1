@@ -117,8 +117,12 @@ Add-Stage 'psscriptanalyzer-baseline' {
 
 Add-Stage 'module-import-and-exports' {
     $manifestPath = Join-Path $script:RepoRoot 'MSDefender\MSDefender.psd1'
+    $psm1Path     = Join-Path $script:RepoRoot 'MSDefender\MSDefender.psm1'
     if (-not (Test-Path $manifestPath)) {
         throw "module manifest not found: $manifestPath"
+    }
+    if (-not (Test-Path $psm1Path)) {
+        throw "module psm1 not found: $psm1Path"
     }
 
     # Read the manifest's expected exports without importing.
@@ -128,9 +132,24 @@ Add-Stage 'module-import-and-exports' {
         throw "manifest declares no FunctionsToExport"
     }
 
-    # Force-import to enumerate, then unload so the host session stays clean.
+    # Manifest import: Get-Command returns the FunctionsToExport-filtered set,
+    # so this catches functions declared in the manifest but not actually
+    # defined / exported by the .psm1 ($missing below).
     $imported = & {
         Import-Module $manifestPath -Force -ErrorAction Stop
+        try {
+            Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
+        } finally {
+            Remove-Module MSDefender -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Direct .psm1 import bypasses the FunctionsToExport whitelist, so
+    # Get-Command returns Export-ModuleMember's full output. This is what
+    # makes the $extras check meaningful — through the manifest, the filter
+    # would mask any undeclared exports.
+    $exportedByPsm1 = & {
+        Import-Module $psm1Path -Force -ErrorAction Stop
         try {
             Get-Command -Module MSDefender | Select-Object -ExpandProperty Name
         } finally {
@@ -142,6 +161,12 @@ Add-Stage 'module-import-and-exports' {
     if ($missing.Count -gt 0) {
         foreach ($m in $missing) { Write-Host "  missing exported function: $m" -ForegroundColor Red }
         throw "$($missing.Count) missing export(s)"
+    }
+
+    $extras = @($exportedByPsm1 | Where-Object { $expected -notcontains $_ })
+    if ($extras.Count -gt 0) {
+        foreach ($e in $extras) { Write-Host "  exported but not declared in manifest: $e" -ForegroundColor Red }
+        throw "$($extras.Count) undeclared export(s)"
     }
 
     Write-Host "  module imported; all $($expected.Count) declared function(s) present"
