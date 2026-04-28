@@ -48,4 +48,24 @@ function Invoke-Stages {
 # Stages are added below. Order matters — fastest checks first so failures surface quickly.
 # Stages 1-4 ship in PR 1. Stages 5-8 are added in later PRs per the Phase 1 spec.
 
+Add-Stage 'parse-all-powershell-files' {
+    $files = Get-ChildItem -Path $script:RepoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File
+    $errors = [System.Collections.Generic.List[string]]::new()
+    foreach ($file in $files) {
+        $tokens = $null
+        $parseErrors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) {
+            foreach ($e in $parseErrors) {
+                $errors.Add("$($file.FullName): $($e.Message) (line $($e.Extent.StartLineNumber))") | Out-Null
+            }
+        }
+    }
+    if ($errors.Count -gt 0) {
+        foreach ($e in $errors) { Write-Host "  $e" -ForegroundColor Red }
+        throw "$($errors.Count) parse error(s)"
+    }
+    Write-Host "  parsed $($files.Count) file(s) cleanly"
+}
+
 Invoke-Stages
