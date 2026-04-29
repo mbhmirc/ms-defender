@@ -12,6 +12,15 @@
         'PSAvoidUsingComputerNameHardcoded',
         # Style and correctness (PR 9a)
         'PSAvoidUsingCmdletAliases',
-        'PSUseDeclaredVarsMoreThanAssignments'
+        'PSUseDeclaredVarsMoreThanAssignments',
+        # Style + correctness (PR 9b/c/d)
+        'PSAvoidGlobalVars',
+        'PSAvoidUsingPositionalParameters',
+        'PSUseConsistentIndentation',
+        'PSUseConsistentWhitespace',
+        'PSAvoidTrailingWhitespace',
+        'PSPlaceCloseBrace',
+        'PSPlaceOpenBrace',
+        'PSAlignAssignmentStatement'
     )
 }
