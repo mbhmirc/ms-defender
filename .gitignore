@@ -22,3 +22,7 @@ tests/results/
 CSC*.TMP
 tools/bin/
 tools/obj/
+
+# Defender-generated artifacts (PR 8 audit)
+MpSupportFiles*.cab
+single_run_*/
