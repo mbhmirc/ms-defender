@@ -21,6 +21,15 @@ $ErrorActionPreference = 'SilentlyContinue'
 
 # ── Setup ────────────────────────────────────────────────────────────────────
 New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
+
+# Synthetic-workload marker: defender.ps1 reads this file's presence to mark
+# all activity originating from this workload as synthetic, so it can be
+# suppressed from production recommendations. The marker MUST be inside
+# $WorkDir (not the workload's parent or temp root) so the suppression scope
+# is precisely the synthetic file tree.
+$markerPath = Join-Path $WorkDir '.synthetic-marker'
+"DefenderSyntheticWorkload`n$([DateTime]::UtcNow.ToString('o'))" | Set-Content -Path $markerPath -Encoding UTF8 -Force
+
 Write-Host "[workload] Started - generating Defender scan activity for ${DurationSeconds}s" -ForegroundColor Magenta
 Write-Host "[workload] WorkDir: $WorkDir" -ForegroundColor DarkGray
 Write-Host "[workload] Mode   : $Mode" -ForegroundColor DarkGray
@@ -343,6 +352,8 @@ Write-Host "[workload]   Elapsed                : $([math]::Round($stopwatch.Ela
 
 # ── Cleanup ──────────────────────────────────────────────────────────────────
 Write-Host "[workload] Cleaning up workload files..." -ForegroundColor DarkGray
+
+Remove-Item -Path $markerPath -Force -ErrorAction SilentlyContinue
 
 $cleanupError = $null
 for ($attempt = 1; $attempt -le 5; $attempt++) {
