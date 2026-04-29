@@ -572,6 +572,19 @@ Stages:
 
 Run it before every push. CI runs the same script — keep them in sync, never bypass.
 
+### Updating the workload helper binary
+
+`defender-workload-helper.exe` ships in the repo with a SHA-256 sidecar at `defender-workload-helper.exe.sha256`. Stage 5 of `tools/run-local-ci.ps1` verifies the binary against the sidecar on every run.
+
+To change the binary, edit `defender-workload-helper.cs`, then rebuild and re-record the hash:
+
+```powershell
+pwsh -NoProfile -File .\tools\build-workload-helper.ps1
+(Get-FileHash -Algorithm SHA256 .\defender-workload-helper.exe).Hash | Set-Content .\defender-workload-helper.exe.sha256
+```
+
+Commit the updated `.exe`, the updated `.sha256`, and the `.cs` change together.
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](./LICENSE).
