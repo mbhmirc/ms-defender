@@ -189,6 +189,20 @@ function Get-SummaryBlock($Report, [string]$Path) {
 $baseline = Read-ReportJson $BaselineReport
 $current = Read-ReportJson $CurrentReport
 
+# Schema-version compatibility check. Treat absent or '1.0' as compatible
+# with the current code; refuse only when both reports declare an explicit
+# version and the values differ.
+$baselineSchema = if ($baseline.ReportMetadata.PSObject.Properties.Match('ReportSchemaVersion').Count -gt 0) {
+    [string]$baseline.ReportMetadata.ReportSchemaVersion
+} else { '1.0' }
+$currentSchema  = if ($current.ReportMetadata.PSObject.Properties.Match('ReportSchemaVersion').Count -gt 0) {
+    [string]$current.ReportMetadata.ReportSchemaVersion
+} else { '1.0' }
+
+if ($baselineSchema -ne $currentSchema) {
+    throw "Refusing to compare reports with different ReportSchemaVersion: baseline=$baselineSchema, current=$currentSchema. Re-run with reports of the same schema version."
+}
+
 if (-not $OutputPath) {
     $OutputPath = Split-Path -Parent (Resolve-Path -LiteralPath $CurrentReport).Path
 }
