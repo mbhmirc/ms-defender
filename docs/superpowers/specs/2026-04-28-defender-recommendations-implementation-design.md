@@ -212,6 +212,8 @@ CI invokes `tools/run-local-ci.ps1` directly so local and remote loops stay in s
 
 ### PR 7 — `module: script entrypoints become thin shims; module is source of truth`
 
+**Status (2026-04-29):** PR 7 shipped a minimal version. The current architecture (module shims over .ps1 entrypoints) is preserved and documented. Phase 1 PR 7 ships parity tests in `tests/pester/Shims.Tests.ps1` that catch drift. The full module-owns-logic inversion is rolled into Phase 2's refactor work because doing it safely on `defender.ps1` (5000+ lines) requires the broader Phase 2 plan.
+
 **Recs:** (new) — sets up Phase 2 refactor.
 
 **Goal:** the `MSDefender` module owns *all* operational logic. Every `.ps1` file at the repo root becomes a small shim (10–30 lines) that imports the module and forwards `$PSBoundParameters` to a module cmdlet.
@@ -267,7 +269,7 @@ Out of scope for Phase 1. Captured here so the user has a written commitment.
 
 **Pre-conditions for Phase 2 (all delivered by Phase 1):**
 - Pester suite in place (PR 3) — provides the safety net.
-- Module is the source of truth (PR 7) — gives a clean public surface to refactor against.
+- Module owns logic (PR 7-deferred portion) — moves substantive logic into MSDefender/Private/, making the module the true source of truth rather than a shim layer.
 - Schema versioning (PR 5) — makes report-shape changes traceable.
 - Tightened lint rules (PR 9) — prevents new code-smell during the refactor.
 
