@@ -1215,32 +1215,40 @@ if ($ValidateExclusions) {
         }
 
         try {
-            Start-Sleep -Seconds 1
-            $stillPresent = $false
+            # Cleanup verification with bounded retry to absorb the small window
+            # where Defender's preference cache hasn't yet propagated.
+            $cleanupVerified = $false
+            $maxAttempts = 5
+            $attempt = 0
+            while (-not $cleanupVerified -and $attempt -lt $maxAttempts) {
+                Start-Sleep -Milliseconds (250 * [Math]::Pow(2, $attempt))  # 250ms, 500ms, 1s, 2s, 4s
+                $attempt++
 
-            try {
-                $postPrefs = Get-MpPreference -ErrorAction Stop
-                $stillPresent = (@($postPrefs.ExclusionPath | Where-Object { $_ }) -contains $testExclPath)
-            }
-            catch { }
-
-            if (-not $stillPresent) {
+                $stillPresent = $false
                 try {
-                    $regProps = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths' -ErrorAction Stop).PSObject.Properties |
-                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                        ForEach-Object { $_.Name }
-                    $stillPresent = $regProps -contains $testExclPath
+                    $postPrefs = Get-MpPreference -ErrorAction Stop
+                    $stillPresent = (@($postPrefs.ExclusionPath | Where-Object { $_ }) -contains $testExclPath)
+                } catch { }
+
+                if (-not $stillPresent) {
+                    try {
+                        $regProps = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths' -ErrorAction Stop).PSObject.Properties |
+                            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                            ForEach-Object { $_.Name }
+                        $stillPresent = $regProps -contains $testExclPath
+                    } catch { }
                 }
-                catch { }
+
+                $cleanupVerified = -not $stillPresent
             }
 
-            $cleanupVerified = -not $stillPresent
             $exclusionValidationDetails['CleanupVerified'] = $cleanupVerified
+            $exclusionValidationDetails['CleanupVerificationAttempts'] = $attempt
             if ($cleanupVerified) {
-                Write-OK "Cleanup verification        : Test exclusion no longer visible"
+                Write-OK "Cleanup verification        : Test exclusion no longer visible (after $attempt attempt(s))"
             }
             else {
-                Write-Warn "Cleanup verification        : Test exclusion still visible after removal"
+                Write-Warn "Cleanup verification        : Test exclusion still visible after $attempt attempt(s)"
             }
         }
         catch {
