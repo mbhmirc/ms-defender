@@ -213,6 +213,18 @@ function HtmlEncode([string]$s) {
     return [System.Net.WebUtility]::HtmlEncode($s)
 }
 
+# ConvertTo-DefenderHtmlSafe is a dedicated helper for values going inside
+# <code>/<pre> blocks where a literal </code> or </pre> in the value would
+# break the HTML structure.  It is intentionally redundant with HtmlEncode so
+# that call-sites inside code/pre blocks are self-documenting.
+function ConvertTo-DefenderHtmlSafe {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][AllowNull()][string]$Value
+    )
+    if ($null -eq $Value) { return '' }
+    return [System.Net.WebUtility]::HtmlEncode($Value)
+}
+
 function Resolve-ScheduledStart {
     param(
         [Nullable[datetime]]$ExplicitStart,
@@ -3467,7 +3479,7 @@ $htmlSuggestionRows = if ($script:suggestions.Count -gt 0) {
         $fallbackHtml = if (@($_.Fallbacks).Count -gt 0) {
             "<br><small style='color:#facc15'>Fallbacks:</small><br>" + ((@($_.Fallbacks) | ForEach-Object { "<small style='color:#fde68a'>$(HtmlEncode $_)</small>" }) -join '<br>')
         } else { '' }
-        "<tr><td style='color:$c;font-weight:bold'>$($_.Impact)</td><td style='color:$rc'>$(HtmlEncode $_.Risk)</td><td>$(HtmlEncode $_.Type)</td><td>$(HtmlEncode $_.Value)</td><td>$(HtmlEncode $_.Reason)$scopeHtml$preferenceHtml$shareHtml$focusHtml$advisoryHtml$fallbackHtml</td><td><code>$(HtmlEncode $_.Command)</code></td></tr>"
+        "<tr><td style='color:$c;font-weight:bold'>$($_.Impact)</td><td style='color:$rc'>$(HtmlEncode $_.Risk)</td><td>$(HtmlEncode $_.Type)</td><td>$(HtmlEncode $_.Value)</td><td>$(HtmlEncode $_.Reason)$scopeHtml$preferenceHtml$shareHtml$focusHtml$advisoryHtml$fallbackHtml</td><td><code>$(ConvertTo-DefenderHtmlSafe $_.Command)</code></td></tr>"
     }) -join "`n"
 }
 else {
@@ -3487,7 +3499,7 @@ $htmlSuppressedRows = if ($script:suppressedSuggestions.Count -gt 0) {
             "<br><small style='color:#facc15'>Fallbacks:</small><br>" + ((@($_.Fallbacks) | ForEach-Object { "<small style='color:#fde68a'>$(HtmlEncode $_)</small>" }) -join '<br>')
         } else { '' }
         $commandHtml = if (@($_.Commands).Count -gt 0) {
-            (@($_.Commands) | ForEach-Object { "<code>$(HtmlEncode $_)</code>" }) -join '<br>'
+            (@($_.Commands) | ForEach-Object { "<code>$(ConvertTo-DefenderHtmlSafe $_)</code>" }) -join '<br>'
         }
         else {
             "<span style='color:#94a3b8'>No candidate commands recorded</span>"
