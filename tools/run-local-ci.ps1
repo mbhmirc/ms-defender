@@ -268,4 +268,30 @@ Add-Stage 'workload-helper-binary-provenance' {
     }
 }
 
+Add-Stage 'pester' {
+    $pesterRoot = Join-Path $script:RepoRoot 'tests\pester'
+    if (-not (Test-Path $pesterRoot)) {
+        throw "pester directory not found: $pesterRoot"
+    }
+
+    if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
+        throw "Pester 5+ not installed. Install with: Install-Module -Name Pester -Scope CurrentUser -Force -SkipPublisherCheck"
+    }
+
+    Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction Stop
+
+    $pesterConfig = New-PesterConfiguration
+    $pesterConfig.Run.Path           = $pesterRoot
+    $pesterConfig.Run.Exit           = $false
+    $pesterConfig.Run.PassThru       = $true
+    $pesterConfig.Output.Verbosity   = 'Detailed'
+    $pesterConfig.TestResult.Enabled = $false
+
+    $result = Invoke-Pester -Configuration $pesterConfig
+    if ($result.FailedCount -gt 0) {
+        throw "Pester reported $($result.FailedCount) failure(s) out of $($result.TotalCount)"
+    }
+    Write-Host "  pester: $($result.PassedCount) passed, $($result.SkippedCount) skipped (of $($result.TotalCount))"
+}
+
 Invoke-Stages

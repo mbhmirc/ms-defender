@@ -28,7 +28,7 @@ Describe 'Test-MsDefenderOfflineFixtures smoke' {
         $output = & {
             try {
                 Test-MsDefenderOfflineFixtures -OutputRoot $script:tempOutput 2>&1 | Out-Null
-                return @{ Success = $true; ExitCode = 0 }
+                return @{ Success = $true; ExitCode = 0; Error = $null }
             } catch {
                 return @{ Success = $false; ExitCode = 1; Error = $_ }
             }
