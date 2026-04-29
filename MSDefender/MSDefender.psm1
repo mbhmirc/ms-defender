@@ -1,3 +1,26 @@
+<#
+.DESCRIPTION
+    Module shim over the Defender .ps1 entrypoints.
+
+    The module's exported functions (Invoke-MsDefenderPerformanceAudit,
+    Invoke-MsDefenderSingleRun, etc.) are thin shims that delegate to
+    the corresponding .ps1 file at the repo root via Invoke-MsDefenderScript.
+
+    The .ps1 files contain the substantive logic. The module exists so
+    automation, scheduled tasks, and downstream tooling can use cmdlet
+    syntax (e.g., 'Invoke-MsDefenderPerformanceAudit -RecordingSeconds 300')
+    instead of '.\defender.ps1 -RecordingSeconds 300'.
+
+    The Phase 1 spec contemplates inverting this — moving logic INTO the
+    module under MSDefender/Private/, with the .ps1 files becoming thin
+    shims that import the module. That inversion is deferred to Phase 2;
+    Phase 1 PR 7 ships only the parity tests (in tests/pester/Shims.Tests.ps1)
+    that catch drift between module-shim parameters and .ps1 parameters.
+
+    See docs/superpowers/specs/2026-04-28-defender-recommendations-implementation-design.md
+    for the full architecture and deferred-work plan.
+#>
+
 $script:RepositoryRoot = Split-Path -Parent $PSScriptRoot
 $script:EntryScripts = @{
     Defender        = Join-Path $script:RepositoryRoot 'defender.ps1'
