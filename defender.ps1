@@ -1150,13 +1150,27 @@ if ($ValidateExclusions) {
                     New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
                     Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $extractDir) | Out-Null
 
-                    $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                    if ($mpRegFile) {
-                        $method3Evidence['RegistryFileFound'] = $true
-                        $regContent = Get-Content $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
-                        if ($regContent -match [regex]::Escape($testExclPath)) {
-                            $m3Found = $true
-                            $method3Evidence['MatchFound'] = $true
+                    # Verify expand.exe actually produced output. A silent-zero from expand
+                    # used to leave the rest of the parsing path running against an empty
+                    # directory, which produced false negatives ("MpRegistry.txt not found"
+                    # without indicating the actual problem was extraction failure).
+                    $extractedFiles = @(Get-ChildItem -Path $extractDir -Recurse -File -ErrorAction SilentlyContinue)
+                    if ($extractedFiles.Count -eq 0) {
+                        Write-Warning "CAB extraction produced zero files (expand.exe may have failed silently). Validation method 3 cannot evaluate."
+                        $method3Evidence['ExtractionEmpty'] = $true
+                    } else {
+                        $method3Evidence['ExtractedFileCount'] = $extractedFiles.Count
+                        $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                        if ($mpRegFile) {
+                            $method3Evidence['RegistryFileFound'] = $true
+                            $regContent = Get-Content $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
+                            if ($regContent -match [regex]::Escape($testExclPath)) {
+                                $m3Found = $true
+                                $method3Evidence['MatchFound'] = $true
+                            }
+                        } else {
+                            $method3Evidence['RegistryFileFound'] = $false
+                            Write-Verbose "CAB extracted $($extractedFiles.Count) file(s) but no MpRegistry.txt was among them."
                         }
                     }
                     Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
