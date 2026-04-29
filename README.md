@@ -569,6 +569,8 @@ Stages:
 2. Run PSScriptAnalyzer with [PSScriptAnalyzerSettings.psd1](./PSScriptAnalyzerSettings.psd1).
 3. Import `MSDefender` and confirm every declared `FunctionsToExport` is present (and that the `.psm1` does not export anything undeclared).
 4. Run the offline fixture suite (`defender-offline-fixture-tests.ps1`).
+5. Verify the `defender-workload-helper.exe` SHA-256 matches its sidecar; rebuild from `.cs` if a C# toolchain is available.
+6. Run Pester tests under `tests/pester/`.
 
 Run it before every push. CI runs the same script — keep them in sync, never bypass.
 
