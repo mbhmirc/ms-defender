@@ -587,6 +587,13 @@ pwsh -NoProfile -File .\tools\build-workload-helper.ps1
 
 Commit the updated `.exe`, the updated `.sha256`, and the `.cs` change together.
 
+## Documentation
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — local development loop, required tools, manual smoke expectations.
+- [CHANGELOG.md](CHANGELOG.md) — per-PR notable changes, in keep-a-changelog format.
+- [CLAUDE.md](CLAUDE.md) — project guide for Claude Code / AI agents working in the repo.
+- [AGENTS.md](AGENTS.md) — how to use the AI agent briefs shipped in `subagents/`.
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](./LICENSE).
