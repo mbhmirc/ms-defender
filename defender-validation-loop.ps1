@@ -158,11 +158,28 @@ if (-not (Test-IsAdministrator)) {
     }
 
     try {
-        Start-Process -FilePath $hostExecutable -Verb RunAs -WorkingDirectory $workingDirectory -ArgumentList $argList | Out-Null
+        $proc = Start-Process -FilePath $hostExecutable -Verb RunAs -WorkingDirectory $workingDirectory -ArgumentList $argList -PassThru -ErrorAction Stop
+        if (-not $proc) {
+            throw "Elevated process failed to start (UAC likely cancelled)."
+        }
         Write-Stage -Stage 'ELEVATE' -Message 'Elevated loop started in a new PowerShell window.' -Color Green
+        $proc | Wait-Process -Timeout 86400
+        $elevatedExitCode = $proc.ExitCode
+        if ($elevatedExitCode -ne 0) {
+            Write-Host "Elevated process exited $elevatedExitCode" -ForegroundColor Red
+            exit $elevatedExitCode
+        }
         return
     }
+    catch [System.OperationCanceledException] {
+        Write-Host "UAC elevation was cancelled by the user." -ForegroundColor Red
+        exit 1223
+    }
     catch {
+        if ($_.Exception.Message -match 'cancel' -or $_.Exception.HResult -eq -2147467260) {
+            Write-Host "UAC elevation was cancelled by the user." -ForegroundColor Red
+            exit 1223
+        }
         throw "Elevation was cancelled or failed: $_"
     }
 }
