@@ -46,7 +46,7 @@ $allExtensions     = $projectExtensions + $archiveExtensions
 # ── Content templates (benign but varied enough to trigger content scanning) ──
 $contentTemplates = @(
     # Structured data
-    '{"users":[{"id":{0},"name":"user{0}","email":"user{0}@example.com","role":"admin","token":"abc{0}xyz"}],"config":{{"debug":true,"logLevel":"verbose"}}}'
+    '{{"users":[{{"id":{0},"name":"user{0}","email":"user{0}@example.com","role":"admin","token":"abc{0}xyz"}}],"config":{{"debug":true,"logLevel":"verbose"}}}}'
     # XML-like
     '<?xml version="1.0"?><root><item id="{0}"><name>Record {0}</name><data type="binary">SGVsbG8gV29ybGQ=</data><settings enabled="true"/></item></root>'
     # Code-like
