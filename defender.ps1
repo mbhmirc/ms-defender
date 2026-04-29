@@ -114,6 +114,24 @@ param(
 
 Set-StrictMode -Version Latest
 
+# Phase 1 schema version. Bump when the report JSON shape changes in a way
+# that would break defender-compare.ps1 against an older report.
+$script:ReportSchemaVersion = '1.0'
+
+# Tier-ordering reference table for exclusion recommendations.
+# This is the canonical source for tier numbers and labels; downstream
+# code in this file currently uses inline tier numbers matching this table —
+# refactoring the recommendation engine to consume the table is deferred
+# to a future commit.
+$script:RecommendationTiers = @(
+    [pscustomobject]@{ Tier = 1; Label = 'Contextual file-pattern recommendation' }
+    [pscustomobject]@{ Tier = 2; Label = 'Contextual folder recommendation' }
+    [pscustomobject]@{ Tier = 3; Label = 'File-pattern path recommendation' }
+    [pscustomobject]@{ Tier = 4; Label = 'Exact process fallback recommendation' }
+    [pscustomobject]@{ Tier = 5; Label = 'Broad folder exclusion (manual / exceptional)' }
+    [pscustomobject]@{ Tier = 6; Label = 'Global extension fallback (last resort)' }
+)
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  RESOLVE REPORT PATH
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -2285,6 +2303,7 @@ $jsonData = [ordered]@{
         CABSnapshot        = $script:reportCabSnapshot
         ContextualExclusionsSupported = $contextualExclusionsSupported
         DisableLocalAdminMerge = $disableLocalAdminMerge
+        ReportSchemaVersion    = $script:ReportSchemaVersion
     }
     ExclusionValidationDetails = $exclusionValidationDetails
     ExclusionDiscovery = [ordered]@{
