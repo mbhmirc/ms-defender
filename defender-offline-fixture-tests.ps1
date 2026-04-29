@@ -252,6 +252,26 @@ if ($compareJson) {
     Add-TestResult -Name 'Compare fixture: hotspot change detected' -Passed (@($compareResult.ExtensionHotspotChanges | Where-Object { $_.Extension -eq '.pdb' }).Count -eq 1)
 }
 
+Write-Host "Running schema-mismatch compare fixture..." -ForegroundColor Cyan
+$schemaMismatchBaseline = Join-Path $scriptDir 'tests\fixtures\report-compare\schema-mismatch\baseline.json'
+$schemaMismatchCurrent  = Join-Path $scriptDir 'tests\fixtures\report-compare\schema-mismatch\current.json'
+$schemaMismatchOutput   = Join-Path $OutputRoot 'compare-schema-mismatch'
+New-Item -ItemType Directory -Path $schemaMismatchOutput -Force | Out-Null
+$schemaMismatchErrorText = ''
+try {
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $compareScript `
+        -BaselineReport $schemaMismatchBaseline `
+        -CurrentReport  $schemaMismatchCurrent `
+        -OutputPath     $schemaMismatchOutput `
+        -NoOpenReport 2>&1 | ForEach-Object { $schemaMismatchErrorText += "$_`n" }
+    $schemaMismatchExitCode = $LASTEXITCODE
+} catch {
+    $schemaMismatchErrorText = [string]$_
+    $schemaMismatchExitCode  = 1
+}
+Add-TestResult -Name 'Schema-mismatch fixture: compare exits non-zero' -Passed ($schemaMismatchExitCode -ne 0) -Details "exit=$schemaMismatchExitCode"
+Add-TestResult -Name 'Schema-mismatch fixture: error mentions ReportSchemaVersion' -Passed ($schemaMismatchErrorText -like '*ReportSchemaVersion*') -Details "output=$($schemaMismatchErrorText.Substring(0, [Math]::Min(200, $schemaMismatchErrorText.Length)))"
+
 $result = [ordered]@{
     GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
     OutputRoot  = (Resolve-Path -LiteralPath $OutputRoot).Path

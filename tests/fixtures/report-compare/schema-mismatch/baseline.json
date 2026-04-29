@@ -1,0 +1,28 @@
+{
+  "ReportMetadata": {
+    "GeneratedAt": "2026-04-01 21:00:00",
+    "ComputerName": "SERVER01",
+    "RecordDuration": 180,
+    "StrictCAB": true,
+    "ReportSchemaVersion": "1.0"
+  },
+  "ExclusionDiscovery": {
+    "Paths": [],
+    "Processes": [],
+    "Extensions": []
+  },
+  "CABIntelligence": {
+    "PlatformVersions": {
+      "DefenderPlatformVersion": "4.18.26020.6-0"
+    },
+    "NetworkProtection": {
+      "Mode": "audit",
+      "DisabledFeatureCount": 0
+    },
+    "SecurityCenterProducts": []
+  },
+  "ExclusionSuggestions": [],
+  "SuppressedCandidates": [],
+  "ExtensionHotspots": [],
+  "TopScanContexts": []
+}
