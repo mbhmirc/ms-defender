@@ -185,4 +185,86 @@ Add-Stage 'offline-fixture-suite' {
     Write-Host "  fixture suite passed; output at $output"
 }
 
+Add-Stage 'workload-helper-binary-provenance' {
+    $exePath    = Join-Path $script:RepoRoot 'defender-workload-helper.exe'
+    $hashPath   = Join-Path $script:RepoRoot 'defender-workload-helper.exe.sha256'
+    $buildPath  = Join-Path $script:RepoRoot 'tools\build-workload-helper.ps1'
+    $sourcePath = Join-Path $script:RepoRoot 'defender-workload-helper.cs'
+
+    if (-not (Test-Path $exePath))    { throw "binary not found: $exePath" }
+    if (-not (Test-Path $hashPath))   { throw "hash sidecar not found: $hashPath" }
+    if (-not (Test-Path $sourcePath)) { throw "source not found: $sourcePath" }
+
+    # Always required: committed binary must match committed hash.
+    $expected = (Get-Content $hashPath -Raw).Trim().ToUpperInvariant()
+    $actual   = (Get-FileHash -Algorithm SHA256 $exePath).Hash.ToUpperInvariant()
+    if ($expected -ne $actual) {
+        Write-Host "  expected: $expected" -ForegroundColor Red
+        Write-Host "  actual  : $actual"   -ForegroundColor Red
+        throw "binary hash does not match sidecar; either re-record the hash if intentional, or restore the binary from git"
+    }
+    Write-Host "  hash verified: $actual"
+
+    # Best-effort rebuild. Always required in CI; warning-only locally.
+    if (-not (Test-Path $buildPath)) {
+        throw "build script not found: $buildPath"
+    }
+
+    $haveDotnet = [bool](Get-Command dotnet -ErrorAction SilentlyContinue)
+    $haveRoslynCsc = $false
+    $cscOnPath = Get-Command csc.exe -ErrorAction SilentlyContinue
+    if ($cscOnPath -and ($cscOnPath.Source -notmatch '\\Microsoft\.NET\\Framework(64)?\\v')) {
+        $haveRoslynCsc = $true
+    }
+    if (-not $haveRoslynCsc) {
+        $vsRoots = @(
+            "$env:ProgramFiles\Microsoft Visual Studio",
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio"
+        ) | Where-Object { $_ -and (Test-Path $_) }
+        foreach ($vsRoot in $vsRoots) {
+            $found = Get-ChildItem -Path $vsRoot -Recurse -Filter 'csc.exe' -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\Roslyn\\' } | Select-Object -First 1
+            if ($found) { $haveRoslynCsc = $true; break }
+        }
+    }
+
+    $inCi = [bool]$env:GITHUB_ACTIONS
+
+    if (-not ($haveRoslynCsc -or $haveDotnet)) {
+        if ($inCi) {
+            throw "no C# build toolchain (Roslyn csc.exe or dotnet) found in CI; cannot verify source compiles"
+        }
+        Write-Warning "no C# build toolchain found locally; skipping rebuild verification (this would FAIL in CI)"
+        return
+    }
+
+    # Run the build script in a way that does not disturb the committed binary.
+    # csc.exe path overwrites the .exe — snapshot/restore around the call.
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("defender-build-{0}" -f ([Guid]::NewGuid().ToString('N').Substring(0, 8)))
+    New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+    try {
+        $backup = Join-Path $scratch 'committed-binary.exe'
+        Copy-Item $exePath $backup -Force
+
+        & pwsh -NoProfile -ExecutionPolicy Bypass -File $buildPath -Configuration Release
+        if ($LASTEXITCODE -ne 0) {
+            throw "build script exited $LASTEXITCODE"
+        }
+        Write-Host "  source compiles cleanly (best-effort rebuild)"
+    } finally {
+        if (Test-Path (Join-Path $scratch 'committed-binary.exe')) {
+            Copy-Item (Join-Path $scratch 'committed-binary.exe') $exePath -Force
+        }
+        if (Test-Path $scratch) {
+            Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Final integrity check after rebuild — committed binary unchanged.
+    $finalActual = (Get-FileHash -Algorithm SHA256 $exePath).Hash.ToUpperInvariant()
+    if ($finalActual -ne $expected) {
+        throw "internal error: committed binary hash drifted during stage; expected $expected, got $finalActual"
+    }
+}
+
 Invoke-Stages
