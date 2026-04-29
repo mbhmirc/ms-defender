@@ -153,17 +153,17 @@ function Invoke-MsDefenderSingleRun {
 function Invoke-MsDefenderValidationLoop {
     [CmdletBinding()]
     param(
-        [ValidateRange(1, 100)]
-        [int]$Iterations = 3,
+        [ValidateRange(1, 20)]
+        [int]$Iterations = 2,
 
         [ValidateRange(10, 900)]
-        [int]$RecordingSeconds = 120,
+        [int]$RecordingSeconds = 180,
 
         [ValidateRange(5, 100)]
         [int]$TopN = 25,
 
-        [ValidateRange(0, 1440)]
-        [int]$WaitMinutes = 3,
+        [ValidateRange(0, 240)]
+        [int]$WaitMinutes = 15,
 
         [string]$OutputRoot,
         [datetime]$StartAt,
@@ -171,9 +171,7 @@ function Invoke-MsDefenderValidationLoop {
         [switch]$StrictCAB,
         [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
         [string]$SyntheticWorkloadMode = 'Mixed',
-        [switch]$AIMode,
-        [switch]$NoOpenReport,
-        [switch]$NoAutoClose
+        [switch]$StopOnFailure
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.ValidationLoop -Parameters $PSBoundParameters
