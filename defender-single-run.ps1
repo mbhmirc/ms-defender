@@ -111,7 +111,7 @@ if (-not (Test-IsAdministrator)) {
             throw "Elevated process failed to start (UAC likely cancelled)."
         }
         Write-Stage -Stage 'ELEVATE' -Message 'Elevated run started in a new PowerShell window.' -Color Green
-        $proc | Wait-Process -Timeout 86400
+        $proc | Wait-Process
         $elevatedExitCode = $proc.ExitCode
         if ($elevatedExitCode -ne 0) {
             Write-Host "Elevated process exited $elevatedExitCode" -ForegroundColor Red
