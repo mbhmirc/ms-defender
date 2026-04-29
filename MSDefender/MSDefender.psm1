@@ -12,7 +12,7 @@ $script:EntryScripts = @{
 
 foreach ($scriptPath in $script:EntryScripts.Values) {
     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
-        throw "MSDefender module dependency not found: $scriptPath"
+        throw "MSDefender module: required file not found at expected path: $scriptPath. The module assumes it is loaded from its in-repo location next to the .ps1 entrypoints."
     }
 }
 
