@@ -20,3 +20,5 @@ validation_hotspots_*/
 validation_loop_*/
 tests/results/
 CSC*.TMP
+tools/bin/
+tools/obj/
