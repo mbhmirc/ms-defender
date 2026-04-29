@@ -1,15 +1,17 @@
 @{
-    # Permissive baseline for PR 1.
-    # Spec: docs/superpowers/specs/2026-04-28-defender-recommendations-implementation-design.md
-    # Rule tightening lives in PR 9a-9d per the spec; this file expands there.
+    # Permissive baseline. Rule tightening proceeds in PR 9a-9d per the spec.
 
     Severity     = @('Error', 'Warning')
 
     IncludeRules = @(
+        # Critical security rules (PR 1 baseline)
         'PSAvoidUsingInvokeExpression',
         'PSAvoidUsingPlainTextForPassword',
         'PSAvoidUsingConvertToSecureStringWithPlainText',
         'PSAvoidUsingUserNameAndPasswordParams',
-        'PSAvoidUsingComputerNameHardcoded'
+        'PSAvoidUsingComputerNameHardcoded',
+        # Style and correctness (PR 9a)
+        'PSAvoidUsingCmdletAliases',
+        'PSUseDeclaredVarsMoreThanAssignments'
     )
 }
