@@ -326,6 +326,34 @@ function Test-VersionAtLeast([string]$versionString, [string]$minimumVersion) {
     }
 }
 
+function Test-SyntheticPath {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [string] $Path
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+
+    # Walk up the directory chain looking for a .synthetic-marker file.
+    # Reject the moment we cross out of the user's temp tree to bound the search.
+    $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    try {
+        $current = [IO.Path]::GetFullPath($Path)
+    } catch {
+        return $false
+    }
+
+    while ($current -and $current.Length -ge $tempRoot.Length) {
+        $marker = Join-Path $current '.synthetic-marker'
+        if (Test-Path -LiteralPath $marker) { return $true }
+        $parent = [IO.Path]::GetDirectoryName($current)
+        if ($parent -eq $current) { break }
+        $current = $parent
+    }
+    return $false
+}
+
 function Format-ContextualExclusionPath([string]$path, [string]$pathType, [string]$scanTrigger, [string]$processPath) {
     $cleanPath = $path.TrimEnd('\')
     $escapedProcess = $processPath -replace '"', '\"'
@@ -744,7 +772,12 @@ function Add-FolderAggregateObservation {
         [void]$entry.ExamplePaths.Add($ExamplePath)
     }
 
-    if (($FolderPath -notmatch 'DefenderWorkload_') -and ($ExamplePath -notmatch 'DefenderWorkload_')) {
+    # Marker-based synthetic detection. SyntheticOnly stays true only when
+    # BOTH the folder and the example path are under a marker (or the path
+    # name contains the workload prefix as a defensive fallback).
+    $folderSynthetic  = (Test-SyntheticPath -Path $FolderPath)  -or ($FolderPath  -match 'DefenderWorkload_')
+    $exampleSynthetic = (Test-SyntheticPath -Path $ExamplePath) -or ($ExamplePath -match 'DefenderWorkload_')
+    if (-not ($folderSynthetic -and $exampleSynthetic)) {
         $entry.SyntheticOnly = $false
     }
 }
