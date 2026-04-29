@@ -210,6 +210,7 @@ Add-Stage 'workload-helper-binary-provenance' {
         throw "build script not found: $buildPath"
     }
 
+    # Keep toolchain detection in sync with tools/build-workload-helper.ps1::Find-RoslynCsc.
     $haveDotnet = [bool](Get-Command dotnet -ErrorAction SilentlyContinue)
     $haveRoslynCsc = $false
     $cscOnPath = Get-Command csc.exe -ErrorAction SilentlyContinue
@@ -242,8 +243,8 @@ Add-Stage 'workload-helper-binary-provenance' {
     # csc.exe path overwrites the .exe — snapshot/restore around the call.
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ("defender-build-{0}" -f ([Guid]::NewGuid().ToString('N').Substring(0, 8)))
     New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+    $backup = Join-Path $scratch 'committed-binary.exe'
     try {
-        $backup = Join-Path $scratch 'committed-binary.exe'
         Copy-Item $exePath $backup -Force
 
         & pwsh -NoProfile -ExecutionPolicy Bypass -File $buildPath -Configuration Release
@@ -252,8 +253,8 @@ Add-Stage 'workload-helper-binary-provenance' {
         }
         Write-Host "  source compiles cleanly (best-effort rebuild)"
     } finally {
-        if (Test-Path (Join-Path $scratch 'committed-binary.exe')) {
-            Copy-Item (Join-Path $scratch 'committed-binary.exe') $exePath -Force
+        if (Test-Path $backup) {
+            Copy-Item $backup $exePath -Force
         }
         if (Test-Path $scratch) {
             Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
