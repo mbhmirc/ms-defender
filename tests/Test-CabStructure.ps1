@@ -78,6 +78,27 @@ try {
                 $items=@($obj.settings)
                 $shape=@($items | Select-Object -First 1 | ForEach-Object { $_.PSObject.Properties.Name } | Where-Object { $_ -match '^[A-Za-z_]{1,60}$' })
                 Write-Host "Setting count=$($items.Count) fields=$($shape -join ', ')"
+                foreach ($k in 'configuredBy','org') {
+                    $labels=@($items | ForEach-Object { $_.$k } | Where-Object { [string]$_ -match '^[a-zA-Z _-]{1,30}$' } | Group-Object | ForEach-Object { $_.Name+'='+$_.Count })
+                    Write-Host "Setting metadata $k $($labels -join ', ')"
+                }
+                $lists=@($items | Where-Object { $_.key -eq 'Exclusions' -or $_.mdmName -match '^Excluded' })
+                foreach ($item in $lists) {
+                    if ($item.settingName -notmatch '^[a-zA-Z_]{1,64}$') {continue}
+                    $types=@(foreach ($v in $item.val) {
+                        if ($v -is [pscustomobject]) {
+                            @($v.PSObject.Properties.Name | Where-Object { $_ -match '^(key|value|name|data|val|type|source|origin|org|configuredBy|settingName|path|tr)$' }) -join '+'
+                        } elseif ($v -is [string]) { 'text' } else { 'other' }
+                    })
+                    $summary=@($types | Group-Object | ForEach-Object { $_.Name+'='+$_.Count })
+                    Write-Host "List $($item.settingName) $($summary -join ', ')"
+                }
+                $tracked=@($items | Where-Object { $_.tr -is [array] -and $_.tr.Count })
+                $trace=$tracked | Select-Object -First 1
+                if ($trace) {
+                    $fields=@($trace.tr[0].PSObject.Properties.Name | Where-Object { $_ -match '^[A-Za-z_]{1,48}$' })
+                    Write-Host "Trace fields $($tracked.Count) $($fields -join ', ')"
+                }
                 foreach ($k in $shape) {
                     $matchesKey=@($items | Where-Object { $_.$k -is [string] -and $_.$k -match '(?i)exclusion|excluded|adminmerge|networkprotection|controlledfolder|^mapsreporting|realtime|^PUAProtection|signatureupdate' })
                     if ($matchesKey.Count) {
