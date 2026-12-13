@@ -29,6 +29,7 @@ try {
     .\tests\Test-UpdateHistory.ps1
     .\tests\Test-EndpointReview.ps1
     .\tests\Test-ProtectionPolicy.ps1
+    .\tests\Test-Configuration.ps1
     .\tests\Test-DeviceControl.ps1
     .\tests\Test-Workbook.ps1
     .\tests\Test-ExposureReview.ps1

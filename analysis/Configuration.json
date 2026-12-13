@@ -1,0 +1,12 @@
+[
+  {"Area":"CAB settings","Path":"CABIntelligence.Settings","Name":"Setting","Keys":["Key","CSP"],"Field":"Value"},
+  {"Area":"Exclusion origins","Path":"CABIntelligence.ExclusionEvidence","Name":"Value","Keys":["Type"],"Field":"Effective"},
+  {"Area":"Preferences","Path":"Endpoint.Preferences"},
+  {"Area":"Management","Path":"Endpoint.Management"},
+  {"Area":"Runtime","Path":"Endpoint.Status","Include":["AMProductVersion","AMEngineVersion","AMRunningMode","AMServiceEnabled","AntivirusEnabled","NISEnabled","AntivirusSignatureVersion","DefenderSignaturesOutOfDate","RealTimeProtectionEnabled","OnAccessProtectionEnabled","BehaviorMonitorEnabled","IoavProtectionEnabled","IsTamperProtected"]},
+  {"Area":"ASR","Path":"Endpoint.ASR","Name":"RuleId","Keys":[],"Field":"Action"},
+  {"Area":"Rule exceptions","Path":"Endpoint.ASRReview.RuleExceptions","Name":"Value","Keys":["RuleId"],"Detailed":true},
+  {"Area":"Global ASR exceptions","Path":"Endpoint.ASRExceptions","Name":"@","Keys":[],"Detailed":true},
+  {"Area":"Controlled folders","Path":"Endpoint.ControlledFolders","Name":"Value","Keys":["Kind"],"Detailed":true},
+  {"Area":"Exploit protection","Path":"Endpoint.MitigationPolicy.Settings","Fallback":"CABIntelligence.MitigationPolicy.Settings","Name":"Setting","Keys":["Scope","Application","Mitigation"],"Field":"Value"}
+]

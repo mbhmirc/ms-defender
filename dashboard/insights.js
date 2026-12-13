@@ -192,9 +192,7 @@
   }
 
   function settings(r) {
-    const ep=r.Endpoint||{};
-    const map=new Map(flatten({Status:ep.Status,Preferences:ep.Preferences,Management:ep.Management,Policy:r.CABIntelligence?.EffectiveConfig}).map(x=>[x.field,x.value]));
-    for(const entry of arr(ep.ASR)) map.set('ASR.'+text(entry.RuleId),entry.Action);
+    const map=new Map(flatten({Policy:r.CABIntelligence?.EffectiveConfig}).map(x=>[x.field,x.value]));
     for(const key of ['DefenderEngine','SignatureVersion','RealTimeProtection','OSVersion'])
       if(r.ReportMetadata[key]!=null) map.set(key,r.ReportMetadata[key]);
     return map;
@@ -211,12 +209,18 @@
         top:leader?.Item,rate:rate(leader?.DurationMs,m.RecordDuration),mode:r.Endpoint?.Status?.AMRunningMode,
         protection:m.RealTimeProtection==null?'Unknown':m.RealTimeProtection?'On':'Off',settings:settings(r)});
     });
-    const hosts=[...machines.values()],mid=median(hosts.map(x=>x.mean)),reference=hosts.find(x=>x.i===current)||hosts.at(-1);
+    const hosts=[...machines.values()],mid=median(hosts.map(x=>x.mean)),reference=machines.get(reports[current].ReportMetadata.ComputerName?lower(reports[current].ReportMetadata.ComputerName):'#'+current);
     const drift=[];
     for(const row of hosts) {
       row.delta=row.mean!=null&&mid!=null?row.mean-mid:null;
       row.flag=hosts.filter(x=>x.mean!=null).length<3||row.delta==null?'Insufficient data':row.delta>=10?'Investigate':'Within 10 pp or below';
       if(row===reference) continue;
+      const review=reviewConfiguration(reports[reference.i],reports[row.i]);
+      const evidence=(value,source)=>[value,source].filter(Boolean).join(' · ');
+      for(const delta of review.Changes) drift.push({name:row.name,field:delta.Area+'.'+delta.Setting+(delta.Key?' · '+delta.Key:''),
+        a:evidence(delta.Baseline,delta.BaselineSource),b:evidence(delta.Current,delta.CurrentSource),state:delta.State});
+      for(const section of review.Coverage) if(section.Status!=='Both') drift.push({name:row.name,field:section.Area,
+        a:section.Baseline,b:section.Current,state:'Missing section'});
       for(const field of new Set([...row.settings.keys(),...reference.settings.keys()])) {
         const a=reference.settings.get(field),b=row.settings.get(field);
         if(text(a)!==text(b)) drift.push({name:row.name,field,a,b,state:a==null||b==null?'Missing evidence':'Different'});

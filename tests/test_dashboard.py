@@ -180,6 +180,38 @@ def check_fixtures(page, root):
 
 def insights(page, root):
     root = root.parent / "insights"
+    csv_by_mode = []
+    for mode in ("saved", "pair"):
+        page.goto((root / f"configuration-{mode}.html").as_uri())
+        page.locator("nav").get_by_text("Compare runs").first.click()
+        coverage = page.get_by_role("table", name="Configuration coverage")
+        expect(coverage.locator("tbody tr")).to_have_count(9)
+        expect(coverage).to_contain_text("CAB settings")
+        panel = page.locator(".panel").filter(has=page.get_by_role("table", name="Reported configuration changes"))
+        with page.expect_download() as info:
+            panel.get_by_text("CSV", exact=True).click()
+        with info.value.path().open(encoding="utf-8-sig", newline="") as stream:
+            csv_by_mode.append(sorted(list(csv.reader(stream))[1:]))
+        assert len(csv_by_mode[-1]) == 16
+        expect(panel).not_to_contain_text("digest-")
+        page.get_by_label("Change types", exact=True).select_option("Source label changed")
+        expect(panel.locator("tbody tr")).to_have_count(2)
+        panel.get_by_text("Move", exact=True).click()
+        expect(page.locator("dialog")).to_contain_text("Local")
+        expect(page.locator("dialog")).to_contain_text("Policy")
+        expect(page.locator("dialog")).to_contain_text("test / Test")
+        page.keyboard.press("Escape")
+        page.get_by_label("Current", exact=True).select_option("0")
+        expect(panel.locator("tbody")).to_contain_text("Conflicting observations")
+        panel.get_by_role("searchbox").fill("Additional")
+        expect(panel.locator("tbody")).to_contain_text("Baseline only")
+        page.locator("nav").get_by_text("Fleet").first.click()
+        table = page.get_by_role("table", name="Configuration differences")
+        page.get_by_label("Search configuration differences").fill("Move")
+        expect(table.locator("tbody tr")).to_have_count(1)
+        expect(table).to_contain_text("Source label changed")
+        expect(table).not_to_contain_text("digest-")
+    assert csv_by_mode[0] == csv_by_mode[1], "Different PowerShell and browser configuration projections"
     page.goto((root / "device-policy.html").as_uri())
     main = page.locator("main")
     expect(main).to_contain_text("1 unresolved group")
@@ -263,7 +295,7 @@ def insights(page, root):
     expect(flags).to_contain_text("TestApp.exe")
     page.goto((root / "mitigation-diff.html").as_uri())
     page.locator("nav").get_by_text("Compare runs").first.click()
-    differences = page.get_by_role("table", name="Evidence changes")
+    differences = page.get_by_role("table", name="Reported configuration changes")
     expect(differences).to_contain_text("Exploit protection")
     expect(differences).to_contain_text("TestApp.exe")
     expect(differences).to_contain_text("OverrideDEP")

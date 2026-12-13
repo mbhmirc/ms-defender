@@ -68,26 +68,6 @@
       filters:[['Policy scopes',r=>r.Scope],['Mitigation types',r=>r.Mitigation],['Flag values',r=>value(r.Value)]],
       blank:'The file contains no reported Boolean mitigation flags.'}));
   }
-  function compareMitigations(a,b,add) {
-    const policy=r=>r.Endpoint?.MitigationPolicy??r.CABIntelligence?.MitigationPolicy;
-    if(!policy(a)||!policy(b)) return;
-    const flags=p=>{
-      const map=new Map();
-      for(const row of arr(p.Settings)) {
-        const parts=[row.Scope,row.Application,row.Mitigation,row.Setting];
-        const key=JSON.stringify(parts.map(lower));
-        if(!map.has(key)) map.set(key,{label:parts.filter(Boolean).join(' · '),values:new Set()});
-        map.get(key).values.add(row.Value===true?'True':row.Value===false?'False':'Unknown');
-      }
-      return map;
-    };
-    const before=flags(policy(a)),after=flags(policy(b));
-    const state=row=>row?[...row.values].sort().join(' / '):'Not reported';
-    for(const key of new Set([...before.keys(),...after.keys()])) {
-      const x=before.get(key),y=after.get(key);
-      if(state(x)!==state(y)) add('Exploit protection',(x??y).label,state(x),state(y));
-    }
-  }
   function endpoint(r) {
     const e=r.Endpoint,st=e.Status||{},age=number(st.AntivirusSignatureAge);
     if(e.PolicyOnly===true) {

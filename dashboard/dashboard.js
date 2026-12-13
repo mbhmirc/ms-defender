@@ -331,6 +331,7 @@
   /*@@EXPOSURE@@*/
   /*@@RESOURCES@@*/
   /*@@DEVICE@@*/
+  /*@@CONFIGURATION@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -667,14 +668,13 @@
       const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
       setChanges(area,vals(a),vals(b),stored);
     }
-    compareMitigations(a,b,add);
-    const hasPolicies=!!a.CABIntelligence?.MitigationPolicy&&!!b.CABIntelligence?.MitigationPolicy;
-    const keepField=k=>!hasPolicies||!text(k).startsWith('MitigationPolicy.');
+    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy']);
+    const keepField=k=>!excluded.has(text(k).split('.')[0]);
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
     }
     else {
-      const map=r=>new Map(flatten(r.CABIntelligence).map(x=>[x.field,x.value]));
+      const map=r=>new Map(flatten(Object.fromEntries(Object.entries(r.CABIntelligence||{}).filter(([k])=>keepField(k)))).map(x=>[x.field,x.value]));
       const left=map(a),right=map(b);
       for(const k of new Set([...left.keys(),...right.keys()])) if(keepField(k)&&left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
     }
@@ -718,7 +718,10 @@
       main.append(panel(head('Reported time per minute','One category per run, in loaded order. Select a bar to make it current.',tabs),body(history)),target);
       switchCategory(selected);
     }
-    if(!a.ReportMetadata.Redacted) main.append(changes(a,b));
+    if(!a.ReportMetadata.Redacted&&!b.ReportMetadata.Redacted) {
+      showConfiguration(a,b);
+      main.append(changes(a,b));
+    }
   }
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
@@ -749,7 +752,7 @@
       check(obj?.DeviceControlPolicy,part+'.DeviceControlPolicy',['Sources','Rules','Groups','Entries','Descriptors'],true);
       check(obj?.MitigationPolicy,part+'.MitigationPolicy',['Settings']);
     }
-    check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory']);
+    check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence']);
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
     check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);

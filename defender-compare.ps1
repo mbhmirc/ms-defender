@@ -71,6 +71,9 @@ function Add-CabChangeRows {
             }
         )
         foreach ($name in ($names | Sort-Object -Unique)) {
+            # Compare projected settings by identity in ConfigurationReview.
+            # File hashes and inventory order identify the capture itself.
+            if (-not $Prefix -and $name -in 'Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy') { continue }
             # Avoid pipeline unrolling of empty and one-element arrays.
             $before = $null
             $after = $null
@@ -212,6 +215,7 @@ $scanContextChanges = Get-ScanContextChanges -BaselineContexts @(Get-Prop $basel
 $cabRows = [System.Collections.Generic.List[object]]::new()
 Add-CabChangeRows -Rows $cabRows -Prefix '' -BaselineValue (Get-Prop $baseline 'CABIntelligence') -CurrentValue (Get-Prop $current 'CABIntelligence')
 $cabChanges = @($cabRows | Sort-Object Field)
+$configuration=Get-DefenderConfigurationReview $baseline $current
 
 $warnings = @(
     foreach ($field in 'ComputerName','SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','RecordDuration') {
@@ -238,6 +242,7 @@ $summary = [ordered]@{
     ScanContextAdds          = @($scanContextChanges.Added).Count
     ScanContextRemovals      = @($scanContextChanges.Removed).Count
     CABFieldChanges          = @($cabChanges).Count
+    ConfigurationDifferences = $configuration.Changes.Count
 }
 
 $compareResult = [ordered]@{
@@ -260,6 +265,7 @@ $compareResult = [ordered]@{
         Removed = @($scanContextChanges.Removed)
     }
     CABIntelligenceChanges     = @($cabChanges)
+    ConfigurationReview        = $configuration
 }
 
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
