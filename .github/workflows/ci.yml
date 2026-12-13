@@ -69,15 +69,15 @@ jobs:
           if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
 
-  windows-arm-attribution:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'aa337a7a66265f864c168bf2c8e154970c5486e5' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
-    name: One-off active protection attribution check
-    runs-on: windows-11-arm
-    timeout-minutes: 10
+  support-cab:
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'e990a9a42bbdf95e565b282f66075fa2cad293b3' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
+    name: Validate fresh support cabinet structure
+    runs-on: windows-2025
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Require existing active protection and verify timed scan rows
+      - name: Check archive and diagnostic schemas without logging values
         shell: powershell
-        run: .\tests\Test-Capture.ps1 -OutputRoot $env:RUNNER_TEMP -RequireAttribution -RecordingSeconds 30
+        run: .\tests\Test-CabStructure.ps1 -OutputRoot $env:RUNNER_TEMP
