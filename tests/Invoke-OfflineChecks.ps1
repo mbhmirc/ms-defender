@@ -31,6 +31,7 @@ try {
     .\tests\Test-ProtectionPolicy.ps1
     .\tests\Test-Configuration.ps1
     .\tests\Test-EvidenceSets.ps1
+    .\tests\Test-ImpactLog.ps1
     .\tests\Test-DeviceControl.ps1
     .\tests\Test-Workbook.ps1
     .\tests\Test-ExposureReview.ps1

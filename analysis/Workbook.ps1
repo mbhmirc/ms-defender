@@ -39,6 +39,7 @@ function Export-MsDefenderWorkbook {
         References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs','StartRemainderTicks')
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
+        ProcessEstimates=@('Timestamp','ProcessImageName','ProcessPath','ProcessName','ImageName','Pid','ImpactPercent','EstimatedImpact','TotalTimeMs','Count','MaxTimeMs','MaxTimeFile','Format','SourceLog','Line')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
         TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
@@ -117,6 +118,7 @@ function Export-MsDefenderWorkbook {
             ImportSources { Get-Prop (Get-Prop $Report Exposure) Inputs }
             References { Get-Prop (Get-Prop $Report Exposure) Reference }
             ScanRecords { Get-Prop (Get-Prop $Report ScanProfile) Rows }
+            ProcessEstimates { Get-Prop (Get-Prop $cab MPLogHighlights) ImpactRecords }
             SupportFindings { Get-Prop $cab Findings }
             SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }
             LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }

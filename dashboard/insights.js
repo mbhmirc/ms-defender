@@ -352,6 +352,8 @@
     if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
     if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
     eventJump(s.Activity);
+    if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(panel(head('Protection log estimates',
+      fmt(cab.MPLogHighlights.ImpactRecords.length)+' retained process observations',button('Review estimates',()=>go('diagnostics'),'','activity'))));
     if(r.SourceInfo?.Member&&r.ScanProfile) {
       const p=r.ScanProfile;
       const action=p.Rows?.length?button('Open scan timing',()=>go('timing'),'primary','timing'):

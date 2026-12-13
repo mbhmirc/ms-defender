@@ -1067,6 +1067,7 @@ function Get-NormalizedTextLines([string]$Path) {
 
 . (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
+. (Join-Path $PSScriptRoot 'analysis/ImpactLog.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
@@ -1407,35 +1408,35 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             LatestFileWriteTime = $mpLogFiles[0].LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
         }
         $dynamicSignatureEvents = [System.Collections.Generic.List[object]]::new()
-        $impactRecords = [System.Collections.Generic.List[object]]::new()
+        $impactBuffer=New-ImpactBuffer
         $pathExclusions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $processExclusions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $extensionExclusions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
         foreach ($mpLogFile in $mpLogFiles) {
             $mpLogLines = @(Get-NormalizedTextLines $mpLogFile.FullName)
-            $currentImpactRecord = $null
+            $impactBuffer.Pending=$null
+            $impactStamp=$null
             $currentTimestamp = $null
 
             for ($i = 0; $i -lt $mpLogLines.Count; $i++) {
                 $line = $mpLogLines[$i]
                 if ([string]::IsNullOrWhiteSpace($line)) {
-                    if ($currentImpactRecord -and $currentImpactRecord.Count -gt 1) {
-                        $impactRecords.Add([PSCustomObject]$currentImpactRecord)
-                    }
-                    $currentImpactRecord = $null
+                    $impactBuffer.Pending=$null
+                    $impactStamp=$null
                     continue
                 }
 
                 $trimmedLine = $line.Trim()
                 if ($trimmedLine -match '^(?<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)') {
                     $currentTimestamp = $Matches['timestamp']
+                    if ($impactStamp -ne $currentTimestamp) { $impactBuffer.Pending=$null }
+                    $impactStamp=$currentTimestamp
                     $trimmedLine=$trimmedLine.Substring($currentTimestamp.Length).TrimStart()
                 }
-                if ($currentImpactRecord -and $currentImpactRecord.Contains('EstimatedImpact') -and
-                    $trimmedLine -match '^(ProcessImageName|ProcessPath|ProcessName|ImageName)\s*[:=]') {
-                    $impactRecords.Add([PSCustomObject]$currentImpactRecord)
-                    $currentImpactRecord=$null
+                if ($trimmedLine -match '^(?:Per-process counts:\s*)?(?:ProcessImageName|ProcessPath|ProcessName|ImageName|Estimated\s*Impact)\s*[:=]') {
+                    Add-ImpactObservation $impactBuffer $trimmedLine $impactStamp $mpLogFile.SourceMember ($i+1)
+                    continue
                 }
 
                 if ($trimmedLine -match '^PathExclusion:\s*(.+)$') {
@@ -1480,29 +1481,6 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
                     $dynamicSignatureEvents.Add([PSCustomObject]$event)
                 }
-
-                if ($trimmedLine -match '^(ProcessImageName|ProcessPath|ProcessName|ImageName|EstimatedImpact|Estimated impact)\s*[:=]\s*(.+)$') {
-                    if (-not $currentImpactRecord) {
-                        $currentImpactRecord = [ordered]@{
-                            Timestamp = $currentTimestamp
-                            SourceLog = $mpLogFile.Name
-                        }
-                    }
-
-                    $fieldName = ($Matches[1] -replace '\s+', '')
-                    $fieldValue = $Matches[2].Trim()
-                    switch -Regex ($fieldName) {
-                        '^ProcessImageName$' { $currentImpactRecord['ProcessImageName'] = $fieldValue }
-                        '^ProcessPath$'      { $currentImpactRecord['ProcessPath'] = $fieldValue }
-                        '^ProcessName$'      { $currentImpactRecord['ProcessName'] = $fieldValue }
-                        '^ImageName$'        { $currentImpactRecord['ImageName'] = $fieldValue }
-                        '^EstimatedImpact$'  { $currentImpactRecord['EstimatedImpact'] = $fieldValue }
-                    }
-                }
-            }
-
-            if ($currentImpactRecord -and $currentImpactRecord.Count -gt 1) {
-                $impactRecords.Add([PSCustomObject]$currentImpactRecord)
             }
         }
 
@@ -1519,10 +1497,9 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             }
         }
 
-        if ($impactRecords.Count -gt 0) {
-            $mpLogHighlights['ImpactRecordCount'] = $impactRecords.Count
-            $mpLogHighlights['ImpactRecords'] = @($impactRecords | Sort-Object Timestamp -Descending | Select-Object -First 500)
-        }
+        $mpLogHighlights['ImpactCoverage']=$impactBuffer.Coverage
+        $mpLogHighlights['ImpactRecordCount']=$impactBuffer.Coverage.Inline+$impactBuffer.Coverage.Block
+        $mpLogHighlights['ImpactRecords']=@($impactBuffer.Rows | Sort-Object -Property @{Expression='Timestamp';Descending=$true},SourceLog,Line)
 
         if ($mpLogHighlights.Count -gt 0) {
             $cabIntel['MPLogHighlights'] = [PSCustomObject]$mpLogHighlights

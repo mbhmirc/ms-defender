@@ -332,6 +332,7 @@
   /*@@RESOURCES@@*/
   /*@@DEVICE@@*/
   /*@@CONFIGURATION@@*/
+  /*@@IMPACTLOG@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -572,17 +573,15 @@
       kpi('Network protection',text(cab.NetworkProtection?.Mode),'Reported mode','shield'),
       kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
       kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
+    processEstimates(report);
     if(!report.SupportBundle) showSupportFindings(cab,true);
     if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
       col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
-    if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(grid('Estimated process impact',cab.MPLogHighlights.ImpactRecords,[
-      col('Recorded','Timestamp'),col('Process',r=>r.ProcessImageName||r.ProcessName||r.ProcessPath||r.ImageName),
-      col('Estimated impact','EstimatedImpact'),col('Log','SourceLog')],{sub:'Historical log estimates are distinct from timed ETL scans.'}));
     if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
     const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,...other}=cab;
-    const rows=[...flatten(other),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MitigationPolicy.Settings'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
       col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
@@ -755,6 +754,7 @@
       check(obj?.MitigationPolicy,part+'.MitigationPolicy',['Settings']);
     }
     check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence']);
+    check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
     check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);
