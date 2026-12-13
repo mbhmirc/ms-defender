@@ -23,6 +23,7 @@ try {
     .\tests\Test-ScanProfile.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1
+    .\tests\Test-WorkloadReplay.ps1
     .\tests\Test-EventAnalysis.ps1
     .\tests\Test-EndpointReview.ps1
     .\tests\Test-Workbook.ps1

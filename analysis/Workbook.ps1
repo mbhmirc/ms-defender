@@ -37,7 +37,7 @@ function Export-MsDefenderWorkbook {
         ExposureChanges=@('State','Device','DeviceId','Identity','CVE','Vendor','Software','BeforeVersions','AfterVersions','VersionChanged')
         ImportSources=@('Kind','Bytes','Sha256')
         References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
-        ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs')
+        ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs','StartRemainderTicks')
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
@@ -51,8 +51,11 @@ function Export-MsDefenderWorkbook {
         RuleExceptions=@('Rule','RuleId','Value','Index')
         GlobalASRExceptions=@('Value')
         ControlledFolders=@('Kind','Value')
-        LoadEvidence=@('Mode','StartMs','EndMs','OverlapMs','Files','Bytes','CustomScan','Children','CleanupVerified','MatchedCount','Examined','Verdict')
+        LoadEvidence=@('Mode','StartMs','EndMs','OverlapMs','Files','Bytes','CustomScan','Children','CleanupVerified','MatchedCount','Examined','Verdict','InventorySha256')
         LoadMatches=@('Rank','OffsetMs','File','Process','DurationMs')
+        HelperEvidence=@('Method','ThisRun','Other','Unresolved','MatchedScans')
+        LoadReplay=@('Examined','Coverage','MatchedCount','DistinctFiles','HelperScans','TotalMs','InventorySha256')
+        ReplayMatches=@('Rank','OffsetMs','File','Process','Helper','Type','DurationMs')
         Settings=@('Setting','Value','Source','CSP','Key','File','SourceHash')
         ExclusionOrigins=@('Type','Value','Effective','Assessment','ListConfiguredBy','EntryConfiguredBy','RegistryStores','HistoricalEvidence','Locations')
         ChangeHistory=@('Timestamp','Setting','Field','Source','File')
@@ -103,6 +106,8 @@ function Export-MsDefenderWorkbook {
             }
             ControlledFolders { Get-Prop $endpoint ControlledFolders }
             LoadMatches { Get-Prop (Get-Prop $Report LoadEvidence) Matches }
+            HelperEvidence { Get-Prop (Get-Prop $Report LoadEvidence) Helper }
+            ReplayMatches { Get-Prop (Get-Prop $Report LoadReplay) Matches }
             Settings { Get-Prop $cab Settings }
             ExclusionOrigins { Get-Prop $cab ExclusionEvidence }
             ChangeHistory { Get-Prop $cab ChangeHistory }

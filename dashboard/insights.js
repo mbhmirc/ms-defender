@@ -223,13 +223,27 @@
   function showGenerator(r) {
     const p=r.LoadEvidence;
     if(!p||r.ReportMetadata.Redacted||!r.ReportMetadata.SyntheticWorkload) return;
-    const matched=arr(p.Matches),why=p.Rejected;
-    const rejected=why?' Other targets '+fmt(why.OtherTarget)+' · untimed '+fmt(why.MissingTime)+' · outside window '+fmt(why.OutsideWindow)+' · skipped '+fmt(why.Skipped)+'.':'';
+    const matched=arr(p.Matches),helper=p.Helper,replay=r.LoadReplay;
+    const rejected=why=>why?' Other targets '+fmt(why.OtherTarget)+' · untimed '+fmt(why.MissingTime)+' · outside window '+fmt(why.OutsideWindow)+
+      ' · skipped '+fmt(why.Skipped)+(why.Unconfirmed?' · unconfirmed '+fmt(why.Unconfirmed):'')+'.':'';
+    const helperText=helper?' Helper paths in ranked processes · '+fmt(helper.ThisRun)+' from this run · '+fmt(helper.Other)+' from other paths · '+
+      fmt(helper.Unresolved)+' unresolved · '+fmt(helper.MatchedScans)+' matching file scans. '+text(helper.Method)+'.':'';
     main.append(grid('Generated workload',matched,[
       numCol('Rank','Rank'),numCol('Start (ms)','OffsetMs'),col('Generated file','File'),col('Process','Process'),numCol('Scan (ms)','DurationMs')
-    ],{sub:[text(p.Mode),p.CustomScan?'Custom scan requested':'Background scanning',fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',
-      fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · '),
-      blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'+rejected}));
+    ],{size:5,sub:[text(p.Mode),p.CustomScan?'Custom scan requested':'Background scanning',fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',
+      fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · ')+'.'+helperText,
+      blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'+rejected(p.Rejected)}));
+    if(!replay) return;
+    const hits=arr(replay.Matches);
+    const fine=(title,key)=>col(title,key,v=>fmt(v,4),true);
+    main.append(grid('Generated files in replay',hits,[
+      numCol('Replay rank','Rank'),fine('Start (ms)','OffsetMs'),col('Generated file','File'),col('Process','Process'),
+      col('Run helper','Helper',v=>v===true?'Yes':'No'),col('Type','Type'),fine('Scan (ms)','DurationMs')
+    ],{size:5,sub:fmt(hits.length)+' of '+fmt(replay.Examined)+' replay rows matched · '+fmt(replay.DistinctFiles)+' distinct files · '+
+      fmt(replay.HelperScans)+' scans by this helper · '+scanLabel(replay.TotalMs)+' summed · '+text(replay.Coverage)+
+      '. Starts use the trace clock. The replay can include scans from the original ranking.',
+      action:hits.length&&arr(r.ScanProfile?.Rows).length?button('Inspect generated scans',()=>go('timing',{generated:true}),'','timing'):null,
+      blank:'No measured scans met the inventory and timing checks.'+rejected(replay.Rejected)}));
   }
   function showMember(row,cab) {
     const related=arr(cab.Findings).filter(x=>x.SourceFile===row.File);

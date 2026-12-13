@@ -7,9 +7,10 @@
       const p=r.ScanProfile,step=number(r.ReportMetadata.SampleIntervalSeconds);
       if(!r.TraceLink||!arr(p?.Rows).length||p.Clock!=='Trace start'||!step||step<1||step>300||
         number(p.StartUnixMs)==null||!(number(p.SpanMs)>0)||number(left)==null||number(right)==null) return;
-      const lo=Math.max(0,left-p.StartUnixMs-500*step);
-      const hi=Math.min(p.SpanMs,right-p.StartUnixMs+500*step);
-      if(lo>=hi||right<p.StartUnixMs||left>=p.StartUnixMs+p.SpanMs) return;
+      const fraction=(number(p.StartRemainderTicks)??0)/10000;
+      const lo=Math.max(0,left-p.StartUnixMs-fraction-500*step);
+      const hi=Math.min(p.SpanMs,right-p.StartUnixMs-fraction+500*step);
+      if(lo>=hi||right-p.StartUnixMs<fraction||left-p.StartUnixMs-fraction>=p.SpanMs) return;
       return button(label,()=>go('timing',{fromMs:lo,toMs:hi}),'','timing');
     };
     const peakButton=join('Scans around CPU peak',a.PeakAtMs,a.PeakAtMs);

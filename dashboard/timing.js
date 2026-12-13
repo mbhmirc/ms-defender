@@ -34,7 +34,10 @@
       mean:count?scanMs(sum/count):null,p50:quantile(.5),p95:quantile(.95),p99:quantile(.99),max:quantile(1)};
   }
   function scanTiming(report,opts={}) {
-    const p=report.ScanProfile,rows=arr(p.Rows);
+    const p=report.ScanProfile,source=arr(p.Rows);
+    const ranks=new Set(arr(report.LoadReplay?.Matches).map(hit=>hit.Rank));
+    const generated=opts.generated===true&&ranks.size>0;
+    const rows=generated?source.filter((r,i)=>ranks.has(i+1)):source;
     const valid=rows.filter(r=>r.State==='Measured'&&number(r.DurationMs)!=null&&r.DurationMs>=0)
       .map(row=>({row,start:scanTicks(row.OffsetMs),length:scanTicks(row.DurationMs)}));
     const excluded=rows.filter(r=>r.State!=='Measured');
@@ -92,25 +95,27 @@
     windowForm.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT') windowForm.querySelector('button').click();};
     const m=report.ReportMetadata,link=report.TraceLink;
     const origin=number(p.StartUnixMs),traceClock=p.Clock==='Trace start'&&origin!=null;
+    const onTrace=t=>scanTicks(t-origin)-(number(p.StartRemainderTicks)??0);
     const aligned=el('section','aligned');
     aligned.setAttribute('aria-label','Aligned counters');
     aligned.setAttribute('aria-live','polite');
     const onClock=traceClock?arr(report.ResourceSamples)
       .filter(s=>number(s.AtMs)!=null)
-      .map(s=>({at:scanTicks(s.AtMs-origin),sample:s}))
+      .map(s=>({at:onTrace(s.AtMs),sample:s}))
       .filter(v=>v.at>=start&&v.at<end):[];
     const outside=traceClock?arr(report.ResourceSamples).length-onClock.length:0;
     function windowButton(label,first,last) {
       if(!traceClock||number(first)==null||number(last)==null) return;
-      const lo=Math.max(start,scanTicks(first-origin)),hi=Math.min(end,scanTicks(last-origin));
+      const lo=Math.max(start,onTrace(first)),hi=Math.min(end,onTrace(last));
       if(lo>=hi) return;
       const control=button(label,()=>apply(lo,hi));
-      control.title='Limit to the captured part of '+fmt(first-origin,4)+' to '+fmt(last-origin,4)+' ms';
+      control.title='Limit to the captured part of '+fmt(scanMs(onTrace(first)),4)+' to '+fmt(scanMs(onTrace(last)),4)+' ms';
       windowForm.append(control);
     }
     const requested=number(m.RecordingStartUnixMs);
     if(requested!=null&&number(m.RecordDuration)>0) windowButton('Requested interval',requested,requested+1000*m.RecordDuration);
     windowButton('Workload interval',report.LoadEvidence?.StartMs,report.LoadEvidence?.EndMs);
+    if(ranks.size) windowForm.append(button(generated?'All scans':'Generated files',()=>go('timing',{generated:!generated}),'link'));
     function showLink() {
       detail('Evidence link',group('Recording identity',descriptions([
         ['Method',link.Method],['Recording SHA-256',link.RecordingSha256],['Matched ranks',link.MatchedRanks],
@@ -151,7 +156,8 @@
       const nontimed=stats.count-stats.timed;
       summary.replaceChildren(
         el('div','line timing-caption',el('strong','',fmt(stats.count)+' measured · '+label),
-          tag(text(p.Coverage)+(number(p.ReportedTotal)!=null?' · '+fmt(rows.length)+' of '+fmt(p.ReportedTotal):''),
+          tag(generated?'Generated files only · '+fmt(rows.length)+' of '+fmt(source.length)+' rows':
+            text(p.Coverage)+(number(p.ReportedTotal)!=null?' · '+fmt(rows.length)+' of '+fmt(p.ReportedTotal):''),
           p.Coverage==='All reported rows'?'ok':'warn')),
         el('div','metrics',
           kpi('Active scan time',scanLabel(stats.busy),fmt(stats.timed)+' timed records','clock'),
@@ -269,6 +275,7 @@
           sub:(clipped?'Durations clipped to the selected interval. ':'')+'Select a group to inspect the scans. Groups may overlap in time.'}));
     }
     main.append(summary);
+    if(generated) main.append(hint('Only measured scans of inventoried files starting inside both the recording and workload windows. CPU readings still cover the whole host.'));
     if(link?.Method==='Ranked scan match') main.append(notice('Legacy recording linked by '+fmt(link.MatchedRanks)+' matching ranked scans. The original audit has no recording digest.','info'));
     if(recorded.timed&&end>start) {
       main.append(panel(head('Concurrent scans','Active time counts each moment once. Overlap counts time with at least two active scans.',

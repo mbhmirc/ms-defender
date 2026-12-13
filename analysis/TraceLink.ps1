@@ -43,7 +43,12 @@ function Join-MsDefenderTrace {
         throw 'Trace and audit both need recorded start and end times.'
     }
     $traceStart=[long]$p.StartUnixMs
-    $left=[long]$a.RecordingStartUnixMs-$traceStart
+    $remainder=Get-ReportNumber (Get-Prop $p StartRemainderTicks)
+    if ($null -ne $remainder -and ($remainder -lt 0 -or $remainder -ge 10000 -or $remainder -ne [long]$remainder)) {
+        throw 'Invalid trace start fraction.'
+    }
+    $fraction=$remainder/10000.0
+    $left=[long]$a.RecordingStartUnixMs-$traceStart-$fraction
     $right=$left+1000.0*$a.RecordDuration
     if ($left -ge $p.SpanMs -or $right -le 0) {throw 'Audit does not overlap this recording.'}
 
@@ -81,18 +86,29 @@ function Join-MsDefenderTrace {
     $outside=0
     foreach ($s in (Get-Prop $audit ResourceSamples)) {
         $at=Get-ReportNumber $s.AtMs
-        if ($null -ne $at -and $at -ge $traceStart -and $at -lt $traceStart+$p.SpanMs) { $inWindow++ }
+        if ($null -ne $at -and $at-$traceStart -ge $fraction -and $at-$traceStart-$fraction -lt $p.SpanMs) { $inWindow++ }
         else { $outside++ }
     }
     $load=Get-Prop $audit LoadEvidence
+    $inventory=Get-Prop $audit WorkloadInventory
+    $audit.PSObject.Properties.Remove('WorkloadInventory')
+    $audit.PSObject.Properties.Remove('LoadReplay')
+    if ($method -eq 'Recording SHA-256' -and $inventory) {
+        $verified=Get-DefenderWorkloadReplay -Inventory $inventory -Load $load -Profile $p -TraceStart $a.RecordingStartUnixMs -Seconds $a.RecordDuration
+        $audit | Add-Member NoteProperty LoadReplay $verified
+    }
+    if ($load -and (Get-Prop $load Folder)) {
+        $helper=Get-WorkloadHelperEvidence -Load $load -Processes @(Get-Prop $audit TopProcesses) -Scans @(Get-Prop $audit TopScanContexts) -Inventory $inventory
+        $load | Add-Member NoteProperty Helper $helper -Force
+    }
     $loadFrom=Get-ReportNumber (Get-Prop $load StartMs)
     $loadTo=Get-ReportNumber (Get-Prop $load EndMs)
     $hasLoad=$null -ne $loadFrom -and $null -ne $loadTo -and $loadTo -gt $loadFrom
     $link=[pscustomobject][ordered]@{
         Method=$method;RecordingSha256=$traceHash;AuditSha256=$auditHash;ReplaySha256=$replayHash;MatchedRanks=$matches
         RequestedStartMs=$left;RequestedEndMs=$right;TraceSpanMs=$p.SpanMs;SamplesInTrace=$inWindow;SamplesOutside=$outside
-        WorkloadStartMs=if ($hasLoad) { $loadFrom-$traceStart } else { $null }
-        WorkloadEndMs=if ($hasLoad) { $loadTo-$traceStart } else { $null }
+        WorkloadStartMs=if ($hasLoad) { $loadFrom-$traceStart-$fraction } else { $null }
+        WorkloadEndMs=if ($hasLoad) { $loadTo-$traceStart-$fraction } else { $null }
         ReplayMinDurationMs=$b.MinDurationMs;ReplayScanLimit=$p.RequestedLimit
     }
     $samples=@(Get-Prop $audit ResourceSamples)

@@ -1,0 +1,108 @@
+#Requires -Version 5.1
+# A larger ETL replay can prove additional scans only when there is a matching
+# recording and an inventory. No path from a report is opened.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
+& (Get-Module MSDefender) {
+    param([string]$Root)
+    $checks=[Collections.Generic.List[string]]::new()
+    function Confirm-Workload([bool]$Pass,[string]$Test) {
+        if (-not $Pass) {throw "Workload replay failed for $Test"}
+        $checks.Add($Test)
+    }
+    $dir=[IO.Directory]::CreateDirectory((Join-Path $Root ('inventory-'+[guid]::NewGuid().ToString('N')))).FullName
+    $leaf='DefenderWorkload_'+('a'*32)
+    $folder="D:\Demo\$leaf"
+    $helper="$folder\defender-workload-helper.exe"
+    $other="D:\Other\$leaf\defender-workload-helper.exe"
+    $file="$folder\app\one.obj"
+    $second="$folder\app\two.obj"
+    $private="$folder\cache\unseen-private.json"
+    $epoch=[datetimeoffset]::Parse('2026-03-05T00:00:00Z')
+    $ms=$epoch.ToUnixTimeMilliseconds()
+    $start=$epoch.ToFileTime()+7500L
+    $receipt=[pscustomobject]@{
+        Mode='NativeExe';Leaf=$leaf;Files=@($file,$second,$private);StartMs=$ms+200;EndMs=$ms+1200
+        Children=2;Bytes=400;NativeHelper=$true;CleanupVerified=$true
+    }
+    function Add-TimedScan([string]$Path,[long]$Offset,[string]$Process=$helper,[string]$Skip='Not skipped') {
+        [pscustomobject]@{Path=$Path;ProcessPath=$Process;StartTime=$start+$Offset;Duration=14000L;SkipReason=$Skip;ScanType='RealTimeScan'}
+    }
+    $raw=[pscustomobject]@{
+        Overview=@{StartTime=$start;EndTime=$start+30000000L;RealTimeScans=8;FileScans=0;OnDemandScans=0;ProcessScans=0;SkipScanCount=1}
+        TopScans=@(
+            Add-TimedScan $file 2800000
+            Add-TimedScan $second.ToUpperInvariant() 4600000 $other
+            Add-TimedScan "$folder\app\absent.obj" 8000000
+            Add-TimedScan $file 9500000 $helper 'Optimization'
+            Add-TimedScan $file 12000000
+            Add-TimedScan $file 1991400
+            Add-TimedScan ('\\?\'+$file) 1992600
+            Add-TimedScan "D:\Other\$leaf\app\one.obj" 7100000
+        )
+    }
+    $inventory=New-DefenderWorkloadInventory $receipt
+    $encoded=ConvertTo-Json $inventory -Depth 10
+    Confirm-Workload ($inventory.PathHashes.Count -eq 3 -and $inventory.HelperHash.Length -eq 64 -and $inventory.Sha256.Length -eq 64 -and $encoded -notmatch 'Demo|\.obj|private|defender-workload-helper') 'only canonical path digests retained'
+    $receipt.Files=@($second,$file.ToUpperInvariant(),$private)
+    Confirm-Workload ((New-DefenderWorkloadInventory $receipt).Sha256 -eq $inventory.Sha256) 'stable identity despite case and order'
+    $receipt.Files+=@("D:\Other\$leaf\app\three.obj")
+    $rejected=$false
+    try {New-DefenderWorkloadInventory $receipt | Out-Null} catch { $rejected=$true }
+    Confirm-Workload $rejected 'same directory name under a different parent'
+    $receipt.Files=@($file,$second,$private)
+    $replay=ConvertFrom-DefenderTrace $raw 'Example' 3 1 0 'test.etl' 50000
+    $replay.SourceInfo | Add-Member NoteProperty Format 'ETL'
+    $replay.SourceInfo | Add-Member NoteProperty Sha256 ('a'*64)
+    $scans=@($replay.TopScanContexts)
+    $processes=@(@{ProcessPath=$helper},@{ProcessPath=$other},@{ProcessPath='C:\Tools\builder.exe'})
+    $proof=Get-LoadEvidence $receipt $scans $ms 3 -Inventory $inventory -Processes $processes
+    Confirm-Workload ($proof.MatchedCount -eq 1 -and $proof.InventorySha256 -eq $inventory.Sha256) 'ranked result linked to inventory'
+    Confirm-Workload ($proof.Helper.ThisRun -eq 1 -and $proof.Helper.Other -eq 1 -and $proof.Helper.MatchedScans -eq 1) 'path-bound helper evidence'
+    $old=Get-WorkloadHelperEvidence -Load $proof -Processes $processes -Scans $scans
+    Confirm-Workload ($old.ThisRun -eq 1 -and $old.Other -eq 1 -and $old.Method -eq 'Matched file directory') 'older reports use the directory of a matched target'
+    $receipt.NativeHelper=$false
+    $receipt.Mode='PowerShell'
+    $pw=Get-LoadEvidence $receipt $scans $ms 3 -Processes $processes
+    Confirm-Workload ($pw.Helper.ThisRun -eq 0 -and $pw.Helper.Other -eq 2 -and $pw.Helper.MatchedScans -eq 0) 'other helpers do not change a PowerShell-only receipt'
+    $receipt.NativeHelper=$true
+    $receipt.Mode='NativeExe'
+    $missing=$scans[0].PSObject.Copy()
+    $missing.SkipReason=$null
+    Confirm-Workload ((Get-LoadEvidence $receipt @($missing) $ms 3).MatchedCount -eq 0) 'unconfirmed skip state excluded'
+    $missing.SkipReason='Not skipped'
+    $missing.DurationMs=0
+    Confirm-Workload ((Get-LoadEvidence $receipt @($missing) $ms 3).MatchedCount -eq 0) 'no duration cannot establish a measured scan'
+    $audit=[pscustomobject]@{
+        ReportMetadata=@{Kind='Audit';ComputerName='Example';Demo=$true;SyntheticWorkload=$true;RecordingSha256=('A'*64)
+            RecordDuration=3;RecordingStartUnixMs=$ms;GeneratedAt='2026-03-05 00:00:00';TopN=1;MinDurationMs=0}
+        TopScanContexts=$scans;PerformanceImpactTable=$replay.PerformanceImpactTable
+        LoadEvidence=$proof;WorkloadInventory=$inventory;TopProcesses=$processes
+    }
+    $first=Save-DefenderReport $audit $dir 'audit'
+    $secondFile=Save-DefenderReport $replay $dir 'replay'
+    $joined=Join-MsDefenderTrace -AuditPath $first.JsonReport -ReplayPath $secondFile.JsonReport -OutputPath $dir
+    $r=Read-DefenderReport $joined.JsonReport
+    $expanded=$r.LoadReplay
+    Confirm-Workload ($r.TraceLink.RequestedStartMs -eq -0.75 -and $r.TraceLink.WorkloadStartMs -eq 199.25 -and $r.TraceLink.WorkloadEndMs -eq 1199.25) 'original FILETIME fraction applied to the audit and workload clocks'
+    Confirm-Workload ($expanded.Examined -eq 8 -and $expanded.MatchedCount -eq 3 -and $expanded.DistinctFiles -eq 2 -and $expanded.HelperScans -eq 2) 'deeper file and helper matches counted separately'
+    Confirm-Workload ((($expanded.Matches | ForEach-Object Rank) -join ',') -eq '1,2,7' -and $expanded.Matches[2].OffsetMs -eq 199.26) 'sub-millisecond origin at a half-open workload boundary'
+    Confirm-Workload ($expanded.Rejected.OtherTarget -eq 2 -and $expanded.Rejected.OutsideWindow -eq 2 -and $expanded.Rejected.Skipped -eq 1) 'unlisted sibling, duplicate leaf, outside window and skipped records'
+    Confirm-Workload ($r.LoadEvidence.MatchedCount -eq 1 -and $r.LoadEvidence.Examined -eq 1 -and $expanded.TotalMs -eq 4.2) 'deep results never overwrite initial ranking'
+    Confirm-Workload ($null -eq (Get-Prop $r WorkloadInventory) -and -not [IO.File]::ReadAllText($first.HtmlReport).Contains($inventory.PathHashes[0]) -and -not [IO.File]::ReadAllText($joined.HtmlReport).Contains($private)) 'no raw manifest pass-through'
+    Copy-Item -LiteralPath $joined.HtmlReport -Destination (Join-Path $Root 'verified-workload.html') -Force
+    $audit.WorkloadInventory.PathHashes[0]='C'*64
+    $bad=Save-DefenderReport $audit $dir 'mismatch'
+    $mismatch=$false
+    try { Join-MsDefenderTrace -AuditPath $bad.JsonReport -ReplayPath $secondFile.JsonReport -OutputPath $dir | Out-Null }
+    catch { $mismatch=$_.Exception.Message -like '*inventory*' }
+    Confirm-Workload $mismatch 'changed inventory'
+    $audit.PSObject.Properties.Remove('WorkloadInventory')
+    $oldFile=Save-DefenderReport $audit $dir 'old'
+    $oldJoin=Read-DefenderReport (Join-MsDefenderTrace -AuditPath $oldFile.JsonReport -ReplayPath $secondFile.JsonReport -OutputPath $dir).JsonReport
+    Confirm-Workload ($null -eq (Get-Prop $oldJoin LoadReplay)) 'no retroactive attribution without a manifest'
+    Write-Host "[PASS] $($checks.Count) generator inventory, helper identity and deeper replay checks."
+} $OutputRoot

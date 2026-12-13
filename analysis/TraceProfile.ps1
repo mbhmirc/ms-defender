@@ -108,6 +108,7 @@ function Get-DefenderScanProfile {
         Measured=$n;Timed=$timed;Untimed=$n-$timed;Unknown=$unknown;Skipped=$skipped
         Clock=$clock;SpanMs=$window;RequestedLimit=$(if ($Limit) { $Limit } else { $null })
         StartUnixMs=$(if ($null -ne $origin) { try { [datetimeoffset]::FromFileTime($origin).ToUnixTimeMilliseconds() } catch { $null } } else { $null })
+        StartRemainderTicks=$(if ($null -ne $origin) { [long]$origin % 10000L } else { $null })
         TotalMs=$(if ($n) { $total/10000.0 } else { $null })
         BusyMs=$(if ($timed) { $busy/10000.0 } else { $null })
         OverlapMs=$(if ($timed) { $concurrent/10000.0 } else { $null })

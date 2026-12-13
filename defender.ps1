@@ -1642,7 +1642,9 @@ $jsonData['SuppressedCandidates'] = @($script:suppressedSuggestions | ForEach-Ob
 $jsonData['ExtensionHotspots'] = @($script:extensionHotspots)
 $jsonData['TopScanContexts'] = @($script:topScanContexts)
 if ($ValidateLoad) {
-    $proof=Get-LoadEvidence -Receipt $workloadOutput -Scans $script:topScanContexts -TraceStart $traceStartMs -Seconds $RecordingSeconds
+    $inventory=New-DefenderWorkloadInventory $workloadOutput
+    $jsonData['WorkloadInventory']=$inventory
+    $proof=Get-LoadEvidence -Receipt $workloadOutput -Scans $script:topScanContexts -TraceStart $traceStartMs -Seconds $RecordingSeconds -Inventory $inventory -Processes @(Get-Prop $perfReport TopProcesses)
     $jsonData['LoadEvidence']=$proof
     Write-Info "Workload files=$($proof.Files), children=$($proof.Children), matching timed scans=$($proof.MatchedCount)."
     if (-not $proof.MatchedCount) { Write-Warn 'No ranked scan matched a generated file within the workload window. Attribution is inconclusive.' }

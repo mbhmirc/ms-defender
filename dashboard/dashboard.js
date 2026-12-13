@@ -720,7 +720,7 @@
     for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
     }
-    for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+    for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,ReplayMatches:report.LoadReplay?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       CpuWindows:report.ResourceActivity?.Windows,WorkloadGroups:report.ResourceActivity?.Groups,
       RuleCoverage:report.Endpoint?.ASRReview?.Rules,RuleExceptions:report.Endpoint?.ASRReview?.RuleExceptions,
       Assignments:report.Endpoint?.ASRReview?.Reported,Checks:report.Endpoint?.Readiness?.Checks,

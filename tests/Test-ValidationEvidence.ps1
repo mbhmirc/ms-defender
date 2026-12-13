@@ -16,7 +16,7 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
     $leaf='DefenderWorkload_'+('e'*32)
     $path="C:\Temp\$leaf\project\obj\generated.txt"
     $receipt=[pscustomobject]@{Mode='Mixed';Leaf=$leaf;Files=@($path);StartMs=1500L;EndMs=4000L;Children=7;Bytes=1024L;NativeHelper=$true;CleanupVerified=$true}
-    $scan=@{TargetPath=$path.ToUpperInvariant();StartUnixMs=1800L;ProcessImage='builder.exe';DurationMs=1.5}
+    $scan=@{TargetPath=$path.ToUpperInvariant();StartUnixMs=1800L;ProcessImage='builder.exe';DurationMs=1.5;SkipReason='Not skipped';ScanType='RealTimeScan'}
     $bad=@(
         @{TargetPath=$path;StartUnixMs=1499L},
         @{TargetPath=$path;StartUnixMs=3000L},

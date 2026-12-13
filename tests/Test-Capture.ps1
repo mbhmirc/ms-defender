@@ -110,7 +110,7 @@ try {
     $saved=Get-Content -LiteralPath $replay.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
     $scans=@($saved.PerformanceImpactTable | Where-Object Category -EQ 'Scan')
     if ($scans.Count -ne $rankedScans.Count -or -not (Test-Path -LiteralPath $replay.HtmlReport)) { throw 'Replay mismatch' }
-    foreach ($field in 'SourceRows','ReportedTotal','Measured','Skipped','TotalMs','BusyMs','OverlapMs','PeakParallel','P95Ms') {
+    foreach ($field in 'SourceRows','ReportedTotal','Measured','Skipped','TotalMs','BusyMs','OverlapMs','PeakParallel','P95Ms','StartUnixMs','StartRemainderTicks') {
         if ($null -eq $report.ScanProfile -or $saved.ScanProfile.$field -ne $report.ScanProfile.$field) {throw "Scan profile mismatch for $field"}
     }
     if ($saved.SourceInfo.Sha256 -ne $meta.RecordingSha256) {throw 'Replay digest mismatch'}
@@ -150,28 +150,47 @@ if ($ScanGeneratedFiles) {
     if ($completed) { Write-Host '[PASS] Operational events 1000 and 1001 linked to the generated project by scan ID.' }
     else { Write-Warning "Custom scan events inconclusive. Records=$($records.Count), start linked=$([bool]$scanId)." }
 }
+function Get-TestPathHash([string]$Path) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        $name=$Path.Replace('/','\').ToUpperInvariant()
+        if ($name.StartsWith('\\?\')) { $name=$name.Substring(4) }
+        return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($name))).Replace('-','')
+    } finally { $sha.Dispose() }
+}
+$inventory=$report.WorkloadInventory
+if ($inventory.Version -ne 1 -or $inventory.Sha256 -ne $proof.InventorySha256 -or $inventory.PathHashes.Count -ne $proof.Files -or
+    @($inventory.PathHashes | Sort-Object -Unique).Count -ne $proof.Files -or
+    ([bool]$inventory.HelperHash -ne $proof.NativeHelper)) { throw 'Workload inventory mismatch.' }
 $verified=0
+$verifiedHelper=0
 foreach ($hit in $proof.Matches) {
     $original=$report.TopScanContexts[$hit.Rank-1]
     $again=@($saved.TopScanContexts | Where-Object {
-        $_.TargetPath -eq $original.TargetPath -and $_.StartUnixMs -eq $original.StartUnixMs -and $_.DurationMs -eq $original.DurationMs
+        $_.TargetPath -eq $original.TargetPath -and $_.StartUnixMs -eq $original.StartUnixMs -and $_.DurationMs -eq $original.DurationMs -and
+        $_.ProcessPath -eq $original.ProcessPath -and $_.SkipReason -eq $original.SkipReason -and $_.ScanType -eq $original.ScanType
     })
     if (-not $again.Count -or $original.TargetPath -notlike "*\$($proof.Folder)\*" -or
+        $original.DurationMs -le 0 -or $original.SkipReason -notin 'Not skipped','NotSkipped','0','None' -or
+        $original.ScanType -match 'skip' -or (Get-TestPathHash $original.TargetPath) -notin $inventory.PathHashes -or
         [IO.Path]::GetFileName($original.TargetPath) -ne $hit.File -or
         $original.StartUnixMs -lt $proof.StartMs -or $original.StartUnixMs -ge $proof.EndMs -or
         $original.StartUnixMs -lt $meta.RecordingStartUnixMs -or $original.StartUnixMs -ge ($meta.RecordingStartUnixMs+1000*$RecordingSeconds)) {
         throw 'Generated file did not match independent replay.'
     }
+    if ($inventory.HelperHash -and (Get-TestPathHash $original.ProcessPath) -eq $inventory.HelperHash) { $verifiedHelper++ }
     $verified++
 }
 if ($verified -ne $proof.MatchedCount) { throw 'Generated file evidence count mismatch.' }
+if ($verifiedHelper -ne $proof.Helper.MatchedScans -or ($Mode -eq 'PowerShell' -and $proof.Helper.ThisRun)) { throw 'Workload helper identity mismatch.' }
+Write-Host "[PASS] Inventory matched. Timed file scans by this helper=$verifiedHelper. Other ranked helpers=$($proof.Helper.Other)."
 if ($verified) { Write-Host "[PASS] Matched $verified timed scans of generated data files in the original trace and offline replay." }
 else {
     $targets=@($report.TopScanContexts | Where-Object TargetPath -like "*\$($proof.Folder)\*")
     $files=@($rows | Where-Object { $_.Category -eq 'File' -and $_.Item -like "*\$($proof.Folder)\*" })
-    $helper=@($report.TopScanContexts | Where-Object ProcessImage -eq 'defender-workload-helper.exe')
+    $helper=@($report.TopScanContexts | Where-Object { $inventory.HelperHash -and (Get-TestPathHash $_.ProcessPath) -eq $inventory.HelperHash })
     $why=$proof.Rejected
-    Write-Host "Rejected scans by reason. Other target=$($why.OtherTarget), untimed=$($why.MissingTime), outside window=$($why.OutsideWindow), skipped=$($why.Skipped)."
+    Write-Host "Rejected scans by reason. Other target=$($why.OtherTarget), untimed=$($why.MissingTime), outside window=$($why.OutsideWindow), skipped=$($why.Skipped), unconfirmed=$($why.Unconfirmed)."
     Write-Warning "Inconclusive. Generated folder targets=$($targets.Count), file rows=$($files.Count), helper scans=$($helper.Count), verified matches=0."
 }
 if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count -or -not $verified)) {

@@ -32,7 +32,9 @@ $report=[ordered]@{
         ASRExceptions=@('private-global')
         ControlledFolders=@(@{Kind='ProtectedFolders';Value='private-folder'})
     }
-    LoadEvidence=@{Mode='Mixed';MatchedCount=1;CleanupVerified=$true;Matches=@(@{Rank=1;DurationMs=1.2345;OffsetMs=0;File='sample.obj'})}
+    LoadEvidence=@{Mode='Mixed';MatchedCount=1;CleanupVerified=$true;Matches=@(@{Rank=1;DurationMs=1.2345;OffsetMs=0;File='sample.obj'})
+        Helper=@{ThisRun=1;MatchedScans=1}}
+    LoadReplay=@{Examined=7;MatchedCount=1;DistinctFiles=1;Matches=@(@{Rank=4;File='sample.obj';OffsetMs=1.0221;Helper=$true})}
     CABIntelligence=@{
         Manifest=@{Files=@(@{File='settings.json';Bytes=13;Sha256=('1'*64);ParserStatus='Analysed'})}
         Findings=@(@{FindingId='Synthetic';NextStep='Review this finding';SourceHash=('1'*64)})
@@ -72,6 +74,9 @@ try {
     Confirm-Book ((Read-Sheet ExclusionOrigins).InnerText -match 'List provider.*Other provider') 'separate sources'
     Confirm-Book (@((Read-Sheet Settings).sheetData.row[1].c | Where-Object { $_.t -eq 'b' -and $_.v -eq '0' }).Count -eq 1) 'native boolean false'
     Confirm-Book ((Read-Sheet LoadMatches).sheetData.row[1].c.v -contains '1.2345') 'submillisecond precision'
+    Confirm-Book ((Read-Sheet HelperEvidence).sheetData.row[1].c.v -contains '1') 'helper identity'
+    Confirm-Book ((Read-Sheet LoadReplay).sheetData.row[1].c.v -contains '7') 'expanded workload sample size'
+    Confirm-Book ((Read-Sheet ReplayMatches).sheetData.row[1].c.v -contains '1.0221') 'deep matches retain clock precision'
 } finally { $archive.Dispose() }
 $rejected=$false
 try { Export-MsDefenderWorkbook -ReportPath $path -OutputPath (Join-Path $dir.FullName 'refused.xlsx') -Redact | Out-Null }
