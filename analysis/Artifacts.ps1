@@ -187,32 +187,33 @@ function Get-FileSignals {
             # Import-Counter is a Windows PowerShell cmdlet. Its PS7
             # compatibility proxy can lose nested samples during remoting.
             # Project inside 5.1 and transport only the final summary string.
-            if ($PSVersionTable.PSEdition -ne 'Desktop') {
-                $exe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-                $summary=& $exe -NoProfile -NonInteractive -Command {
-                    param($Reader,$InputFile)
-                    $ErrorActionPreference='Stop'
-                    $ProgressPreference='SilentlyContinue'
-                    . $Reader
-                    Get-FileSignals -Path $InputFile -Parser 'Counter log'
-                } -Args $PSCommandPath,$Path 2>$null
-                if ($LASTEXITCODE -or $summary -notmatch '^Samples \d+ ') { throw 'Counter sample unavailable.' }
-                return [string]$summary
-            }
-            $cpu=[Collections.Generic.List[double]]::new()
-            $engine=[Collections.Generic.List[double]]::new()
-            Import-Counter -Path $Path -MaxSamples 600 -ErrorAction Stop | ForEach-Object {
-                $n++
-                foreach ($c in $_.CounterSamples) {
-                    if ($c.Status -gt 1 -or $c.CookedValue -lt 0) {continue}
-                    if ($c.Path -match '\\processor\(_total\)\\% processor time$') { $cpu.Add($c.CookedValue) }
-                    if ($c.Path -match '\\process\(msmpeng(?:#\d+)?\)\\% processor time$') { $engine.Add($c.CookedValue) }
+            # A second shell may restrict loading script files. Send only this
+            # fixed projection and pass the file name as data, preserving policy.
+            $readCounters={
+                param([string]$InputFile)
+                $ErrorActionPreference='Stop'
+                $ProgressPreference='SilentlyContinue'
+                $n=0
+                $cpu=[Collections.Generic.List[double]]::new()
+                $engine=[Collections.Generic.List[double]]::new()
+                Import-Counter -Path ([WildcardPattern]::Escape($InputFile)) -MaxSamples 600 -ErrorAction Stop | ForEach-Object {
+                    $n++
+                    foreach ($c in $_.CounterSamples) {
+                        if ($c.Status -gt 1 -or $c.CookedValue -lt 0) {continue}
+                        if ($c.Path -match '\\processor\(_total\)\\% processor time$') { $cpu.Add($c.CookedValue) }
+                        if ($c.Path -match '\\process\(msmpeng(?:#\d+)?\)\\% processor time$') { $engine.Add($c.CookedValue) }
+                    }
                 }
+                $chunks=@("Samples $n (limit 600)")
+                if ($cpu.Count) { $chunks+="host peak $([math]::Round(($cpu | Measure-Object -Maximum).Maximum,2))%" }
+                if ($engine.Count) { $chunks+="engine peak $([math]::Round(($engine | Measure-Object -Maximum).Maximum,2))% summed across cores" }
+                $chunks -join ', '
             }
-            $chunks=@("Samples $n (limit 600)")
-            if ($cpu.Count) { $chunks+="host peak $([math]::Round(($cpu | Measure-Object -Maximum).Maximum,2))%" }
-            if ($engine.Count) { $chunks+="engine peak $([math]::Round(($engine | Measure-Object -Maximum).Maximum,2))% summed across cores" }
-            return $chunks -join ', '
+            if ($PSVersionTable.PSEdition -eq 'Desktop') { return (& $readCounters $Path) }
+            $exe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+            $summary=& $exe -NoProfile -NonInteractive -Command $readCounters -Args $Path 2>$null
+            if ($LASTEXITCODE -or $summary -notmatch '^Samples \d+ ') { throw 'Counter sample unavailable.' }
+            return [string]$summary
         }
         'Structured XML' {
             $opt=[Xml.XmlReaderSettings]::new()
