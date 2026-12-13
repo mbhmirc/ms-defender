@@ -19,7 +19,7 @@ jobs:
       matrix:
         shell: [powershell, pwsh]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -44,7 +44,7 @@ jobs:
 
       - name: Upload fixture verdicts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: offline-fixture-results-${{ matrix.shell }}
           path: tests/results/ci/offline_fixture_test_result.json
@@ -55,7 +55,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Verify native process reads and a history round trip
@@ -70,7 +70,7 @@ jobs:
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
 
   support-cab:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'a8dcbf6ecc79c3bd253d6b81416df82e886b1fc9' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '43ae866afbf838d402cf785b66807d33922d4568' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
     name: Verify support archive import (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -79,7 +79,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Check archive and diagnostic schemas without logging values

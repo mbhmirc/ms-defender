@@ -40,7 +40,7 @@ try {
             ImpactEq='(?i)Estimated\s*Impact\s*='; ImageColon='(?i)ProcessImageName\s*:'
             Protection='(?i)\bReal(time|-time) protection\b'
         }
-        foreach ($k in $stats.Keys) { $stats[$k]=[regex]::Matches($str,$stats[$k]).Count }
+        foreach ($k in @($stats.Keys)) { $stats[$k]=[regex]::Matches($str,$stats[$k]).Count }
         Write-Host ('Log schema '+($stats | ConvertTo-Json -Compress))
     }
     $lists=@($source.settings | Where-Object { $_.mdmName -in 'ExcludedPaths','ExcludedExtensions','ExcludedProcesses' })
@@ -59,10 +59,24 @@ try {
     }
     if ($source.settings.Count -ne $c.Settings.Count -or $s.ParseWarnings -or -not $c.Settings.Count) { throw 'Incomplete projection' }
     foreach ($key in 'DisableLocalAdminMerge','DisableRealtimeMonitoring','PUAProtection','DisableAutoExclusions') {
+        $stage=$key
         $ref=$source.settings | Where-Object settingName -eq $key | Select-Object -First 1
         $row=$c.Settings | Where-Object Setting -eq $key | Select-Object -First 1
         if (-not $ref -or -not $row -or $row.Source -ne $ref.configuredBy -or $row.Value -ne $ref.val) { throw 'Value or source mismatch.' }
     }
+    $stage='full setting check'
+    $pairs=0
+    for ($i=0;$i -lt $source.settings.Count;$i++) {
+        $raw=$source.settings[$i]
+        $outRow=$c.Settings[$i]
+        if ($raw.configuredBy -and $raw.configuredBy -ne $outRow.Source) { throw 'Source mismatch.' }
+        if ($raw.val -is [int] -or $raw.val -is [long] -or $raw.val -is [bool]) {
+            if ($null -eq $outRow.Value -or ([string]$raw.val) -ne ([string]$outRow.Value)) { throw 'Scalar value mismatch.' }
+            $pairs++
+        }
+    }
+    Write-Host "Verified source labels=$($source.settings.Count), scalar values=$pairs"
+    $stage='digest'
     if (-not (Test-Path -LiteralPath $result.HtmlReport) -or $data.ReportMetadata.SourceSha256 -ne (Get-FileHash $cab.FullName).Hash) { throw 'Invalid evidence output.' }
     Write-Host '[PASS] Fresh CAB, settings count, four value and source pairs, original digest and offline report.'
 } catch {
