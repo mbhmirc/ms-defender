@@ -103,6 +103,25 @@ function Get-NetworkCaptureSummary([string]$Path) {
     } finally { $reader.Dispose();$stream.Dispose() }
 }
 
+# A few Windows setup and WFP reports contain incomplete markup or characters
+# that strict XML cannot accept. Keep only literal counts, never field values.
+function Get-PartialXmlSignals([string]$Path) {
+    $counts=@{}
+    $lines=0
+    foreach ($raw in [IO.File]::ReadLines($Path)) {
+        $line=$raw.Replace("`0",'')
+        if ($line -match '<!\s*(DOCTYPE|ENTITY)') { return }
+        $lines++
+        foreach ($m in [regex]::Matches($line,'(?i)<(filterKey|subLayerKey|calloutKey|providerKey|filter|item|entry|error|warning|event|logentry)\b|\b(FWP_ACTION_BLOCK|FWP_ACTION_PERMIT|error|warning|failed)\b')) {
+            $key=if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+            $counts[$key]+=1
+        }
+    }
+    $counts['Lines']=$lines
+    $totals=@($counts.Keys | Sort-Object | ForEach-Object { "$_ $($counts[$_])" }) -join ', '
+    return "Incomplete XML. Literal counts only. $totals"
+}
+
 function Get-FileSignals {
     param([string]$Path,[string]$Parser)
     $leaf=[IO.Path]::GetFileName($Path)
@@ -251,6 +270,15 @@ function Get-FileSignals {
                 if ($line -match '^(?:Results Summary:|No infection found|No threats found|Infection found|Successfully Submitted|Scan started|Scan completed)\b') { $counts['Scan markers']+=1 }
                 if ($line -match '^(?:ServiceName|SERVICE_NAME)\s*:\s*(sense|windefend|wdnissvc|securityhealthservice)$') { $counts["Service $($Matches[1])"]='present' }
                 if ($line -match '^(?:STATE\s*:\s*\d+\s+|Status\s*:\s*)(RUNNING|STOPPED|START_PENDING|STOP_PENDING)\b') { $counts[$Matches[1]]+=1 }
+                if ($leaf -eq 'SecurityHealthAppx.txt' -and $line -match '^(Version|Architecture|Status|SignatureKind|IsFramework|IsResourcePackage|IsPartiallyStaged)\s*:\s*(\d{1,8}(?:\.\d{1,8}){1,4}|x64|x86|arm64|neutral|store|system|true|false|ok|error)\s*$') {
+                    $counts[$Matches[1]]=$Matches[2]
+                }
+                if ($leaf -eq 'ACPIInfo.txt' -and $line -match '\b(S[0-5]|Hibernate|Fast Startup|Hybrid Sleep|Modern Standby)\b') {
+                    $counts["$($Matches[1]) references"]+=1
+                }
+                if ($leaf -eq 'SnapshotInfo.txt' -and $line -match '\b(Shadow Copy ID|Snapshot ID|Creation Time|Snapshots|shadow copies|shadow copy set|VSS)\b') {
+                    $counts["$($Matches[1]) references"]+=1
+                }
                 if ($isTls) {
                     if ($line -match '^(?:HKEY_|HKLM|Registry::|\[HKEY_)') {
                         $protocol=$null

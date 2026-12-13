@@ -30,7 +30,7 @@ function Read-ClientAnalyzerXml([string]$Path) {
         $r=[ordered]@{Id=$node.GetAttribute('id')}
         foreach ($key in 'severity','category','check','checkresult','guidance') {
             $field=$node.SelectSingleNode('./*[local-name()="'+$key+'"]')
-            $r[$key]=if ($field) { $field.InnerText.Trim() }
+            $r[$key]=if ($field) { $field.InnerText.Trim() } else { $null }
         }
         [pscustomobject]$r
     })
@@ -144,6 +144,13 @@ function Get-SupportBundleDetails {
             $row.Status='Unreadable or malformed'
             # Avoid returning exception messages or paths from untrusted files.
             $errorType=$_.Exception.GetBaseException().GetType().Name
+            if ($errorType -eq 'XmlException' -and $row.Parser -eq 'Structured XML' -and
+                    $name -in 'diagerr.xml','diagwrn.xml','wfpstate.xml') {
+                try {
+                    $row.Signals=Get-PartialXmlSignals $file
+                    if ($row.Signals) { $row.Status='XML text only'; continue }
+                } catch { $row.Signals=$null }
+            }
             if ($errorType -in 'XmlException','InvalidDataException','DecoderFallbackException','EndOfStreamException','ArgumentException','IOException','FormatException','FileNotFoundException') {
                 $row.Signals="Reader stopped ($errorType)"
             }
@@ -178,7 +185,8 @@ function Get-SupportBundleDetails {
             else { "$($related.Count) related, $($parsed.Count) processed" }
         }
     }
-    $match=if (-not $ambiguous -and $onboard.Count -eq 2) { @($onboard.Values | Sort-Object -Unique).Count -eq 1 }
+    $match=$null
+    if (-not $ambiguous -and $onboard.Count -eq 2) { $match=(@($onboard.Values | Sort-Object -Unique).Count -eq 1) }
     [pscustomobject]@{
         Options=$options.ToArray()
         Files=@($Inventory | Select-Object File,Bytes,Scenario,Parser,Status,Signals)

@@ -28,3 +28,16 @@ defender-workload-helper.exe
 DefenderHistory/
 DefenderDashboard_*.json
 __pycache__/
+# Locally collected endpoint evidence
+MDEClientAnalyzerResult*/
+MDEClientAnalyzerResult*.zip
+MDMLogs.zip
+ArcLogs.zip
+*.evtx
+*.blg
+*.pml
+*.dmp
+*.mdmp
+*.pcap
+*.pcapng
+*.npcap

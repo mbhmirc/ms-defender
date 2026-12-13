@@ -102,6 +102,10 @@ $members+=@(
     @('Procmonlog.csv',"Operation,Result,Path`nReadFile,SUCCESS,do-not-copy`nReadFile,ACCESS DENIED,do-not-copy"),
     @('Procmonlog.pml','PML_do-not-copy'),
     @('Defender/blob.bin','do-not-copy'),
+    @('Defender/wfpstate.xml','<filters><filterKey>do-not-copy</filterKey><action>FWP_ACTION_BLOCK</action>'),
+    @('Defender/SecurityHealthAppx.txt',"Status : OK`nVersion : 1.0.4.3`nPublisher : do-not-copy"),
+    @('Defender/ACPIInfo.txt','Standby (S3)'),
+    @('Defender/SnapshotInfo.txt','Shadow Copy ID: do-not-copy'),
     @('Defender/data.db',"SQLite format 3`0do-not-copy"),
     @('Defender/SecurityHealthRegistry.txt','"OnboardingState"=dword:00000001'),
     @('Defender/diagerr.xml','<Entry level="error"/><Entry level="warning"/>'),
@@ -146,6 +150,10 @@ Check ((Member 'SystemInfo.txt').Signals -match 'OS Version 10.0.26100') 'system
 Check ((Member 'WdatpInfo.txt').Signals -match 'OnboardingState 0x1') 'sensor state'
 Check ((Member 'Procmonlog.csv').Signals -match 'ReadFile 2' -and (Member 'Procmonlog.csv').Signals -match 'ACCESS DENIED 1') 'file operation and result counts'
 Check ((Member 'Procmonlog.pml').Status -eq 'Header only' -and (Member 'sense.dmp').Signals -like 'Minidump*') 'binary privacy'
+Check ((Member 'Defender/wfpstate.xml').Status -eq 'XML text only' -and (Member 'Defender/wfpstate.xml').Signals -match 'FWP_ACTION_BLOCK 1') 'partial WFP markup explicitly limited'
+Check ((Member 'Defender/SecurityHealthAppx.txt').Signals -match 'Version 1.0.4.3') 'security app package version'
+Check ((Member 'Defender/ACPIInfo.txt').Signals -match 'S3 references 1') 'ACPI state mention'
+Check ((Member 'Defender/SnapshotInfo.txt').Signals -match 'Shadow Copy ID references 1') 'snapshot reference'
 Check ((Member 'Defender/blob.bin').Status -eq 'Metadata only' -and (Member 'Defender/blob.bin').Signals -match 'SHA-256 [A-F0-9]{64}$') 'opaque file fingerprint'
 Check ((Member 'Defender/data.db').Signals -like 'SQLite*') 'database header recognised'
 Check ((Member 'Defender/diagerr.xml').Signals -match 'Level error 1') 'multiple diagnostic XML fragments'
@@ -189,10 +197,12 @@ $contradiction=Get-Content $conflicting.JsonReport -Raw -Encoding utf8 | Convert
 Check ($null -eq $contradiction.CABIntelligence.EffectiveConfig -and $contradiction.SupportBundle.Files[0].Status -eq 'Conflicting snapshots') 'no arbitrary choice of effective config'
 Check ($null -eq $contradiction.SupportBundle.OnboardingOrgMatches) 'ambiguous organisation stays unknown'
 Check ($contradiction.CABIntelligence.PolicySummary.ChangeEvents -eq 0) 'incidental 5007 ignored'
-$broken=New-TestArchive @(@('MDEClientAnalyzer.xml',$evil),@('MPSupportEffectiveConfig.json','{broken'))
+$broken=New-TestArchive @(@('MDEClientAnalyzer.xml',$evil),@('MPSupportEffectiveConfig.json','{broken'),@('diagerr.xml',$evil))
 $partial=Import-MsDefenderSupportBundle -Path $broken -OutputPath $dir
 $data=Get-Content $partial.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($data.SupportBundle.Files[0].Status -eq 'Unreadable or malformed' -and $data.SupportBundle.ParseWarnings -ge 1) 'DTD and malformed JSON rejected'
+Check ($data.SupportBundle.Files[2].Status -eq 'Unreadable or malformed') 'no DTD fallback'
+Check ($null -eq $data.SupportBundle.OnboardingOrgMatches) 'absent organisation stays unknown'
 foreach ($name in '..\outside.txt','/absolute.txt','C:\x.txt','folder/file:stream','CON.txt','a/../file','a/trailing.','folder/./file') {
     Test-Blocked (,@($name,'X')) 'Unsafe'
 }
