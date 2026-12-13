@@ -6,7 +6,11 @@ function Read-DefenderReport {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Report not found at $Path" }
     $text = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw -ErrorAction Stop
     if (-not $text -or $text.TrimStart()[0] -ne '{') { throw "Expected a report object in $Path" }
-    $report = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    # Preserve timestamp spelling and precision on PowerShell editions that
+    # otherwise turn incoming ISO strings into local DateTime values.
+    $options=@{}
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind='String' }
+    $report = ConvertFrom-Json -InputObject $text -ErrorAction Stop @options
     $fields = $report.PSObject.Properties
     if (-not $fields['ReportMetadata'] -or -not $report.ReportMetadata -or $fields['HandoffVersion'] -or
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {

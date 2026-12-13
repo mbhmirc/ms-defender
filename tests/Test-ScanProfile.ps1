@@ -85,7 +85,8 @@ try {
         try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
     }
     $sheetNames=@((Read-Part 'xl/workbook.xml').workbook.sheets.sheet.name)
-    foreach ($name in 'ScanProfile','ScanRecords','SupportFindings','SupportMembers') {
+    Confirm-Trace ('SupportFindings' -notin $sheetNames -and 'SupportMembers' -notin $sheetNames) 'skip unrelated support sheets when there is no support evidence'
+    foreach ($name in 'ScanProfile','ScanRecords') {
         Confirm-Trace ($sheetNames -contains $name) "include $name in workbook"
     }
     $sheetNo=[array]::IndexOf($sheetNames,'ScanRecords')+1

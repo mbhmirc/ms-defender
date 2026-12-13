@@ -19,12 +19,12 @@ function Export-MsDefenderWorkbook {
         if ($Redact) { ConvertTo-RedactedReport $report $aliases $index } else { $report }
     })
     $sheets=[ordered]@{
-        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion')
+        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact')
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings')
         TopScanContexts=@('StartTimeLocal','TargetPath','ProcessPath','ScanType','DurationMs','Reason','SkipReason')
-        ASR=@('RuleId','Action')
+        ASR=@('RuleId','Action','Rule','Index')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs')
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
@@ -34,6 +34,93 @@ function Export-MsDefenderWorkbook {
         LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
         OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream')
         Detections=@('Timestamp','Id','Record','DetectionId','Threat','Outcome','Action','ActionId','ErrorCode','Log','Stream')
+        RuntimeChecks=@('Area','State','Observation','Source','NextStep')
+        Services=@('Name','State','StartType')
+        RuleCoverage=@('Rule','RuleId','Action','ExceptionRows','Blocked','Audited','Overrides')
+        RuleExceptions=@('Rule','RuleId','Value','Index')
+        GlobalASRExceptions=@('Value')
+        ControlledFolders=@('Kind','Value')
+        LoadEvidence=@('Mode','StartMs','EndMs','OverlapMs','Files','Bytes','CustomScan','Children','CleanupVerified','MatchedCount','Examined','Verdict')
+        LoadMatches=@('Rank','OffsetMs','File','Process','DurationMs')
+        Settings=@('Setting','Value','Source','CSP','Key','File','SourceHash')
+        ExclusionOrigins=@('Type','Value','Effective','Assessment','ListConfiguredBy','EntryConfiguredBy','RegistryStores','HistoricalEvidence','Locations')
+        ChangeHistory=@('Timestamp','Setting','Field','Source','File')
+        AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
+        AnalyzerOptions=@('Option','Scenario','Coverage','Evidence','RelatedCount','Members','SourceFile')
+        AnalyzerFindings=@('Severity','Category','Id','Check','CheckResult','Guidance','SourceFile','SourceHash')
+        RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
+        Components=@('Section','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
+        Software=@('Product','Version','Publisher','Installed','Source')
+        Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
+        UpdateReferences=@('KB','Mentions','SourceFile')
+        Reviews=@('Ticket','Owner','Decision','Reason','AtUtc','ReviewByUtc','RollbackPlan','ReportSha256','BaselineSha256')
+        WorkloadMeasurement=@('Warmup','Succeeded','MedianMs','ElapsedMs')
+        ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
+    }
+    # Bind only trusted, fixed columns. No report string is ever a sheet name,
+    # relationship, formula, hyperlink or cell reference.
+    function Get-SheetRows([string]$Name,$Report) {
+        $endpoint=Get-Prop $Report Endpoint
+        $bundle=Get-Prop $Report SupportBundle
+        $source=if ($bundle) { $bundle } else { $endpoint }
+        $cab=Get-Prop $Report CABIntelligence
+        switch ($Name) {
+            Runs { Get-Prop $Report ReportMetadata }
+            ASR { Get-Prop $endpoint ASR }
+            Exposure { Get-Prop (Get-Prop $Report Exposure) Records }
+            ScanRecords { Get-Prop (Get-Prop $Report ScanProfile) Rows }
+            SupportFindings { Get-Prop $cab Findings }
+            SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }
+            LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }
+            OperationalEvents { Get-Prop (Get-Prop $source Activity) Events }
+            Detections { Get-Prop $source Detections }
+            RuntimeChecks { Get-Prop (Get-Prop $endpoint Readiness) Checks }
+            Services { Get-Prop $endpoint Services }
+            RuleCoverage { Get-Prop (Get-Prop $endpoint ASRReview) Rules }
+            RuleExceptions { Get-Prop (Get-Prop $endpoint ASRReview) RuleExceptions }
+            GlobalASRExceptions {
+                foreach ($entry in (Get-Prop $endpoint ASRExceptions)) {
+                    if ($entry -is [string] -and $entry.Trim()) { [pscustomobject]@{Value=$entry} }
+                }
+            }
+            ControlledFolders { Get-Prop $endpoint ControlledFolders }
+            LoadMatches { Get-Prop (Get-Prop $Report LoadEvidence) Matches }
+            Settings { Get-Prop $cab Settings }
+            ExclusionOrigins { Get-Prop $cab ExclusionEvidence }
+            ChangeHistory { Get-Prop $cab ChangeHistory }
+            AnalyzerFiles { Get-Prop $bundle Files }
+            AnalyzerOptions { Get-Prop $bundle Options }
+            AnalyzerFindings { Get-Prop $bundle Findings }
+            RecordedPerformance { Get-Prop $bundle PerformanceRows }
+            Components { Get-Prop $bundle Components }
+            Software { Get-Prop $bundle Software }
+            Packages { Get-Prop $bundle Packages }
+            UpdateReferences { Get-Prop $bundle UpdateReferences }
+            default { Get-Prop $Report $Name }
+        }
+    }
+    function Get-SheetColumn([int]$Index) {
+        $name=''
+        while ($Index -gt 0) {
+            $Index--
+            $name=[string][char](65+($Index%26))+$name
+            $Index=[math]::Floor($Index/26)
+        }
+        $name
+    }
+    function Write-SheetHeader([string[]]$Names) {
+        $xml.Write('<worksheet xmlns="'+$ns+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>')
+        for ($c=0;$c -lt $Names.Count;$c++) {
+            $width=switch -Regex ($Names[$c]) {
+                'Hash|Sha256|^Members$' { 68;break }
+                'Reason|Guidance|Evidence|Step|^Summary$|^Observation$|^Rule$|^File$|Path|^Target$|^Process$|^Value$|^Item$|^Check(Result)?$' { 45;break }
+                'Utc|^Run$|^Timestamp$|^RuleId$|^Link$|^DetectionId$|^ScanId$|^DeviceId$' { 38;break }
+                default { [math]::Max(18,$Names[$c].Length+5) }
+            }
+            $xml.Write('<col min="'+($c+1)+'" max="'+($c+1)+'" width="'+$width+'" customWidth="1"/>')
+        }
+        $xml.Write('</cols><sheetData>')
+        Write-Row 1 $Names
     }
     function Write-Part([string]$Name,[string]$Data) {
         $writer=[IO.StreamWriter]::new($zip.CreateEntry($Name).Open(),[Text.UTF8Encoding]::new($false))
@@ -41,18 +128,24 @@ function Export-MsDefenderWorkbook {
     }
     function Write-Row([int]$Number,[array]$Values) {
         if ($Number -gt 1048576) { throw 'Excel row limit reached. Split the report set.' }
-        $xml.Write('<row r="'+$Number+'">')
+        $style=if ($Number -eq 1) { ' s="1"' } else { '' }
+        if ($Number -eq 1) { $xml.Write('<row r="1" ht="23" customHeight="1">') }
+        else { $xml.Write('<row r="'+$Number+'">') }
         for ($c=0;$c -lt $Values.Count;$c++) {
             $value=$Values[$c]
             if ($null -eq $value) { continue }
-            $ref=([string][char](65+$c))+$Number
-            if ($null -ne (Get-ReportNumber $value) -and [math]::Abs([double]$value) -lt 1e15) {
+            $ref=$columns[$c]+$Number
+            if ($value -is [array]) { $value=$value -join ' | ' }
+            if ($value -is [datetime]) { $value=$value.ToString('o',[cultureinfo]::InvariantCulture) }
+            if ($value -is [bool]) {
+                $xml.Write('<c r="'+$ref+'" t="b"><v>'+([int]$value)+'</v></c>')
+            } elseif (($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal]) -and [math]::Abs([double]$value) -lt 1e15) {
                 $xml.Write('<c r="'+$ref+'"><v>'+$value.ToString([cultureinfo]::InvariantCulture)+'</v></c>')
             } else {
                 $v=[string]$value -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]',''
                 if ($v.Length -gt 32767) { throw 'Text exceeds the Excel cell limit. Use the original JSON.' }
                 $v=[Security.SecurityElement]::Escape(($v -replace '_([xX][0-9a-fA-F]{4}_)','_x005F_$1'))
-                $xml.Write('<c r="'+$ref+'" t="inlineStr"><is><t xml:space="preserve">'+$v+'</t></is></c>')
+                $xml.Write('<c r="'+$ref+'"'+$style+' t="inlineStr"><is><t xml:space="preserve">'+$v+'</t></is></c>')
             }
         }
         $xml.Write('</row>')
@@ -72,46 +165,55 @@ function Export-MsDefenderWorkbook {
         $type='application/vnd.openxmlformats-officedocument.spreadsheetml'
         $types='<Types xmlns="'+$base+'/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="'+$type+'.sheet.main+xml"/>'
         $book='<workbook xmlns="'+$ns+'" xmlns:r="'+$rel+'"><sheets>'
+        $types+='<Override PartName="/xl/styles.xml" ContentType="'+$type+'.styles+xml"/>'
+        $rels+='<Relationship Id="rIdStyles" Type="'+$rel+'/styles" Target="styles.xml"/>'
+        Write-Part 'xl/styles.xml' ('<styleSheet xmlns="'+$ns+'">'+
+            '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts>'+
+            '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17355B"/><bgColor indexed="64"/></patternFill></fill></fills>'+
+            '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'+
+            '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+            '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>'+
+            '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
         $n=0
         foreach ($name in $sheets.Keys) {
-            $n++
             $fields=$sheets[$name]
-            $part="worksheets/sheet$n.xml"
-            $book+='<sheet name="'+$name+'" sheetId="'+$n+'" r:id="rId'+$n+'"/>'
-            $rels+='<Relationship Id="rId'+$n+'" Type="'+$rel+'/worksheet" Target="'+$part+'"/>'
-            $types+='<Override PartName="/xl/'+$part+'" ContentType="'+$type+'.worksheet+xml"/>'
-            $xml=[IO.StreamWriter]::new($zip.CreateEntry("xl/$part").Open(),[Text.UTF8Encoding]::new($false))
+            $headings=@('Host','Run')+$fields
+            $columns=@(for ($i=1;$i -le $headings.Count;$i++) { Get-SheetColumn $i })
+            $xml=$null
+            $number=1
             try {
-                $xml.Write('<worksheet xmlns="'+$ns+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="24" width="23" customWidth="1"/></cols><sheetData>')
-                $number=1
-                Write-Row $number (@('Host','Run')+$fields)
                 foreach ($report in $reports) {
                     $m=Get-Prop $report ReportMetadata
-                    $source=Get-Prop $report SupportBundle
-                    if (-not $source) { $source=Get-Prop $report Endpoint }
-                    $items=switch ($name) {
-                        Runs { $m }
-                        ASR { Get-Prop (Get-Prop $report Endpoint) ASR }
-                        Exposure { Get-Prop (Get-Prop $report Exposure) Records }
-                        ScanRecords { Get-Prop (Get-Prop $report ScanProfile) Rows }
-                        SupportFindings { Get-Prop (Get-Prop $report CABIntelligence) Findings }
-                        SupportMembers { Get-Prop (Get-Prop (Get-Prop $report CABIntelligence) Manifest) Files }
-                        LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }
-                        OperationalEvents { Get-Prop (Get-Prop $source Activity) Events }
-                        Detections { Get-Prop $source Detections }
-                        default { Get-Prop $report $name }
-                    }
-                    foreach ($item in $items) {
-                        if (-not $item) { continue }
+                    $identity=@((Get-Prop $m ComputerName),(Get-Prop $m GeneratedAt))
+                    foreach ($item in (Get-SheetRows $name $report)) {
+                        if ($null -eq $item) { continue }
+                        if (-not $xml) {
+                            # Defer the ZIP entry and relationship until there is actual data.
+                            $n++
+                            $part="worksheets/sheet$n.xml"
+                            $book+='<sheet name="'+$name+'" sheetId="'+$n+'" r:id="rId'+$n+'"/>'
+                            $rels+='<Relationship Id="rId'+$n+'" Type="'+$rel+'/worksheet" Target="'+$part+'"/>'
+                            $types+='<Override PartName="/xl/'+$part+'" ContentType="'+$type+'.worksheet+xml"/>'
+                            $xml=[IO.StreamWriter]::new($zip.CreateEntry("xl/$part").Open(),[Text.UTF8Encoding]::new($false))
+                            Write-SheetHeader $headings
+                        }
                         $number++
-                        $cells=@((Get-Prop $m ComputerName),(Get-Prop $m GeneratedAt))
-                        foreach ($field in $fields) { $cells+=,(Get-Prop $item $field) }
+                        $cells=[object[]]::new($headings.Count)
+                        $cells[0]=$identity[0]
+                        $cells[1]=$identity[1]
+                        for ($f=0;$f -lt $fields.Count;$f++) {
+                            $field=$fields[$f]
+                            if ($item -is [Collections.IDictionary]) { $cells[$f+2]=$item[$field] }
+                            else {
+                                $property=$item.PSObject.Properties[$field]
+                                if ($property) { $cells[$f+2]=$property.Value }
+                            }
+                        }
                         Write-Row $number $cells
                     }
                 }
-                $last=[char](66+$fields.Count)
-                $xml.Write('</sheetData><autoFilter ref="A1:'+$last+$number+'"/></worksheet>')
-            } finally { $xml.Dispose() }
+                if ($xml) { $xml.Write('</sheetData><autoFilter ref="A1:'+$columns[-1]+$number+'"/></worksheet>') }
+            } finally { if ($xml) { $xml.Dispose() } }
         }
         Write-Part 'xl/_rels/workbook.xml.rels' ($rels+'</Relationships>')
         Write-Part 'xl/workbook.xml' ($book+'</sheets></workbook>')
