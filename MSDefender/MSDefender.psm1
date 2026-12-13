@@ -97,6 +97,7 @@ function Invoke-MsDefenderPerformanceAudit {
         [string]$StartAtTime,
         [switch]$StrictCAB,
         [switch]$ValidateLoad,
+        [switch]$ScanGeneratedFiles,
         [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
         [string]$SyntheticWorkloadMode = 'Mixed',
         [switch]$ValidateExclusions,
@@ -126,6 +127,7 @@ function Invoke-MsDefenderSingleRun {
         [string]$StartAtTime,
         [switch]$StrictCAB,
         [switch]$ValidateLoad,
+        [switch]$ScanGeneratedFiles,
         [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
         [string]$SyntheticWorkloadMode = 'Mixed',
         [switch]$ValidateExclusions,
@@ -180,6 +182,7 @@ function Invoke-MsDefenderSyntheticWorkload {
         [ValidateRange(1, 900)]
         [int]$DurationSeconds = 30,
         [string]$WorkDir,
+        [switch]$ScanGeneratedFiles,
         [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
         [string]$Mode = 'Mixed'
     )

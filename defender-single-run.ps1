@@ -24,6 +24,7 @@ param(
     [switch]$StrictCAB,
 
     [switch]$ValidateLoad,
+    [switch]$ScanGeneratedFiles,
 
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
     [string]$SyntheticWorkloadMode = 'Mixed',
@@ -40,6 +41,7 @@ param(
 )
 
 Set-StrictMode -Version Latest
+if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -153,6 +155,7 @@ if (-not (Test-IsAdministrator)) {
         $argList += ('"{0}"' -f $scheduleRequest.StartAt.ToString('o'))
     }
 
+    if ($ScanGeneratedFiles) { $argList += '-ScanGeneratedFiles' }
     if ($IncludeDiagnostics) { $argList += '-IncludeDiagnostics' }
     if ($NoResourceSampling) { $argList += '-NoResourceSampling' }
     if ($ValidateLoad) {
@@ -224,6 +227,7 @@ try {
 
     if ($ValidateLoad) {
         $defenderParams['ValidateLoad'] = $true
+        $defenderParams['ScanGeneratedFiles'] = $ScanGeneratedFiles
         $defenderParams['SyntheticWorkloadMode'] = $SyntheticWorkloadMode
     }
     if ($ValidateExclusions) {

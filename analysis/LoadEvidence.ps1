@@ -40,6 +40,7 @@ function Get-LoadEvidence {
     [pscustomobject]@{
         Mode=$Receipt.Mode; Folder=$Receipt.Leaf; StartMs=$Receipt.StartMs; EndMs=$Receipt.EndMs
         OverlapMs=[math]::Max(0L,($stop-$start)); Files=$files.Count; Bytes=$Receipt.Bytes
+        CustomScan=[bool](Get-Prop $Receipt CustomScan)
         Children=$Receipt.Children; NativeHelper=$Receipt.NativeHelper; CleanupVerified=$Receipt.CleanupVerified
         MatchedCount=$matched.Count; Matches=$matched; Examined=$rank
         Verdict=if ($matched.Count) { 'Generated files observed' } else { 'Inconclusive' }

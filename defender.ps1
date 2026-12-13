@@ -61,6 +61,10 @@
     produce meaningful scan data for testing or baseline analysis. For real
     troubleshooting, prefer running during the actual workload issue instead.
 
+.PARAMETER ScanGeneratedFiles
+    With ValidateLoad, request a custom scan of only the new project tree.
+    Use this as a positive control when normal background activity is inconclusive.
+
 .PARAMETER SyntheticWorkloadMode
     Select the synthetic workload type used with -ValidateLoad:
     Mixed (default), PowerShell, or NativeExe.
@@ -109,6 +113,7 @@ param(
     [switch]$StrictCAB,
 
     [switch]$ValidateLoad,
+    [switch]$ScanGeneratedFiles,
 
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
     [string]$SyntheticWorkloadMode = 'Mixed',
@@ -127,6 +132,7 @@ param(
 )
 
 Set-StrictMode -Version Latest
+if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
@@ -1104,9 +1110,9 @@ try {
         if (Test-Path $workloadScript) {
             Write-Info "Launching workload generator in background (mode: $SyntheticWorkloadMode)..."
             $workloadJob = Start-Job -ScriptBlock {
-                param($script, $seconds, $mode)
-                & $script -DurationSeconds $seconds -Mode $mode -PassThru
-            } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode
+                param($script, $seconds, $mode, $scan)
+                & $script -DurationSeconds $seconds -Mode $mode -PassThru -ScanGeneratedFiles:$scan
+            } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode, ([bool]$ScanGeneratedFiles)
             Write-OK "Workload job started (Job ID: $($workloadJob.Id))"
         }
         else {
@@ -1249,6 +1255,7 @@ $jsonData = [ordered]@{
         DefenderCoreEngine = if ($engineVersion) { $engineVersion } else { 'N/A' }
         SignatureVersion   = if ($status) { $status.AntivirusSignatureVersion } else { 'N/A' }
         RealTimeProtection = if ($status) { $status.RealTimeProtectionEnabled } else { $null }
+        CustomScanRequested = [bool]$ScanGeneratedFiles
         SyntheticWorkload  = [bool]$ValidateLoad
         SyntheticWorkloadMode = if ($ValidateLoad) { $SyntheticWorkloadMode } else { $null }
         ExclusionValidation = $requestedValidateExclusions

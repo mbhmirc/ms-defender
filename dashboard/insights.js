@@ -311,9 +311,9 @@
   function showDetectionEvents(rows) {
     if(!arr(rows).length) return;
     main.append(grid('Defender detections and responses',rows,[
-      col('Time (UTC)','Timestamp'),numCol('Event','Id'),col('Threat','Threat'),col('Outcome','Outcome',v=>
+      col('Time (UTC)','Timestamp'),col('Event','Id'),col('Threat','Threat'),col('Outcome','Outcome',v=>
         tag(text(v),v==='Protective action recorded'?'ok':v==='Action error'?'bad':'warn')),
-      col('Reported action','Action'),col('Code','ErrorCode'),col('Detection ID','DetectionId'),numCol('Record','Record'),col('Log','Log')
+      col('Reported action','Action'),col('Code','ErrorCode'),col('Detection ID','DetectionId'),col('Record','Record'),col('Log','Log')
     ],{filters:[['Outcomes',r=>r.Outcome],['Detection IDs',r=>r.DetectionId]],
       sub:'Filter by detection ID to follow a response. Event 1116 records detection. Event 1117 can include an Allow action. Missing or truncated data cannot prove remediation.'}));
   }
@@ -323,7 +323,7 @@
     const matched=arr(p.Matches);
     main.append(grid('Generated workload',matched,[
       numCol('Rank','Rank'),numCol('Start (ms)','OffsetMs'),col('Generated file','File'),col('Process','Process'),numCol('Scan (ms)','DurationMs')
-    ],{sub:[text(p.Mode),fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',
+    ],{sub:[text(p.Mode),p.CustomScan?'Custom scan requested':'Background scanning',fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',
       fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · '),
       blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'}));
   }
@@ -411,7 +411,7 @@
     if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
     if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Keyword counts. Each line can contain more than one signal.'}));
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
-    if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),numCol('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),numCol('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
+    if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),col('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),col('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
     if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
     main.append(grid('File inventory',files,[col('Member','File'),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
     if(Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));

@@ -7,7 +7,7 @@
     results directory and never publish it as a CI artifact.
 #>
 [CmdletBinding()]
-param([string]$OutputRoot, [switch]$ProbeOnly, [ValidateSet('Mixed','PowerShell','NativeExe')][string]$Mode='Mixed', [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20)
+param([string]$OutputRoot, [switch]$ProbeOnly, [ValidateSet('Mixed','PowerShell','NativeExe')][string]$Mode='Mixed', [switch]$ScanGeneratedFiles, [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -44,7 +44,7 @@ $probe=Get-MsDefenderResourceSample -Detail
 Write-Host "[PASS] Preflight. CPU counter present=$($null -ne $probe.DefenderCpu)."
 $global:LASTEXITCODE = 0
 try {
-    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds $RecordingSeconds -TopN 100 -ValidateLoad -SyntheticWorkloadMode $Mode -AIMode -NoOpenReport -OutputRoot $dir *> $log
+    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds $RecordingSeconds -TopN 100 -ValidateLoad -SyntheticWorkloadMode $Mode -ScanGeneratedFiles:$ScanGeneratedFiles -AIMode -NoOpenReport -OutputRoot $dir *> $log
 }
 catch {
     $errorType = $_.Exception.GetType().Name
@@ -116,10 +116,30 @@ try {
 }
 
 $proof=$report.LoadEvidence
-if ($proof.Mode -ne $Mode -or -not $proof.CleanupVerified -or $proof.OverlapMs -lt 1000 -or
+if ($proof.CustomScan -ne [bool]$ScanGeneratedFiles -or $proof.Mode -ne $Mode -or -not $proof.CleanupVerified -or $proof.OverlapMs -lt 1000 -or
     $proof.Children -lt 1 -or $proof.Files -lt 1 -or $proof.Bytes -lt 1 -or
     $proof.NativeHelper -ne ($Mode -ne 'PowerShell')) { throw 'Insufficient generator activity or a missing helper.' }
 Write-Host "[PASS] Generator mode=$Mode files=$($proof.Files) children=$($proof.Children) bytes=$($proof.Bytes) overlapMs=$($proof.OverlapMs) cleaned=$($proof.CleanupVerified)"
+if ($ScanGeneratedFiles) {
+    $from=[datetimeoffset]::FromUnixTimeMilliseconds($proof.StartMs).LocalDateTime
+    $query=@{LogName='Microsoft-Windows-Windows Defender/Operational';ProviderName='Microsoft-Windows-Windows Defender';Id=1000,1001,1002;StartTime=$from}
+    $scanId=$null
+    $completed=$false
+    $records=@(Get-WinEvent -FilterHashtable $query -MaxEvents 100 -ErrorAction SilentlyContinue | Sort-Object RecordId)
+    foreach ($event in $records) {
+        try {
+            $data=[xml]$event.ToXml()
+            $argsByName=@{}
+            foreach ($value in $data.Event.EventData.Data) { $argsByName[$value.GetAttribute('Name').Replace(' ','')]=$value.InnerText }
+            if ($event.Id -eq 1000 -and $argsByName['ScanResources'] -like "*\$($proof.Folder)\project*" -and $argsByName['ScanID']) {
+                $scanId=$argsByName['ScanID']
+            }
+            if ($scanId -and $event.Id -in 1001,1002 -and $argsByName['ScanID'] -eq $scanId) { $completed=$event.Id -eq 1001 }
+        } finally { $event.Dispose() }
+    }
+    if ($completed) { Write-Host '[PASS] Operational events 1000 and 1001 linked to the generated project by scan ID.' }
+    else { Write-Warning "Custom scan events inconclusive. Records=$($records.Count), start linked=$([bool]$scanId)." }
+}
 $verified=0
 foreach ($hit in $proof.Matches) {
     $original=$report.TopScanContexts[$hit.Rank-1]
@@ -138,7 +158,9 @@ if ($verified -ne $proof.MatchedCount) { throw 'Generated file evidence count mi
 if ($verified) { Write-Host "[PASS] Matched $verified timed scans of generated data files in the original trace and offline replay." }
 else {
     $targets=@($report.TopScanContexts | Where-Object TargetPath -like "*\$($proof.Folder)\*")
-    Write-Warning "Inconclusive. Generated folder targets=$($targets.Count), verified matches=0."
+    $files=@($rows | Where-Object { $_.Category -eq 'File' -and $_.Item -like "*\$($proof.Folder)\*" })
+    $helper=@($report.TopScanContexts | Where-Object ProcessImage -eq 'defender-workload-helper.exe')
+    Write-Warning "Inconclusive. Generated folder targets=$($targets.Count), file rows=$($files.Count), helper scans=$($helper.Count), verified matches=0."
 }
 if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count -or -not $verified)) {
     throw 'Attribution requires a timed scan of an inventoried generated file.'

@@ -560,7 +560,7 @@
   function runWarnings(a,b) {
     const warnings=[];
     const left=a.ReportMetadata,right=b.ReportMetadata;
-    for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
+    for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['CustomScanRequested','custom scan request'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
       if(lower(left[field])!==lower(right[field])) warnings.push(`Different ${name} (${text(left[field])} vs ${text(right[field])}).`);
     }
     if(![left,right].every(m=>number(m.RecordDuration)>0)) warnings.push('Recording length missing. Rates may be unavailable.');
