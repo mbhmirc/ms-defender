@@ -19,6 +19,9 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Fleet','Exposure','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
+    . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
+}
 
 function Get-MsDefenderHostExecutable {
     if ($PSVersionTable.PSEdition -eq 'Desktop') {
@@ -100,7 +103,10 @@ function Invoke-MsDefenderPerformanceAudit {
         [switch]$VerboseCAB,
         [switch]$NoOpenReport,
         [switch]$AIMode,
-        [ValidateRange(0, 900000)][int]$MinDurationMs = 0
+        [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
+        [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
+        [switch]$NoResourceSampling,
+        [switch]$IncludeDiagnostics
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.Defender -Parameters $PSBoundParameters
@@ -125,7 +131,10 @@ function Invoke-MsDefenderSingleRun {
         [switch]$ValidateExclusions,
         [switch]$AIMode,
         [switch]$NoOpenReport,
-        [ValidateRange(0, 900000)][int]$MinDurationMs = 0
+        [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
+        [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
+        [switch]$NoResourceSampling,
+        [switch]$IncludeDiagnostics
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.SingleRun -Parameters $PSBoundParameters
@@ -249,6 +258,17 @@ function Get-MsDefenderCabIntelligence {
 }
 
 Export-ModuleMember -Function `
+    Get-MsDefenderResourceSample, `
+    Watch-MsDefenderPerformance, `
+    Export-MsDefenderHistory, `
+    Measure-MsDefenderWorkload, `
+    Export-MsDefenderDiagnostics, `
+    Invoke-MsDefenderFleet, `
+    Import-MsDefenderRecording, `
+    Import-MsDefenderExposure, `
+    Export-MsDefenderWorkbook, `
+    New-MsDefenderReview, `
+    Import-MsDefenderSupportBundle, `
     Invoke-MsDefenderPerformanceAudit, `
     Invoke-MsDefenderSingleRun, `
     Invoke-MsDefenderValidationLoop, `

@@ -15,6 +15,9 @@ try {
     .\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
     if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
     .\tests\Test-WorkloadIsolation.ps1
+    .\tests\Test-Insights.ps1
+    .\tests\Test-SupportBundle.ps1
+    .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }
 finally { Pop-Location }

@@ -15,6 +15,12 @@
     return node;
   }
   const paths = {
+    map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    resources:'M2 12h5l3-9 4 18 3-9h5',
+    fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
+    support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
+    endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
+    exposure:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M12 7v5m0 4v.2',
     overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
     impact:'M3 3v18h18 M8 16v-6 M13 16V4 M18 16v-4',
     activity:'M2 12h5l3-9 4 18 3-9h5',
@@ -123,7 +129,7 @@
   function csv(rows,cols,name) {
     const quote = value => {
       let v=value==null?'':text(value);
-      if (typeof value!=='number' && /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
+      if (typeof value!=='number' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
       return '"'+v.replace(/"/g,'""')+'"';
     };
     const lines=[cols.map(c=>quote(c.csv||c.title)).join(',')];
@@ -230,7 +236,7 @@
       }
     }
     search.oninput=reset;
-    if(!compact) printable.add(printing=>{if(root.isConnected) printing?draw(active):update();});
+    if(!compact) {const updatePrint=printing=>{if(root.isConnected) printing?draw(active):update();};printable.add(updatePrint);root.dispose=()=>printable.delete(updatePrint);}
     update();
     return root;
   }
@@ -239,13 +245,14 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',activity:'Scan activity',compare:'Compare runs',exclusions:'Exclusions',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
-  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':'overview';
+  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
   const label=i=>`${text(reports[i].ReportMetadata.ComputerName)} · ${dateLabel(reports[i].ReportMetadata.GeneratedAt)}`;
   function go(page,opts={}) {
     if (dialog.open) dialog.close();
+    if(page!=='resources') stopRefresh();
     view=page;
     render(opts);
     main.focus({preventScroll:true});
@@ -258,11 +265,12 @@
   }
   function render(opts={}) {
     const report=reports[current], m=report.ReportMetadata;
+    if(!visible(view,report)) view=startPage(report);
     printable.clear();
     nav.replaceChildren();
     for(const [key,value] of Object.entries(pages)) {
-      if (m.Redacted && (['exclusions','activity','diagnostics'].includes(key)||(key==='compare'&&reports.length===1))) continue;
-      if(key==='overview'||key==='exclusions') nav.append(el('h2','',key==='overview'?'Analysis':'Security'));
+      if(!visible(key,report)) continue;
+      if(!nav.children.length || key==='exclusions') nav.append(el('h2','',['exclusions','exposure','endpoint'].includes(key)?'Security':'Analysis'));
       const b=button(value,()=>go(key),'',key);
       if(key===view) b.setAttribute('aria-current','page');
       if(key==='compare' && reports.length>1) b.append(el('span','count',reports.length));
@@ -270,9 +278,9 @@
     }
     const options=reports.map((_,i)=>[i,label(i)]);
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
-      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName)));
-    document.title=`${titles[view]} · ${text(m.ComputerName)} · Defender`;
-    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
+      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName||m.BundleType)));
+    document.title=`${titles[view]} · ${text(m.ComputerName||m.BundleType)} · Defender`;
+    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),report.SupportBundle?'Support snapshot':number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
     if(m.Redacted) meta.append(tag('Redacted'));
     if(m.Demo) meta.append(tag('Sample data'));
     else if(m.SyntheticWorkload===true) meta.append(tag('Validation run','warn'));
@@ -280,14 +288,24 @@
     const heading=el('div','heading',el('div','',el('h1','',titles[view]),meta));
     if(view==='overview'&&(!m.Redacted||reports.length>1)) heading.append(button('Compare runs',()=>go('compare'),'primary','compare'));
     main.replaceChildren(heading);
+    if(!m.Redacted && arr(report.Reviews).length) {
+      const entries=arr(report.Reviews).slice().reverse();
+      const last=entries[0],due=Date.parse(text(last.ReviewByUtc).replace(' ','T'));
+      if(last.Decision!=='Closed' && due<Date.now()) main.append(notice('Review overdue · '+text(last.Ticket)+' · '+text(last.Owner),'bad'));
+      main.append(grid('Decision history',entries,[openCol('Ticket','Ticket',r=>detail(text(r.Ticket),
+        descriptions(Object.entries(r)))),col('Owner','Owner'),col('Decision','Decision'),col('Reason','Reason'),
+        col('Review by','ReviewByUtc'),col('Verification',r=>r.Verification?.Verdict)],{sub:'Select a ticket for the rollback plan and evidence hashes. Decisions are records only. No settings have been applied.'}));
+    }
     if(m.Redacted) main.append(notice('Identifiers are aliases. Diagnostics, scan contexts and policy details were omitted.','info'));
     if(m.SyntheticWorkload===true) main.append(notice('Synthetic workload enabled. Use this run for validation only. Repeat with the affected workload before changing policy.'));
     if(m.CABSnapshot?.StaleFallbackUsed) main.append(notice('The support CAB predates this recording. Its settings and events may be out of date.'));
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
     if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
-    ({overview,impact:explorer,activity,compare,exclusions,diagnostics})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,resources,compare,fleet,exclusions,endpoint,support,diagnostics,exposure})[view](report,opts);
   }
+
+  /*@@INSIGHTS@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -312,7 +330,13 @@
       kpi('Reported scans',fmt(scans),avg==null?'Count unavailable':duration(avg)+' per scan on average','scan','purple'),
       kpi('High impact',known?fmt(high):'—',known?`Of ${fmt(known)} rated rows · ≥ ${duration(m.HighThresholdMs??5000)}`:'No rated rows','alert','warn'),
       kpi('Real-time protection',real===true?'Enabled':real===false?'Disabled':'Unknown',m.DefenderEngine && m.DefenderEngine!=='N/A'?'Platform '+text(m.DefenderEngine):'Platform unavailable','shield',real===true?'ok':real===false?'bad':'')));
-    if (!rows.length) main.append(notice('No performance rows were returned. Confirm that the workload ran during capture and check the minimum scan duration.'));
+    if(report.ResourceSummary?.Count) {
+      const s=report.ResourceSummary;
+      main.append(panel(head('Defender CPU · '+percent(s.DefenderCpuMean)+' mean · '+percent(s.DefenderCpuPeak)+' peak',
+        fmt(s.DefenderCpuSamples)+' usable readings · '+(report.ResourcePressure?.Status||'Open the timeline to inspect activity'),
+        button('View resources',()=>go('resources'),'link','next'))));
+    }
+    if (!rows.length) main.append(notice('No performance rows were returned. Attribution is inconclusive. Confirm active real-time protection, workload timing and scan filters.'));
     if (rows.length) {
       const area=el('div','bars');
       const metric=segments('Rank by',['Time','Scans'],'Time',bars);
@@ -424,11 +448,19 @@
     // Calendar arithmetic without converting the endpoint's wall time to browser time.
     const dated=scans.map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
     if(dated.length>1) {
-      const bins=Array(32).fill(0);
+      const volumes=new Map();
+      const by=r=>text(r.ProcessPath||r.ProcessImage||'Unattributed');
+      for(const [row] of dated) volumes.set(by(row),(volumes.get(by(row))||0)+row.DurationMs);
+      const keys=[...volumes.keys()].sort((a,b)=>volumes.get(b)-volumes.get(a)).slice(0,5);
+      if(volumes.size>keys.length) keys.push('Other processes');
+      const bins=Array.from({length:32},()=>keys.map(()=>0));
       const first=Math.min(...dated.map(x=>x[1])),last=Math.max(...dated.map(x=>x[1]));
-      dated.forEach(([r,t])=>{bins[Math.floor(31*(t-first)/(last-first||1))]+=r.DurationMs;});
+      dated.forEach(([r,t])=>{
+        const i=keys.indexOf(by(r)),b=Math.floor(31*(t-first)/(last-first||1));
+        bins[b][i<0?5:i]+=Math.max(0,r.DurationMs);
+      });
       const chart=svg('svg',{class:'timeline',viewBox:'0 0 800 155',role:'img','aria-label':'Top scan durations grouped by start time'});
-      const max=Math.max(...bins,1);
+      const max=Math.max(...bins.map(values=>values.reduce((a,b)=>a+b,0)),1);
       for(let i=0;i<3;i++) {
         const y=122-i*54;
         chart.append(svg('line',{x1:70,x2:795,y1:y,y2:y}));
@@ -436,15 +468,25 @@
         tick.textContent=duration(max*i/2);
         chart.append(tick);
       }
-      bins.forEach((value,i)=>{
-        const h=108*value/max;
-        const bar=svg('rect',{x:72+i*22.5,y:122-h,width:16,height:h,rx:3});
-        const title=svg('title',{});
-        title.textContent=duration(value);
-        bar.append(title);chart.append(bar);
+      bins.forEach((values,i)=>{
+        let y=122;
+        values.forEach((value,j)=>{
+          if(!value) return;
+          const h=108*value/max;
+          y-=h;
+          const bar=svg('rect',{x:72+i*22.5,y,width:16,height:h,rx:2});
+          bar.style.fill='var(--c'+(j+1)+')';
+          const title=svg('title',{});
+          title.textContent=keys[j]+' · '+duration(value);
+          bar.append(title);chart.append(bar);
+        });
       });
+      const legend=el('div','run-times',...keys.map((key,i)=>{
+        const dot=el('i','swatch');dot.style.background='var(--c'+(i+1)+')';
+        const item=el('span','label',dot,file(key));item.title=key;return item;
+      }));
       const time=t=>new Date(t).toISOString().slice(11,19);
-      main.append(panel(head('Scan activity','Top scan durations grouped by start time. Gaps can reflect the capture filter.'),body(chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
+      main.append(panel(head('Scan activity','Ranked scan time by process and start time. Gaps can reflect the capture filter.'),body(legend,chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
     }
     main.append(grid('Scan contexts',scans,[
       openCol('Target','TargetPath',showScan,'path'),col('Process',r=>r.ProcessPath||r.ProcessImage),timeCol('Duration','DurationMs'),
@@ -455,8 +497,9 @@
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
+    showOrigins(report.CABIntelligence?.ExclusionEvidence);
     const suppressed=arr(report.SuppressedCandidates);
-    const found=['Paths','Processes','Extensions'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
+    const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
     const validation=report.ReportMetadata.SyntheticWorkload===true;
     main.append(notice('These are review candidates. Exclusions reduce coverage. Confirm the workload, file permissions and policy owner before any change. This dashboard cannot change Defender settings.','info'));
     if(!d.Source || d.Source==='none'||d.Source==='CAB-MPLog') main.append(notice('Current exclusions could not be verified. Log mentions can be historical and policy may hide entries.'));
@@ -474,6 +517,8 @@
     main.append(candidateGrid('Review candidates',validation?[]:pending,false),
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
       grid('Discovered exclusions',found,[col('Category','category'),col('Value','value')],{filters:[['Categories',r=>r.category]],sub:'Source · '+text(d.Source),blank:'No entries visible to this report.'}));
+    if(arr(report.WithheldEvidence).length) main.append(grid('Insufficient performance evidence',report.WithheldEvidence,[
+      col('Item','Item'),timeCol('Time','DurationMs'),numCol('Share %','SharePct'),col('Reason','Reason')]));
     if (Object.keys(guidance).length) main.append(panel(head('Review guidance'),body(
       descriptions([['Contextual support',guidance.ContextualExclusionsSupported],['Local admin merge disabled',guidance.LocalAdminMergeDisabled]]),
       el('ul','',...arr(guidance.Principles).map(x=>el('li','',text(x)))),
@@ -495,8 +540,16 @@
       kpi('Network protection',text(cab.NetworkProtection?.Mode),'Reported mode','shield'),
       kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
       kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
+    if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
+      col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
+    if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(grid('Estimated process impact',cab.MPLogHighlights.ImpactRecords,[
+      col('Recorded','Timestamp'),col('Process',r=>r.ProcessImageName||r.ProcessName||r.ProcessPath||r.ImageName),
+      col('Estimated impact','EstimatedImpact'),col('Log','SourceLog')],{sub:'Historical log estimates are distinct from timed ETL scans.'}));
+    if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
+    if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const rows=[...flatten(cab),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    const {Settings,ExclusionEvidence,ChangeHistory,...other}=cab;
+    const rows=[...flatten(other),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
       col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
@@ -571,8 +624,8 @@
       for(const x of added) add(area,'Added',null,x);
       for(const x of removed) add(area,'Removed',x,null);
     }
-    const saved=baseline===0&&current===1?delta:null;
-    for(const key of ['Paths','Processes','Extensions']) {
+    const saved=baseline===0&&current===1&&delta?.CABIntelligenceChanges?delta:null;
+    for(const key of ['Paths','Processes','Extensions','IpAddresses']) {
       const vals=r=>arr(r.ExclusionDiscovery?.[key]).map(x=>key==='Extensions'?'.'+text(x).replace(/^\.+/,''):x);
       setChanges('Exclusions · '+key,vals(a),vals(b),saved?.ExclusionDiscoveryChanges?.[key]);
     }
@@ -604,6 +657,7 @@
       pick('Current',current,choose)));
     const warnings=runWarnings(a,b);
     if(warnings.length) main.append(notice(warnings.join(' ')));
+    verifyRuns(a,b);
     const tabs=el('div'),target=el('div'),history=el('div','trend');
     function switchCategory(category) {
       target.replaceChildren(changeGrid(a,b,category));
@@ -634,8 +688,12 @@
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
     if(!report?.ReportMetadata || typeof report.ReportMetadata!=='object' || report.ReportMetadata.Redacted || report.HandoffVersion ||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
-    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates']) {
+    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
+    }
+    for(const [name,collection] of Object.entries({Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+      Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
+      if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }
     return report;
   }
@@ -650,9 +708,10 @@
         if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
         added.push(validate(JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
       }
+      stopRefresh();
       baseline=reports.length;
       reports.push(...added);
-      go('compare');
+      if(added[0].SupportBundle){current=baseline;baseline=0;go('support');} else if(added[0].Exposure){current=baseline;baseline=0;go('exposure');} else go('compare');
     } catch (e) {
       message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
       message.hidden=false;

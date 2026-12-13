@@ -33,6 +33,12 @@
     Exclude scans shorter than this many milliseconds. Default 0 retains short scans.
     Specify 100 to reproduce the earlier collection filter.
 
+.PARAMETER SampleIntervalSeconds
+    Sample resource counters at this interval. Default 2 seconds.
+.PARAMETER NoResourceSampling
+    Disable concurrent performance counter collection.
+.PARAMETER IncludeDiagnostics
+    Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
     Directory where reports are saved. Defaults to the script directory.
 
@@ -114,12 +120,17 @@ param(
     [switch]$NoOpenReport,
 
     [switch]$AIMode,
-    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
+    [ValidateRange(1,60)][int]$SampleIntervalSeconds = 2,
+    [switch]$NoResourceSampling,
+    [switch]$IncludeDiagnostics
 )
 
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
+. (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
+. (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
 . (Join-Path $PSScriptRoot 'dashboard\Export-Dashboard.ps1')
 
 # ===============================================================================
@@ -1074,35 +1085,43 @@ Write-Info "Duration   : $RecordingSeconds seconds"
 Write-Info "Preparing Defender performance recording..."
 Write-Host ""
 
-$workloadJob = $null
-if ($ValidateLoad) {
-    $workloadScript = Join-Path (Split-Path $MyInvocation.MyCommand.Path -Parent) 'defender-workload.ps1'
-    if (Test-Path $workloadScript) {
-        Write-Info "Launching workload generator in background (mode: $SyntheticWorkloadMode)..."
-        $workloadJob = Start-Job -ScriptBlock {
-            param($script, $seconds, $mode)
-            & $script -DurationSeconds $seconds -Mode $mode
-        } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode
-        Write-OK "Workload job started (Job ID: $($workloadJob.Id))"
-    }
-    else {
-        Write-Bad "Workload script not found at: $workloadScript"
-        Exit-Script 1
-    }
-}
-
+$sampler=$null
+$resourceSamples=@()
+$traceStartMs=0
+$workloadJob=$null
 $workloadOutput = @()
 $recordingSucceeded = $false
 $recordingAttempt = 0
 $maxRecordingAttempts = 2
 $recordingError = $null
 try {
+    if (-not $NoResourceSampling) {
+        try { $sampler = Start-DefenderSampler -IntervalSeconds $SampleIntervalSeconds -Detail }
+        catch { Write-Warn 'Resource counters unavailable. Continuing with scan evidence only.' }
+    }
+    if ($ValidateLoad) {
+        $workloadScript = Join-Path (Split-Path $MyInvocation.MyCommand.Path -Parent) 'defender-workload.ps1'
+        if (Test-Path $workloadScript) {
+            Write-Info "Launching workload generator in background (mode: $SyntheticWorkloadMode)..."
+            $workloadJob = Start-Job -ScriptBlock {
+                param($script, $seconds, $mode)
+                & $script -DurationSeconds $seconds -Mode $mode
+            } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode
+            Write-OK "Workload job started (Job ID: $($workloadJob.Id))"
+        }
+        else {
+            Write-Bad "Workload script not found at: $workloadScript"
+            Exit-Script 1
+        }
+    }
+
     while (-not $recordingSucceeded -and $recordingAttempt -lt $maxRecordingAttempts) {
         $recordingAttempt++
 
         try {
             Write-Info "Starting recording (attempt $recordingAttempt of $maxRecordingAttempts) -- keep your normal workload running..."
             $traceStartedAt = Get-Date
+            $traceStartMs = ([datetimeoffset]$traceStartedAt).ToUnixTimeMilliseconds()
             New-MpPerformanceRecording -RecordTo $etlFile -Seconds $RecordingSeconds -ErrorAction Stop
             $recordingSucceeded = $true
             Write-OK "Recording completed successfully"
@@ -1140,6 +1159,9 @@ catch {
     Exit-Script 1
 }
 finally {
+    if ($sampler) {
+        $resourceSamples=@(Stop-DefenderSampler -Job $sampler -StartMs $traceStartMs -EndMs ($traceStartMs + $RecordingSeconds*1000))
+    }
     if ($workloadJob) {
         if ($recordingSucceeded) {
             Write-Info "Waiting for workload generator to finish..."
@@ -1196,9 +1218,21 @@ $htmlFile = Join-Path $ReportPath "DefenderPerf_$runId.html"
 $aiExportFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-export.json" } else { $null }
 $aiPromptFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-prompt.md" } else { $null }
 
+$resourceSummary = Get-DefenderResourceSummary -Samples $resourceSamples
+$pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds
+Write-Info "Defender CPU evidence: $($pressure.Status). Samples: $($resourceSummary.DefenderCpuSamples)."
+$endpoint = Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$IncludeDiagnostics
 $jsonData = [ordered]@{
+    ResourceSamples = $resourceSamples
+    ResourceSummary = $resourceSummary
+    ResourcePressure = $pressure
+    Endpoint = $endpoint
     ReportMetadata     = [ordered]@{
-        SchemaVersion      = 2
+        SchemaVersion      = 3
+        RecordingStartUnixMs = $traceStartMs
+        LogicalProcessors  = [Environment]::ProcessorCount
+        SampleIntervalSeconds = $SampleIntervalSeconds
+        Kind               = 'Audit'
         RawDurationUnit    = 'ticks'
         TopN               = $TopN
         MinDurationMs      = $MinDurationMs
@@ -1237,6 +1271,7 @@ $jsonData = [ordered]@{
         Paths      = $discoveredExcl.Paths
         Processes  = $discoveredExcl.Processes
         Extensions = $discoveredExcl.Extensions
+        IpAddresses = @(Get-Prop $prefs ExclusionIpAddress | Where-Object { $_ })
     }
     ExclusionGuidance  = $exclusionGuidance
     CABIntelligence    = $cabIntel
@@ -1255,7 +1290,9 @@ $analysis = Get-DefenderRecommendationResult -PerfReport $perfReport -Discovered
     -HighThresholdMs $thresholdHigh -MediumThresholdMs $thresholdMedium -RequireExistingProcessPath -RawTicks
 $script:topScanContexts = $analysis.TopScanContexts
 $script:extensionHotspots = $analysis.ExtensionHotspots
-$script:suggestions = $analysis.Suggestions
+$screen = Select-DefenderReviewCandidates -Analysis $analysis -Pressure $pressure
+$script:suggestions = $screen.Candidates
+$jsonData['WithheldEvidence'] = $screen.Held
 $script:suppressedSuggestions = $analysis.SuppressedCandidates
 
 # ===============================================================================
@@ -1568,7 +1605,7 @@ $jsonData['ExclusionSuggestions'] = @($script:suggestions | ForEach-Object {
             Type = $_.Type; Value = $_.Value; Reason = $_.Reason
             Impact = $_.Impact; Command = $_.Command
             Risk = $_.Risk; Advisory = $_.Advisory; Scope = $_.Scope; Preference = $_.Preference
-            TierOrder = $_.TierOrder; Fallbacks = @($_.Fallbacks)
+            EvidenceMs = $_.EvidenceMs; TierOrder = $_.TierOrder; Fallbacks = @($_.Fallbacks)
             RelativeSharePercent = $_.RelativeSharePercent; RelativeShareBasis = $_.RelativeShareBasis
             ConcentrationPercent = $_.ConcentrationPercent; ConcentrationBasis = $_.ConcentrationBasis
         }
@@ -1600,6 +1637,10 @@ $jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object
         }
     })
 
+$jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
+$jsonData.ReportMetadata['AttributionStatus']=if ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
+    elseif ($script:impactTableRows.Count) { 'Rankings only' }
+    else { 'Inconclusive' }
 $jsonData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
 Write-OK "Updated JSON report: $jsonFile"
 
@@ -1653,6 +1694,8 @@ if ($AIMode) {
             ScanSkips            = Get-Prop $cabIntel 'ScanSkips'
             RecentDetections     = Get-Prop $cabIntel 'RecentDetections'
         }
+        ResourceSummary = $resourceSummary
+        ResourcePressure = $pressure
         ExclusionSuggestions = $jsonData.ExclusionSuggestions
         SuppressedCandidates = $jsonData['SuppressedCandidates']
         TopScanContexts      = @($script:topScanContexts | Select-Object -First 12)
@@ -1776,7 +1819,10 @@ Write-Info "Transcript log          : $script:transcriptFile"
 Write-Info "Exclusion source        : $exclusionSource"
 Write-Host ""
 
-if ($highCount -gt 0) {
+if (-not $script:impactTableRows.Count) {
+    Write-Warn "Inconclusive. No ranked scans were returned. Check active real-time protection, workload timing and filters."
+}
+elseif ($highCount -gt 0) {
     if ($script:suggestions.Count -gt 0) {
         Write-Warn "$highCount HIGH-impact item(s) detected. Review the scan evidence before considering any change."
     }

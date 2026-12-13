@@ -1,0 +1,171 @@
+# Windows performance counters and the common sample format. All reads are local.
+function Get-DefenderProcessGroup([string]$Name) {
+    switch -Regex ($Name) {
+        '^(MsMpEng|MpDefenderCoreService|NisSrv|MpCmdRun|MpCopyAccelerator|MsSense|Sense[A-Za-z]*|SecurityHealthService)$' { return 'Defender' }
+        '^(frx|FSLogix)' { return 'FSLogix' }
+        '^(Ctx|Citrix|wfica|wfcrun|CDViewer|SelfService|BrokerAgent)' { return 'Citrix' }
+        '^(OUTLOOK|WINWORD|EXCEL|POWERPNT|ONENOTE|Teams|ms-teams|OfficeClickToRun)$' { return 'Office' }
+        '^(msedge|chrome|firefox|brave|opera|msedgewebview2)$' { return 'Browsers' }
+        '^(System|Registry|svchost|lsass|winlogon|csrss|services|dwm|explorer|smss|wininit|WmiPrvSE|Memory Compression)$' { return 'Windows' }
+        default { return 'Other' }
+    }
+}
+
+function ConvertTo-DefenderSample {
+    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail, [switch]$Mac)
+    $groups = @{}
+    $top = @()
+    $engine = $null
+    foreach ($row in $Processes) {
+        if (-not $row -or $row.Name -in '_Total','Idle') { continue }
+        $name = $row.Name -replace '#\d+$',''
+        $isEngine = if ($Mac) { $name -in 'wdavdaemon','wdavdaemon_unprivileged' } else { $name -eq 'MsMpEng' }
+        $group = if ($Mac) {
+            if ($name -match '^(wdavdaemon(?:_.*)?|telemetryd_v\d+|com\.microsoft\.wdav\..+|mdatp)$') { 'Defender' } else { 'Other' }
+        } else { Get-DefenderProcessGroup $name }
+        if (-not $Detail -and $group -ne 'Defender') { continue }
+        if (-not $groups.ContainsKey($group)) {
+            $groups[$group] = [ordered]@{ Group=$group; Cpu=0.0; MiB=0.0; IoMiBs=0.0; Count=0 }
+        }
+        $g = $groups[$group]
+        $g.Count++
+        $pct = if ($Cores -gt 0 -and $null -ne $row.PercentProcessorTime) { [double]$row.PercentProcessorTime / $Cores }
+        $mb = if ($null -ne $row.WorkingSet) { [double]$row.WorkingSet / 1MB }
+        $io = if ($null -ne $row.IOReadBytesPersec -and $null -ne $row.IOWriteBytesPersec) {
+            ([double]$row.IOReadBytesPersec + [double]$row.IOWriteBytesPersec) / 1MB
+        }
+        if ($null -ne $pct -and $pct -ge 0 -and $pct -le 100 -and $null -ne $g.Cpu) { $g.Cpu += $pct } else { $g.Cpu = $null }
+        if ($null -ne $mb -and $null -ne $g.MiB) { $g.MiB += $mb } else { $g.MiB = $null }
+        if ($null -ne $io -and $null -ne $g.IoMiBs) { $g.IoMiBs += $io } else { $g.IoMiBs = $null }
+        if ($isEngine -and $null -ne $pct -and $pct -le 100) { $engine = [double]$engine + $pct }
+        if ($Detail -and $null -ne $pct -and $pct -gt 0) {
+            $top += [pscustomobject]@{ Name=$name; Group=$group; Cpu=[Math]::Round($pct,2); MiB=$mb; IoMiBs=$io }
+        }
+    }
+    foreach ($g in $groups.Values) {
+        foreach ($k in 'Cpu','MiB','IoMiBs') {
+            if ($null -ne $g[$k]) { $g[$k] = [Math]::Round($g[$k],3) }
+        }
+        if ($g.Cpu -gt 100) { $g.Cpu = $null }
+    }
+    $av = $groups['Defender']
+    $sample = [ordered]@{
+        AtMs = $AtMs
+        Cores = $Cores
+        HostCpu = if ($null -ne $Cpu -and $Cpu -ge 0 -and $Cpu -le 100) { [double]$Cpu } else { $null }
+        HostRam = if ($Memory -and $Memory.TotalVisibleMemorySize -gt 0 -and $null -ne $Memory.FreePhysicalMemory -and
+                      $Memory.FreePhysicalMemory -le $Memory.TotalVisibleMemorySize) {
+            [Math]::Round(100.0 * (1 - [double]$Memory.FreePhysicalMemory / $Memory.TotalVisibleMemorySize),2)
+        } else { $null }
+        EngineCpu = if ($null -ne $engine -and $engine -le 100) { [Math]::Round($engine,3) } else { $null }
+        DefenderCpu = if ($av -and $null -ne $engine) { $av.Cpu } else { $null }
+        DefenderMiB = if ($av -and $null -ne $engine) { $av.MiB } else { $null }
+        DefenderIoMiBs = if ($av -and $null -ne $engine) { $av.IoMiBs } else { $null }
+    }
+    if ($Detail) {
+        $sample.Groups = @($groups.Values | ForEach-Object { [pscustomobject]$_ } | Sort-Object Group)
+        $sample.Top = @($top | Sort-Object Cpu -Descending | Select-Object -First 5)
+    }
+    [pscustomobject]$sample
+}
+
+function Get-MsDefenderResourceSample {
+    <#
+    .SYNOPSIS
+        Read host CPU, memory and Defender process counters. Missing readings stay null.
+    #>
+    [CmdletBinding()]
+    param([switch]$Detail)
+    if ($PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS) {
+        . (Join-Path $PSScriptRoot 'Mac.ps1')
+        return Get-MacDefenderSample -Detail:$Detail
+    }
+    if ($env:OS -ne 'Windows_NT') { throw 'Resource sampling requires Windows or macOS.' }
+    $query = @{ ErrorAction='Stop'; OperationTimeoutSec=5 }
+    $cpu = $memory = $processes = $null
+    try { $cpu = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -Property PercentProcessorTime @query).PercentProcessorTime } catch { Write-Verbose $_ }
+    try { $memory = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory @query } catch { Write-Verbose $_ }
+    try {
+        $params = @{ ClassName='Win32_PerfFormattedData_PerfProc_Process'; Property=@('Name','PercentProcessorTime','WorkingSet','IOReadBytesPersec','IOWriteBytesPersec') }
+        if (-not $Detail) {
+            $params.Filter = "Name LIKE 'MsMpEng%' OR Name LIKE 'Mp%' OR Name LIKE 'NisSrv%' OR Name LIKE 'MsSense%' OR Name LIKE 'Sense%' OR Name LIKE 'SecurityHealthService%'"
+        }
+        $processes = @(Get-CimInstance @params @query)
+    } catch { Write-Verbose $_ }
+    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores ([Environment]::ProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail
+}
+
+function Start-DefenderSampler {
+    param([int]$IntervalSeconds=2, [switch]$Detail)
+    # The recording cmdlet blocks its caller. Prime the independent sampler before
+    # timing and discard samples outside the final successful recording attempt.
+    $job = Start-Job -ScriptBlock {
+        param($Source,$Interval,$Full)
+        $ErrorActionPreference = 'Stop'
+        . $Source
+        while ($true) {
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Get-MsDefenderResourceSample -Detail:$Full | ConvertTo-Json -Compress -Depth 6
+            Start-Sleep -Milliseconds ([math]::Max(50, $Interval*1000 - [int]$clock.ElapsedMilliseconds))
+        }
+    } -ArgumentList (Join-Path $PSScriptRoot 'Resources.ps1'),$IntervalSeconds,([bool]$Detail) -ErrorAction Stop
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($job.ChildJobs[0].Output.Count -eq 0 -and $job.State -in 'NotStarted','Running' -and $clock.Elapsed.TotalSeconds -lt 8) {
+        Start-Sleep -Milliseconds 100
+    }
+    return $job
+}
+
+function Stop-DefenderSampler {
+    param($Job,[long]$StartMs,[long]$EndMs)
+    if (-not $Job) { return }
+    try {
+        Stop-Job -Job $Job -ErrorAction SilentlyContinue
+        foreach ($line in @(Receive-Job -Job $Job -ErrorAction SilentlyContinue)) {
+            try {
+                $sample = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+                if ($sample.AtMs -ge $StartMs -and $sample.AtMs -le $EndMs) { $sample }
+            } catch { Write-Verbose 'Incomplete resource reading omitted.' }
+        }
+    } finally { Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-DefenderResourceSummary {
+    param([array]$Samples)
+    $out = [ordered]@{ Count=@($Samples | Where-Object { $_ }).Count }
+    foreach ($key in 'DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam') {
+        $values = @(foreach ($s in $Samples) {
+            $v = Get-Prop $s $key
+            if ($v -is [ValueType] -and $v -isnot [bool] -and $v -ge 0 -and [double]$v -lt [double]::PositiveInfinity) { [double]$v }
+        })
+        $out[$key+'Samples'] = $values.Count
+        $stats = $values | Measure-Object -Average -Maximum
+        $out[$key+'Mean'] = if ($values.Count) { [Math]::Round($stats.Average,3) }
+        $out[$key+'Peak'] = if ($values.Count) { [Math]::Round($stats.Maximum,3) }
+    }
+    [pscustomobject]$out
+}
+
+function Get-DefenderPressure {
+    param($Summary,[double]$Seconds,[double]$IntervalSeconds=2)
+    $expected = [math]::Max(1,$Seconds / $IntervalSeconds)
+    $coverage = [math]::Min(100,[math]::Round(100*$Summary.DefenderCpuSamples / $expected,1))
+    $state = if ($Summary.DefenderCpuSamples -lt 3 -or $coverage -lt 70) { 'Unknown' }
+        elseif ($Summary.DefenderCpuMean -ge 15 -or $Summary.DefenderCpuPeak -ge 30) { 'Elevated' }
+        else { 'Below threshold' }
+    [pscustomobject]@{ Status=$state; CoveragePct=$coverage; MeanThreshold=15; PeakThreshold=30; MinimumTargetShare=20; MinimumTargetMs=2000 }
+}
+
+function Select-DefenderReviewCandidates {
+    param($Analysis,$Pressure)
+    $keep=[Collections.Generic.List[object]]::new()
+    $held=[Collections.Generic.List[object]]::new()
+    foreach ($item in $Analysis.Suggestions) {
+        $reason = if ($Pressure.Status -ne 'Elevated') { "Defender CPU evidence is $($Pressure.Status)." }
+            elseif ($item.EvidenceMs -lt $Pressure.MinimumTargetMs) { 'Less than two seconds of scan evidence.' }
+            elseif ($item.RelativeSharePercent -lt $Pressure.MinimumTargetShare) { 'Less than 20% of this ranked category.' }
+        if ($reason) { $held.Add([pscustomobject]@{Item=$item.Value;Reason=$reason;DurationMs=$item.EvidenceMs;SharePct=$item.RelativeSharePercent}) }
+        else { $keep.Add($item) }
+    }
+    [pscustomobject]@{Candidates=$keep.ToArray();Held=$held.ToArray()}
+}

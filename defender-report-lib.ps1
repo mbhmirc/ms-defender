@@ -31,17 +31,21 @@ function Get-DefenderCabExclusions {
     # A new key always ends the preceding section, even without a blank line.
     param([AllowEmptyString()][string]$Content)
     $found = @{
+        IpAddresses = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         Paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         Processes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         Extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     }
+    $records = [Collections.Generic.List[object]]::new()
     $section = $null
+    $store = $null
     foreach ($line in ($Content -split '\r?\n')) {
         $entry = $line.Trim()
         if ($entry -match '^(?:\[|HKLM[:\\]|HKEY_LOCAL_MACHINE\\)') {
             $section = $null
-            if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?:Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(Paths|Processes|Extensions)\]?$') {
-                $section = $Matches[1]
+            if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?<policy>Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(?<section>Paths|Processes|Extensions|IpAddresses)\]?$') {
+                $section = $Matches['section']
+                $store = if ($Matches['policy']) { 'Policy registry' } else { 'Local registry' }
             }
             continue
         }
@@ -55,9 +59,14 @@ function Get-DefenderCabExclusions {
         else { continue }
         if (-not $value -or $value -eq '(Default)') { continue }
         if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
-        if ($value) { [void]$found[$section].Add($value) }
+        if ($value) {
+            [void]$found[$section].Add($value)
+            $records.Add([pscustomobject]@{ Type=$section; Value=$value; Source=$store })
+        }
     }
     [pscustomobject]@{
+        Evidence=$records.ToArray()
+        IpAddresses=@($found.IpAddresses | Sort-Object)
         Paths = @($found.Paths | Sort-Object)
         Processes = @($found.Processes | Sort-Object)
         Extensions = @($found.Extensions | Sort-Object)
@@ -76,9 +85,17 @@ function Convert-DisabledFlagToEnabled($Value) {
     }
 }
 
+# A saved Windows report may be reviewed on a host with a different separator.
+function Get-ReportLeaf([string]$Path) {
+    return ($Path -split '[\\/]')[-1]
+}
+
 function Get-PathDirectory([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
     try {
+        if ([IO.Path]::DirectorySeparatorChar -eq '/' -and $Path.Contains('\')) {
+            return [IO.Path]::GetDirectoryName($Path.Replace('\','/')).Replace('/','\')
+        }
         return [System.IO.Path]::GetDirectoryName($Path)
     }
     catch {
@@ -208,7 +225,7 @@ function Convert-FolderAggregateMapToRows {
         $topProcessEntry = @($entry.ProcessDurations.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1)
         $topProcessKey = if ($topProcessEntry.Count -gt 0) { [string]$topProcessEntry[0].Key } else { $null }
         $topProcessPath = if ($topProcessKey -and -not $topProcessKey.StartsWith('Image:', [System.StringComparison]::OrdinalIgnoreCase)) { $topProcessKey } else { $null }
-        $topProcessImage = if ($topProcessPath) { [IO.Path]::GetFileName($topProcessPath) } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
+        $topProcessImage = if ($topProcessPath) { (Get-ReportLeaf $topProcessPath) } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
         $shareOfObserved = if ($ObservedDurationMs -gt 0) { [math]::Round(($entry.TotalDurationMs / $ObservedDurationMs) * 100, 1) } else { 0 }
 
         [PSCustomObject]@{
@@ -411,7 +428,7 @@ function Get-DefenderTopScanContexts {
             $durationMs = Get-DurationMs -RawTicks:$RawTicks $scan
             $scanPath = if (Get-Prop $scan 'Path') { $scan.Path } elseif (Get-Prop $scan 'File') { $scan.File } elseif (Get-Prop $scan 'Process') { $scan.Process } else { '<unresolved scan target>' }
             $processPath = if (Get-Prop $scan 'ProcessPath') { $scan.ProcessPath } elseif (Get-Prop $scan 'Process') { $scan.Process } else { $null }
-            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { [IO.Path]::GetFileName($processPath) } else { $null }
+            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { (Get-ReportLeaf $processPath) } else { $null }
             $relatedFolderMap = @{}
             $commentSamples = [System.Collections.Generic.List[string]]::new()
             $scanComments = @()
@@ -450,6 +467,10 @@ function Get-DefenderTopScanContexts {
                 EstimatedImpact  = Get-ImpactLevel -DurationMs $durationMs -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
                 DurationMs       = [math]::Round($durationMs, 2)
                 Duration         = Format-Duration $durationMs
+                StartUnixMs      = $(try {
+                    $rawStart=Get-Prop $scan 'StartTime'
+                    if ($rawStart) { [datetimeoffset]::FromFileTime([long]$rawStart).ToUnixTimeMilliseconds() }
+                } catch { $null })
                 StartTimeLocal   = Convert-FileTimeValueToLocalText (Get-Prop $scan 'StartTime')
                 ScanType         = if (Get-Prop $scan 'ScanType') { $scan.ScanType } else { 'n/a' }
                 Reason           = Get-Prop $scan 'Reason'
@@ -610,7 +631,7 @@ function Get-DefenderRecommendationResult {
             $procPath = if ((Get-Prop $scan 'ProcessPath') -and $scan.ProcessPath) { $scan.ProcessPath } elseif ((Get-Prop $scan 'Process') -and $scan.Process) { $scan.Process } else { $null }
             if (-not $scanPath -or -not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:$RequireExistingProcessPath)) { continue }
 
-            $procName = [IO.Path]::GetFileName($procPath)
+            $procName = (Get-ReportLeaf $procPath)
             if (-not $procName) { $procName = $procPath }
             if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
             if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
@@ -634,6 +655,7 @@ function Get-DefenderRecommendationResult {
             $processFallback = New-RankedFallback -TierOrder 4 -Label 'Exact process fallback' -Command (Format-ExclusionProcessCommand -ProcessPath $procPath)
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopScanMs
             $suggestions.Add([PSCustomObject]@{
+                    EvidenceMs = $ms
                     Type     = 'ContextualPath'
                     Value    = "$target <= $procName"
                     Reason   = "On-access scans in this folder by $procName consumed $(Format-Duration $ms)"
@@ -661,10 +683,10 @@ function Get-DefenderRecommendationResult {
             if ($ms -lt $MediumThresholdMs) { continue }
             $procPath = if ((Get-Prop $processEntry 'Process') -and $processEntry.Process) { $processEntry.Process } elseif ((Get-Prop $processEntry 'ProcessPath') -and $processEntry.ProcessPath) { $processEntry.ProcessPath } else { continue }
             # The temporary native helper is normally gone by analysis time.
-            $isHelper = [IO.Path]::GetFileName($procPath) -in $riskCatalog.ValidationOnlyProcesses
+            $isHelper = (Get-ReportLeaf $procPath) -in $riskCatalog.ValidationOnlyProcesses
             if (-not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:($RequireExistingProcessPath -and -not $isHelper))) { continue }
 
-            $procName = [IO.Path]::GetFileName($procPath)
+            $procName = (Get-ReportLeaf $procPath)
             if (-not $procName) { $procName = $procPath }
             if ($riskCatalog.ValidationOnlyProcesses -contains $procName) {
                 $relSharePct = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
@@ -695,6 +717,7 @@ function Get-DefenderRecommendationResult {
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
 
             $suggestions.Add([PSCustomObject]@{
+                    EvidenceMs = $ms
                     Type     = 'Process'
                     Value    = $procPath
                     Reason   = "Process consumed $(Format-Duration $ms) of scan time"
@@ -782,7 +805,7 @@ function Get-DefenderRecommendationResult {
                     (Test-EligibleProcessPath -Path $recommendedFolder.TopProcessPath -RequireExistingPath:$RequireExistingProcessPath) -and
                     -not (Test-PathStartsWithAnyPrefix -Path $recommendedFolder.TopProcessPath -Prefixes $riskCatalog.DangerousPathPrefixes) -and
                     (Test-SafeSuggestedProcessPath -Path $recommendedFolder.TopProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
-                    $topProcessName = [IO.Path]::GetFileName($recommendedFolder.TopProcessPath)
+                    $topProcessName = (Get-ReportLeaf $recommendedFolder.TopProcessPath)
                     if ($topProcessName -and ($riskCatalog.DangerousProcesses -notcontains $topProcessName.ToLowerInvariant())) {
                         $contextualProcessPath = $recommendedFolder.TopProcessPath
                     }
@@ -853,7 +876,7 @@ function Get-DefenderRecommendationResult {
 
                 if ($ContextualExclusionsSupported -and
                     $hotspot[0].DominantProcessPath -and
-                    ($riskCatalog.DangerousProcesses -notcontains [IO.Path]::GetFileName($hotspot[0].DominantProcessPath)) -and
+                    ($riskCatalog.DangerousProcesses -notcontains (Get-ReportLeaf $hotspot[0].DominantProcessPath)) -and
                     (Test-EligibleProcessPath -Path $hotspot[0].DominantProcessPath) -and
                     (Test-SafeSuggestedProcessPath -Path $hotspot[0].DominantProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
                     $suppressedCommands = @(
@@ -895,6 +918,7 @@ function Get-DefenderRecommendationResult {
             if ([string]::IsNullOrWhiteSpace($command)) { continue }
 
             $suggestions.Add([PSCustomObject]@{
+                    EvidenceMs = $ms
                     Type     = $suggestionType
                     Value    = $suggestionValue
                     Reason   = $reason
@@ -978,6 +1002,8 @@ function Get-NormalizedTextLines([string]$Path) {
     return @($content -split '\r?\n')
 }
 
+. (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
+
 function Get-DefenderCabIntelligenceFromExtractedDirectory {
     param(
         [Parameter(Mandatory)][string]$ExtractedDirectory
@@ -988,16 +1014,34 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     }
 
     $cabIntel = [ordered]@{}
+    $settingsEvidence = @()
+    $effectiveLists = @()
 
     $effConfigFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter "MPSupportEffectiveConfig.json" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($effConfigFile) {
         try {
-            $effConfig = Get-Content -LiteralPath $effConfigFile.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $config = ConvertFrom-Json -InputObject (Read-NormalizedTextFile $effConfigFile.FullName) -ErrorAction Stop
+            $projection = ConvertFrom-SupportSettings $config
+            $effConfig = $projection.Values
+            $settingsEvidence = $projection.Evidence
+            $effectiveLists = $projection.Lists
+            $cabIntel['Settings'] = $projection.Settings
+            $cabIntel['SettingsSummary'] = $projection.Summary
             $disableRealtimeMonitoring = Get-Prop $effConfig 'DisableRealtimeMonitoring'
             $disableBehaviorMonitoring = Get-Prop $effConfig 'DisableBehaviorMonitoring'
             $disableIOAVProtection = Get-Prop $effConfig 'DisableIOAVProtection'
             $disableScriptScanning = Get-Prop $effConfig 'DisableScriptScanning'
             $cabIntel['EffectiveConfig'] = [PSCustomObject][ordered]@{
+                DisableLocalAdminMerge        = Get-Prop $effConfig 'DisableLocalAdminMerge'
+                HideExclusionsFromLocalAdmins = Get-Prop $effConfig 'HideExclusionsFromLocalAdmins'
+                HideExclusionsFromLocalUsers  = Get-Prop $effConfig 'HideExclusionsFromLocalUsers'
+                DisableAutoExclusions         = Get-Prop $effConfig 'DisableAutoExclusions'
+                TPExclusions                  = Get-Prop $effConfig 'TPExclusions'
+                EnableNetworkProtection       = Get-Prop $effConfig 'EnableNetworkProtection'
+                EnableControlledFolderAccess  = Get-Prop $effConfig 'EnableControlledFolderAccess'
+                ScanAvgCPULoadFactor          = Get-Prop $effConfig 'ScanAvgCPULoadFactor'
+                SignatureUpdateInterval       = Get-Prop $effConfig 'SignatureUpdateInterval'
+                LastSignatureUpdateResult     = Get-Prop $effConfig 'LastSignatureUpdateResult'
                 CloudProtection               = Get-Prop $effConfig 'MAPSReporting'
                 CloudBlockLevel               = Get-Prop $effConfig 'CloudBlockLevel'
                 SubmitSamplesConsent          = Get-Prop $effConfig 'SubmitSamplesConsent'
@@ -1155,7 +1199,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             $cloudOperationalEvents['LatestEngineVersion'] = $Matches[1].Trim()
         }
 
-        foreach ($eventChunk in ($operationalEventsContent -split '(?=\*{20,})')) {
+        foreach ($eventChunk in ($operationalEventsContent -split '\*{20,}')) {
             if ($recentCloudEvents.Count -ge 5) { break }
             if ($eventChunk -notmatch 'used cloud protection to get additional security intelligence') { continue }
 
@@ -1293,7 +1337,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $processExclusions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $extensionExclusions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-        foreach ($mpLogFile in $mpLogFiles | Select-Object -First 3) {
+        foreach ($mpLogFile in $mpLogFiles) {
             $mpLogLines = @(Get-NormalizedTextLines $mpLogFile.FullName)
             $currentImpactRecord = $null
             $currentTimestamp = $null
@@ -1311,6 +1355,12 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
                 $trimmedLine = $line.Trim()
                 if ($trimmedLine -match '^(?<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)') {
                     $currentTimestamp = $Matches['timestamp']
+                    $trimmedLine=$trimmedLine.Substring($currentTimestamp.Length).TrimStart()
+                }
+                if ($currentImpactRecord -and $currentImpactRecord.Contains('EstimatedImpact') -and
+                    $trimmedLine -match '^(ProcessImageName|ProcessPath|ProcessName|ImageName)\s*[:=]') {
+                    $impactRecords.Add([PSCustomObject]$currentImpactRecord)
+                    $currentImpactRecord=$null
                 }
 
                 if ($trimmedLine -match '^PathExclusion:\s*(.+)$') {
@@ -1395,7 +1445,8 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
 
         if ($impactRecords.Count -gt 0) {
-            $mpLogHighlights['ImpactRecords'] = @($impactRecords | Select-Object -First 10)
+            $mpLogHighlights['ImpactRecordCount'] = $impactRecords.Count
+            $mpLogHighlights['ImpactRecords'] = @($impactRecords | Sort-Object Timestamp -Descending | Select-Object -First 500)
         }
 
         if ($mpLogHighlights.Count -gt 0) {
@@ -1437,7 +1488,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $skipReasons = @{}
         $totalSkips = 0
         foreach ($scanSkipFile in $scanSkipFiles) {
-            foreach ($line in (Get-Content $scanSkipFile.FullName -ErrorAction SilentlyContinue)) {
+            foreach ($line in (Get-Content -LiteralPath $scanSkipFile.FullName -ErrorAction SilentlyContinue)) {
                 if ($line -match 'Reason\[(.+?)\]') {
                     $reason = $Matches[1]
                     if (-not $skipReasons.ContainsKey($reason)) { $skipReasons[$reason] = 0 }
@@ -1459,7 +1510,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     if ($detectionFiles) {
         $detections = [System.Collections.Generic.List[string]]::new()
         foreach ($detectionFile in $detectionFiles) {
-            foreach ($line in (Get-Content $detectionFile.FullName -ErrorAction SilentlyContinue)) {
+            foreach ($line in (Get-Content -LiteralPath $detectionFile.FullName -ErrorAction SilentlyContinue)) {
                 if ($line -match 'threat|detection|quarantine' -and $line -notmatch '^[\d-]+T[\d:.]+ (Version|Service started)') {
                     $detections.Add($line.Trim())
                 }
@@ -1471,7 +1522,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     $fltmcFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'FltmcInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($fltmcFile) {
         $drivers = [System.Collections.Generic.List[object]]::new()
-        foreach ($line in (Get-Content $fltmcFile.FullName -ErrorAction SilentlyContinue)) {
+        foreach ($line in (Get-Content -LiteralPath $fltmcFile.FullName -ErrorAction SilentlyContinue)) {
             if ($line -match '^\S+\s+\d+\s+\d+') {
                 $parts = $line.Trim() -split '\s+'
                 $drivers.Add([PSCustomObject][ordered]@{
@@ -1489,7 +1540,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
     $ifeoFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'IFEO.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($ifeoFile) {
-        $ifeoContent = Get-Content $ifeoFile.FullName -Raw -ErrorAction SilentlyContinue
+        $ifeoContent = Get-Content -LiteralPath $ifeoFile.FullName -Raw -ErrorAction SilentlyContinue
         $debuggerHijacks = [System.Collections.Generic.List[string]]::new()
         if ($ifeoContent -match 'Debugger') {
             foreach ($ifeoLine in ($ifeoContent -split '\r?\n')) {
@@ -1504,5 +1555,9 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
+    $origin = Get-SupportPolicyEvidence $ExtractedDirectory $settingsEvidence $effectiveLists (Get-Prop $cabIntel MPLogHighlights)
+    $cabIntel['ExclusionEvidence']=$origin.Evidence
+    $cabIntel['ChangeHistory']=$origin.History
+    $cabIntel['PolicySummary']=$origin.Summary
     return [PSCustomObject]$cabIntel
 }

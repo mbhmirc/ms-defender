@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oBdX0bGMM3NSvKJVTPHf79+6790HegeW1ve7/A2/ffE='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-c7OxsyBVdvjh1CiAG5mYUxDW5bFsyld7c9gvx9QLrlQ='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Defender · Performance advisor</title>
 <style>:root {
@@ -223,6 +223,29 @@ details p,details li {margin:9px 0}
   nav button {display:flex;flex-direction:column;justify-content:center;gap:4px;width:100%;margin:0;padding:7px 2px;font-size:11.5px}
   nav .count {display:none}
 }
+
+/* Interactive resource timeline and area-proportional treemap */
+.mosaic{height:clamp(310px,32vw,520px);position:relative;border-radius:12px;overflow:hidden}
+.tile{position:absolute;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;min-height:0;min-width:0;padding:0;border:2px solid var(--surface);border-radius:8px;color:white;overflow:hidden;text-align:left;gap:4px;container-type:size}
+.tile:hover,.tile:focus-visible{filter:brightness(1.13);outline:3px solid var(--ink);outline-offset:-4px;z-index:1}
+.tile strong,.tile span{padding:0 12px;max-width:100%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;display:block}
+.tile strong{font-size:clamp(14px,1.35vw,22px)}
+.tile span{padding-bottom:12px;font-size:12px;opacity:.92}
+@container(max-height:68px) or (max-width:125px){.tile span{display:none}.tile strong{padding:5px;font-size:12px}}
+@container(max-height:29px) or (max-width:52px){.tile strong{display:none}}
+.run-times,.plot-tools,.limits,.readings{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.run-times,.readings,.limits,.chart-scale{font-size:12px;color:var(--muted)}
+.plot-tools,.limits{justify-content:space-between}
+.swatch{width:10px;height:10px;border-radius:3px}
+.chart-zone{display:grid;grid-template-columns:42px minmax(0,1fr);margin:14px 0 0}
+.chart-zone svg{width:100%;height:230px;cursor:crosshair;touch-action:pan-y}
+.chart-scale{display:flex;flex-direction:column;justify-content:space-between;padding:11px 0 13px;text-align:right}
+.limits{grid-column:2;padding:0 1%;gap:3px}
+.scrub{accent-color:var(--accent);padding:0;width:calc(100% - 42px);margin:0 0 0 42px}
+.readings{border-radius:9px;padding:12px;background:var(--subtle)}
+.readings strong,.readings b{color:var(--ink)}
+.panel-head{flex-wrap:wrap}
+@media print{.scrub{display:none}.chart-zone,.mosaic{break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -292,7 +315,7 @@ details p,details li {margin:9px 0}
 <tr><td>Scan</td><td>Scan 12</td><td>106</td><td>1</td></tr>
 <tr><td>Scan</td><td>Scan 11</td><td>100</td><td>1</td></tr>
 </tbody></table>
-<h2>Host 01 &middot; Run 2</h2>
+<h2>Host 02 &middot; Run 2</h2>
 <table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>
 <tr><td>Process</td><td>Process 01</td><td>14166</td><td>1252</td></tr>
 <tr><td>Extension</td><td>Extension 01</td><td>13285</td><td>1252</td></tr>
@@ -331,7 +354,7 @@ details p,details li {margin:9px 0}
 <tr><td>Scan</td><td>Scan 12</td><td>155</td><td>1</td></tr>
 <tr><td>Scan</td><td>Scan 11</td><td>100</td><td>1</td></tr>
 </tbody></table>
-<h2>Host 01 &middot; Run 3</h2>
+<h2>Host 02 &middot; Run 3</h2>
 <table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>
 <tr><td>Process</td><td>Process 01</td><td>18640</td><td>1648</td></tr>
 <tr><td>Extension</td><td>Extension 01</td><td>17480</td><td>1648</td></tr>
@@ -374,7 +397,7 @@ details p,details li {margin:9px 0}
   </main>
 </div>
 <dialog id="detail" aria-labelledby="detail-title"></dialog>
-<script id="report-data" type="application/json">{"Reports":[{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 1","RecordDuration":180,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":626,"DurationMs":7083,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":626,"DurationMs":6642,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":1727,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":864,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":576,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":288,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1017,"DurationMs":9258,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1017,"DurationMs":9889,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":2571,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1286,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":857,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":428,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":634,"DurationMs":5213,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":634,"DurationMs":4802,"Impact":"MEDIUM"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1249,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":624,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":416,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":208,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":233,"DurationMs":1166,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":233,"DurationMs":1353,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":352,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":176,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":117,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":100,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":216,"DurationMs":1421,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":216,"DurationMs":1595,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":415,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":208,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":138,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":100,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":183,"DurationMs":1155,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":183,"DurationMs":1228,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":319,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":160,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":106,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":6642,"Count":626,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":9889,"Count":1017,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":4802,"Count":634,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":1353,"Count":233,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":1595,"Count":216,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1228,"Count":183,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}]},{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 2","RecordDuration":300,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":1252,"DurationMs":14166,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":1252,"DurationMs":13285,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":3454,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":1727,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":1151,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":576,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1389,"DurationMs":12645,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1389,"DurationMs":13507,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":3512,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1756,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":1171,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":585,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":986,"DurationMs":8109,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":986,"DurationMs":7470,"Impact":"HIGH"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1942,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":971,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":647,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":324,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":631,"DurationMs":3156,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":631,"DurationMs":3662,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":952,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":476,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":317,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":159,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":417,"DurationMs":2744,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":417,"DurationMs":3080,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":801,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":400,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":267,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":134,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":267,"DurationMs":1680,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":267,"DurationMs":1786,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":464,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":232,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":155,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":13285,"Count":1252,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":13507,"Count":1389,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":7470,"Count":986,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":3662,"Count":631,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":3080,"Count":417,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1786,"Count":267,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}]},{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 3","RecordDuration":300,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":1648,"DurationMs":18640,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":1648,"DurationMs":17480,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":4545,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":2272,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":1515,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":758,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1240,"DurationMs":11290,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1240,"DurationMs":12060,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":3136,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1568,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":1045,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":523,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":880,"DurationMs":7240,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":880,"DurationMs":6670,"Impact":"HIGH"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1734,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":867,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":578,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":289,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":686,"DurationMs":3430,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":686,"DurationMs":3980,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":1035,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":518,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":345,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":172,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":372,"DurationMs":2450,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":372,"DurationMs":2750,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":715,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":358,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":238,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":119,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":278,"DurationMs":1750,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":278,"DurationMs":1860,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":484,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":242,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":161,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":17480,"Count":1648,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":12060,"Count":1240,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":6670,"Count":880,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":3980,"Count":686,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":2750,"Count":372,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1860,"Count":278,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}]}],"Comparison":null}</script>
+<script id="report-data" type="application/json">{"Reports":[{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 1","RecordDuration":180,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true,"SampleIntervalSeconds":5,"WorkloadId":"Workload 01"},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":626,"DurationMs":7083,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":626,"DurationMs":6642,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":1727,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":864,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":576,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":288,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1017,"DurationMs":9258,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1017,"DurationMs":9889,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":2571,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1286,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":857,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":428,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":634,"DurationMs":5213,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":634,"DurationMs":4802,"Impact":"MEDIUM"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1249,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":624,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":416,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":208,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":233,"DurationMs":1166,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":233,"DurationMs":1353,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":352,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":176,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":117,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":100,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":216,"DurationMs":1421,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":216,"DurationMs":1595,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":415,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":208,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":138,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":100,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":183,"DurationMs":1155,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":183,"DurationMs":1228,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":319,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":160,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":106,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":6642,"Count":626,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":9889,"Count":1017,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":4802,"Count":634,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":1353,"Count":233,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":1595,"Count":216,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1228,"Count":183,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}],"ResourceSamples":[{"AtMs":0.0,"DefenderCpu":4.6,"EngineCpu":2.5999999999999996,"DefenderMiB":352,"DefenderIoMiBs":6.2,"HostCpu":38.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":5000.0,"DefenderCpu":5.1,"EngineCpu":3.0999999999999996,"DefenderMiB":357,"DefenderIoMiBs":6.9,"HostCpu":44.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":10000.0,"DefenderCpu":13.4,"EngineCpu":11.4,"DefenderMiB":362,"DefenderIoMiBs":18.1,"HostCpu":57.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":15000.0,"DefenderCpu":15.5,"EngineCpu":13.5,"DefenderMiB":367,"DefenderIoMiBs":20.9,"HostCpu":64.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":20000.0,"DefenderCpu":10.0,"EngineCpu":8.0,"DefenderMiB":372,"DefenderIoMiBs":13.5,"HostCpu":64.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":25000.0,"DefenderCpu":11.5,"EngineCpu":9.5,"DefenderMiB":377,"DefenderIoMiBs":15.5,"HostCpu":48.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":30000.0,"DefenderCpu":12.8,"EngineCpu":10.8,"DefenderMiB":382,"DefenderIoMiBs":17.3,"HostCpu":54.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":35000.0,"DefenderCpu":19.9,"EngineCpu":17.9,"DefenderMiB":387,"DefenderIoMiBs":26.9,"HostCpu":66.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":40000.0,"DefenderCpu":20.4,"EngineCpu":18.4,"DefenderMiB":392,"DefenderIoMiBs":27.5,"HostCpu":72.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":45000.0,"DefenderCpu":11.5,"EngineCpu":9.5,"DefenderMiB":397,"DefenderIoMiBs":15.5,"HostCpu":46.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":50000.0,"DefenderCpu":9.5,"EngineCpu":7.5,"DefenderMiB":402,"DefenderIoMiBs":12.8,"HostCpu":49.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":55000.0,"DefenderCpu":7.7,"EngineCpu":5.7,"DefenderMiB":407,"DefenderIoMiBs":10.4,"HostCpu":52.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":60000.0,"DefenderCpu":12.5,"EngineCpu":10.5,"DefenderMiB":412,"DefenderIoMiBs":16.9,"HostCpu":62.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":65000.0,"DefenderCpu":13.0,"EngineCpu":11.0,"DefenderMiB":352,"DefenderIoMiBs":17.6,"HostCpu":68.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":70000.0,"DefenderCpu":4.8,"EngineCpu":2.8,"DefenderMiB":357,"DefenderIoMiBs":6.5,"HostCpu":42.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":75000.0,"DefenderCpu":5.1,"EngineCpu":3.0999999999999996,"DefenderMiB":362,"DefenderIoMiBs":6.9,"HostCpu":48.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":80000.0,"DefenderCpu":6.5,"EngineCpu":4.5,"DefenderMiB":367,"DefenderIoMiBs":8.8,"HostCpu":54.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":85000.0,"DefenderCpu":14.5,"EngineCpu":12.5,"DefenderMiB":372,"DefenderIoMiBs":19.6,"HostCpu":67.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":90000.0,"DefenderCpu":18.6,"EngineCpu":16.6,"DefenderMiB":377,"DefenderIoMiBs":25.1,"HostCpu":54.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":95000.0,"DefenderCpu":12.1,"EngineCpu":10.1,"DefenderMiB":382,"DefenderIoMiBs":16.3,"HostCpu":53.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":100000.0,"DefenderCpu":12.8,"EngineCpu":10.8,"DefenderMiB":387,"DefenderIoMiBs":17.3,"HostCpu":58.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":105000.0,"DefenderCpu":13.0,"EngineCpu":11.0,"DefenderMiB":392,"DefenderIoMiBs":17.6,"HostCpu":64.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":110000.0,"DefenderCpu":18.3,"EngineCpu":16.3,"DefenderMiB":397,"DefenderIoMiBs":24.7,"HostCpu":52.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":115000.0,"DefenderCpu":19.7,"EngineCpu":17.7,"DefenderMiB":402,"DefenderIoMiBs":26.6,"HostCpu":58.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":120000.0,"DefenderCpu":9.5,"EngineCpu":7.5,"DefenderMiB":407,"DefenderIoMiBs":12.8,"HostCpu":53.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":125000.0,"DefenderCpu":7.3,"EngineCpu":5.3,"DefenderMiB":412,"DefenderIoMiBs":9.9,"HostCpu":56.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":130000.0,"DefenderCpu":5.7,"EngineCpu":3.7,"DefenderMiB":352,"DefenderIoMiBs":7.7,"HostCpu":59.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":135000.0,"DefenderCpu":10.4,"EngineCpu":8.4,"DefenderMiB":357,"DefenderIoMiBs":14.0,"HostCpu":47.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":140000.0,"DefenderCpu":13.7,"EngineCpu":11.7,"DefenderMiB":362,"DefenderIoMiBs":18.5,"HostCpu":55.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":145000.0,"DefenderCpu":5.7,"EngineCpu":3.7,"DefenderMiB":367,"DefenderIoMiBs":7.7,"HostCpu":52.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":150000.0,"DefenderCpu":6.7,"EngineCpu":4.7,"DefenderMiB":372,"DefenderIoMiBs":9.0,"HostCpu":58.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":155000.0,"DefenderCpu":8.6,"EngineCpu":6.6,"DefenderMiB":377,"DefenderIoMiBs":11.6,"HostCpu":43.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":160000.0,"DefenderCpu":15.8,"EngineCpu":13.8,"DefenderMiB":382,"DefenderIoMiBs":21.3,"HostCpu":55.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":165000.0,"DefenderCpu":21.3,"EngineCpu":19.3,"DefenderMiB":387,"DefenderIoMiBs":28.8,"HostCpu":66.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":170000.0,"DefenderCpu":13.3,"EngineCpu":11.3,"DefenderMiB":392,"DefenderIoMiBs":18.0,"HostCpu":63.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":175000.0,"DefenderCpu":12.9,"EngineCpu":10.9,"DefenderMiB":397,"DefenderIoMiBs":17.4,"HostCpu":67.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null}],"ResourceSummary":{"Count":36,"DefenderCpuSamples":36,"DefenderCpuMean":11.769,"DefenderCpuPeak":21.3,"EngineCpuSamples":36,"EngineCpuMean":9.769,"EngineCpuPeak":19.3,"DefenderMiBSamples":36,"DefenderMiBMean":379.917,"DefenderMiBPeak":412.0,"DefenderIoMiBsSamples":36,"DefenderIoMiBsMean":15.892,"DefenderIoMiBsPeak":28.8,"HostCpuSamples":36,"HostCpuMean":56.269,"HostCpuPeak":72.4,"HostRamSamples":36,"HostRamMean":64.0,"HostRamPeak":64.0},"WorkloadMeasurement":{"ElapsedMs":[26000,26800,26400],"Warmup":1}},{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 02","GeneratedAt":"Run 2","RecordDuration":300,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true,"SampleIntervalSeconds":5,"WorkloadId":"Workload 01"},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":1252,"DurationMs":14166,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":1252,"DurationMs":13285,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":3454,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":1727,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":1151,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":576,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1389,"DurationMs":12645,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1389,"DurationMs":13507,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":3512,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1756,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":1171,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":585,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":986,"DurationMs":8109,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":986,"DurationMs":7470,"Impact":"HIGH"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1942,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":971,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":647,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":324,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":631,"DurationMs":3156,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":631,"DurationMs":3662,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":952,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":476,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":317,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":159,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":417,"DurationMs":2744,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":417,"DurationMs":3080,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":801,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":400,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":267,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":134,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":267,"DurationMs":1680,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":267,"DurationMs":1786,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":464,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":232,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":155,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":13285,"Count":1252,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":13507,"Count":1389,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":7470,"Count":986,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":3662,"Count":631,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":3080,"Count":417,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1786,"Count":267,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}],"ResourceSamples":[{"AtMs":0.0,"DefenderCpu":5.6,"EngineCpu":3.5999999999999996,"DefenderMiB":352,"DefenderIoMiBs":7.6,"HostCpu":39.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":5000.0,"DefenderCpu":6.3,"EngineCpu":4.3,"DefenderMiB":357,"DefenderIoMiBs":8.5,"HostCpu":45.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":10000.0,"DefenderCpu":16.6,"EngineCpu":14.600000000000001,"DefenderMiB":362,"DefenderIoMiBs":22.4,"HostCpu":60.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":15000.0,"DefenderCpu":19.1,"EngineCpu":17.1,"DefenderMiB":367,"DefenderIoMiBs":25.8,"HostCpu":68.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":20000.0,"DefenderCpu":12.3,"EngineCpu":10.3,"DefenderMiB":372,"DefenderIoMiBs":16.6,"HostCpu":66.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":25000.0,"DefenderCpu":14.2,"EngineCpu":12.2,"DefenderMiB":377,"DefenderIoMiBs":19.2,"HostCpu":51.2,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":30000.0,"DefenderCpu":15.7,"EngineCpu":13.7,"DefenderMiB":382,"DefenderIoMiBs":21.2,"HostCpu":57.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":35000.0,"DefenderCpu":24.5,"EngineCpu":22.5,"DefenderMiB":387,"DefenderIoMiBs":33.1,"HostCpu":71.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":40000.0,"DefenderCpu":25.1,"EngineCpu":23.1,"DefenderMiB":392,"DefenderIoMiBs":33.9,"HostCpu":77.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":45000.0,"DefenderCpu":14.1,"EngineCpu":12.1,"DefenderMiB":397,"DefenderIoMiBs":19.0,"HostCpu":49.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":50000.0,"DefenderCpu":11.7,"EngineCpu":9.7,"DefenderMiB":402,"DefenderIoMiBs":15.8,"HostCpu":51.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":55000.0,"DefenderCpu":9.5,"EngineCpu":7.5,"DefenderMiB":407,"DefenderIoMiBs":12.8,"HostCpu":54.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":60000.0,"DefenderCpu":15.4,"EngineCpu":13.4,"DefenderMiB":412,"DefenderIoMiBs":20.8,"HostCpu":65.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":65000.0,"DefenderCpu":16.1,"EngineCpu":14.100000000000001,"DefenderMiB":352,"DefenderIoMiBs":21.7,"HostCpu":71.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":70000.0,"DefenderCpu":5.9,"EngineCpu":3.9000000000000004,"DefenderMiB":357,"DefenderIoMiBs":8.0,"HostCpu":43.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":75000.0,"DefenderCpu":6.3,"EngineCpu":4.3,"DefenderMiB":362,"DefenderIoMiBs":8.5,"HostCpu":49.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":80000.0,"DefenderCpu":8.0,"EngineCpu":6.0,"DefenderMiB":367,"DefenderIoMiBs":10.8,"HostCpu":56.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":85000.0,"DefenderCpu":17.9,"EngineCpu":15.899999999999999,"DefenderMiB":372,"DefenderIoMiBs":24.2,"HostCpu":70.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":90000.0,"DefenderCpu":22.9,"EngineCpu":20.9,"DefenderMiB":377,"DefenderIoMiBs":30.9,"HostCpu":58.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":95000.0,"DefenderCpu":14.8,"EngineCpu":12.8,"DefenderMiB":382,"DefenderIoMiBs":20.0,"HostCpu":55.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":100000.0,"DefenderCpu":15.7,"EngineCpu":13.7,"DefenderMiB":387,"DefenderIoMiBs":21.2,"HostCpu":61.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":105000.0,"DefenderCpu":16.0,"EngineCpu":14.0,"DefenderMiB":392,"DefenderIoMiBs":21.6,"HostCpu":67.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":110000.0,"DefenderCpu":22.5,"EngineCpu":20.5,"DefenderMiB":397,"DefenderIoMiBs":30.4,"HostCpu":56.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":115000.0,"DefenderCpu":24.3,"EngineCpu":22.3,"DefenderMiB":402,"DefenderIoMiBs":32.8,"HostCpu":63.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":120000.0,"DefenderCpu":11.7,"EngineCpu":9.7,"DefenderMiB":407,"DefenderIoMiBs":15.8,"HostCpu":55.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":125000.0,"DefenderCpu":8.9,"EngineCpu":6.9,"DefenderMiB":412,"DefenderIoMiBs":12.0,"HostCpu":57.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":130000.0,"DefenderCpu":7.1,"EngineCpu":5.1,"DefenderMiB":352,"DefenderIoMiBs":9.6,"HostCpu":61.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":135000.0,"DefenderCpu":12.8,"EngineCpu":10.8,"DefenderMiB":357,"DefenderIoMiBs":17.3,"HostCpu":49.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":140000.0,"DefenderCpu":16.8,"EngineCpu":14.8,"DefenderMiB":362,"DefenderIoMiBs":22.7,"HostCpu":58.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":145000.0,"DefenderCpu":7.1,"EngineCpu":5.1,"DefenderMiB":367,"DefenderIoMiBs":9.6,"HostCpu":54.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":150000.0,"DefenderCpu":8.3,"EngineCpu":6.300000000000001,"DefenderMiB":372,"DefenderIoMiBs":11.2,"HostCpu":60.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":155000.0,"DefenderCpu":10.6,"EngineCpu":8.6,"DefenderMiB":377,"DefenderIoMiBs":14.3,"HostCpu":45.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":160000.0,"DefenderCpu":19.4,"EngineCpu":17.4,"DefenderMiB":382,"DefenderIoMiBs":26.2,"HostCpu":59.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":165000.0,"DefenderCpu":26.2,"EngineCpu":24.2,"DefenderMiB":387,"DefenderIoMiBs":35.4,"HostCpu":71.2,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":170000.0,"DefenderCpu":16.4,"EngineCpu":14.399999999999999,"DefenderMiB":392,"DefenderIoMiBs":22.1,"HostCpu":66.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":175000.0,"DefenderCpu":15.9,"EngineCpu":13.9,"DefenderMiB":397,"DefenderIoMiBs":21.5,"HostCpu":70.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":180000.0,"DefenderCpu":15.0,"EngineCpu":13.0,"DefenderMiB":402,"DefenderIoMiBs":20.2,"HostCpu":53.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":185000.0,"DefenderCpu":19.3,"EngineCpu":17.3,"DefenderMiB":407,"DefenderIoMiBs":26.1,"HostCpu":62.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":190000.0,"DefenderCpu":22.6,"EngineCpu":20.6,"DefenderMiB":412,"DefenderIoMiBs":30.5,"HostCpu":70.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":195000.0,"DefenderCpu":9.2,"EngineCpu":7.199999999999999,"DefenderMiB":352,"DefenderIoMiBs":12.4,"HostCpu":62.2,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":200000.0,"DefenderCpu":6.7,"EngineCpu":4.7,"DefenderMiB":357,"DefenderIoMiBs":9.0,"HostCpu":42.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":205000.0,"DefenderCpu":5.8,"EngineCpu":3.8,"DefenderMiB":362,"DefenderIoMiBs":7.8,"HostCpu":46.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":210000.0,"DefenderCpu":11.5,"EngineCpu":9.5,"DefenderMiB":367,"DefenderIoMiBs":15.5,"HostCpu":57.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":215000.0,"DefenderCpu":18.9,"EngineCpu":16.9,"DefenderMiB":372,"DefenderIoMiBs":25.5,"HostCpu":69.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":220000.0,"DefenderCpu":9.5,"EngineCpu":7.5,"DefenderMiB":377,"DefenderIoMiBs":12.8,"HostCpu":43.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":225000.0,"DefenderCpu":11.0,"EngineCpu":9.0,"DefenderMiB":382,"DefenderIoMiBs":14.8,"HostCpu":50.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":230000.0,"DefenderCpu":13.3,"EngineCpu":11.3,"DefenderMiB":387,"DefenderIoMiBs":18.0,"HostCpu":57.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":235000.0,"DefenderCpu":20.4,"EngineCpu":18.4,"DefenderMiB":392,"DefenderIoMiBs":27.5,"HostCpu":69.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":240000.0,"DefenderCpu":28.3,"EngineCpu":26.3,"DefenderMiB":397,"DefenderIoMiBs":38.2,"HostCpu":82.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":245000.0,"DefenderCpu":16.7,"EngineCpu":14.7,"DefenderMiB":402,"DefenderIoMiBs":22.5,"HostCpu":53.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":250000.0,"DefenderCpu":14.7,"EngineCpu":12.7,"DefenderMiB":407,"DefenderIoMiBs":19.8,"HostCpu":56.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":255000.0,"DefenderCpu":12.7,"EngineCpu":10.7,"DefenderMiB":412,"DefenderIoMiBs":17.1,"HostCpu":59.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":260000.0,"DefenderCpu":15.5,"EngineCpu":13.5,"DefenderMiB":352,"DefenderIoMiBs":20.9,"HostCpu":67.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":265000.0,"DefenderCpu":20.8,"EngineCpu":18.8,"DefenderMiB":357,"DefenderIoMiBs":28.1,"HostCpu":55.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":270000.0,"DefenderCpu":7.5,"EngineCpu":5.5,"DefenderMiB":362,"DefenderIoMiBs":10.1,"HostCpu":47.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":275000.0,"DefenderCpu":5.6,"EngineCpu":3.5999999999999996,"DefenderMiB":367,"DefenderIoMiBs":7.6,"HostCpu":50.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":280000.0,"DefenderCpu":5.9,"EngineCpu":3.9000000000000004,"DefenderMiB":372,"DefenderIoMiBs":8.0,"HostCpu":55.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":285000.0,"DefenderCpu":11.8,"EngineCpu":9.8,"DefenderMiB":377,"DefenderIoMiBs":15.9,"HostCpu":66.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":290000.0,"DefenderCpu":21.9,"EngineCpu":19.9,"DefenderMiB":382,"DefenderIoMiBs":29.6,"HostCpu":59.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":295000.0,"DefenderCpu":12.5,"EngineCpu":10.5,"DefenderMiB":387,"DefenderIoMiBs":16.9,"HostCpu":55.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null}],"ResourceSummary":{"Count":60,"DefenderCpuSamples":60,"DefenderCpuMean":14.313,"DefenderCpuPeak":28.3,"EngineCpuSamples":60,"EngineCpuMean":12.313,"EngineCpuPeak":26.3,"DefenderMiBSamples":60,"DefenderMiBMean":380.333,"DefenderMiBPeak":412.0,"DefenderIoMiBsSamples":60,"DefenderIoMiBsMean":19.322,"DefenderIoMiBsPeak":38.2,"HostCpuSamples":60,"HostCpuMean":58.68,"HostCpuPeak":82.3,"HostRamSamples":60,"HostRamMean":64.0,"HostRamPeak":64.0},"WorkloadMeasurement":{"ElapsedMs":[32000,32400,31900],"Warmup":1}},{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 02","GeneratedAt":"Run 3","RecordDuration":300,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true,"SampleIntervalSeconds":5,"WorkloadId":"Workload 01"},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":1648,"DurationMs":18640,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":1648,"DurationMs":17480,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":4545,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":2272,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":1515,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":758,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1240,"DurationMs":11290,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1240,"DurationMs":12060,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":3136,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1568,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":1045,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":523,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":880,"DurationMs":7240,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":880,"DurationMs":6670,"Impact":"HIGH"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1734,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":867,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":578,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":289,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":686,"DurationMs":3430,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":686,"DurationMs":3980,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":1035,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":518,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":345,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":172,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":372,"DurationMs":2450,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":372,"DurationMs":2750,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":715,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":358,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":238,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":119,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":278,"DurationMs":1750,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":278,"DurationMs":1860,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":484,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":242,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":161,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":17480,"Count":1648,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":12060,"Count":1240,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":6670,"Count":880,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":3980,"Count":686,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":2750,"Count":372,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1860,"Count":278,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}],"ResourceSamples":[{"AtMs":0.0,"DefenderCpu":7.0,"EngineCpu":5.0,"DefenderMiB":352,"DefenderIoMiBs":9.5,"HostCpu":41.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":5000.0,"DefenderCpu":7.9,"EngineCpu":5.9,"DefenderMiB":357,"DefenderIoMiBs":10.7,"HostCpu":46.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":10000.0,"DefenderCpu":20.7,"EngineCpu":18.7,"DefenderMiB":362,"DefenderIoMiBs":27.9,"HostCpu":64.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":15000.0,"DefenderCpu":23.8,"EngineCpu":21.8,"DefenderMiB":367,"DefenderIoMiBs":32.1,"HostCpu":72.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":20000.0,"DefenderCpu":15.4,"EngineCpu":13.4,"DefenderMiB":372,"DefenderIoMiBs":20.8,"HostCpu":69.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":25000.0,"DefenderCpu":17.7,"EngineCpu":15.7,"DefenderMiB":377,"DefenderIoMiBs":23.9,"HostCpu":54.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":30000.0,"DefenderCpu":19.6,"EngineCpu":17.6,"DefenderMiB":382,"DefenderIoMiBs":26.5,"HostCpu":61.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":35000.0,"DefenderCpu":30.7,"EngineCpu":28.7,"DefenderMiB":387,"DefenderIoMiBs":41.4,"HostCpu":77.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":40000.0,"DefenderCpu":31.4,"EngineCpu":29.4,"DefenderMiB":392,"DefenderIoMiBs":42.4,"HostCpu":83.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":45000.0,"DefenderCpu":17.6,"EngineCpu":15.600000000000001,"DefenderMiB":397,"DefenderIoMiBs":23.8,"HostCpu":52.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":50000.0,"DefenderCpu":14.6,"EngineCpu":12.6,"DefenderMiB":402,"DefenderIoMiBs":19.7,"HostCpu":54.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":55000.0,"DefenderCpu":11.8,"EngineCpu":9.8,"DefenderMiB":407,"DefenderIoMiBs":15.9,"HostCpu":56.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":60000.0,"DefenderCpu":19.3,"EngineCpu":17.3,"DefenderMiB":412,"DefenderIoMiBs":26.1,"HostCpu":69.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":65000.0,"DefenderCpu":20.1,"EngineCpu":18.1,"DefenderMiB":352,"DefenderIoMiBs":27.1,"HostCpu":75.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":70000.0,"DefenderCpu":7.4,"EngineCpu":5.4,"DefenderMiB":357,"DefenderIoMiBs":10.0,"HostCpu":45.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":75000.0,"DefenderCpu":7.9,"EngineCpu":5.9,"DefenderMiB":362,"DefenderIoMiBs":10.7,"HostCpu":50.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":80000.0,"DefenderCpu":10.1,"EngineCpu":8.1,"DefenderMiB":367,"DefenderIoMiBs":13.6,"HostCpu":58.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":85000.0,"DefenderCpu":22.4,"EngineCpu":20.4,"DefenderMiB":372,"DefenderIoMiBs":30.2,"HostCpu":75.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":90000.0,"DefenderCpu":28.7,"EngineCpu":26.7,"DefenderMiB":377,"DefenderIoMiBs":38.7,"HostCpu":64.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":95000.0,"DefenderCpu":18.5,"EngineCpu":16.5,"DefenderMiB":382,"DefenderIoMiBs":25.0,"HostCpu":59.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":100000.0,"DefenderCpu":19.6,"EngineCpu":17.6,"DefenderMiB":387,"DefenderIoMiBs":26.5,"HostCpu":65.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":105000.0,"DefenderCpu":20.1,"EngineCpu":18.1,"DefenderMiB":392,"DefenderIoMiBs":27.1,"HostCpu":71.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":110000.0,"DefenderCpu":28.1,"EngineCpu":26.1,"DefenderMiB":397,"DefenderIoMiBs":37.9,"HostCpu":62.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":115000.0,"DefenderCpu":30.4,"EngineCpu":28.4,"DefenderMiB":402,"DefenderIoMiBs":41.0,"HostCpu":69.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":120000.0,"DefenderCpu":14.6,"EngineCpu":12.6,"DefenderMiB":407,"DefenderIoMiBs":19.7,"HostCpu":58.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":125000.0,"DefenderCpu":11.2,"EngineCpu":9.2,"DefenderMiB":412,"DefenderIoMiBs":15.1,"HostCpu":60.2,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":130000.0,"DefenderCpu":8.8,"EngineCpu":6.800000000000001,"DefenderMiB":352,"DefenderIoMiBs":11.9,"HostCpu":62.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":135000.0,"DefenderCpu":16.0,"EngineCpu":14.0,"DefenderMiB":357,"DefenderIoMiBs":21.6,"HostCpu":53.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":140000.0,"DefenderCpu":21.0,"EngineCpu":19.0,"DefenderMiB":362,"DefenderIoMiBs":28.4,"HostCpu":63.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":145000.0,"DefenderCpu":8.8,"EngineCpu":6.800000000000001,"DefenderMiB":367,"DefenderIoMiBs":11.9,"HostCpu":55.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":150000.0,"DefenderCpu":10.4,"EngineCpu":8.4,"DefenderMiB":372,"DefenderIoMiBs":14.0,"HostCpu":62.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":155000.0,"DefenderCpu":13.3,"EngineCpu":11.3,"DefenderMiB":377,"DefenderIoMiBs":18.0,"HostCpu":48.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":160000.0,"DefenderCpu":24.3,"EngineCpu":22.3,"DefenderMiB":382,"DefenderIoMiBs":32.8,"HostCpu":64.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":165000.0,"DefenderCpu":32.8,"EngineCpu":30.799999999999997,"DefenderMiB":387,"DefenderIoMiBs":44.3,"HostCpu":77.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":170000.0,"DefenderCpu":20.5,"EngineCpu":18.5,"DefenderMiB":392,"DefenderIoMiBs":27.7,"HostCpu":70.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":175000.0,"DefenderCpu":19.9,"EngineCpu":17.9,"DefenderMiB":397,"DefenderIoMiBs":26.9,"HostCpu":74.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":180000.0,"DefenderCpu":18.7,"EngineCpu":16.7,"DefenderMiB":402,"DefenderIoMiBs":25.2,"HostCpu":56.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":185000.0,"DefenderCpu":24.1,"EngineCpu":22.1,"DefenderMiB":407,"DefenderIoMiBs":32.5,"HostCpu":67.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":190000.0,"DefenderCpu":28.3,"EngineCpu":26.3,"DefenderMiB":412,"DefenderIoMiBs":38.2,"HostCpu":76.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":195000.0,"DefenderCpu":11.5,"EngineCpu":9.5,"DefenderMiB":352,"DefenderIoMiBs":15.5,"HostCpu":64.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":200000.0,"DefenderCpu":8.4,"EngineCpu":6.4,"DefenderMiB":357,"DefenderIoMiBs":11.3,"HostCpu":44.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":205000.0,"DefenderCpu":7.2,"EngineCpu":5.2,"DefenderMiB":362,"DefenderIoMiBs":9.7,"HostCpu":48.2,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":210000.0,"DefenderCpu":14.4,"EngineCpu":12.4,"DefenderMiB":367,"DefenderIoMiBs":19.4,"HostCpu":60.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":215000.0,"DefenderCpu":23.6,"EngineCpu":21.6,"DefenderMiB":372,"DefenderIoMiBs":31.9,"HostCpu":74.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":220000.0,"DefenderCpu":11.8,"EngineCpu":9.8,"DefenderMiB":377,"DefenderIoMiBs":15.9,"HostCpu":45.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":225000.0,"DefenderCpu":13.7,"EngineCpu":11.7,"DefenderMiB":382,"DefenderIoMiBs":18.5,"HostCpu":52.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":230000.0,"DefenderCpu":16.6,"EngineCpu":14.600000000000001,"DefenderMiB":387,"DefenderIoMiBs":22.4,"HostCpu":60.6,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":235000.0,"DefenderCpu":25.5,"EngineCpu":23.5,"DefenderMiB":392,"DefenderIoMiBs":34.4,"HostCpu":74.5,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":240000.0,"DefenderCpu":35.3,"EngineCpu":33.3,"DefenderMiB":397,"DefenderIoMiBs":47.7,"HostCpu":89.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":245000.0,"DefenderCpu":20.9,"EngineCpu":18.9,"DefenderMiB":402,"DefenderIoMiBs":28.2,"HostCpu":57.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":250000.0,"DefenderCpu":18.3,"EngineCpu":16.3,"DefenderMiB":407,"DefenderIoMiBs":24.7,"HostCpu":60.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":255000.0,"DefenderCpu":15.9,"EngineCpu":13.9,"DefenderMiB":412,"DefenderIoMiBs":21.5,"HostCpu":62.9,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":260000.0,"DefenderCpu":19.3,"EngineCpu":17.3,"DefenderMiB":352,"DefenderIoMiBs":26.1,"HostCpu":71.3,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":265000.0,"DefenderCpu":26.0,"EngineCpu":24.0,"DefenderMiB":357,"DefenderIoMiBs":35.1,"HostCpu":61.0,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":270000.0,"DefenderCpu":9.4,"EngineCpu":7.4,"DefenderMiB":362,"DefenderIoMiBs":12.7,"HostCpu":49.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":275000.0,"DefenderCpu":7.1,"EngineCpu":5.1,"DefenderMiB":367,"DefenderIoMiBs":9.6,"HostCpu":52.1,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":280000.0,"DefenderCpu":7.4,"EngineCpu":5.4,"DefenderMiB":372,"DefenderIoMiBs":10.0,"HostCpu":57.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":285000.0,"DefenderCpu":14.8,"EngineCpu":12.8,"DefenderMiB":377,"DefenderIoMiBs":20.0,"HostCpu":69.8,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":290000.0,"DefenderCpu":27.4,"EngineCpu":25.4,"DefenderMiB":382,"DefenderIoMiBs":37.0,"HostCpu":65.4,"HostRam":64,"Readings":null,"DefenderCpuPeak":null},{"AtMs":295000.0,"DefenderCpu":15.7,"EngineCpu":13.7,"DefenderMiB":387,"DefenderIoMiBs":21.2,"HostCpu":58.7,"HostRam":64,"Readings":null,"DefenderCpuPeak":null}],"ResourceSummary":{"Count":60,"DefenderCpuSamples":60,"DefenderCpuMean":17.895,"DefenderCpuPeak":35.3,"EngineCpuSamples":60,"EngineCpuMean":15.895,"EngineCpuPeak":33.3,"DefenderMiBSamples":60,"DefenderMiBMean":380.333,"DefenderMiBPeak":412.0,"DefenderIoMiBsSamples":60,"DefenderIoMiBsMean":24.158,"DefenderIoMiBsPeak":47.7,"HostCpuSamples":60,"HostCpuMean":62.262,"HostCpuPeak":89.3,"HostRamSamples":60,"HostRamMean":64.0,"HostRamPeak":64.0},"WorkloadMeasurement":{"ElapsedMs":[38200,39700,39100],"Warmup":1}}],"Comparison":null}</script>
 <script>(() => {
   'use strict';
   // Paths, comments, configuration and imported files are untrusted data.
@@ -392,6 +415,12 @@ details p,details li {margin:9px 0}
     return node;
   }
   const paths = {
+    map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    resources:'M2 12h5l3-9 4 18 3-9h5',
+    fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
+    support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
+    endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
+    exposure:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M12 7v5m0 4v.2',
     overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
     impact:'M3 3v18h18 M8 16v-6 M13 16V4 M18 16v-4',
     activity:'M2 12h5l3-9 4 18 3-9h5',
@@ -500,7 +529,7 @@ details p,details li {margin:9px 0}
   function csv(rows,cols,name) {
     const quote = value => {
       let v=value==null?'':text(value);
-      if (typeof value!=='number' && /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
+      if (typeof value!=='number' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
       return '"'+v.replace(/"/g,'""')+'"';
     };
     const lines=[cols.map(c=>quote(c.csv||c.title)).join(',')];
@@ -607,7 +636,7 @@ details p,details li {margin:9px 0}
       }
     }
     search.oninput=reset;
-    if(!compact) printable.add(printing=>{if(root.isConnected) printing?draw(active):update();});
+    if(!compact) {const updatePrint=printing=>{if(root.isConnected) printing?draw(active):update();};printable.add(updatePrint);root.dispose=()=>printable.delete(updatePrint);}
     update();
     return root;
   }
@@ -616,13 +645,14 @@ details p,details li {margin:9px 0}
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',activity:'Scan activity',compare:'Compare runs',exclusions:'Exclusions',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
-  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':'overview';
+  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
   const label=i=>`${text(reports[i].ReportMetadata.ComputerName)} · ${dateLabel(reports[i].ReportMetadata.GeneratedAt)}`;
   function go(page,opts={}) {
     if (dialog.open) dialog.close();
+    if(page!=='resources') stopRefresh();
     view=page;
     render(opts);
     main.focus({preventScroll:true});
@@ -635,11 +665,12 @@ details p,details li {margin:9px 0}
   }
   function render(opts={}) {
     const report=reports[current], m=report.ReportMetadata;
+    if(!visible(view,report)) view=startPage(report);
     printable.clear();
     nav.replaceChildren();
     for(const [key,value] of Object.entries(pages)) {
-      if (m.Redacted && (['exclusions','activity','diagnostics'].includes(key)||(key==='compare'&&reports.length===1))) continue;
-      if(key==='overview'||key==='exclusions') nav.append(el('h2','',key==='overview'?'Analysis':'Security'));
+      if(!visible(key,report)) continue;
+      if(!nav.children.length || key==='exclusions') nav.append(el('h2','',['exclusions','exposure','endpoint'].includes(key)?'Security':'Analysis'));
       const b=button(value,()=>go(key),'',key);
       if(key===view) b.setAttribute('aria-current','page');
       if(key==='compare' && reports.length>1) b.append(el('span','count',reports.length));
@@ -647,9 +678,9 @@ details p,details li {margin:9px 0}
     }
     const options=reports.map((_,i)=>[i,label(i)]);
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
-      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName)));
-    document.title=`${titles[view]} · ${text(m.ComputerName)} · Defender`;
-    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
+      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName||m.BundleType)));
+    document.title=`${titles[view]} · ${text(m.ComputerName||m.BundleType)} · Defender`;
+    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),report.SupportBundle?'Support snapshot':number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
     if(m.Redacted) meta.append(tag('Redacted'));
     if(m.Demo) meta.append(tag('Sample data'));
     else if(m.SyntheticWorkload===true) meta.append(tag('Validation run','warn'));
@@ -657,14 +688,428 @@ details p,details li {margin:9px 0}
     const heading=el('div','heading',el('div','',el('h1','',titles[view]),meta));
     if(view==='overview'&&(!m.Redacted||reports.length>1)) heading.append(button('Compare runs',()=>go('compare'),'primary','compare'));
     main.replaceChildren(heading);
+    if(!m.Redacted && arr(report.Reviews).length) {
+      const entries=arr(report.Reviews).slice().reverse();
+      const last=entries[0],due=Date.parse(text(last.ReviewByUtc).replace(' ','T'));
+      if(last.Decision!=='Closed' && due<Date.now()) main.append(notice('Review overdue · '+text(last.Ticket)+' · '+text(last.Owner),'bad'));
+      main.append(grid('Decision history',entries,[openCol('Ticket','Ticket',r=>detail(text(r.Ticket),
+        descriptions(Object.entries(r)))),col('Owner','Owner'),col('Decision','Decision'),col('Reason','Reason'),
+        col('Review by','ReviewByUtc'),col('Verification',r=>r.Verification?.Verdict)],{sub:'Select a ticket for the rollback plan and evidence hashes. Decisions are records only. No settings have been applied.'}));
+    }
     if(m.Redacted) main.append(notice('Identifiers are aliases. Diagnostics, scan contexts and policy details were omitted.','info'));
     if(m.SyntheticWorkload===true) main.append(notice('Synthetic workload enabled. Use this run for validation only. Repeat with the affected workload before changing policy.'));
     if(m.CABSnapshot?.StaleFallbackUsed) main.append(notice('The support CAB predates this recording. Its settings and events may be out of date.'));
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
     if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
-    ({overview,impact:explorer,activity,compare,exclusions,diagnostics})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,resources,compare,fleet,exclusions,endpoint,support,diagnostics,exposure})[view](report,opts);
   }
+
+    // Inlined into dashboard.js at export. Only the watch command can set the
+  // refresh interval outside the individual reports, never a dropped JSON file.
+  function startPage(r) {
+    if(r.FleetErrors) return 'fleet';
+    if(r.SupportBundle) return 'support';
+    if(r.Exposure) return 'exposure';
+    if(!impacts(r).length && (r.ResourceSamples?.length || r.WorkloadMeasurement)) return 'resources';
+    if(r.Endpoint && r.ReportMetadata.Kind==='Diagnostics') return 'endpoint';
+    return 'overview';
+  }
+  function visible(key,r) {
+    const m=r.ReportMetadata;
+    if(key==='support') return !!r.SupportBundle&&!m.Redacted;
+    if(key==='diagnostics' && r.SupportBundle) return !m.Redacted;
+    if(key==='compare') return !m.Redacted || reports.length>1;
+    if(key==='fleet') return reports.length>1 || !!reports[0].FleetErrors;
+    if(key==='resources') return !!(r.ResourceSamples?.length || r.WorkloadMeasurement);
+    if(key==='map') return impacts(r).some(x=>['File','Process','Extension','Path'].includes(x.Category));
+    if(key==='endpoint') return !!r.Endpoint && !m.Redacted;
+    if(key==='exposure') return !!r.Exposure && !m.Redacted;
+    if(m.Redacted && ['exclusions','activity','diagnostics'].includes(key)) return false;
+    if(!impacts(r).length && startPage(r)!=='overview' && !r.FleetErrors) return key==='exclusions' && !!r.ExclusionDiscovery;
+    return true;
+  }
+  let refreshTimer;
+  function stopRefresh(){clearTimeout(refreshTimer);refreshTimer=null;}
+  const metrics=[
+    ['DefenderCpu','Defender CPU','%'],['EngineCpu','AV engine CPU','%'],['HostCpu','Host CPU','%'],
+    ['DefenderMiB','Defender working set','MiB'],['HostRam','Host RAM used','%'],['DefenderIoMiBs','Defender I/O','MiB/s']
+  ];
+  const unit=(x,u)=>number(x)==null?'—':fmt(x,2)+(u==='%'?'%':' '+u);
+  const pctCol=(title,key)=>col(title,key,percent,true,'',title+' (%)');
+  const median=values=>{
+    const v=values.filter(x=>number(x)!=null).sort((a,b)=>a-b),i=Math.floor(v.length/2);
+    return !v.length?null:v.length%2?v[i]:(v[i-1]+v[i])/2;
+  };
+
+  function verification(a,b) {
+    const x=a.ReportMetadata,y=b.ReportMetadata,issues=[];
+    for(const k of ['ComputerName','WorkloadId','WorkloadHash'])
+      if(!x[k]||!y[k]||lower(x[k])!==lower(y[k])) issues.push('Missing or different '+k+'.');
+    for(const k of ['SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','Platform','LogicalProcessors'])
+      if(lower(x[k])!==lower(y[k])) issues.push('Different '+k+'.');
+    if([x,y].some(m=>!/^[a-f0-9]{64}$/i.test(m.WorkloadHash)||!m.Platform||!m.LogicalProcessors||typeof m.SyntheticWorkload!=='boolean')) issues.push('Incomplete workload identity or environment.');
+    if(x.SyntheticWorkload||y.SyntheticWorkload) issues.push('Synthetic workload.');
+    if(x.Redacted||y.Redacted) issues.push('Redacted report.');
+    if(x.RealTimeProtection!==true||y.RealTimeProtection!==true) issues.push('Protection state unknown or disabled.');
+    const [left,right]=[a,b].map(r=>{
+      const w=r.WorkloadMeasurement, times=arr(w?.ElapsedMs);
+      if(w?.Succeeded!==true||w.Warmup==null||times.length<3||times.length!==w?.ElapsedMs?.length||!times.every(v=>number(v)>0))
+        issues.push('Need at least three successful timed repetitions per run.');
+      return times;
+    });
+    if(left.length!==right.length||a.WorkloadMeasurement?.Warmup!==b.WorkloadMeasurement?.Warmup)
+      issues.push('Different repetition or warm-up counts.');
+    const before=median(left),after=median(right);
+    let status='Inconclusive',gain=null;
+    if(left.length>100||right.length>100) issues.push('Maximum of 100 timed repetitions exceeded.');
+    if(!issues.length) {
+      gain=100*(before-after)/before;
+      if(gain>=5 && Math.max(...right)<Math.min(...left)) status='Faster';
+      else if(gain<=-5 && Math.min(...right)>Math.max(...left)) status='Slower';
+      else issues.push('Overlapping observations or median shift below 5%.');
+    }
+    return {status,before,after,gain,issues:[...new Set(issues)]};
+  }
+  function verifyRuns(a,b) {
+    if(a.WorkloadMeasurement||b.WorkloadMeasurement) {
+      const v=verification(a,b);
+      main.append(panel(head('Workload verification · '+v.status,
+        'Baseline median '+duration(v.before)+'  →  current '+duration(v.after),tag('Time saved '+percent(v.gain),v.status==='Faster'?'ok':v.status==='Slower'?'bad':'warn')),
+        body(hint(v.issues.join(' ') || 'At least 5% median shift with no overlap in observed times.'),
+          hint('This compares elapsed time. It cannot establish that Defender caused the difference.'))));
+    }
+    if(!a.ResourceSummary&&!b.ResourceSummary) return;
+    main.append(grid('Resource changes',metrics.map(([key,label,u])=>{
+      const before=number(a.ResourceSummary?.[key+'Mean']),after=number(b.ResourceSummary?.[key+'Mean']);
+      return {label,u,before,after,delta:before!=null&&after!=null?after-before:null};
+    }),[col('Mean','label'),col('Unit','u'),numCol('Baseline','before'),numCol('Current','after'),numCol('Difference','delta')],
+    {sub:'Differences in CPU and RAM are percentage points. Gaps mean no reading was available.'}));
+  }
+
+  function treemap(report) {
+    const input=impacts(report);
+    const categories=['Process','Extension','File','Path'].filter(c=>input.some(x=>x.Category===c));
+    if(categories.includes('File')&&!report.ReportMetadata.Redacted) categories.push('Folder');
+    let category=categories[0],measure='Time',depth=3;
+    const plot=el('div','mosaic'),info=hint(''),list=el('div');
+    const depthControl=select('Folder depth',[2,3,4,5,6].map(k=>[k,'Depth '+k]),depth,x=>{depth=+x;draw();});
+    const search=el('input'); search.type='search';search.placeholder='Filter names or paths…';
+    search.setAttribute('aria-label','Filter treemap');search.oninput=draw;
+    main.append(panel(head('Where scan time goes','Tile area shows the share of the displayed items. Choose a tile to see the underlying records.',
+      segments('Size by',['Time','Scans'],measure,x=>{measure=x;draw();})),
+      el('div','filters',select('Group by',categories.map(x=>[x,x]),category,v=>{category=v;draw();}),depthControl,search),
+      body(plot,info)),list);
+    // Binary partitions keep exact area ratios and avoid a fixed tile count.
+    function partition(items,x,y,w,h) {
+      if(items.length===1) {
+        const r=items[0],tile=button(el('strong','',file(r.name)),()=>show(r),'tile');
+        tile.append(el('span','',percent(r.share)+' · '+(measure==='Time'?duration(r.value):fmt(r.value)+' scans')));
+        tile.title=text(r.name)+' · '+percent(r.share);tile.setAttribute('aria-label',tile.title);
+        Object.assign(tile.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%',background:palette[r.rank%palette.length]});
+        plot.append(tile); return;
+      }
+      const total=sum(items,'value');
+      let i=1,n=items[0].value;
+      while(i<items.length-1 && n+items[i].value/2<total/2) n+=items[i++].value;
+      const ratio=n/total;
+      if(w*2>=h) {
+        partition(items.slice(0,i),x,y,w*ratio,h);partition(items.slice(i),x+w*ratio,y,w*(1-ratio),h);
+      } else {
+        partition(items.slice(0,i),x,y,w,h*ratio);partition(items.slice(i),x,y+h*ratio,w,h*(1-ratio));
+      }
+    }
+    const palette=['#2057bb','#087a78','#6446ba','#984871','#316881','#96601e','#3b588b','#266c49'];
+    function show(row) {
+      detail(text(row.name),descriptions([['Share of selection',percent(row.share)],['Scan time',duration(row.ms)],['Scans',fmt(row.count)],['Policy evidence',row.policy]]),
+        group('Underlying records',...row.source.slice(0,100).map(x=>el('p','',text(x.Item)+' · '+duration(x.DurationMs)))),
+        button('View in impact explorer',()=>go('impact',{category:row.source[0].Category,query:row.name}),'link','next'));
+    }
+    function policy(name) {
+      const d=report.ExclusionDiscovery;
+      if(!d?.Source || d.Source==='none'||d.Source==='CAB-MPLog') return 'Unknown';
+      const k=category==='Process'?'Processes':category==='Extension'?'Extensions':'Paths';
+      const norm=x=>k==='Extensions'?lower(x).replace(/^\./,''):lower(x).replace(/[\\/]$/,'');
+      return arr(d[k]).some(x=>norm(x)===norm(name))?'Exact entry':'No exact entry';
+    }
+    function draw() {
+      depthControl.hidden=category!=='Folder';
+      const groups=new Map();
+      for(const row of input) {
+        if(row.Category!==(category==='Folder'?'File':category) || !lower(row.Item).includes(search.value.toLowerCase().trim())) continue;
+        let name=text(row.Item);
+        if(category==='Folder') {
+          const parts=name.split(/[\\/]+/);parts.pop();
+          name=parts.slice(0,depth+1).join('\\')||'Unresolved';
+        }
+        const key=lower(name);
+        if(!groups.has(key)) groups.set(key,{name,source:[],policy:policy(name)});
+        groups.get(key).source.push(row);
+      }
+      const rows=[...groups.values()].map(r=>({...r,ms:sum(r.source,'DurationMs'),count:sum(r.source,'Count'),value:sum(r.source,measure==='Time'?'DurationMs':'Count')}));
+      const items=rows.filter(r=>r.value>0).sort((a,b)=>b.value-a.value).slice(0,100);
+      const total=sum(items,'value');
+      items.forEach((r,i)=>{r.rank=i;r.share=100*r.value/total;});
+      plot.replaceChildren();plot.hidden=!items.length;
+      if(items.length) partition(items,0,0,100,100);
+      info.textContent=fmt(items.length)+' of '+fmt(rows.length)+' groups shown · up to 100 positive measurements. Policy badges check exact visible entries only. Inherited and wildcard coverage remain unknown.';
+      list.firstChild?.dispose?.();
+      list.replaceChildren(grid('Ranked groups',rows,[openCol(category,'name',show,'path'),timeCol('Scan time','ms'),numCol('Scans','count'),pctCol('Tile share','share'),col('Policy evidence','policy')],{sort:measure==='Time'?1:2}));
+    }
+    draw();
+  }
+
+  function resources(r) {
+    const m=r.ReportMetadata,s=r.ResourceSummary||{},pressure=r.ResourcePressure;
+    const all=arr(r.ResourceSamples).filter(p=>number(p.AtMs)!=null && Math.abs(p.AtMs)<=8640000000000000).sort((a,b)=>a.AtMs-b.AtMs);
+    const stamp=t=>m.Redacted?'+'+duration(t):new Date(t).toISOString().replace('T',' ').slice(0,19)+' UTC';
+    if(payload.LiveRefreshSeconds && all.length) {
+      const rate=payload.LiveRefreshSeconds;
+      const toggle=button('Pause live updates',()=>{
+        if(refreshTimer){stopRefresh();toggle.textContent='Resume live updates';} else location.reload();
+      });
+      const fresh=Math.abs(Date.now()-all.at(-1).AtMs)<Math.max(30000,rate*3000);
+      if(fresh) refreshTimer=setTimeout(()=>location.reload(),rate*1000);
+      else toggle.textContent='Reload';
+      main.append(panel(head(fresh?'Live · updating every '+rate+' s':'Updates stopped','Last reading · '+stamp(all.at(-1).AtMs),toggle)));
+    }
+    const work=r.WorkloadMeasurement;
+    if(work) main.append(panel(head(text(m.WorkloadId)+' · '+duration(median(arr(work.ElapsedMs)))+' median',
+      fmt(work.Warmup)+' warm-up runs excluded. Open a baseline in Compare runs for verification.'),
+      body(el('div','run-times',...arr(work.ElapsedMs).slice(0,100).map((v,i)=>tag((i+1)+' · '+duration(v)))))));
+    if(!all.length){main.append(empty('No readings fell inside this recording. Short workloads can finish between samples.'));return;}
+    const peak=all.reduce((a,p)=>Math.max(a,number(p.DefenderCpuPeak)??number(p.DefenderCpu)??-1),-1);
+    main.append(el('div','metrics',
+      kpi('Defender CPU',percent(s.DefenderCpuMean),fmt(s.DefenderCpuSamples)+' usable points','resources'),
+      kpi('Peak CPU',peak<0?'—':percent(peak),'Defender · host capacity','activity','purple'),
+      kpi('Working set',unit(s.DefenderMiBMean,'MiB'),'Defender · mean','device'),
+      kpi('I/O throughput',unit(s.DefenderIoMiBsMean,'MiB/s'),'Defender · mean reads + writes','impact','ok')));
+    if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+percent(pressure.CoveragePct)+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
+    const scans=arr(r.TopScanContexts).filter(p=>number(p.StartUnixMs)!=null&&number(p.DurationMs)!=null);
+    const holder=el('div','chart-zone'),legend=el('div','run-times'),cursor=el('input','scrub'),value=el('div','readings');
+    cursor.type='range';cursor.min=0;cursor.setAttribute('aria-label','Inspect sample');
+    const captured=el('div','comparison'),table=el('div','comparison');
+    let minutes=0,mode='CPU',points=[],index=0;
+    const options=[[0,'Full window'],[15,'15 minutes'],[60,'1 hour'],[360,'6 hours'],[1440,'24 hours'],[10080,'7 days']];
+    main.append(panel(head('Resource timeline','Select a point or use the slider. Gaps indicate missing readings.',
+      select('Time window',options,0,v=>{minutes=+v;draw();})),body(
+      el('div','plot-tools',segments('Metric',['CPU','RAM','I/O'],mode,v=>{mode=v;draw();}),legend),holder,cursor,value,
+      hint(scans.length?'Amber ticks mark ranked scan starts on the same clock. Coincidence alone cannot establish cause.':'No timed scan contexts available for this window.'),
+      all[0].Readings?hint('Points are time-bucket averages. The peak card uses individual readings. The plotted means weight each populated bucket equally.'):null)),captured,table);
+    function draw() {
+      const end=all.at(-1).AtMs,start=end-minutes*60000;
+      points=all.filter(p=>!minutes||p.AtMs>=start);
+      const lo=points[0].AtMs,span=Math.max(1,end-lo),x=t=>10+980*(t-lo)/span;
+      const keys=mode==='CPU'?[2,0,1]:mode==='RAM'?[3]:[5];
+      const colours=mode==='CPU'?['var(--c6)','var(--c1)','var(--c2)']:['var(--c1)'];
+      const high=mode==='CPU'?100:points.reduce((high,p)=>Math.max(high,number(p[metrics[keys[0]][0]])||0),1);
+      const y=v=>199-180*Math.max(0,Math.min(1,v/high));
+      const plot=svg('svg',{viewBox:'0 0 1000 220',preserveAspectRatio:'none',role:'img','aria-label':mode+' measurements by time'});
+      const scale=el('div','chart-scale',...([1,.75,.5,.25,0].map(v=>el('span','',fmt(high*v,1)))));
+      for(let i=0;i<5;i++) plot.append(svg('path',{d:'M10 '+y(high*i/4)+'h980',stroke:'var(--border)'}));
+      legend.replaceChildren();
+      const cadence=(number(m.SampleIntervalSeconds)||1)*1000;
+      keys.forEach((j,i)=>{
+        const [key,name,u]=metrics[j],dot=el('i','swatch');
+        dot.style.background=colours[i];legend.append(el('span','label',dot,name+' ('+u+')'));
+        let d='',prev=null;
+        for(const p of points) {
+          const v=number(p[key]);
+          if(v==null) {prev=null; continue;}
+          const a=x(p.AtMs),b=y(v);
+          const gap=prev==null||p.AtMs-prev>cadence*2.5;
+          d+=(gap?'M':'L')+a.toFixed(2)+' '+b.toFixed(2)+' ';
+          if(gap||points.length<40) plot.append(svg('circle',{cx:a,cy:b,r:3,fill:colours[i]}));
+          prev=p.AtMs;
+        }
+        if(d) plot.append(svg('path',{d,fill:'none',stroke:colours[i],'stroke-width':i===1?3:2,'vector-effect':'non-scaling-stroke'}));
+      });
+      const active=scans.filter(p=>p.StartUnixMs>=lo&&p.StartUnixMs<=end);
+      for(const row of active) plot.append(svg('path',{d:'M'+x(row.StartUnixMs)+' 207v10',stroke:'var(--c4)','stroke-width':4}));
+      const marker=svg('path',{stroke:'var(--accent)','stroke-dasharray':'4 3','stroke-width':1.4});
+      plot.append(marker);
+      const limits=el('div','limits',el('span','',stamp(lo)),el('span','',stamp(end)));
+      holder.replaceChildren(scale,plot,limits);
+      cursor.max=points.length-1;cursor.disabled=points.length===1;
+      function inspect(i) {
+        index=i;
+        const p=points[i],a=x(p.AtMs);
+        marker.setAttribute('d','M'+a+' 8V205');
+        cursor.value=i;cursor.setAttribute('aria-valuetext',stamp(p.AtMs));
+        value.replaceChildren(el('strong','',stamp(p.AtMs)),...metrics.map(([k,label,u])=>el('span','',label+' ',el('b','',unit(p[k],u)))));
+        const near=active.filter(s=>Math.abs(s.StartUnixMs-p.AtMs)<=cadence/2);
+        if(near.length) value.append(button(fmt(near.length)+' nearby scans',()=>detail('Nearby scan starts',...near.map(row=>button(file(row.TargetPath)+' · '+duration(row.DurationMs),()=>showScan(row),'link'))),'link'));
+        captured.replaceChildren();
+        const processCols=[pctCol('CPU','Cpu'),numCol('Working set MiB','MiB'),numCol('I/O MiB/s','IoMiBs')];
+        if(arr(p.Groups).length) captured.append(grid('Workload groups at selected time',p.Groups,[col('Group','Group'),numCol('Processes','Count'),...processCols],{compact:true,sort:2}));
+        if(arr(p.Top).length) captured.append(grid('Top active processes',p.Top,[col('Name','Name'),col('Group','Group'),...processCols],{compact:true,sort:2}));
+      }
+      cursor.oninput=()=>inspect(+cursor.value);
+      function pointer(e){
+        const rect=plot.getBoundingClientRect();
+        const at=lo+((e.clientX-rect.left)*1000/rect.width-10)*span/980;
+        let l=0,h=points.length-1;
+        while(l<h){const mid=(l+h)>>1;if(points[mid].AtMs<at)l=mid+1;else h=mid;}
+        if(l && at-points[l-1].AtMs<points[l].AtMs-at) l--;
+        if(l!==index) inspect(l);
+      }
+      plot.onpointermove=pointer;plot.onclick=pointer;
+      inspect(points.length-1);
+      for(const gridNode of table.children) gridNode.dispose?.();
+      table.replaceChildren(grid('Resource samples',points,[col('Time',p=>stamp(p.AtMs)),...metrics.map(([key,label,u])=>numCol(label+' '+u,key)),numCol('Peak CPU %','DefenderCpuPeak'),numCol('Readings','Readings')],{sub:'The CSV includes every filtered point in this time window.'}));
+      if(active.length) table.append(grid('Timed scans',active,[col('Start',s=>stamp(s.StartUnixMs)),openCol('File','TargetPath',showScan,'path'),col('Process','ProcessPath'),timeCol('Time','DurationMs')],{sort:3}));
+    }
+    draw();
+  }
+
+  function settings(r) {
+    const ep=r.Endpoint||{};
+    const map=new Map(flatten({Status:ep.Status,Preferences:ep.Preferences,Management:ep.Management,Policy:r.CABIntelligence?.EffectiveConfig}).map(x=>[x.field,x.value]));
+    for(const entry of arr(ep.ASR)) map.set('ASR.'+text(entry.RuleId),entry.Action);
+    for(const key of ['DefenderEngine','SignatureVersion','RealTimeProtection','OSVersion'])
+      if(r.ReportMetadata[key]!=null) map.set(key,r.ReportMetadata[key]);
+    return map;
+  }
+  function fleet() {
+    const machines=new Map(),errors=reports.flatMap(r=>arr(r.FleetErrors));
+    reports.forEach((r,i)=>{
+      const m=r.ReportMetadata,key=m.ComputerName?lower(m.ComputerName):'#'+i;
+      const leader=impacts(r).filter(x=>x.Category==='Process').sort((a,b)=>b.DurationMs-a.DurationMs)[0];
+      const prev=machines.get(key);
+      machines.set(key,{i,name:m.ComputerName||'Unassigned '+(i+1),count:(prev?.count||0)+1,
+        start:m.GeneratedAt,mean:number(r.ResourceSummary?.DefenderCpuMean),peak:number(r.ResourceSummary?.DefenderCpuPeak),
+        ram:r.ResourceSummary?.DefenderMiBMean,io:r.ResourceSummary?.DefenderIoMiBsMean,
+        top:leader?.Item,rate:rate(leader?.DurationMs,m.RecordDuration),mode:r.Endpoint?.Status?.AMRunningMode,
+        protection:m.RealTimeProtection==null?'Unknown':m.RealTimeProtection?'On':'Off',settings:settings(r)});
+    });
+    const hosts=[...machines.values()],mid=median(hosts.map(x=>x.mean)),reference=hosts.find(x=>x.i===current)||hosts.at(-1);
+    const drift=[];
+    for(const row of hosts) {
+      row.delta=row.mean!=null&&mid!=null?row.mean-mid:null;
+      row.flag=hosts.filter(x=>x.mean!=null).length<3||row.delta==null?'Insufficient data':row.delta>=10?'Investigate':'Within 10 pp or below';
+      if(row===reference) continue;
+      for(const field of new Set([...row.settings.keys(),...reference.settings.keys()])) {
+        const a=reference.settings.get(field),b=row.settings.get(field);
+        if(text(a)!==text(b)) drift.push({name:row.name,field,a,b,state:a==null||b==null?'Missing evidence':'Different'});
+      }
+    }
+    function open(row) {
+      if(row.i!==current) {baseline=current;current=row.i;}
+      const page=startPage(reports[current]);
+      go(page==='fleet'?'overview':page);
+    }
+    main.append(el('div','metrics',
+      kpi('Hosts',fmt(hosts.length),fmt(reports.length)+' reports loaded','fleet'),
+      kpi('Fleet median',percent(mid),'Mean Defender CPU by host','resources'),
+      kpi('Investigate',fmt(hosts.filter(x=>x.flag==='Investigate').length),'≥10 points above median','alert','warn'),
+      kpi('Failed inputs',fmt(errors.length),'Excluded from totals','diagnostics',errors.length?'bad':'ok')));
+    if(errors.length) main.append(grid('Collection failures',errors,[col('Input','Server'),col('Stage','Stage')]));
+    main.append(grid('Host comparison',hosts,[
+      openCol('Host','name',open),numCol('Runs','count'),col('Last loaded','start'),pctCol('Mean CPU','mean'),pctCol('Peak CPU','peak'),
+      numCol('Δ pp','delta'),col('Outlier','flag'),numCol('MiB','ram'),numCol('I/O MiB/s','io'),col('Leading process','top'),timeCol('Per minute','rate'),
+      col('Protection','protection'),col('Mode','mode')
+    ],{sort:3,filters:[['Protection states',r=>r.protection],['Outlier flags',r=>r.flag]],
+      sub:'Last loaded report per host. Outliers require three measured hosts. Workloads, roles and collection periods can differ.'}));
+    if(!reports[current].ReportMetadata.Redacted) main.append(grid('Configuration differences',drift,[
+      col('Host','name'),col('Field','field'),col('Reference','a'),col('Observed','b'),col('State','state')
+    ],{filters:[['Hosts',r=>r.name],['States',r=>r.state]],sub:'Reference · '+text(reference.name)+'. Select a different active host to change the reference. Missing evidence is reported separately.',
+      blank:'No reported differences. Uncollected settings cannot be compared.'}));
+  }
+  function endpoint(r) {
+    const e=r.Endpoint,st=e.Status||{};
+    main.append(el('div','metrics',kpi('Operating mode',text(st.AMRunningMode),'Defender Antivirus','shield'),
+      kpi('Signatures',number(st.AntivirusSignatureAge)!=null?fmt(st.AntivirusSignatureAge)+' d':'—',text(st.AntivirusSignatureVersion),'calendar'),
+      kpi('ASR rules',fmt(arr(e.ASR).length),'Visible in preferences','lock'),
+      kpi('Events',Array.isArray(e.Events)?fmt(e.Events.length):'—','Collected across channels','diagnostics')));
+    if(arr(e.UnavailableOrEmpty).length) main.append(notice('Unavailable or empty · '+e.UnavailableOrEmpty.map(text).join(', ')));
+    const facts=flatten({Status:st,Preferences:e.Preferences,Management:e.Management,Proxy:e.Proxy});
+    main.append(grid('Endpoint settings',facts,[col('Section','section'),col('Field','field'),col('Value','value')],{filters:[['Sections',r=>r.section]]}));
+    const add=(name,rows,keys,sub,filters=[])=>{
+      if(!Array.isArray(rows)) return;
+      main.append(grid(name,arr(rows),keys.map(k=>k==='Message'?openCol('Message',x=>text(x.Message).slice(0,100),row=>detail(text(row.Area),el('pre','',text(row.Message)))):col(k,k)),
+        {sub,filters:filters.map(k=>[k,x=>x[k]])}));
+    };
+    add('Attack surface reduction',e.ASR,['RuleId','Action'],'Actions are matched by rule index.',['Action']);
+    add('ASR exceptions',arr(e.ASRExceptions).map(Path=>({Path})),['Path']);
+    if(!e.Detailed) main.append(notice('Use a detailed endpoint snapshot to include events, proxy, management and firewall evidence.','info'));
+    add('Security events',e.Events,['When','Area','Id','Level','Source','Message'],'Select a message for full text.',['Area','Level','Source']);
+    add('Firewall profiles',e.Firewall,['Name','Enabled','DefaultInboundAction','DefaultOutboundAction','LogAllowed','LogBlocked','LogFileName']);
+    add('Firewall rules',e.FirewallRules,['Name','Direction','Action','Enabled','Profile','Protocol','LocalPort','RemotePort','Program'],e.FirewallRulesTruncated?'Sample limited by the collection cap.':'Active policy store.',['Direction','Action','Enabled']);
+    add('Firewall log',e.FirewallLog,['Time','Action','Protocol','Source','Destination','SourcePort','DestinationPort'],'Recent rows of the local default log.',['Action','Protocol']);
+    add('Purview policies',e.Purview?.Policies,['Name','Enabled','Mode','Workload','WhenChangedUTC']);
+    add('Purview rules',e.Purview?.Rules,['Name','Policy','Disabled','Mode','Workload','BlockAccess','EndpointDlpRestriction']);
+  }
+  function exposure(r) {
+    const rows=arr(r.Exposure.Records),distinct=(list,key)=>new Set(list.map(x=>lower(x[key]))).size;
+    const critical=rows.filter(x=>lower(x.Severity)==='critical'),updates=new Map();
+    for(const row of rows) {
+      const k=lower(row.Update);
+      if(!updates.has(k)) updates.set(k,[]);
+      updates.get(k).push(row);
+    }
+    const remediations=[...updates.values()].map(list=>({name:list[0].Update||'No update supplied',assets:distinct(list,'DeviceId'),cves:distinct(list,'CVE'),critical:distinct(list.filter(x=>lower(x.Severity)==='critical'),'DeviceId')}));
+    main.append(el('div','metrics',kpi('Devices',fmt(distinct(rows,'DeviceId')),'In supplied export','device'),
+      kpi('Unique CVEs',fmt(distinct(rows,'CVE')),'Across software versions','exposure'),
+      kpi('Critical',fmt(distinct(critical,'DeviceId')),'Affected devices','alert','bad'),
+      kpi('Records',fmt(rows.length),fmt(r.Exposure.Duplicates)+' duplicates omitted','diagnostics')),
+      grid('Remediation coverage',remediations,[col('Reported update','name'),numCol('Devices','assets'),numCol('Critical devices','critical'),numCol('CVEs','cves')],{sort:2,sub:'Separate update groups may overlap. Only supplied export data is used.'}),
+      grid('Exposure records',rows,['Device','CVE','Severity','Vendor','Software','Version','Update','OS','FirstSeen','LastSeen','DeviceId'].map(k=>col(k,k)).concat(numCol('CVSS','Score')),
+        {sort:11,filters:[['Severity',r=>r.Severity],['Operating systems',r=>r.OS],['Vendors',r=>r.Vendor]]}));
+  }
+
+  function support(r) {
+    const s=r.SupportBundle||{},m=r.ReportMetadata,cab=r.CABIntelligence||{};
+    const files=arr(s.Files),checks=arr(s.Findings);
+    const errors=checks.filter(x=>lower(x.severity)==='error').length;
+    const warnings=checks.filter(x=>lower(x.severity)==='warning').length;
+    const limited=x=>!['Analysed','CAB parser','Expanded'].includes(x.Status);
+    const missing=files.filter(limited);
+    const byScenario=new Map();
+    for(const f of files){
+      const name=text(f.Scenario||'Other');
+      if(!byScenario.has(name)) byScenario.set(name,{Name:name,Files:0,Parsed:0,Limited:0,Bytes:0});
+      const stats=byScenario.get(name);
+      stats.Files++;stats.Bytes+=Number(f.Bytes)||0;
+      if(limited(f)) stats.Limited++; else stats.Parsed++;
+    }
+    main.append(el('div','metrics',
+      kpi(text(m.BundleType)+' files',fmt(files.length),fmt(missing.length)+' limited or inventory only','open'),
+      kpi('Analyzer errors',checks.length?fmt(errors):'—',fmt(checks.length)+' reported findings','alert',errors?'bad':''),
+      kpi('Warnings',checks.length?fmt(warnings):'—','Client Analyzer','diagnostics',warnings?'warn':''),
+      kpi('Onboarding IDs',s.OnboardingOrgMatches==null?'Unknown':s.OnboardingOrgMatches?'Match':'Mismatch','Current vs policy organisation','shield',s.OnboardingOrgMatches===false?'bad':'')));
+    if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
+    if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
+    if(checks.length) main.append(grid('Client Analyzer findings',checks,[
+      col('Severity','severity',v=>tag(text(v),lower(v)==='error'?'bad':lower(v)==='warning'?'warn':'info')),
+      col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))))),
+      col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
+    if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
+    if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
+      col('Option','Option'),col('Purpose','Scenario'),col('Related files','Evidence')],
+      {sub:'From the command-line section of the Analyzer log. File matches are by name. Check individual results below to verify collection.'}));
+    if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
+      col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
+      {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));
+    const signals=files.filter(x=>x.Signals);
+    if(signals.length) main.append(grid('File signals',signals,[col('Scenario','Scenario'),col('Member','File'),
+      col('Reader','Parser'),col('Result','Status'),col('Observations','Signals')],
+      {filters:[['Signal family',r=>r.Scenario],['Readers',r=>r.Parser]],sub:'Text counts are indicators, not verified incidents. Packet and memory contents are omitted.'}));
+    if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
+    if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Keyword counts. Each line can contain more than one signal.'}));
+    if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
+    if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),numCol('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),numCol('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
+    if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
+    main.append(grid('File inventory',files,[col('Member','File'),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
+    if(Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
+  }
+  function showOrigins(rows) {
+    if(!arr(rows).length) return;
+    main.append(grid('Exclusion provenance',rows,[col('Type','Type'),openCol('Entry','Value',x=>detail(text(x.Value),descriptions(Object.entries(x))),'path'),
+      col('Source evidence','Sources'),col('Effective list','Effective'),col('Evidence','Assessment'),col('Locations','Locations')],
+      {sub:'A store identifies where an entry was seen. It cannot prove who set it or whether a particular scan was skipped. Select an entry to inspect the evidence.',
+      filters:[['Types',r=>r.Type],['Evidence states',r=>r.Assessment],['Sources',r=>r.Sources]]}));
+  }
+
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -689,7 +1134,13 @@ details p,details li {margin:9px 0}
       kpi('Reported scans',fmt(scans),avg==null?'Count unavailable':duration(avg)+' per scan on average','scan','purple'),
       kpi('High impact',known?fmt(high):'—',known?`Of ${fmt(known)} rated rows · ≥ ${duration(m.HighThresholdMs??5000)}`:'No rated rows','alert','warn'),
       kpi('Real-time protection',real===true?'Enabled':real===false?'Disabled':'Unknown',m.DefenderEngine && m.DefenderEngine!=='N/A'?'Platform '+text(m.DefenderEngine):'Platform unavailable','shield',real===true?'ok':real===false?'bad':'')));
-    if (!rows.length) main.append(notice('No performance rows were returned. Confirm that the workload ran during capture and check the minimum scan duration.'));
+    if(report.ResourceSummary?.Count) {
+      const s=report.ResourceSummary;
+      main.append(panel(head('Defender CPU · '+percent(s.DefenderCpuMean)+' mean · '+percent(s.DefenderCpuPeak)+' peak',
+        fmt(s.DefenderCpuSamples)+' usable readings · '+(report.ResourcePressure?.Status||'Open the timeline to inspect activity'),
+        button('View resources',()=>go('resources'),'link','next'))));
+    }
+    if (!rows.length) main.append(notice('No performance rows were returned. Attribution is inconclusive. Confirm active real-time protection, workload timing and scan filters.'));
     if (rows.length) {
       const area=el('div','bars');
       const metric=segments('Rank by',['Time','Scans'],'Time',bars);
@@ -801,11 +1252,19 @@ details p,details li {margin:9px 0}
     // Calendar arithmetic without converting the endpoint's wall time to browser time.
     const dated=scans.map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
     if(dated.length>1) {
-      const bins=Array(32).fill(0);
+      const volumes=new Map();
+      const by=r=>text(r.ProcessPath||r.ProcessImage||'Unattributed');
+      for(const [row] of dated) volumes.set(by(row),(volumes.get(by(row))||0)+row.DurationMs);
+      const keys=[...volumes.keys()].sort((a,b)=>volumes.get(b)-volumes.get(a)).slice(0,5);
+      if(volumes.size>keys.length) keys.push('Other processes');
+      const bins=Array.from({length:32},()=>keys.map(()=>0));
       const first=Math.min(...dated.map(x=>x[1])),last=Math.max(...dated.map(x=>x[1]));
-      dated.forEach(([r,t])=>{bins[Math.floor(31*(t-first)/(last-first||1))]+=r.DurationMs;});
+      dated.forEach(([r,t])=>{
+        const i=keys.indexOf(by(r)),b=Math.floor(31*(t-first)/(last-first||1));
+        bins[b][i<0?5:i]+=Math.max(0,r.DurationMs);
+      });
       const chart=svg('svg',{class:'timeline',viewBox:'0 0 800 155',role:'img','aria-label':'Top scan durations grouped by start time'});
-      const max=Math.max(...bins,1);
+      const max=Math.max(...bins.map(values=>values.reduce((a,b)=>a+b,0)),1);
       for(let i=0;i<3;i++) {
         const y=122-i*54;
         chart.append(svg('line',{x1:70,x2:795,y1:y,y2:y}));
@@ -813,15 +1272,25 @@ details p,details li {margin:9px 0}
         tick.textContent=duration(max*i/2);
         chart.append(tick);
       }
-      bins.forEach((value,i)=>{
-        const h=108*value/max;
-        const bar=svg('rect',{x:72+i*22.5,y:122-h,width:16,height:h,rx:3});
-        const title=svg('title',{});
-        title.textContent=duration(value);
-        bar.append(title);chart.append(bar);
+      bins.forEach((values,i)=>{
+        let y=122;
+        values.forEach((value,j)=>{
+          if(!value) return;
+          const h=108*value/max;
+          y-=h;
+          const bar=svg('rect',{x:72+i*22.5,y,width:16,height:h,rx:2});
+          bar.style.fill='var(--c'+(j+1)+')';
+          const title=svg('title',{});
+          title.textContent=keys[j]+' · '+duration(value);
+          bar.append(title);chart.append(bar);
+        });
       });
+      const legend=el('div','run-times',...keys.map((key,i)=>{
+        const dot=el('i','swatch');dot.style.background='var(--c'+(i+1)+')';
+        const item=el('span','label',dot,file(key));item.title=key;return item;
+      }));
       const time=t=>new Date(t).toISOString().slice(11,19);
-      main.append(panel(head('Scan activity','Top scan durations grouped by start time. Gaps can reflect the capture filter.'),body(chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
+      main.append(panel(head('Scan activity','Ranked scan time by process and start time. Gaps can reflect the capture filter.'),body(legend,chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
     }
     main.append(grid('Scan contexts',scans,[
       openCol('Target','TargetPath',showScan,'path'),col('Process',r=>r.ProcessPath||r.ProcessImage),timeCol('Duration','DurationMs'),
@@ -832,8 +1301,9 @@ details p,details li {margin:9px 0}
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
+    showOrigins(report.CABIntelligence?.ExclusionEvidence);
     const suppressed=arr(report.SuppressedCandidates);
-    const found=['Paths','Processes','Extensions'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
+    const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
     const validation=report.ReportMetadata.SyntheticWorkload===true;
     main.append(notice('These are review candidates. Exclusions reduce coverage. Confirm the workload, file permissions and policy owner before any change. This dashboard cannot change Defender settings.','info'));
     if(!d.Source || d.Source==='none'||d.Source==='CAB-MPLog') main.append(notice('Current exclusions could not be verified. Log mentions can be historical and policy may hide entries.'));
@@ -851,6 +1321,8 @@ details p,details li {margin:9px 0}
     main.append(candidateGrid('Review candidates',validation?[]:pending,false),
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
       grid('Discovered exclusions',found,[col('Category','category'),col('Value','value')],{filters:[['Categories',r=>r.category]],sub:'Source · '+text(d.Source),blank:'No entries visible to this report.'}));
+    if(arr(report.WithheldEvidence).length) main.append(grid('Insufficient performance evidence',report.WithheldEvidence,[
+      col('Item','Item'),timeCol('Time','DurationMs'),numCol('Share %','SharePct'),col('Reason','Reason')]));
     if (Object.keys(guidance).length) main.append(panel(head('Review guidance'),body(
       descriptions([['Contextual support',guidance.ContextualExclusionsSupported],['Local admin merge disabled',guidance.LocalAdminMergeDisabled]]),
       el('ul','',...arr(guidance.Principles).map(x=>el('li','',text(x)))),
@@ -872,8 +1344,16 @@ details p,details li {margin:9px 0}
       kpi('Network protection',text(cab.NetworkProtection?.Mode),'Reported mode','shield'),
       kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
       kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
+    if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
+      col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
+    if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(grid('Estimated process impact',cab.MPLogHighlights.ImpactRecords,[
+      col('Recorded','Timestamp'),col('Process',r=>r.ProcessImageName||r.ProcessName||r.ProcessPath||r.ImageName),
+      col('Estimated impact','EstimatedImpact'),col('Log','SourceLog')],{sub:'Historical log estimates are distinct from timed ETL scans.'}));
+    if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
+    if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const rows=[...flatten(cab),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    const {Settings,ExclusionEvidence,ChangeHistory,...other}=cab;
+    const rows=[...flatten(other),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
       col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
@@ -948,8 +1428,8 @@ details p,details li {margin:9px 0}
       for(const x of added) add(area,'Added',null,x);
       for(const x of removed) add(area,'Removed',x,null);
     }
-    const saved=baseline===0&&current===1?delta:null;
-    for(const key of ['Paths','Processes','Extensions']) {
+    const saved=baseline===0&&current===1&&delta?.CABIntelligenceChanges?delta:null;
+    for(const key of ['Paths','Processes','Extensions','IpAddresses']) {
       const vals=r=>arr(r.ExclusionDiscovery?.[key]).map(x=>key==='Extensions'?'.'+text(x).replace(/^\.+/,''):x);
       setChanges('Exclusions · '+key,vals(a),vals(b),saved?.ExclusionDiscoveryChanges?.[key]);
     }
@@ -981,6 +1461,7 @@ details p,details li {margin:9px 0}
       pick('Current',current,choose)));
     const warnings=runWarnings(a,b);
     if(warnings.length) main.append(notice(warnings.join(' ')));
+    verifyRuns(a,b);
     const tabs=el('div'),target=el('div'),history=el('div','trend');
     function switchCategory(category) {
       target.replaceChildren(changeGrid(a,b,category));
@@ -1011,8 +1492,12 @@ details p,details li {margin:9px 0}
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
     if(!report?.ReportMetadata || typeof report.ReportMetadata!=='object' || report.ReportMetadata.Redacted || report.HandoffVersion ||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
-    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates']) {
+    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
+    }
+    for(const [name,collection] of Object.entries({Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+      Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
+      if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }
     return report;
   }
@@ -1027,9 +1512,10 @@ details p,details li {margin:9px 0}
         if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
         added.push(validate(JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
       }
+      stopRefresh();
       baseline=reports.length;
       reports.push(...added);
-      go('compare');
+      if(added[0].SupportBundle){current=baseline;baseline=0;go('support');} else if(added[0].Exposure){current=baseline;baseline=0;go('exposure');} else go('compare');
     } catch (e) {
       message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
       message.hidden=false;

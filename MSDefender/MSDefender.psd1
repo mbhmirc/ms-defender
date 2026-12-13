@@ -1,6 +1,6 @@
 @{
     RootModule        = 'MSDefender.psm1'
-    ModuleVersion     = '0.2.0'
+    ModuleVersion     = '0.3.0'
     GUID              = '7d7b8e47-d5d0-4fa8-a7cb-dcd0e6d2c52b'
     Author            = 'MS Defender contributors'
     CompanyName       = 'Open source'
@@ -9,6 +9,17 @@
     PowerShellVersion = '5.1'
 
     FunctionsToExport = @(
+        'Get-MsDefenderResourceSample'
+        'Watch-MsDefenderPerformance'
+        'Export-MsDefenderHistory'
+        'Measure-MsDefenderWorkload'
+        'Export-MsDefenderDiagnostics'
+        'Invoke-MsDefenderFleet'
+        'Import-MsDefenderRecording'
+        'Import-MsDefenderExposure'
+        'Export-MsDefenderWorkbook'
+        'New-MsDefenderReview'
+        'Import-MsDefenderSupportBundle'
         'Invoke-MsDefenderPerformanceAudit',
         'Invoke-MsDefenderSingleRun',
         'Invoke-MsDefenderValidationLoop',

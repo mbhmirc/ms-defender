@@ -55,13 +55,45 @@ def exercise(page, demo, tmp):
     expect(impact.locator("tbody tr")).to_have_count(12)
     open_section("Compare runs")
     expect(page.locator(".comparison")).to_contain_text("+31.58%")
+    expect(page.locator("main")).to_contain_text("Workload verification · Slower")
     page.get_by_label("Baseline", exact=True).select_option("0")
+    expect(page.locator("main")).to_contain_text("Workload verification · Inconclusive")
     expect(page.locator("main")).to_contain_text("Different recording length")
     page.get_by_text("Inspect change", exact=True).click()
     expect(page.locator("dialog")).to_contain_text("Mean time per scan")
     page.keyboard.press("Escape")
     page.get_by_text("Process", exact=True).first.click()
     expect(page.locator(".comparison")).to_contain_text("MSBuild.exe")
+    open_section("Treemap")
+    expect(page.locator(".tile")).to_have_count(6)
+    page.locator(".tile").first.click()
+    expect(page.locator("dialog")).to_contain_text("MSBuild")
+    page.keyboard.press("Escape")
+    page.get_by_label("Group by").select_option("Folder")
+    page.get_by_label("Folder depth").select_option("2")
+    expect(page.locator(".tile")).to_have_count(2)
+    page.get_by_label("Filter treemap").fill("Release")
+    expect(page.locator(".tile")).to_have_count(1)
+    page.get_by_role("button", name="Scans", exact=True).first.click()
+    expect(page.locator(".tile")).to_contain_text("25 scans")
+    open_section("Resources")
+    expect(page.locator(".chart-zone svg")).to_be_visible()
+    page.get_by_label("Inspect sample").focus()
+    page.keyboard.press("Home")
+    expect(page.locator(".readings")).to_contain_text("Defender CPU 7%")
+    page.get_by_role("button", name="RAM", exact=True).click()
+    expect(page.locator(".plot-tools")).to_contain_text("working set")
+    page.get_by_role("button", name="I/O", exact=True).click()
+    page.get_by_label("Time window").select_option("15")
+    expect(page.get_by_role("table", name="Timed scans")).to_contain_text("Atlas")
+    open_section("Fleet")
+    expect(page.get_by_role("table", name="Host comparison").locator("tbody tr")).to_have_count(2)
+    expect(page.get_by_role("table", name="Configuration differences")).to_contain_text("ASR.Example rule")
+    open_section("Endpoint")
+    expect(page.locator("main")).to_contain_text("Block")
+    page.get_by_text("Illustrative audit event").click()
+    expect(page.locator("dialog")).to_contain_text("ASR")
+    page.keyboard.press("Escape")
     open_section("Exclusions")
     expect(page.locator("main")).to_contain_text("Legacy")
     open_section("Diagnostics")
@@ -69,7 +101,7 @@ def exercise(page, demo, tmp):
     page.click("#theme")
     expect(page.locator("html")).to_have_class("dark")
     page.set_viewport_size({"width": 390, "height": 844})
-    for name in ("Overview", "Impact explorer", "Scan activity", "Compare runs", "Exclusions", "Diagnostics"):
+    for name in ("Overview", "Impact explorer", "Scan activity", "Compare runs", "Exclusions", "Diagnostics", "Treemap", "Endpoint", "Resources", "Fleet"):
         open_section(name)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
     page.set_viewport_size({"width": 1440, "height": 1000})
@@ -77,15 +109,22 @@ def exercise(page, demo, tmp):
     invalid.write_text("{}", encoding="utf-8")
     page.set_input_files("#files", invalid)
     expect(page.locator("#message")).to_be_visible()
+    broken = tmp / "broken.json"
+    broken.write_text('{"ReportMetadata":{},"PerformanceImpactTable":[],"ResourceSamples":[null]}', encoding="utf-8")
+    page.set_input_files("#files", broken)
+    expect(page.locator("#message")).to_contain_text("Invalid ResourceSamples")
     source = json.loads((demo.parent / "DefenderPerf_Demo_2.json").read_text(encoding="utf-8-sig"))
     value = '=1+2, "text" </script><img src=x onerror=alert(1)>'
     source["PerformanceImpactTable"][0]["Item"] = value
+    source["Endpoint"]["Events"][0]["Message"] = value
+    source["LiveRefreshSeconds"] = 5
     source["ReportMetadata"].update(ComputerName="NEW-HOST", RealTimeProtection=None, SyntheticWorkload=True)
     imported = tmp / "example.json"
     imported.write_text(json.dumps(source), encoding="utf-8")
     page.set_input_files("#files", imported)
     expect(page.locator("#message")).to_be_hidden()
     expect(page.locator("main")).to_contain_text("Different host")
+    expect(page.locator("main")).to_contain_text("Workload verification · Inconclusive")
     page.get_by_label("Active report").select_option("3")
     open_section("Overview")
     expect(page.locator("main")).to_contain_text("Synthetic workload enabled")
@@ -109,7 +148,7 @@ def check_fixtures(page, root):
             expect(page.locator("main")).to_contain_text("No performance rows")
         if name == "redacted.html":
             expect(page.locator("#load")).to_be_hidden()
-            expect(page.locator("nav button")).to_have_count(3)
+            expect(page.locator("nav button")).to_have_count(5)
         expect(page.locator("img")).to_have_count(0)
     page.goto(next((root / "compare").glob("*.html")).as_uri())
     expect(page.locator("h1")).to_have_text("Compare runs")
@@ -117,15 +156,61 @@ def check_fixtures(page, root):
     expect(page.locator("main")).to_contain_text("NetworkProtection.Mode")
 
 
+def insights(page, root):
+    root = root.parent / "insights"
+    for filename, title, evidence in [
+        ("exposure", "Exposure", "Update editor"),
+        ("review", "Resources", "Case 125"),
+        ("support", "Support bundle", "Exclusion provenance"),
+        ("history", "Resources", "72%"),
+        ("fleet", "Fleet", "Invalid or missing report"),
+        ("benchmark", "Compare runs", "Workload verification"),
+        ("endpoint", "Endpoint", "Example DLP")
+    ]:
+        page.goto((root / (filename + ".html")).as_uri())
+        expect(page.locator("h1")).to_have_text(title)
+        expect(page.locator("main")).to_contain_text(evidence)
+        if filename == "exposure":
+            page.get_by_label("Severity", exact=True).select_option("Critical")
+            expect(page.get_by_role("table", name="Exposure records").locator("tbody tr")).to_have_count(1)
+        if filename == "fleet":
+            expect(page.locator("#load")).to_be_hidden()
+            expect(page.locator("main")).not_to_contain_text("hidden-machine")
+        if filename == "support":
+            page.get_by_text("Connectivity check", exact=True).click()
+            expect(page.locator("dialog")).to_contain_text("Review proxy.")
+            expect(page.locator("img")).to_have_count(0)
+            page.keyboard.press("Escape")
+            page.get_by_label("Evidence states").select_option("Historical only")
+            expect(page.get_by_role("table", name="Exclusion provenance")).to_contain_text("build.exe")
+            expect(page.locator("main")).to_contain_text("Support snapshot")
+            expect(page.get_by_role("table", name="Scenario coverage")).to_contain_text("Networking")
+            page.get_by_label("Search recorded analyzer options").fill("-cfa")
+            expect(page.get_by_role("table", name="Recorded Analyzer options")).to_contain_text("Controlled folder access")
+            page.get_by_label("Signal family", exact=True).select_option("Networking")
+            expect(page.get_by_role("table", name="File signals")).to_contain_text("packets 1, captured bytes 4")
+            page.get_by_label("Results", exact=True).select_option("Header only")
+            expect(page.get_by_role("table", name="File inventory").locator("tbody tr")).to_have_count(2)
+            before = page.viewport_size
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.set_viewport_size(before)
+            page.get_by_text("Open diagnostics", exact=True).click()
+            expect(page.locator("main")).to_contain_text("DisableRealtimeMonitoring")
+            expect(page.locator("main")).to_contain_text("Configuration changes")
+        if filename == "history":
+            expect(page.get_by_label("Inspect sample")).to_be_disabled()
+
+
 def check_public_preview(page):
     path = Path(__file__).resolve().parents[1] / "docs" / "demo.html"
     page.goto(path.as_uri())
-    expect(page.locator("nav button")).to_have_count(3)
+    expect(page.locator("nav button")).to_have_count(6)
     expect(page.locator("#load")).to_be_hidden()
     model = json.loads(page.locator("#report-data").text_content())
     assert len(model["Reports"]) == 3 and model["Comparison"] is None
     for report in model["Reports"]:
-        assert set(report) == {"ReportMetadata", "PerformanceImpactTable", "ExtensionHotspots"}
+        assert set(report) == {"ReportMetadata", "PerformanceImpactTable", "ExtensionHotspots", "ResourceSamples", "ResourceSummary", "WorkloadMeasurement"}
         meta = report["ReportMetadata"]
         assert meta["Demo"] and meta["Redacted"]
         # The public example should contain no human-readable free text.
@@ -137,7 +222,7 @@ def check_public_preview(page):
                 for v in value:
                     check_values(v)
             elif isinstance(value, str):
-                assert re.fullmatch(r"(Host|Folder|Run) \d+|(Process|Extension|Scan|File)( \d+)?|HIGH|MEDIUM|LOW", value)
+                assert re.fullmatch(r"(Host|Folder|Run|Workload) \d+|(Process|Extension|Scan|File)( \d+)?|HIGH|MEDIUM|LOW", value)
         check_values(report)
     page.locator("nav").get_by_text("Compare runs").first.click()
     expect(page.locator(".comparison")).to_contain_text("+31.58%")
@@ -152,7 +237,7 @@ def main():
     args = parser.parse_args()
     errors, requests = [], []
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, channel=args.channel)
+        browser = pw.chromium.launch(headless=True, **({"executable_path": args.channel} if Path(args.channel).is_absolute() else {"channel": args.channel}))
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
         page.set_default_timeout(5000)
         page.on("pageerror", lambda err: errors.append(str(err)))
@@ -163,6 +248,7 @@ def main():
         exercise(page, demo, Path(tmp))
         if args.fixtures:
             check_fixtures(page, args.fixtures.resolve())
+            insights(page, args.fixtures.resolve())
         check_public_preview(page)
         if args.screenshot:
             page.goto(demo.as_uri())

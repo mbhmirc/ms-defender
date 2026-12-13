@@ -19,12 +19,15 @@ jobs:
       matrix:
         shell: [powershell, pwsh]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Check JavaScript syntax
-        run: node --check dashboard/dashboard.js
+        run: |
+          node --check dashboard/dashboard.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check dashboard/insights.js
 
       - name: Check PowerShell syntax, fixtures and workload isolation
         shell: pwsh
@@ -41,8 +44,27 @@ jobs:
 
       - name: Upload fixture verdicts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: offline-fixture-results-${{ matrix.shell }}
           path: tests/results/ci/offline_fixture_test_result.json
           if-no-files-found: warn
+
+  macos-sampling:
+    name: macOS process sampler and history
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify native process reads and a history round trip
+        shell: pwsh
+        run: |
+          Import-Module ./MSDefender/MSDefender.psd1 -Force
+          $out = Join-Path $env:RUNNER_TEMP 'history'
+          $samples = @(Watch-MsDefenderPerformance -HistoryDirectory $out -DurationSeconds 4 -IntervalSeconds 1 -Detail -LiveDashboard)
+          if ($samples.Count -lt 2 -or $samples[0].Cores -lt 1 -or $samples[0].Groups.Count -lt 1) { throw 'macOS sampler failed' }
+          $page = Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddMinutes(-1))
+          if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
+          Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
