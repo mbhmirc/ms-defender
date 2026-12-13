@@ -1055,6 +1055,7 @@ function Get-DefenderRecommendationResult {
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ImpactLog.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ScanSkipLog.ps1')
+. (Join-Path $PSScriptRoot 'analysis/DetectionLogs.ps1')
 . (Join-Path $PSScriptRoot 'analysis/OperationalHistory.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
@@ -1390,6 +1391,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         } catch { Write-Warning 'The tenant mapping could not be read.' }
     }
 
+    $detectionLog=New-DetectionLogBuffer
     $mpLogFiles = @($cabFiles | Where-Object Name -Like 'MPLog-*.log' | Sort-Object LastWriteTime -Descending)
     if ($mpLogFiles) {
         $mpLogHighlights = [ordered]@{
@@ -1418,6 +1420,9 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
                 }
 
                 $trimmedLine = $line.Trim()
+                if ($trimmedLine -match '\sDETECTION(?:EVENT|_ADD|_CLEANEVENT|\s)') {
+                    Add-DetectionLogMarker $detectionLog $mpLogFile 'MPLog' $trimmedLine ($i+1)
+                }
                 if ($trimmedLine -match '^(?<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)') {
                     $currentTimestamp = $Matches['timestamp']
                     if ($impactStamp -ne $currentTimestamp) { $impactBuffer.Pending=$null }
@@ -1532,16 +1537,21 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
     $detectionFiles = $cabFiles | Where-Object Name -Like 'MPDetection-*.log'
     if ($detectionFiles) {
-        $detections = [System.Collections.Generic.List[string]]::new()
         foreach ($detectionFile in $detectionFiles) {
-            foreach ($line in (Get-Content -LiteralPath $detectionFile.FullName -ErrorAction SilentlyContinue)) {
-                if ($line -match 'threat|detection|quarantine' -and $line -notmatch '^[\d-]+T[\d:.]+ (Version|Service started)') {
-                    $detections.Add($line.Trim())
+            $reader=Open-DefenderText $detectionFile.FullName
+            try {
+                $lineNo=0
+                while ($null -ne ($line=$reader.ReadLine())) {
+                    $lineNo++
+                    if ($line -match '\sDETECTION') {
+                        Add-DetectionLogMarker $detectionLog $detectionFile 'MPDetection' $line.Trim() $lineNo
+                    }
                 }
-            }
+            } finally { $reader.Dispose() }
         }
-        $cabIntel['RecentDetections'] = @($detections)
+        $cabIntel['RecentDetections']=$detectionLog.Recent.ToArray()
     }
+    if ($detectionLog.Markers) { $cabIntel['DetectionLogs']=Complete-DetectionLogs $detectionLog }
 
     $fltmcFile = $cabFiles | Where-Object Name -eq 'FltmcInfo.txt' | Select-Object -First 1
     if ($fltmcFile) {

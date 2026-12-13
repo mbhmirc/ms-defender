@@ -34,6 +34,7 @@ try {
     .\tests\Test-EvidenceSets.ps1
     .\tests\Test-ImpactLog.ps1
     .\tests\Test-ScanSkips.ps1
+    .\tests\Test-DetectionLogs.ps1
     .\tests\Test-DeviceControl.ps1
     .\tests\Test-Workbook.ps1
     .\tests\Test-ExposureReview.ps1

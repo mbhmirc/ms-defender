@@ -45,6 +45,8 @@ function Export-MsDefenderWorkbook {
         CabScanIds=@('File','ScanId','State','StartLine','EndLine','EndId')
         SkipGroups=@('File','Date','Reason','ErrorCode','TargetType','Count','FirstLine','LastLine','FirstRecorded','LastRecorded')
         SkipSources=@('File','Sha256','Count','FirstLine','Unrecognised')
+        LogMarkers=@('SourceFile','Line','Timestamp','Clock','LogType','Marker','TestLabel','DigestStatus','Sha256','TestDigest','SourceHash')
+        LogDigests=@('Sha256','TestDigest','Sources','Records','MPLog','MPDetection','Mismatches')
         ProcessEstimates=@('Timestamp','ProcessImageName','ProcessPath','ProcessName','ImageName','Pid','ImpactPercent','EstimatedImpact','TotalTimeMs','Count','MaxTimeMs','MaxTimeFile','Format','SourceLog','Line')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
@@ -130,6 +132,8 @@ function Export-MsDefenderWorkbook {
             CabScanIds { Get-Prop (Get-Prop $cab OperationalHistory) Scans }
             SkipGroups { Get-Prop (Get-Prop $cab ScanSkips) Groups }
             SkipSources { Get-Prop (Get-Prop $cab ScanSkips) Sources }
+            LogMarkers { Get-Prop (Get-Prop $cab DetectionLogs) Rows }
+            LogDigests { Get-Prop (Get-Prop $cab DetectionLogs) Digests }
             ProcessEstimates { Get-Prop (Get-Prop $cab MPLogHighlights) ImpactRecords }
             SupportFindings { Get-Prop $cab Findings }
             SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }

@@ -88,9 +88,37 @@
       col('Selection',x=>x.Limited?'Limited':x.Selected?'Selected':'Header only'),col('Copy','Copy'),col('Member','File')
     ],{sort:3,size:8,sub:'Configuration events, routine cloud records and unclassified IDs are counted by header.'}));
   }
+  function showLogDigests(r) {
+    const data=r.CABIntelligence?.DetectionLogs;
+    if(!data) return;
+    const records=arr(data.Rows),digests=arr(data.Digests);
+    const origin=x=>group(text(x.Marker),descriptions([
+      ['Member',x.SourceFile],['Line',x.Line],['Recorded',x.Timestamp],['Clock',x.Clock],
+      ['Reported label',x.TestLabel],['Digest result',x.DigestStatus],['Member SHA-256',x.SourceHash]]));
+    const hashDetail=x=>group('File content',descriptions([['SHA-256',x.Sha256]]));
+    const caution='A shared digest identifies matching file content. Only a native detection ID can link a response to a detection here.';
+    const view=x=>detail(text(x.Marker),origin(x),x.Sha256?hashDetail(x):hint('No unique SHA-256 in a complete digest trailer.'),hint(caution));
+    const label=x=>x.TestDigest===true?'EICAR digest':x.Mismatches?'Label mismatch':'Recorded digest';
+    const list=x=>{
+      const matches=records.filter(z=>z.Sha256===x.Sha256);
+      detail(label(x),hashDetail(x),hint(caution),...matches.slice(0,20).map(origin),
+        matches.length>20?hint('Showing the first 20 records. Search the log records for the full hash to see all matches.'):null);
+    };
+    if(data.Omitted) main.append(notice(fmt(data.Omitted)+' detection log records exceeded the line length or record limit. Hashes cover retained records only.'));
+    if(digests.length) main.append(grid('File hashes in Defender logs',digests,[
+      openCol('Match',label,list),numCol('Members','Sources'),numCol('Records','Records'),
+      numCol('MPLog','MPLog'),numCol('MPDetection','MPDetection'),numCol('Label mismatches','Mismatches'),col('SHA-256','Sha256')
+    ],{sub:caution}));
+    main.append(grid('Detection log records',records,[
+      openCol('Marker','Marker',view),col('Member type','LogType'),col('Recorded','Timestamp'),
+      col('Clock','Clock'),col('Test label','TestLabel'),col('Digest result','DigestStatus'),numCol('Line','Line'),
+      col('Member','SourceFile'),col('SHA-256','Sha256')
+    ],{filters:[['Digest results',x=>x.DigestStatus],['Marker types',x=>x.Marker],['Detection log types',x=>x.LogType]],
+      sub:'Markers can repeat across logs. Cleanup markers do not establish an outcome. Times are shown as recorded.'}));
+  }
   function eventReview(r) {
     const data=eventSelection(r);
-    if(!data) {showTextEvents(r);return;}
+    if(!data) {showTextEvents(r);showLogDigests(r);return;}
     const incidents=arr(data.Incidents),ops=arr(data.Events);
     const detections=arr((r.SupportBundle||r.Endpoint)?.Detections);
     const tone=key=>['Completed','Protective action recorded','Updated'].includes(key)?'ok':
@@ -146,5 +174,6 @@
       sub:'Selected scan, security control, update and configuration events. A past event may no longer describe the active state.'}));
     showDetectionEvents(detections);
     showTextEvents(r);
+    showLogDigests(r);
     main.append(hint('Analysis covers selected Microsoft Defender events only. Samples from separate files stay separate. Totals can include duplicate exports of the same event.'));
   }
