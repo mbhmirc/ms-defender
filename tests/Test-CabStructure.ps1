@@ -27,7 +27,7 @@ try {
     Write-Host "Readers $($families -join ', ')"
     $known='ACPIInfo|cbs|CopyAcceleratorDllInjection|diagerr|diagwrn|DusRegistry|FsutilUsnJournalInfo|MitigationPolicies|MPAiRuntimeProtection_ManagedAgentsSupport|mrt|PrinterInfo|ReAgent|SecurityHealthAppx|SecurityHealthRegistry|setupact|setuperr|SnapshotInfo|SystemInfo|WdatpInfo|wfpstate|WindowsProxyInfo|WSCRegistry|application|system'
     $limited=@($s.Files | Where-Object { $_.Status -notin 'Analysed','CAB parser' } | ForEach-Object {
-        if ($_.File -match "^($known)\.(xml|txt|log|evtx)$") { $Matches[1] }
+        if ([IO.Path]::GetFileName($_.File) -match "^($known)\.(xml|txt|log|evtx)$") { $Matches[1] }
     } | Sort-Object -Unique)
     Write-Host "Limited standard types $($limited -join ', ')"
     $stage='independent extraction'
@@ -40,6 +40,29 @@ try {
     $source=Get-Content -LiteralPath $spec.FullName -Raw | ConvertFrom-Json
     $stage='projection'
     if ($s.Files.Count -ne @(Get-ChildItem -LiteralPath $independent -File -Recurse).Count) { throw 'Incomplete archive inventory.' }
+    $types=@(foreach ($row in $s.Files) {
+        if ($row.Status -notin 'Inventory only','Unreadable or malformed','Line count only') { continue }
+        $ext=[IO.Path]::GetExtension($row.File)
+        if ($ext -notmatch '^\.[a-z0-9]{1,10}$') { $ext='other' }
+        $category='unknown'
+        $f=Join-Path $independent $row.File
+        if ($row.Bytes -gt 0 -and (Test-Path -LiteralPath $f -PathType Leaf)) {
+            $reader=[IO.File]::OpenRead($f)
+            try {
+                $block=[byte[]]::new(512)
+                $n=$reader.Read($block,0,512)
+                $raw=[Text.Encoding]::ASCII.GetString($block,0,$n)
+                $category=if ($raw -match '^(MSCF|PK|MZ|ElfFile|MDMP|PML_)') { 'binary' }
+                    elseif ($raw.Replace("`0",'') -match '^[?\s]*<') { 'XML' }
+                    elseif ($raw.Replace("`0",'') -match '^[?\s]*[\[{]') { 'structured' }
+                    elseif ($raw.Replace("`0",'') -notmatch '[\x01-\x08\x0e-\x1f]') { 'text-like' }
+                    else { 'other' }
+            } finally { $reader.Dispose() }
+        }
+        "$($row.Status) $ext $category"
+    })
+    $groups=@($types | Group-Object | ForEach-Object { $_.Name+'='+$_.Count })
+    Write-Host "Format categories $($groups -join ', ')"
     $events=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter MPOperationalEvents.txt | Select-Object -First 1
     if ($events) {
         $raw=([IO.File]::ReadAllText($events.FullName)).Replace("`0",'')

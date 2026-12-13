@@ -205,7 +205,19 @@ if ($env:OS -eq 'Windows_NT') {
     Check ($net.SupportBundle.Files[0].Status -eq 'Expanded' -and $net.SupportBundle.Files[1].Parser -eq 'Text signals' -and -not $net.CABIntelligence.ExclusionEvidence) 'network CAB separated from Defender state'
     if (Get-Command Import-Counter -ErrorAction SilentlyContinue) {
         $path=Join-Path $folder 'perf.blg'
-        Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2 | Export-Counter -Path $path -FileFormat BLG
+        # The PS7 Get-Counter object and the Windows PowerShell Export-Counter
+        # proxy are different types. Generate a native BLG in the same process.
+        $create={
+            param($Destination)
+            $ErrorActionPreference='Stop'
+            Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2 |
+                Export-Counter -Path $Destination -FileFormat BLG
+        }
+        if ($PSVersionTable.PSEdition -eq 'Desktop') { & $create $path }
+        else {
+            & (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command $create -Args $path
+            if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $path)) { throw 'BLG creation failed.' }
+        }
         $counters=Import-MsDefenderSupportBundle -Path $folder -OutputPath $dir
         $test=Get-Content -LiteralPath $counters.JsonReport -Encoding UTF8 -Raw | ConvertFrom-Json
         $sample=$test.SupportBundle.Files | Where-Object File -eq 'perf.blg'
