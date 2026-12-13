@@ -4,6 +4,7 @@
     if(r.FleetErrors) return 'fleet';
     if(r.SupportBundle) return 'support';
     if(r.Exposure) return 'exposure';
+    if(!r.ReportMetadata.Redacted && !impacts(r).length && r.ScanProfile?.Rows?.length) return 'timing';
     if(!impacts(r).length && (r.ResourceSamples?.length || r.WorkloadMeasurement)) return 'resources';
     if(r.Endpoint && r.ReportMetadata.Kind==='Diagnostics') return 'endpoint';
     return 'overview';
@@ -15,6 +16,8 @@
     if(key==='compare') return !m.Redacted || reports.length>1;
     if(key==='fleet') return reports.length>1 || !!reports[0].FleetErrors;
     if(key==='resources') return !!(r.ResourceSamples?.length || r.WorkloadMeasurement);
+    if(key==='timing') return !m.Redacted && !!r.ScanProfile?.Rows?.length;
+    if(m.Kind==='Replay' && ['exclusions','diagnostics'].includes(key)) return false;
     if(key==='map') return impacts(r).some(x=>['File','Process','Extension','Path'].includes(x.Category));
     if(key==='endpoint') return !!r.Endpoint && !m.Redacted;
     if(key==='exposure') return !!r.Exposure && !m.Redacted;

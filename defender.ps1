@@ -136,6 +136,7 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
+. (Join-Path $PSScriptRoot 'analysis/TraceProfile.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
 . (Join-Path $PSScriptRoot 'dashboard\Export-Dashboard.ps1')
 
@@ -1192,7 +1193,9 @@ Write-Section "4 - Generating Performance Report"
 Write-Info "Minimum scan duration: $MinDurationMs ms. Top items per category: $TopN."
 
 try {
-    $perfReport = Get-MpPerformanceReport -Path $etlFile `
+    $optionalReportFields=@{}
+    if ((Get-Command Get-MpPerformanceReport).Parameters.ContainsKey('Overview')) { $optionalReportFields.Overview=$true }
+    $perfReport = Get-MpPerformanceReport @optionalReportFields -Path $etlFile `
         -TopFiles $TopN `
         -TopScansPerFile 3 `
         -TopProcesses $TopN `
@@ -1248,6 +1251,7 @@ $jsonData = [ordered]@{
         ComputerName       = $env:COMPUTERNAME
         OSVersion          = [System.Environment]::OSVersion.VersionString
         RecordingFile      = $etlFile
+        RecordingSha256    = Get-FileSha256Hex $etlFile
         RecordDuration     = $RecordingSeconds
         RecordingStartedAt = $traceStartedAt.ToString('yyyy-MM-dd HH:mm:ss')
         TranscriptLog      = $script:transcriptFile
@@ -1286,6 +1290,7 @@ $jsonData = [ordered]@{
     TopProcesses       = $perfReport.TopProcesses
     TopExtensions      = $perfReport.TopExtensions
     TopScans           = $perfReport.TopScans
+    ScanProfile        = Get-DefenderScanProfile -Scans @(Get-Prop $perfReport TopScans) -Overview (Get-Prop $perfReport Overview) -Limit $TopN -MinDurationMs $MinDurationMs
 }
 
 $jsonFile = Join-Path $ReportPath "DefenderPerf_$runId.json"

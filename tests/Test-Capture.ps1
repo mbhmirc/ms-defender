@@ -74,6 +74,9 @@ foreach ($file in $meta.RecordingFile, $meta.TranscriptLog, $meta.AIExportFile, 
     }
 }
 if ($meta.MinDurationMs -ne 0) { throw 'Default collection filtered short scans.' }
+if ($meta.RecordingSha256 -ne (Get-FileHash -LiteralPath $meta.RecordingFile -Algorithm SHA256).Hash) {
+    throw 'The audit lacks a matching trace digest.'
+}
 $rows = @($report.PerformanceImpactTable | Where-Object { $null -ne $_ })
 Write-Host "[PASS] ETL, JSON, HTML, transcript and AI outputs present. Ranked rows=$($rows.Count). Fresh CAB=$($meta.CABSnapshot.Fresh)."
 if (-not $rows.Count) { Write-Warning 'Defender returned no ranked scans. Live attribution is inconclusive.' }
@@ -107,6 +110,11 @@ try {
     $saved=Get-Content -LiteralPath $replay.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
     $scans=@($saved.PerformanceImpactTable | Where-Object Category -EQ 'Scan')
     if ($scans.Count -ne $rankedScans.Count -or -not (Test-Path -LiteralPath $replay.HtmlReport)) { throw 'Replay mismatch' }
+    foreach ($field in 'SourceRows','ReportedTotal','Measured','Skipped','TotalMs','BusyMs','OverlapMs','PeakParallel','P95Ms') {
+        if ($null -eq $report.ScanProfile -or $saved.ScanProfile.$field -ne $report.ScanProfile.$field) {throw "Scan profile mismatch for $field"}
+    }
+    if ($saved.SourceInfo.Sha256 -ne $meta.RecordingSha256) {throw 'Replay digest mismatch'}
+    Write-Host "[PASS] Trace digest, scan timing and coverage agree with replay."
     $aligned=@($saved.TopScanContexts | Where-Object { $_.StartUnixMs -ge $meta.RecordingStartUnixMs -and $_.StartUnixMs -le $meta.RecordingStartUnixMs + 1000*($RecordingSeconds+2) })
     Write-Host "[PASS] Existing trace replayed offline. Timed scan starts in window=$($aligned.Count)."
 } catch {

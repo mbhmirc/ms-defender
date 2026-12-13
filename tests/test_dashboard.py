@@ -158,6 +158,39 @@ def check_fixtures(page, root):
 
 def insights(page, root):
     root = root.parent / "insights"
+    page.goto((root / "scan-profile.html").as_uri())
+    page.locator("nav").get_by_text("Scan timing", exact=True).click()
+    timing = page.get_by_role("region", name="Scan timing summary")
+    for metric in ("16 ms", "23 ms", "5 ms", "10 ms", "4 measured", "1 skipped"):
+        expect(timing).to_contain_text(metric)
+    buckets = page.get_by_role("table", name="Scan distribution")
+    expect(buckets.locator("tbody tr")).to_have_count(2)
+    expect(buckets).not_to_contain_text("skip.tmp")
+    page.get_by_label("Group scans by", exact=True).select_option("Extension")
+    expect(buckets).to_contain_text(".dll")
+    buckets.get_by_text(".dll", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("unit.dll")
+    expect(page.locator("dialog")).to_contain_text("20 ms")
+    page.keyboard.press("Escape")
+    page.get_by_label("Window start in ms").fill("5")
+    page.get_by_label("Window end in ms").fill("10")
+    page.get_by_role("button", name="Apply interval").click()
+    expect(timing).to_contain_text("3 measured")
+    expect(timing).to_contain_text("12 ms")
+    expect(timing).to_contain_text("5 ms")
+    page.get_by_role("button", name="Full recording", exact=True).click()
+    expect(timing).to_contain_text("4 measured")
+    page.get_by_label("Window start in ms").fill("20")
+    page.get_by_label("Window end in ms").fill("10")
+    page.get_by_role("button", name="Apply interval").click()
+    expect(page.locator("main [role=alert]")).to_contain_text("end")
+    expect(timing).to_contain_text("4 measured")
+    expect(page.get_by_role("table", name="Skipped and unknown records")).to_contain_text("Optimization")
+    page.goto((root / "scan-untimed.html").as_uri())
+    page.locator("nav").get_by_text("Scan timing", exact=True).click()
+    expect(timing).to_contain_text("2.35 ms")
+    expect(page.locator("main")).to_contain_text("No timed scan intervals")
+    expect(page.get_by_role("button", name="Apply interval")).to_have_count(0)
     for filename, title, evidence in [
         ("exposure", "Exposure", "Update editor"),
         ("review", "Resources", "Case 125"),

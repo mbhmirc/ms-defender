@@ -28,6 +28,8 @@ jobs:
           node --check dashboard/dashboard.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --check dashboard/insights.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check dashboard/timing.js
 
       - name: Check PowerShell syntax, fixtures and workload isolation
         shell: pwsh

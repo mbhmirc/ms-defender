@@ -1,0 +1,228 @@
+  // The trace uses integer 100 ns units internally. A sweep groups simultaneous
+  // ends and starts before measuring the next half-open interval.
+  const scanTicks=ms=>number(ms)==null?null:Math.round(ms*10000);
+  const scanMs=t=>t==null?null:t/10000;
+  const scanLabel=ms=>number(ms)==null?'—':ms>=1000?duration(ms):fmt(ms,4)+' ms';
+  function intervalStats(items) {
+    const samples=[],edges=new Map();
+    let sum=0,active=0,prior=0,peak=0,busy=0,overlap=0,timed=0;
+    for(const row of items) {
+      sum+=row.length;
+      samples.push(row.length);
+      if(row.start==null) continue;
+      timed++;
+      edges.set(row.start,(edges.get(row.start)||0)+1);
+      const end=row.start+row.length;
+      edges.set(end,(edges.get(end)||0)-1);
+    }
+    const bands=[];
+    for(const t of [...edges.keys()].sort((a,b)=>a-b)) {
+      if(active>0) {
+        busy+=t-prior;
+        bands.push({from:prior,to:t,n:active});
+      }
+      if(active>1) overlap+=t-prior;
+      active+=edges.get(t);
+      peak=Math.max(peak,active);
+      prior=t;
+    }
+    samples.sort((a,b)=>a-b);
+    const count=samples.length;
+    const quantile=q=>count?scanMs(samples[Math.ceil(count*q)-1]):null;
+    return {count,timed,bands,peak:timed?peak:null,total:count?scanMs(sum):null,
+      busy:timed?scanMs(busy):null,overlap:timed?scanMs(overlap):null,
+      mean:count?scanMs(sum/count):null,p50:quantile(.5),p95:quantile(.95),p99:quantile(.99),max:quantile(1)};
+  }
+  function scanTiming(report) {
+    const p=report.ScanProfile,rows=arr(p.Rows);
+    const valid=rows.filter(r=>r.State==='Measured'&&number(r.DurationMs)!=null&&r.DurationMs>=0)
+      .map(row=>({row,start:scanTicks(row.OffsetMs),length:scanTicks(row.DurationMs)}));
+    const excluded=rows.filter(r=>r.State!=='Measured');
+    const skipped=excluded.filter(r=>r.State==='Skipped').length;
+    const recorded=intervalStats(valid);
+    let start=0,end=scanTicks(p.SpanMs)||0;
+    for(const item of valid) if(item.start!=null) {
+      start=Math.min(start,item.start);
+      end=Math.max(end,item.start+item.length);
+    }
+    const summary=el('section','timing-summary');
+    summary.setAttribute('aria-label','Scan timing summary');
+    summary.setAttribute('aria-live','polite');
+    const dist=el('div',''),plot=el('div','time-plot'),guide=el('div','time-guide');
+    const error=el('div','notice bad');
+    error.setAttribute('role','alert');
+    error.hidden=true;
+    const method=el('span','timing-method',p.Clock==='Trace start'?'Offsets from trace start':'Offsets from the first observed scan');
+    const bounds=()=>fmt(scanMs(start),4)+' – '+fmt(scanMs(end),4)+' ms';
+    let windowStart=start,windowEnd=end,current=valid;
+    function control(label) {
+      const field=el('input');
+      field.type='number'; field.step='any';
+      field.setAttribute('aria-label','Window '+label+' in ms');
+      return field;
+    }
+    const a=control('start'),b=control('end');
+    const reset=button('Full recording',()=>apply(start,end),'link');
+    function apply(lo,hi) {
+      if(!Number.isFinite(lo)||!Number.isFinite(hi)||lo<start||hi>end||lo>=hi) {
+        error.textContent='Choose a start before the end within '+bounds()+'.';
+        error.hidden=false;
+        return;
+      }
+      windowStart=lo;
+      windowEnd=hi;
+      error.hidden=true;
+      a.value=String(scanMs(lo));b.value=String(scanMs(hi));
+      const full=lo===start&&hi===end;
+      current=full?valid:[];
+      if(!full) for(const {row,start:s,length} of valid) {
+        if(s==null||s>=hi||s+length<=lo) continue;
+        const clipped=Math.max(lo,s);
+        current.push({row,start:clipped,length:Math.min(hi,s+length)-clipped});
+      }
+      const stats=full?recorded:intervalStats(current);
+      showMetrics(stats,full);
+      drawChart(stats,lo,hi);
+      drawGroups();
+    }
+    const windowForm=el('div','window-controls',
+      el('label','',el('span','','Start (ms)'),a),el('label','',el('span','','End (ms)'),b),
+      button('Apply interval',()=>apply(scanTicks(a.valueAsNumber),scanTicks(b.valueAsNumber)),'primary'),reset);
+    windowForm.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT') windowForm.querySelector('button').click();};
+    function showMetrics(stats,full) {
+      const label=full?fmt(skipped)+' skipped · '+fmt(excluded.length-skipped)+' unknown':'Intervals clipped to selection';
+      const nontimed=stats.count-stats.timed;
+      summary.replaceChildren(
+        el('div','line timing-caption',el('strong','',fmt(stats.count)+' measured · '+label),
+          tag(text(p.Coverage)+(number(p.ReportedTotal)!=null?' · '+fmt(rows.length)+' of '+fmt(p.ReportedTotal):''),
+          p.Coverage==='All reported rows'?'ok':'warn')),
+        el('div','metrics',
+          kpi('Active scan time',scanLabel(stats.busy),fmt(stats.timed)+' timed records','clock'),
+          kpi('Summed time',scanLabel(stats.total),'Includes simultaneous scans','activity'),
+          kpi('Overlap',scanLabel(stats.overlap),stats.peak==null?'No clock reference':fmt(stats.peak)+' at peak','map','purple'),
+          kpi('95th percentile',scanLabel(stats.p95),'Median '+scanLabel(stats.p50)+' · P99 '+scanLabel(stats.p99),'impact')));
+      if(nontimed) summary.append(notice(fmt(nontimed)+' measured rows lack a start. They contribute to totals and quantiles only.','info'));
+    }
+    function drawChart(stats,lo,hi) {
+      plot.replaceChildren();
+      guide.replaceChildren();
+      if(!stats.timed||!(hi>lo)) {
+        plot.append(empty('No timed scan intervals in this selection.'));
+        return;
+      }
+      // The tallest point in each time slice preserves short peaks. Width
+      // encodes elapsed time. The filled strip below measures actual overlap.
+      const bins=Array.from({length:84},(_,i)=>({x:lo+(hi-lo)*i/84,z:lo+(hi-lo)*(i+1)/84,peak:0,busy:0,multi:0}));
+      let j=0;
+      for(const band of stats.bands) {
+        while(j<83&&bins[j].z<=band.from) j++;
+        for(let i=j;i<bins.length&&bins[i].x<band.to;i++) {
+          const bucket=bins[i];
+          const delta=Math.min(band.to,bucket.z)-Math.max(band.from,bucket.x);
+          if(delta<=0) continue;
+          bucket.peak=Math.max(bucket.peak,band.n);
+          bucket.busy+=delta;
+          if(band.n>1) bucket.multi+=delta;
+        }
+      }
+      const max=Math.max(1,stats.peak);
+      const graph=svg('svg',{viewBox:'0 0 1008 146',role:'img','aria-label':'Peak concurrent scans and active time by interval',preserveAspectRatio:'none'});
+      for(let n=0;n<4;n++) graph.append(svg('path',{d:'M0 '+(6+n*34)+'H1008',stroke:'var(--border)','stroke-dasharray':'3 4'}));
+      const tip=el('span','time-tip','Select a bar to inspect its interval.');
+      const pin=svg('rect',{x:0,y:0,width:12,height:141,fill:'var(--tint)',opacity:'0','pointer-events':'none'});
+      graph.append(pin);
+      bins.forEach((v,i)=>{
+        const x=i*12;
+        const h=v.peak*102/max;
+        if(h) graph.append(svg('rect',{x:x+1,y:108-h,width:10,height:h,rx:2,fill:'var(--c1)'}));
+        graph.append(svg('rect',{x:x+1,y:120,width:10,height:18,rx:1,fill:'var(--line)'}));
+        if(v.busy) graph.append(svg('rect',{x:x+1,y:138-18*v.busy/(v.z-v.x),width:10,height:18*v.busy/(v.z-v.x),rx:1,fill:'var(--c2)'}));
+        if(v.multi) graph.append(svg('rect',{x:x+1,y:138-18*v.multi/(v.z-v.x),width:10,height:18*v.multi/(v.z-v.x),rx:1,fill:'var(--c3)'}));
+        const hit=svg('rect',{x,y:0,width:12,height:145,fill:'transparent',class:'interval-hit'});
+        const loTick=Math.max(lo,Math.round(v.x)),hiTick=Math.min(hi,Math.round(v.z));
+        hit.onpointerenter=()=>{
+          pin.setAttribute('x',x);
+          pin.setAttribute('opacity','1');
+          tip.textContent=scanLabel(scanMs(loTick))+' – '+scanLabel(scanMs(hiTick))+' · Peak '+v.peak+' · '+scanLabel(scanMs(v.busy))+' active';
+        };
+        hit.onclick=()=>{ if(hiTick>loTick) apply(loTick,hiTick); };
+        graph.append(hit);
+      });
+      const keys=['Peak scans','One active','Overlapping'].map((name,i)=>{
+        const dot=el('i','swatch');dot.style.background='var(--c'+(i+1)+')';
+        return el('span','label',dot,name);
+      });
+      plot.append(el('div','time-legend',...keys,tip),graph,el('div','line',hint(scanLabel(scanMs(lo))),method,hint(scanLabel(scanMs(hi)))));
+      guide.append(hint('Each column shows the peak number of scans. The strip shows the share of the interval with active scans. Select a range to clip durations at both boundaries.'));
+    }
+
+    const modes=['Process','Folder','Extension','File','Scan type','Process ID'];
+    const selector=select('Group scans by',modes.map(k=>[k,k]),'Process',drawGroups);
+    const msCol=(title,key)=>col(title,key,scanLabel,true,'',title+' (ms)');
+    function bucket(row) {
+      switch(selector.value) {
+        case 'Folder': {
+          const s=text(row.Target);
+          const cut=Math.max(s.lastIndexOf('/'),s.lastIndexOf('\\'));
+          return cut<0?'(no folder)':s.slice(0,cut+1);
+        }
+        case 'Extension': {
+          const name=file(row.Target);
+          const pos=name.lastIndexOf('.');
+          return pos<=0||pos===name.length-1?'(no extension)':name.slice(pos).toLowerCase();
+        }
+        case 'File': return text(row.Target);
+        case 'Scan type': return text(row.Type);
+        case 'Process ID': return text(row.Pid);
+        default: return text(row.Process);
+      }
+    }
+    function drawGroups() {
+      const by=new Map();
+      for(const entry of current) {
+        const name=bucket(entry.row);
+        if(!by.has(name)) by.set(name,[]);
+        by.get(name).push(entry);
+      }
+      const groups=[];
+      for(const [name,items] of by) {
+        const {bands,...stats}=intervalStats(items);
+        groups.push({name,...stats});
+      }
+      function inspect(g) {
+        const items=by.get(g.name);
+        const records=items.map(v=>({...v.row,SelectedMs:scanMs(v.length)}));
+        const table=grid('Individual scans',records,[
+          col('File','Target'),msCol('Selected','SelectedMs'),msCol('Original','DurationMs'),msCol('Start','OffsetMs'),
+          col('Process','Process'),col('Type','Type'),col('PID','Pid')],{sort:1,size:8});
+        detail(g.name,group('Selection',descriptions([
+          ['Measured scans',fmt(g.count)],['Timed scans',fmt(g.timed)],
+          ['Summed time',scanLabel(g.total)],['Active scan time',scanLabel(g.busy)],['Overlap',scanLabel(g.overlap)],
+          ['Peak concurrent',fmt(g.peak)],['Mean',scanLabel(g.mean)],['Median',scanLabel(g.p50)],
+          ['95th percentile',scanLabel(g.p95)],['99th percentile',scanLabel(g.p99)],['Maximum',scanLabel(g.max)]
+        ])),table);
+        dialog.addEventListener('close',()=>table.dispose?.(),{once:true});
+      }
+      const clipped=windowStart!==start||windowEnd!==end;
+      dist.firstChild?.dispose?.();
+      dist.replaceChildren(grid('Scan distribution',groups,[
+        openCol(selector.value,'name',inspect),numCol('Scans','count'),msCol('Sum','total'),
+        msCol('Active','busy'),msCol('Median','p50'),msCol('P95','p95'),msCol('P99','p99'),msCol('Max','max')],
+        {action:selector,sort:2,blank:'No measured scans in this interval.',
+          sub:(clipped?'Durations clipped to the selected interval. ':'')+'Select a group to inspect the scans. Groups may overlap in time.'}));
+    }
+    main.append(summary);
+    if(recorded.timed&&end>start) {
+      main.append(panel(head('Concurrent scans','Active time counts each moment once. Overlap counts time with at least two active scans.'),
+        body(plot,guide,windowForm,error)));
+      apply(start,end);
+    } else {
+      showMetrics(recorded,true);
+      drawGroups();
+      if(!recorded.timed) main.append(notice('No timed scan intervals. A trace with start times is needed to measure overlap.','info'));
+    }
+    main.append(dist,hint('Percentiles use the nearest rank among measured records. Scan durations do not measure CPU consumption or application delay.'));
+    if(excluded.length) main.append(grid('Skipped and unknown records',excluded,[
+      col('File','Target'),col('Status','State'),col('Reason','Skip'),col('Process','Process'),col('Type','Type'),msCol('Start','OffsetMs')],
+      {sub:'Entire recording. These records are excluded from all time calculations.',filters:[['Status',r=>r.State],['Reason',r=>r.Skip]]}));
+  }

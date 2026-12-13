@@ -19,6 +19,7 @@ try {
     .\tests\Test-SupportBundle.ps1
     .\tests\Test-CabFindings.ps1
     .\tests\Test-DashboardReplace.ps1
+    .\tests\Test-ScanProfile.ps1
     .\tests\Test-ValidationEvidence.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1

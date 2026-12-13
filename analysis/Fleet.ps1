@@ -1,9 +1,16 @@
 function ConvertFrom-DefenderTrace {
-    param($Raw,[string]$SourceHost,[int]$Seconds,[int]$TopN,[int]$MinDurationMs,[string]$Name)
-    $analysis=Get-DefenderRecommendationResult -PerfReport $Raw -DiscoveredExclusions @{} -RawTicks -ValidateLoad $true
+    param($Raw,[string]$SourceHost,[int]$Seconds,[int]$TopN,[int]$MinDurationMs,[string]$Name,[int]$ScanLimit=0)
+    $allScans=@(Get-Prop $Raw 'TopScans' | Where-Object { $null -ne $_ })
+    $profile=Get-DefenderScanProfile -Scans $allScans -Overview (Get-Prop $Raw Overview) -Limit $ScanLimit -MinDurationMs $MinDurationMs
+    # Keep ranked tables bounded regardless of the interval sample size.
+    $ranked=@{}
+    foreach ($k in 'TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans') {
+        $ranked[$k]=@(Get-Prop $Raw $k | Where-Object { $null -ne $_ } | Select-Object -First $TopN)
+    }
+    $analysis=Get-DefenderRecommendationResult -PerfReport $ranked -DiscoveredExclusions @{} -RawTicks -ValidateLoad $true
     $rows=@(foreach ($category in 'File','Process','Extension','Scan','Path') {
         $key=switch ($category) { 'Process' {'TopProcesses'} 'Path' {'TopPaths'} default {"Top$($category)s"} }
-        foreach ($entry in (Get-Prop $Raw $key)) {
+        foreach ($entry in $ranked[$key]) {
             if ($null -eq $entry) { continue }
             $ms=Get-DurationMs $entry -RawTicks
             $item=Get-Prop $entry $category
@@ -22,6 +29,7 @@ function ConvertFrom-DefenderTrace {
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); RecordDuration=if ($Seconds) { $Seconds } else { $null }
             TopN=$TopN; MinDurationMs=$MinDurationMs; RawDurationUnit='ticks'; RecordingFile=$Name}
         TopScanContexts=$analysis.TopScanContexts; ExtensionHotspots=$analysis.ExtensionHotspots
+        ScanProfile=$profile
         PerformanceImpactTable=$rows; ExclusionSuggestions=@(); ExclusionDiscovery=@{Source='none'}
         SourceInfo=[pscustomobject]@{Name=$Name;Overview=Get-Prop $Raw 'Overview'}
     }
@@ -40,6 +48,7 @@ function Import-MsDefenderRecording {
         [string]$SourceHost,
         [ValidateRange(0,86400)][int]$RecordingSeconds=0,
         [ValidateRange(1,1000)][int]$TopN=25,
+        [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(0,900000)][int]$MinDurationMs=0,
         [ValidateRange(1,100)][int]$Nested=3
     )
@@ -52,18 +61,23 @@ function Import-MsDefenderRecording {
     })
     if (-not $files.Count) { throw 'No ETL recordings found.' }
     $cmd=Get-Command Get-MpPerformanceReport -ErrorAction Stop
+    if (-not $ScanLimit) { $ScanLimit=$TopN }
+    if ($ScanLimit -lt $TopN) { throw 'ScanLimit must be at least TopN.' }
     $created=@(foreach ($file in $files) {
         $params=@{
-            Path=$file.FullName;TopFiles=$TopN;TopProcesses=$TopN;TopExtensions=$TopN;TopScans=$TopN
+            Path=$file.FullName;TopFiles=$TopN;TopProcesses=$TopN;TopExtensions=$TopN;TopScans=$ScanLimit
             TopScansPerFile=$Nested;TopScansPerProcess=$Nested;TopScansPerExtension=$Nested
             MinDuration="$($MinDurationMs)ms";Raw=$true;ErrorAction='Stop'
         }
         foreach ($k in 'TopPaths','TopFilesPerPath','TopProcessesPerFile') {
             if ($cmd.Parameters.ContainsKey($k)) { $params[$k]=if ($k -eq 'TopPaths') { $TopN } else { $Nested } }
         }
+        if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
         $raw=Get-MpPerformanceReport @params
         if (-not $raw) { throw 'Defender returned no report for this trace.' }
-        $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name
+        $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit
+        $report.SourceInfo | Add-Member NoteProperty Format 'ETL'
+        $report.SourceInfo | Add-Member NoteProperty Sha256 (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
         Save-DefenderReport $report $OutputPath 'DefenderPerf_Replay'
     })
     $created

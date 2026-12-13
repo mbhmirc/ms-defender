@@ -134,7 +134,7 @@ function Write-DefenderDashboard {
         foreach ($report in $Reports) {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
-                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots',
+                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure',
                 'Endpoint','WorkloadMeasurement','LoadEvidence','WithheldEvidence','Reviews','Exposure','SupportBundle','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
@@ -152,6 +152,8 @@ function Write-DefenderDashboard {
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
     $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'insights.js')).Replace("`r`n","`n")
     $code = $code.Replace('/*@@INSIGHTS@@*/', $extra)
+    $timing = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'timing.js')).Replace("`r`n","`n")
+    $code = $code.Replace('/*@@TIMING@@*/', $timing)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($code))) }
     finally { $sha.Dispose() }

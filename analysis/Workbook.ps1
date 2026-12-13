@@ -26,6 +26,10 @@ function Export-MsDefenderWorkbook {
         TopScanContexts=@('StartTimeLocal','TargetPath','ProcessPath','ScanType','DurationMs','Reason','SkipReason')
         ASR=@('RuleId','Action')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen')
+        ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs')
+        ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
+        SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
+        SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
     }
     function Write-Part([string]$Name,[string]$Data) {
         $writer=[IO.StreamWriter]::new($zip.CreateEntry($Name).Open(),[Text.UTF8Encoding]::new($false))
@@ -83,6 +87,9 @@ function Export-MsDefenderWorkbook {
                         Runs { $m }
                         ASR { Get-Prop (Get-Prop $report Endpoint) ASR }
                         Exposure { Get-Prop (Get-Prop $report Exposure) Records }
+                        ScanRecords { Get-Prop (Get-Prop $report ScanProfile) Rows }
+                        SupportFindings { Get-Prop (Get-Prop $report CABIntelligence) Findings }
+                        SupportMembers { Get-Prop (Get-Prop (Get-Prop $report CABIntelligence) Manifest) Files }
                         default { Get-Prop $report $name }
                     }
                     foreach ($item in $items) {

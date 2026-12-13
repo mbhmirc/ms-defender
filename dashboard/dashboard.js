@@ -16,6 +16,7 @@
   }
   const paths = {
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    timing:'M3 19h18 M4 14h6m-2-4h8m-3-4h7',
     resources:'M2 12h5l3-9 4 18 3-9h5',
     fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
     support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
@@ -245,7 +246,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -277,10 +278,14 @@
       nav.append(b);
     }
     const options=reports.map((_,i)=>[i,label(i)]);
+    const identity=m.ComputerName||m.BundleType||(m.Kind==='Replay'?report.SourceInfo?.Format||'Recording':m.Kind);
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
-      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName||m.BundleType)));
-    document.title=`${titles[view]} · ${text(m.ComputerName||m.BundleType)} · Defender`;
-    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),report.SupportBundle?'Support snapshot':number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
+      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
+    document.title=`${titles[view]} · ${text(identity)} · Defender`;
+    const length=report.SupportBundle?'Support snapshot':number(m.RecordDuration)>0?fmt(m.RecordDuration,3)+' s recording':
+      report.ScanProfile?.Clock==='Trace start'&&number(report.ScanProfile.SpanMs)>0?duration(report.ScanProfile.SpanMs)+' trace':'Unknown duration';
+    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),length));
+    if(m.Kind==='Replay') meta.append(tag(text(report.SourceInfo?.Format||'Trace')+' replay'));
     if(m.Redacted) meta.append(tag('Redacted'));
     if(m.Demo) meta.append(tag('Sample data'));
     else if(m.SyntheticWorkload===true) meta.append(tag('Validation run','warn'));
@@ -303,10 +308,11 @@
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
     if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
-    ({overview,impact:explorer,map:treemap,activity,resources,compare,fleet,exclusions,endpoint,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,resources,compare,fleet,exclusions,endpoint,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
+  /*@@TIMING@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -693,7 +699,7 @@
     for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
     }
-    for(const [name,collection] of Object.entries({Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+    for(const [name,collection] of Object.entries({ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
       if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }

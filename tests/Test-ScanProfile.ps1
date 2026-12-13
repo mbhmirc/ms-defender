@@ -1,0 +1,141 @@
+#Requires -Version 5.1
+# Exact interval arithmetic, controlled input formats and bounded coverage.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
+$module=Get-Module MSDefender
+$dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ('trace-'+[guid]::NewGuid().ToString('N'))))
+$checks=0
+function Confirm-Trace([bool]$Pass,[string]$Behavior) {
+    if (-not $Pass) {throw "Scan timing failed for $Behavior"}
+    $script:checks++
+}
+$epoch=[datetimeoffset]::Parse('2026-01-01T00:00:00Z').ToFileTime()
+function New-TestScan([long]$Start,[long]$Length,[string]$Name,[string]$Owner='compiler',[string]$Skip='Not skipped') {
+    [pscustomobject]@{
+        Path="D:\Demo\$Name";ProcessPath="C:\Tools\$Owner.exe";ScanType='RealTimeScan'
+        StartTime=$epoch+$Start;EndTime=$epoch+$Start+$Length;Duration=$Length
+        SkipReason=$Skip;ProcessId=17
+    }
+}
+$raw=[pscustomobject]@{
+    Overview=@{StartTime=$epoch;EndTime=$epoch+200000;RealTimeScans=5;FileScans=0;OnDemandScans=0;ProcessScans=0;SkipScanCount=1}
+    TopProcesses=@(@{ProcessPath='C:\Tools\compiler.exe';TotalDuration=210000;Count=3})
+    TopScans=@(
+        New-TestScan 50000 100000 'unit.dll'
+        New-TestScan 0 100000 'unit.dll'
+        New-TestScan 90000 80000 'skip.tmp' 'writer' 'Optimization'
+        New-TestScan 50000 20000 'file.obj' 'writer'
+        New-TestScan 150000 10000 'file.obj'
+    )
+}
+function Convert-Fixture($InputData) {
+    & $module { param($r) ConvertFrom-DefenderTrace $r 'Example' 1 5 0 'test.etl' } $InputData
+}
+$report=Convert-Fixture $raw
+$p=$report.ScanProfile
+Confirm-Trace ($p.SourceRows -eq 5 -and $p.Measured -eq 4 -and $p.Skipped -eq 1) 'skips never count as scan cost'
+Confirm-Trace ($p.ReportedTotal -eq 5 -and $p.Coverage -eq 'All reported rows') 'independent overview denominator'
+Confirm-Trace ($p.TotalMs -eq 23 -and $p.BusyMs -eq 16 -and $p.OverlapMs -eq 5) 'overlap counted once for three simultaneous scans'
+Confirm-Trace ($p.PeakParallel -eq 3 -and $p.Timed -eq 4) 'simultaneous events and touching endpoints'
+Confirm-Trace ($p.P50Ms -eq 2 -and $p.P95Ms -eq 10 -and $p.P99Ms -eq 10) 'nearest-rank quantiles'
+Confirm-Trace ($p.Rows[0].OffsetMs -eq 5 -and $p.Rows[0].Pid -eq 17 -and $p.Rows[0].Target -eq 'D:\Demo\unit.dll') 'original ordering and identity'
+Confirm-Trace ($p.SpanMs -eq 20 -and $p.Rows[2].State -eq 'Skipped') 'window based on recorded clock'
+Confirm-Trace ($p.ReportedSkipped -eq 1 -and $p.StartUnixMs -eq 1767225600000L) 'independent skip count and trace time origin'
+$raw.Overview.SkipScanCount=0
+Confirm-Trace ((Convert-Fixture $raw).ScanProfile.Coverage -eq 'Count mismatch') 'inconsistent reported skip count'
+$raw.Overview.SkipScanCount=1
+$raw.Overview.RealTimeScans=8
+$small=(Convert-Fixture $raw).ScanProfile
+Confirm-Trace ($small.ReportedTotal -eq 8 -and $small.Coverage -eq 'Partial') 'truncated report is explicit'
+$raw.Overview.RealTimeScans=5
+$partial=@(
+    New-TestScan 1 111 'quick.bin'
+    New-TestScan 112 100 'quick.bin'
+    New-TestScan 1 1000 'skipped.txt' 'writer' 'Excluded'
+    [pscustomobject]@{Path='D:\sample';Duration=20000;ScanType='FileScan';SkipReason='Not skipped'}
+    [pscustomobject]@{Path='D:\ambiguous';Duration=30000;ScanType='FileScan';SkipReason=$null}
+)
+$precise=(Convert-Fixture ([pscustomobject]@{TopScans=$partial})).ScanProfile
+Confirm-Trace ($precise.Coverage -eq 'Ranked sample' -and $null -eq $precise.ReportedTotal) 'no invented coverage'
+Confirm-Trace ($precise.Rows[0].DurationMs -eq 0.0111 -and $precise.BusyMs -eq 0.0211) 'preserve 100 ns precision after removing FILETIME epoch'
+Confirm-Trace ($precise.PeakParallel -eq 1 -and $precise.OverlapMs -eq 0) 'half-open adjacent intervals'
+Confirm-Trace ($precise.Timed -eq 2 -and $precise.Untimed -eq 1 -and $precise.Unknown -eq 1 -and $precise.TotalMs -eq 2.0211) 'missing skip state or clock is explicit'
+$odd=(Convert-Fixture ([pscustomobject]@{TopScans=@(
+    New-TestScan 100 200 'mystery.txt' 'writer' 'Unsure'
+    New-TestScan 100 200 'excluded.txt' 'writer' 'Excluded'
+    [pscustomobject]@{Path='D:\sample';Duration=20000;ScanType='FileScan';SkipReason='0';Process='Tool'}
+)})).ScanProfile
+Confirm-Trace ($odd.Unknown -eq 1 -and $odd.Skipped -eq 1 -and $odd.Measured -eq 1 -and $odd.Rows[2].Process -eq 'Tool') 'unrecognised skip reason stays unknown'
+$rawPath=Join-Path $dir.FullName 'raw.json'
+$raw | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $rawPath -Encoding utf8
+$saved=Import-MsDefenderPerformanceReport -Path $rawPath -Format DefenderRaw -OutputPath $dir.FullName
+$import=Get-Content -LiteralPath $saved.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+Confirm-Trace ($import.ScanProfile.BusyMs -eq 16 -and $import.PerformanceImpactTable[0].DurationMs -eq 21) 'raw JSON tick conversion'
+Confirm-Trace ($import.SourceInfo.Sha256 -eq (Get-FileHash -LiteralPath $rawPath).Hash -and $import.SourceInfo.Format -eq 'DefenderRaw') 'reproducible source identity'
+Confirm-Trace ($import.ExclusionSuggestions.Count -eq 0 -and $import.ReportMetadata.Kind -eq 'Replay') 'foreign data never produces live advice'
+Copy-Item -LiteralPath $saved.HtmlReport -Destination (Join-Path $OutputRoot 'scan-profile.html') -Force
+$workbook=Export-MsDefenderWorkbook -ReportPath $saved.JsonReport -OutputPath (Join-Path $dir.FullName 'trace.xlsx')
+$archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($workbook.FullName),[IO.Compression.ZipArchiveMode]::Read)
+try {
+    function Read-Part([string]$Name) {
+        $reader=[IO.StreamReader]::new($archive.GetEntry($Name).Open())
+        try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+    $sheetNames=@((Read-Part 'xl/workbook.xml').workbook.sheets.sheet.name)
+    foreach ($name in 'ScanProfile','ScanRecords','SupportFindings','SupportMembers') {
+        Confirm-Trace ($sheetNames -contains $name) "include $name in workbook"
+    }
+    $sheetNo=[array]::IndexOf($sheetNames,'ScanRecords')+1
+    $sheet=Read-Part "xl/worksheets/sheet$sheetNo.xml"
+    Confirm-Trace ($sheet.worksheet.sheetData.row.Count -eq 6 -and $sheet.worksheet.InnerText -match 'unit.dll' -and $sheet.worksheet.InnerText -match 'Optimization') 'scan worksheet includes all five rows'
+} finally { $archive.Dispose() }
+$lensPath=Join-Path $dir.FullName 'lens.json'
+$lens=@{meta=@{tool='DefenderLens';version='1.0';hostname='Lab';username='do-not-copy';sessionId='secret-session';recordedAt='2026-01-01 10:00:00';topN=10}
+    topProcesses=@{ProcessPath='C:\Tools\editor.exe';Count='3';TotalDuration=12.34}
+    topFiles=@(@{Path='D:\Demo\file.obj';Count='2';TotalDuration=8.5})
+    topExtensions=@{Extension='obj';Count='2';TotalDuration=8.5}
+    topScans=@{Path='D:\Demo\file.obj';Duration=2.35;StartTime='01/02/2026 10:02:03';SkipReason='Not skipped'}}
+$lens | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $lensPath -Encoding utf8
+$lensOut=Import-MsDefenderPerformanceReport -Path $lensPath -Format DefenderLens -OutputPath $dir.FullName
+$converted=Get-Content -LiteralPath $lensOut.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+Confirm-Trace ($converted.ReportMetadata.ComputerName -eq 'Lab' -and $converted.PerformanceImpactTable.Count -eq 4) 'singletons and arrays in Lens 1.0'
+Confirm-Trace (($converted.PerformanceImpactTable | Where-Object Category -eq 'Process').DurationMs -eq 12.34 -and $converted.ScanProfile.TotalMs -eq 2.35) 'milliseconds remain milliseconds'
+Confirm-Trace ($null -eq $converted.ScanProfile.BusyMs -and $null -eq $converted.ReportMetadata.RecordDuration) 'ambiguous local dates are never guessed'
+Confirm-Trace ([IO.File]::ReadAllText($lensOut.JsonReport) -notmatch 'do-not-copy|secret-session') 'identity metadata omitted'
+Copy-Item -LiteralPath $lensOut.HtmlReport -Destination (Join-Path $OutputRoot 'scan-untimed.html') -Force
+foreach ($invalid in @(
+    @{Format='DefenderRaw';Path=$lensPath},@{Format='DefenderLens';Path=$rawPath}
+)) {
+    $rejected=$false
+    try {Import-MsDefenderPerformanceReport @invalid -OutputPath $dir.FullName | Out-Null} catch {$rejected=$true}
+    Confirm-Trace $rejected 'refuse unit mixups'
+}
+foreach ($change in 'Duration','StartTime','Overview','Clock','Span') {
+    $invalidRaw=Get-Content -LiteralPath $rawPath -Raw -Encoding utf8 | ConvertFrom-Json
+    switch ($change) {
+        Duration { $invalidRaw.TopScans[0].Duration=500 }
+        StartTime { $invalidRaw.TopScans[0].StartTime=([long]::MaxValue) }
+        Overview { $invalidRaw.Overview.EndTime='2026-03-20' }
+        Clock { $invalidRaw.Overview.EndTime=$epoch-1 }
+        Span { $invalidRaw.Overview.EndTime=$epoch+99999999999999L }
+    }
+    $badPath=Join-Path $dir.FullName 'bad.json'
+    $invalidRaw | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $badPath -Encoding utf8
+    $rejected=$false
+    try { Import-MsDefenderPerformanceReport -Path $badPath -Format DefenderRaw -OutputPath $dir.FullName | Out-Null } catch { $rejected=$true }
+    Confirm-Trace $rejected "reject inconsistent $change"
+}
+foreach ($invalidDuration in -100, $true, 'oops', 2.5) {
+    $raw.TopScans[0].Duration=$invalidDuration
+    $raw | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rawPath -Encoding utf8
+    $rejected=$false
+    try { Import-MsDefenderPerformanceReport -Path $rawPath -Format DefenderRaw -OutputPath $dir.FullName | Out-Null } catch { $rejected=$true }
+    Confirm-Trace $rejected 'invalid tick count rejected'
+}
+$shared=Join-Path $dir.FullName 'shared.html'
+Export-MsDefenderDashboard -ReportPath $saved.JsonReport -OutputPath $shared -Redact | Out-Null
+Confirm-Trace ([IO.File]::ReadAllText($shared) -notmatch 'compiler\.exe|file\.obj|unit\.dll|skip\.tmp') 'profile omitted from redaction'
+Write-Host "[PASS] $checks scan timing, overlap, coverage and portable import checks."

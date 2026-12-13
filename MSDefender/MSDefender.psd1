@@ -16,6 +16,7 @@
         'Export-MsDefenderDiagnostics'
         'Invoke-MsDefenderFleet'
         'Import-MsDefenderRecording'
+        'Import-MsDefenderPerformanceReport'
         'Import-MsDefenderExposure'
         'Export-MsDefenderWorkbook'
         'New-MsDefenderReview'
