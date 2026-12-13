@@ -278,9 +278,9 @@
     }
     const options=reports.map((_,i)=>[i,label(i)]);
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
-      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName)));
-    document.title=`${titles[view]} · ${text(m.ComputerName)} · Defender`;
-    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
+      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName||m.BundleType)));
+    document.title=`${titles[view]} · ${text(m.ComputerName||m.BundleType)} · Defender`;
+    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),report.SupportBundle?'Support snapshot':number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
     if(m.Redacted) meta.append(tag('Redacted'));
     if(m.Demo) meta.append(tag('Sample data'));
     else if(m.SyntheticWorkload===true) meta.append(tag('Validation run','warn'));

@@ -19,8 +19,18 @@ function Get-BundleParser([string]$Name) {
         '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
         '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy)\.json$' { return 'Onboarding' }
         '^(SecurityManagementConfiguration|policies|report_.*)\.json$' { return 'Policy' }
-        '^(sense|senseIR|utc|OperationsManager|WindowsDefenderOperational|MdmAdmin|MdmOperational|Microsoft-Windows-CodeIntegrity-Operational)\.evtx$' { return 'Event log' }
+        '\.evtx$' { return 'Event log' }
         '^(MDEClientAnalyzer\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }
+        '^(MDMLogs|ArcLogs)\.zip$' { return 'Nested ZIP' }
+        '^WfpDiag\.cab$' { return 'Network CAB' }
+        '\.(txt|log|reg|ini|out|inf|jsonl|ndjson)$' { return 'Text signals' }
+        '\.xml$' { return 'Structured XML' }
+        '\.json$' { return 'Structured JSON' }
+        '\.csv$' { return 'CSV records' }
+        '\.etl$' { return 'Trace index' }
+        '\.blg$' { return 'Counter log' }
+        '\.(pcapng|pcap|npcap)$' { return 'Network capture' }
+        '\.(dmp|mdmp|pml)$' { return 'Binary metadata' }
         default { return 'Inventory only' }
     }
 }
@@ -129,13 +139,27 @@ function Import-MsDefenderSupportBundle {
     $owned=New-Item -ItemType Directory -Path $folder -ErrorAction Stop
     $budget=$MaxTotalMB*1MB
     $limit=$MaxFileMB*1MB
-    $state=@{Bytes=0L;Count=0;Cab=$null}
+    $state=@{Bytes=0L;Count=0;Cab=$null;Wfp=$null;Entries=0}
     $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $inventory=[Collections.Generic.List[object]]::new()
     $staging=Join-Path $folder 'evidence'
     $kind='Directory'
     $digest=$null
-    function Stage-Entry($Entry,[string]$Name,[bool]$Zip) {
+    function Read-ZipEntries([string]$Archive,[string]$Prefix) {
+        Add-Type -AssemblyName System.IO.Compression
+        $stream=[IO.File]::OpenRead($Archive)
+        $zip=$null
+        try {
+            $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read)
+            if ($zip.Entries.Count -gt 4096-$state.Entries) { throw 'Too many entries in ZIP.' }
+            foreach ($member in $zip.Entries) {
+                if (-not (Test-BundleName $member.FullName)) { throw 'Unsafe ZIP member.' }
+                Stage-Entry $member ($Prefix+$member.FullName) $true ($Prefix -ne '')
+            }
+        } finally { if ($zip) { $zip.Dispose() }; $stream.Dispose() }
+    }
+    function Stage-Entry($Entry,[string]$Name,[bool]$Zip,[bool]$Nested=$false) {
+        if (++$state.Entries -gt 4096) { throw 'Too many entries in bundle.' }
         $name=$Name.Replace('\','/')
         if (-not (Test-BundleName $name) -or -not $seen.Add($name)) { throw 'Unsafe or duplicate bundle member.' }
         if ($Zip -and ((($Entry.ExternalAttributes -shr 16) -band 0xf000) -eq 0xa000 -or ($Entry.ExternalAttributes -band 1024))) {
@@ -145,13 +169,31 @@ function Import-MsDefenderSupportBundle {
         if (++$state.Count -gt 4096) { throw 'Too many files in bundle.' }
         $leaf=($name -split '/')[-1]
         $parser=Get-BundleParser $leaf
-        $row=[pscustomobject]@{File=$name;Bytes=$Entry.Length;Parser=$parser;Status='Inventory only';Location=$null}
+        # Do not let a secondary diagnostic archive impersonate the host's
+        # effective settings, onboarding or Analyzer findings.
+        if ($Nested) {
+            if ($parser -in 'Embedded CAB','Network CAB','Nested ZIP') { $parser='Inventory only' }
+            elseif ($parser -in 'Defender state','Defender log','Client Analyzer','Onboarding','Diagnostics') {
+                $parser=switch -Regex ($leaf) {
+                    '\.json$' { 'Structured JSON' }
+                    '\.xml$' { 'Structured XML' }
+                    default { 'Text signals' }
+                }
+            }
+        }
+        $row=[pscustomobject]@{File=$name;Bytes=$Entry.Length;Scenario=Get-AnalyzerScenario $name
+            Parser=$parser;Status='Inventory only';Signals=$null;Location=$null}
         $inventory.Add($row)
         if ($parser -eq 'Inventory only') { return }
+        if ($Entry.Length -gt $limit -and $parser -in 'Network capture','Binary metadata','Trace index','Counter log','Event log','Network CAB','Nested ZIP') {
+            $row.Status='Over limit'
+            return
+        }
         $state.Bytes+=$Entry.Length
         if ($Entry.Length -gt $limit -or $state.Bytes -gt $budget) { throw 'Bundle exceeds extraction budget.' }
         if (-not $Entry.Length) { $row.Status='Empty';return }
-        $parent=Join-Path $staging ([string]$state.Count)
+        $area=if ($parser -in 'Defender state','Defender log') { $staging } else { Join-Path $folder 'additional' }
+        $parent=Join-Path $area ([string]$state.Count)
         [void][IO.Directory]::CreateDirectory($parent)
         $target=Join-Path $parent $leaf
         $inputStream=if ($Zip) { $Entry.Open() } else { $Entry.OpenRead() }
@@ -163,6 +205,12 @@ function Import-MsDefenderSupportBundle {
         if ($parser -eq 'Embedded CAB') {
             if ($state.Cab) { throw 'Separate multiple support cabinets before analysing them.' }
             $state.Cab=$row
+        } elseif ($parser -eq 'Network CAB') {
+            if ($state.Wfp) { throw 'Multiple network cabinets in one bundle.' }
+            $state.Wfp=$row
+        } elseif ($parser -eq 'Nested ZIP') {
+            Read-ZipEntries $target ($name+'/')
+            $row.Status='Expanded'
         }
     }
     try {
@@ -178,14 +226,7 @@ function Import-MsDefenderSupportBundle {
                 Expand-DefenderCab $source.FullName $base $budget $limit
             } else {
                 $kind='ZIP'
-                Add-Type -AssemblyName System.IO.Compression
-                $stream=$source.OpenRead()
-                $zip=$null
-                try {
-                    $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read)
-                    if ($zip.Entries.Count -gt 4096) { throw 'Too many entries in ZIP.' }
-                    foreach ($entry in $zip.Entries) { Stage-Entry $entry $entry.FullName $true }
-                } finally { if ($zip) { $zip.Dispose() }; $stream.Dispose() }
+                Read-ZipEntries $base ''
             }
         }
         if ($kind -ne 'ZIP') {
@@ -202,6 +243,16 @@ function Import-MsDefenderSupportBundle {
                     Stage-Entry $item ('Cabinet/'+$item.FullName.Substring($base.Length+1)) $false
                 }
             } else { $state.Cab.Status='Requires Windows' }
+        }
+        if ($state.Wfp) {
+            if ($env:OS -eq 'Windows_NT') {
+                $base=Join-Path $folder 'network'
+                Expand-DefenderCab $state.Wfp.Location $base ($budget-$state.Bytes) $limit
+                $state.Wfp.Status='Expanded'
+                foreach ($item in (Read-BundleDirectory $base)) {
+                    Stage-Entry $item ($state.Wfp.File+'/'+$item.FullName.Substring($base.Length+1)) $false $true
+                }
+            } else { $state.Wfp.Status='Requires Windows' }
         }
         if (-not $inventory.Count) { throw 'The support bundle is empty.' }
         $issues=@()

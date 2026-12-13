@@ -70,7 +70,7 @@ jobs:
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
 
   support-cab:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '43ae866afbf838d402cf785b66807d33922d4568' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '39bcc9c4ef475376900eae301c4ecaa84794db78' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
     name: Verify support archive import (${{ matrix.os }})
     strategy:
       fail-fast: false

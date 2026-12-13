@@ -355,7 +355,16 @@
     const files=arr(s.Files),checks=arr(s.Findings);
     const errors=checks.filter(x=>lower(x.severity)==='error').length;
     const warnings=checks.filter(x=>lower(x.severity)==='warning').length;
-    const missing=files.filter(x=>!['Analysed','CAB parser','Expanded'].includes(x.Status));
+    const limited=x=>!['Analysed','CAB parser','Expanded'].includes(x.Status);
+    const missing=files.filter(limited);
+    const byScenario=new Map();
+    for(const f of files){
+      const name=text(f.Scenario||'Other');
+      if(!byScenario.has(name)) byScenario.set(name,{Name:name,Files:0,Parsed:0,Limited:0,Bytes:0});
+      const stats=byScenario.get(name);
+      stats.Files++;stats.Bytes+=Number(f.Bytes)||0;
+      if(limited(f)) stats.Limited++; else stats.Parsed++;
+    }
     main.append(el('div','metrics',
       kpi(text(m.BundleType)+' files',fmt(files.length),fmt(missing.length)+' limited or inventory only','open'),
       kpi('Analyzer errors',checks.length?fmt(errors):'—',fmt(checks.length)+' reported findings','alert',errors?'bad':''),
@@ -368,12 +377,22 @@
       col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))))),
       col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
     if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
+    if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
+      col('Option','Option'),col('Purpose','Scenario'),col('Source','Evidence')],
+      {sub:'From the command-line section of the Analyzer log. An option alone cannot confirm collection succeeded.'}));
+    if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
+      col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
+      {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));
+    const signals=files.filter(x=>x.Signals);
+    if(signals.length) main.append(grid('File signals',signals,[col('Scenario','Scenario'),col('Member','File'),
+      col('Reader','Parser'),col('Result','Status'),col('Observations','Signals')],
+      {filters:[['Signal family',r=>r.Scenario],['Readers',r=>r.Parser]],sub:'Text counts are indicators, not verified incidents. Packet and memory contents are omitted.'}));
     if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
     if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Keyword counts. Each line can contain more than one signal.'}));
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
     if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),numCol('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),numCol('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
     if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
-    main.append(grid('File inventory',files,[col('Member','File'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status')],{filters:[['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
+    main.append(grid('File inventory',files,[col('Member','File'),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
     if(Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
   }
   function showOrigins(rows) {

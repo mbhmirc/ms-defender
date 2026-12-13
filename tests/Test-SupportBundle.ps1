@@ -19,7 +19,7 @@ function New-TestArchive($Members) {
             if ($row.Length -gt 2) { $entry.ExternalAttributes=$row[2] }
             $stream=$entry.Open()
             try {
-                $bytes=if ($row[1] -is [byte[]]) { $row[1] } else { [Text.Encoding]::UTF8.GetBytes([string]$row[1]) }
+                if ($row[1] -is [byte[]]) { $bytes=$row[1] } else { $bytes=[Text.Encoding]::UTF8.GetBytes([string]$row[1]) }
                 $stream.Write($bytes,0,$bytes.Length)
             } finally { $stream.Dispose() }
         }
@@ -69,6 +69,46 @@ $members+=,@('Defender/MPOperationalEvents.txt',"********************`n4/3/2026 
 foreach ($n in 2..6) {
     $members+=,@("Defender/MPLog-$n.log","2026-04-04T06:00:00Z`nProcessImageName: build$n.exe`nEstimatedImpact: Low")
 }
+# Treat the switches strictly as strings in a log. The Analyzer never runs here.
+$flags='h','l','c','b','i','e','a','v','t','q','cfa','d','z','k','o','g','r','m','n','w'
+$argsLog="outside`n-i`n### MDE CommandLine usage information ###`n-File`n-do-not-copy`n-"+($flags -join "`n-")+"`n-wfp`n-Geo`n### End"
+$pcap=[byte[]]::new(44)
+$pcap[0]=0xd4;$pcap[1]=0xc3;$pcap[2]=0xb2;$pcap[3]=0xa1;$pcap[4]=2;$pcap[6]=4
+$pcap[16]=255;$pcap[20]=1;$pcap[32]=4;$pcap[36]=4
+$pcapng=[byte[]]::new(84)
+$pcapng[0]=10;$pcapng[1]=13;$pcapng[2]=13;$pcapng[3]=10;$pcapng[4]=28
+$pcapng[8]=77;$pcapng[9]=60;$pcapng[10]=43;$pcapng[11]=26;$pcapng[12]=1
+foreach ($i in 16..23) { $pcapng[$i]=255 }
+$pcapng[24]=28;$pcapng[28]=1;$pcapng[32]=20;$pcapng[36]=1;$pcapng[40]=255;$pcapng[44]=20
+$pcapng[48]=6;$pcapng[52]=36;$pcapng[68]=4;$pcapng[72]=4;$pcapng[80]=36
+$mdm=New-TestArchive @(@('Report.xml','<Policies><Policy/><Policy/></Policies>'),
+    @('MPSupportEffectiveConfig.json','{"settings":[{"settingName":"do-not-copy"}]}'),
+    @('ArcLogs.zip','do-not-copy'))
+$members+=@(
+    @('SystemInfoLogs/MDEClientAnalyzer.txt',$argsLog),
+    @('SystemInfoLogs/SCHANNEL.txt',"HKEY_LOCAL_MACHINE\System\SCHANNEL\Protocols\TLS 1.2\Client`n Enabled REG_DWORD 0x1`nHKEY_LOCAL_MACHINE\Else`n Enabled REG_DWORD 0x0"),
+    @('SystemInfoLogs/EnabledCiphers.txt',"TLS_AES_256_GCM_SHA384`nTLS_AES_128_GCM_SHA256"),
+    @('NetTraces/NetStatOutputAtStart.txt',"  TCP  127.0.0.1:42  do-not-copy  ESTABLISHED`n  UDP  127.0.0.1:12"),
+    @('NetTraces/pfirewall.log','2026-04-04 01:23:00 DROP TCP do-not-copy'),
+    @('NetTraces/ConvertedTrace.pcapng',$pcapng),
+    @('NetTraces/test.pcap',$pcap),
+    @('NetTraces/broken.pcapng',[byte[]]$pcapng[0..81]),
+    @('DLP/DLPDiagnosing.log',"WARN: Audit policy not found`nERROR: minimum requisites`nMode: audit"),
+    @('DefenderAV/CfaDiags.txt',"C:\do-not-copy`nD:\do-not-copy"),
+    @('DefenderAV/PerfReport.txt',"TopScans : {do-not-copy}`nTotalScans : 124"),
+    @('WindowsProxyInfo.txt',"ProxyServer REG_SZ do-not-copy`nProxyEnable REG_DWORD 0x1"),
+    @('SystemInfo.txt',"OS Version: 10.0.26100 do-not-copy`nSystem Type: ARM64-based PC`nKB5000000"),
+    @('WdatpInfo.txt','OnboardingState REG_DWORD 0x1'),
+    @('Procmonlog.csv',"Operation,Result,Path`nReadFile,SUCCESS,do-not-copy`nReadFile,ACCESS DENIED,do-not-copy"),
+    @('Procmonlog.pml','PML_do-not-copy'),
+    @('sense.dmp','MDMPdo-not-copy'),
+    @('WfpState.xml','<State><Filter/><Filter/><Provider name="do-not-copy"/></State>'),
+    @('Events.json','[{"severity":"Warning","name":"do-not-copy"},{"status":"failed"}]'),
+    @('MDM/MDMLogs.zip',[IO.File]::ReadAllBytes($mdm)),
+    @('FullSenseClient.etl','deliberately invalid'),
+    @('perf.blg','deliberately invalid'),
+    @('EventLogs/Example.evtx','deliberately invalid')
+)
 $zip=New-TestArchive $members
 $result=Import-MsDefenderSupportBundle -Path $zip -OutputPath $dir -SourceHost 'demo'
 $report=Get-Content -LiteralPath $result.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -78,7 +118,36 @@ Check ($s.Findings.Count -eq 2 -and $s.Findings[0].Id -eq 'A100') 'structured fi
 Check ($s.Components.Count -eq 3 -and $s.Software[0].Product -eq 'Example') 'inventory and registration'
 Check ($s.Diagnostics[0].Codes -eq '0x80000002' -and $s.Diagnostics[0].ErrorLines -eq 1) 'certificate signals'
 Check ($s.Policies[0].Fields.PolicyId -eq 'Example' -and $s.OnboardingOrgMatches -eq $false) 'onboarding mismatch and policy records'
-Check ($s.Files.Count -eq $members.Count) 'full member inventory'
+Check ($s.Files.Count -eq $members.Count+3) 'full member and MDM inventory'
+function Member([string]$Path) { $s.Files | Where-Object File -eq $Path }
+Check ($s.Options.Count -eq $flags.Count) 'short and long options deduplicated'
+foreach ($flag in $flags) {
+    $observed=$s.Options | Where-Object Option -eq "-$flag"
+    Check ($null -ne $observed -and -not [string]::IsNullOrWhiteSpace($observed.Scenario)) "recorded option $flag"
+}
+Check ((Member 'MDM/MDMLogs.zip').Status -eq 'Expanded' -and (Member 'MDM/MDMLogs.zip/Report.xml').Signals -match 'Policy 2') 'nested MDM structures'
+Check ((Member 'MDM/MDMLogs.zip/ArcLogs.zip').Status -eq 'Inventory only') 'nested ZIP depth bound'
+Check ((Member 'SystemInfoLogs/SCHANNEL.txt').Signals -match 'TLS 1.2 Client Enabled 0x1') 'value bound to Schannel key'
+Check ((Member 'SystemInfoLogs/EnabledCiphers.txt').Signals -match 'TLS suites 2') 'cipher counts'
+Check ((Member 'NetTraces/NetStatOutputAtStart.txt').Signals -match 'ESTABLISHED 1') 'network connection states'
+Check ((Member 'NetTraces/pfirewall.log').Signals -match 'DROP 1') 'firewall action totals'
+Check ((Member 'DLP/DLPDiagnosing.log').Signals -match 'policy not found 1' -and (Member 'DLP/DLPDiagnosing.log').Scenario -eq 'Endpoint DLP') 'DLP diagnostic keywords'
+Check ((Member 'DefenderAV/CfaDiags.txt').Signals -match 'Folder references 2') 'CFA references'
+Check ((Member 'DefenderAV/PerfReport.txt').Signals -match 'TotalScans 124') 'performance counts'
+Check ((Member 'WindowsProxyInfo.txt').Signals -match 'Proxy fields present 1') 'proxy presence'
+Check ((Member 'SystemInfo.txt').Signals -match 'OS Version 10.0.26100') 'system build'
+Check ((Member 'WdatpInfo.txt').Signals -match 'OnboardingState 0x1') 'sensor state'
+Check ((Member 'Procmonlog.csv').Signals -match 'ReadFile 2' -and (Member 'Procmonlog.csv').Signals -match 'ACCESS DENIED 1') 'file operation and result counts'
+Check ((Member 'Procmonlog.pml').Status -eq 'Header only' -and (Member 'sense.dmp').Signals -like 'Minidump*') 'binary privacy'
+Check ((Member 'WfpState.xml').Signals -match 'Filter 2') 'WFP element totals'
+Check ((Member 'Events.json').Signals -match 'severity Warning 1') 'JSON summary'
+foreach ($name in 'test.pcap','ConvertedTrace.pcapng') {
+    Check ((Member "NetTraces/$name").Signals -eq 'Interfaces 1, packets 1, captured bytes 4') "packet header $name"
+}
+Check ((Member 'NetTraces/broken.pcapng').Status -eq 'Unreadable or malformed') 'truncated capture rejected'
+foreach ($name in 'FullSenseClient.etl','perf.blg','EventLogs/Example.evtx') {
+    Check ((Member $name).Status -in 'Unreadable or malformed','Requires Windows','Requires Import-Counter') "missing platform or invalid $name"
+}
 Check ($c.EffectiveConfig.RealTimeProtectionEnabled -and $c.EffectiveConfig.DisableLocalAdminMerge -eq 1) 'nested effective settings'
 Check ($c.SettingsSummary.Count -eq 5 -and $c.SettingsSummary.Sources.Count -eq 3) 'source grouping'
 Check ($c.MPLogHighlights.FileCount -eq 6 -and $c.MPLogHighlights.ImpactRecords.Count -eq 5) 'more than three logs'
@@ -105,6 +174,12 @@ foreach ($name in '..\outside.txt','/absolute.txt','C:\x.txt','folder/file:strea
     Test-Blocked (,@($name,'X')) 'Unsafe'
 }
 Test-Blocked @(@('A.txt','one'),@('a.TXT','two')) 'duplicate'
+$unsafeZip=New-TestArchive (,@('../bad.log','x'))
+Test-Blocked (,@('ArcLogs.zip',[IO.File]::ReadAllBytes($unsafeZip))) 'Unsafe'
+$large=New-TestArchive @(@('large.dmp',[byte[]]::new(1MB+1)),@('safe.txt','Error'))
+$small=Import-MsDefenderSupportBundle -Path $large -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
+$l=Get-Content $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+Check ($l.SupportBundle.Files[0].Status -eq 'Over limit' -and $l.SupportBundle.Files[1].Status -eq 'Analysed') 'oversize dump not staged'
 Test-Blocked (,@('MPRegistry.txt','a',0xa1ff0000)) 'Links'
 Test-Blocked (,@('MPRegistry.txt',('f'*(1MB+1)))) 'budget'
 Test-Blocked @(@('MPLog-1.log',('a'*600KB)),@('MPLog-2.log',('b'*600KB))) 'budget'
@@ -124,6 +199,18 @@ if ($env:OS -eq 'Windows_NT') {
     & (Join-Path ([Environment]::SystemDirectory) 'makecab.exe') $reg $cabPath *> $null
     if ($LASTEXITCODE) { throw 'Could not make test cabinet.' }
     $nested=New-TestArchive (,@('Support/MpSupportFiles.cab',[IO.File]::ReadAllBytes($cabPath)))
+    $wfp=New-TestArchive (,@('NetTraces/WfpDiag.cab',[IO.File]::ReadAllBytes($cabPath)))
+    $network=Import-MsDefenderSupportBundle -Path $wfp -OutputPath $dir
+    $net=Get-Content -LiteralPath $network.JsonReport -Encoding UTF8 -Raw | ConvertFrom-Json
+    Check ($net.SupportBundle.Files[0].Status -eq 'Expanded' -and $net.SupportBundle.Files[1].Parser -eq 'Text signals' -and -not $net.CABIntelligence.ExclusionEvidence) 'network CAB separated from Defender state'
+    if (Get-Command Import-Counter -ErrorAction SilentlyContinue) {
+        $path=Join-Path $folder 'perf.blg'
+        Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2 | Export-Counter -Path $path -FileFormat BLG
+        $counters=Import-MsDefenderSupportBundle -Path $folder -OutputPath $dir
+        $test=Get-Content -LiteralPath $counters.JsonReport -Encoding UTF8 -Raw | ConvertFrom-Json
+        $sample=$test.SupportBundle.Files | Where-Object File -eq 'perf.blg'
+        Check ($sample.Status -eq 'Sampled' -and $sample.Signals -match 'host peak') 'Windows performance counter archive'
+    }
     foreach ($inputPath in $cabPath,$nested) {
         $expanded=Import-MsDefenderSupportBundle -Path $inputPath -OutputPath $dir
         $result=Get-Content -LiteralPath $expanded.JsonReport -Encoding UTF8 -Raw | ConvertFrom-Json

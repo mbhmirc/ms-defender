@@ -21,6 +21,15 @@ try {
     $s=$data.SupportBundle
     Write-Host "Files=$($s.Files.Count) warnings=$($s.ParseWarnings) settings=$($c.Settings.Count) unknown=$($c.SettingsSummary.Unsupported) sources=$($c.SettingsSummary.Sources.Count)"
     Write-Host "Evidence=$($c.ExclusionEvidence.Count) changes=$($c.PolicySummary.ChangeEvents) change-fields=$($c.ChangeHistory.Count) MPLogs=$($c.MPLogHighlights.FileCount) estimates=$($c.MPLogHighlights.ImpactRecordCount)"
+    $statuses=@($s.Files | Group-Object Status | ForEach-Object { $_.Name+'='+$_.Count })
+    Write-Host "Coverage $($statuses -join ', ')"
+    $families=@($s.Files | Group-Object Parser | ForEach-Object { $_.Name+'='+$_.Count })
+    Write-Host "Readers $($families -join ', ')"
+    $known='ACPIInfo|cbs|CopyAcceleratorDllInjection|diagerr|diagwrn|DusRegistry|FsutilUsnJournalInfo|MitigationPolicies|MPAiRuntimeProtection_ManagedAgentsSupport|mrt|PrinterInfo|ReAgent|SecurityHealthAppx|SecurityHealthRegistry|setupact|setuperr|SnapshotInfo|SystemInfo|WdatpInfo|wfpstate|WindowsProxyInfo|WSCRegistry|application|system'
+    $limited=@($s.Files | Where-Object { $_.Status -notin 'Analysed','CAB parser' } | ForEach-Object {
+        if ($_.File -match "^($known)\.(xml|txt|log|evtx)$") { $Matches[1] }
+    } | Sort-Object -Unique)
+    Write-Host "Limited standard types $($limited -join ', ')"
     $stage='independent extraction'
     $expand=Join-Path ([Environment]::SystemDirectory) expand.exe
     $independent=Join-Path $owned.FullName 'reference'
@@ -30,6 +39,17 @@ try {
     $spec=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter MPSupportEffectiveConfig.json | Select-Object -First 1
     $source=Get-Content -LiteralPath $spec.FullName -Raw | ConvertFrom-Json
     $stage='projection'
+    if ($s.Files.Count -ne @(Get-ChildItem -LiteralPath $independent -File -Recurse).Count) { throw 'Incomplete archive inventory.' }
+    $events=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter MPOperationalEvents.txt | Select-Object -First 1
+    if ($events) {
+        $raw=([IO.File]::ReadAllText($events.FullName)).Replace("`0",'')
+        $stats=[ordered]@{
+            Id='(?im)\bEvent\s*ID\s*:\s*5007\b';Date='(?im)^\s*\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T].{0,100}\b5007\b'
+            OnOwn='(?im)^\s*5007\s*$';Field='(?im)^\s*(Old|New) Value:'
+        }
+        foreach ($k in @($stats.Keys)) { $stats[$k]=[regex]::Matches($raw,$stats[$k]).Count }
+        Write-Host ('Event schema '+($stats | ConvertTo-Json -Compress))
+    }
     $rawLog=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter 'MPLog-*.log' | Select-Object -First 1
     if ($rawLog) {
         $str=([IO.File]::ReadAllText($rawLog.FullName)).Replace("`0",'')

@@ -17,6 +17,7 @@ try {
     .\tests\Test-WorkloadIsolation.ps1
     .\tests\Test-Insights.ps1
     .\tests\Test-SupportBundle.ps1
+    .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }
 finally { Pop-Location }

@@ -45,6 +45,7 @@ function Get-SupportBundleDetails {
     $events=[Collections.Generic.List[object]]::new()
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
+    $options=[Collections.Generic.List[object]]::new()
     $onboard=@{}
     foreach ($row in $Inventory) {
         if ($row.Status -ne 'Selected') { continue }
@@ -91,6 +92,9 @@ function Get-SupportBundleDetails {
                     } finally { $log.Dispose() }
                 }
                 'Diagnostics' {
+                    if ($name -eq 'MDEClientAnalyzer.txt') {
+                        foreach ($option in (Get-AnalyzerOptions $file)) { $options.Add($option) }
+                    }
                     $errors=0;$warnings=0;$codes=@{}
                     foreach ($line in [IO.File]::ReadLines($file)) {
                         if ($line -match '(?i)\b(error|failed|failure)\b') { $errors++ }
@@ -117,13 +121,25 @@ function Get-SupportBundleDetails {
                         $policies.Add([pscustomobject]@{Source=$name;Fields=$fields})
                     }
                 }
-                default { $row.Status='CAB parser' }
+                default {
+                    if ($row.Parser -in 'Defender state','Defender log') { $row.Status='CAB parser';break }
+                    if ($row.Parser -in 'Trace index','Counter log' -and $env:OS -ne 'Windows_NT') { $row.Status='Requires Windows';break }
+                    if ($row.Parser -eq 'Counter log' -and -not (Get-Command Import-Counter -ErrorAction SilentlyContinue)) {
+                        $row.Status='Requires Import-Counter'
+                        break
+                    }
+                    $row.Signals=Get-FileSignals -Path $file -Parser $row.Parser
+                    if ($row.Parser -eq 'Binary metadata') { $row.Status='Header only' }
+                    elseif ($row.Parser -in 'Trace index','Counter log') { $row.Status='Sampled' }
+                    elseif ($row.Parser -eq 'Text signals' -and $row.Signals -match '^Lines \d+$') { $row.Status='Line count only' }
+                }
             }
         } catch { $row.Status='Unreadable or malformed' }
     }
     $match=if ($onboard.Count -eq 2) { @($onboard.Values | Sort-Object -Unique).Count -eq 1 }
     [pscustomobject]@{
-        Files=@($Inventory | Select-Object File,Bytes,Parser,Status)
+        Options=$options.ToArray()
+        Files=@($Inventory | Select-Object File,Bytes,Scenario,Parser,Status,Signals)
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=$match
