@@ -328,6 +328,7 @@
   /*@@EVENTS@@*/
   /*@@ENDPOINT@@*/
   /*@@EXPOSURE@@*/
+  /*@@RESOURCES@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -715,6 +716,7 @@
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
     }
     for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+      CpuWindows:report.ResourceActivity?.Windows,WorkloadGroups:report.ResourceActivity?.Groups,
       RuleCoverage:report.Endpoint?.ASRReview?.Rules,RuleExceptions:report.Endpoint?.ASRReview?.RuleExceptions,
       Assignments:report.Endpoint?.ASRReview?.Reported,Checks:report.Endpoint?.Readiness?.Checks,
       ControlledFolders:report.Endpoint?.ControlledFolders,Services:report.Endpoint?.Services,

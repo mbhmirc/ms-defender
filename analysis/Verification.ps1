@@ -122,6 +122,7 @@ function Measure-MsDefenderWorkload {
         $end=[datetimeoffset]::UtcNow
         if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
     }
+    $resourceReview=Get-DefenderResourceReview -Samples $samples -IntervalSeconds 1
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             SchemaVersion=3; Kind='Benchmark'; ComputerName=[Environment]::MachineName
@@ -131,7 +132,8 @@ function Measure-MsDefenderWorkload {
             Platform=[Environment]::OSVersion.VersionString; LogicalProcessors=[Environment]::ProcessorCount
         }
         WorkloadMeasurement=[pscustomobject]@{ElapsedMs=$durations.ToArray(); Succeeded=$true; Warmup=$Warmup; MedianMs=Get-DefenderMedian $durations.ToArray()}
-        PerformanceImpactTable=@(); ResourceSamples=$samples; ResourceSummary=Get-DefenderResourceSummary $samples
+        PerformanceImpactTable=@(); ResourceSamples=$samples; ResourceSummary=$resourceReview.Summary
+        ResourceActivity=$resourceReview.Activity
     }
     $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_Benchmark'
     if ($baseline) {

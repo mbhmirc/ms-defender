@@ -22,7 +22,10 @@ function Export-MsDefenderWorkbook {
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact')
-        ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings')
+        ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs')
+        ResourceActivity=@('FirstMs','LastMs','PeakAtMs','Threshold','Readings','CpuReadings','AboveCount','CpuP50','CpuP95','Sessions','Gaps','OutOfOrder','MissingCpu','Malformed','UnknownCadence','WindowCount','RepeatedWindows','OmittedWindows')
+        CpuWindows=@('StartMs','EndMs','SpanMs','Readings','MeanCpu','PeakCpu','PeakAtMs','HostAtPeak','EngineAtPeak','MiBAtPeak','IoAtPeak')
+        WorkloadGroups=@('Group','CpuSamples','CpuMean','CpuPeak','MiBSamples','MiBMean','MiBPeak','IoMiBsSamples','IoMiBsMean','IoMiBsPeak')
         TopScanContexts=@('StartTimeLocal','TargetPath','ProcessPath','ScanType','DurationMs','Reason','SkipReason')
         ASR=@('RuleId','Action','Rule','Index')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group')
@@ -71,6 +74,8 @@ function Export-MsDefenderWorkbook {
         $cab=Get-Prop $Report CABIntelligence
         switch ($Name) {
             Runs { Get-Prop $Report ReportMetadata }
+            CpuWindows { Get-Prop (Get-Prop $Report ResourceActivity) Windows }
+            WorkloadGroups { Get-Prop (Get-Prop $Report ResourceActivity) Groups }
             ASR { Get-Prop $endpoint ASR }
             Exposure { Get-Prop (Get-Prop $Report Exposure) Records }
             ExposureSummary { Get-Prop (Get-Prop $Report Exposure) Summary }

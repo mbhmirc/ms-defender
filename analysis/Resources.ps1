@@ -1,4 +1,5 @@
 # Windows performance counters and the common sample format. All reads are local.
+. (Join-Path $PSScriptRoot 'ResourceActivity.ps1')
 function Get-DefenderProcessGroup([string]$Name) {
     switch -Regex ($Name) {
         '^(MsMpEng|MpDefenderCoreService|NisSrv|MpCmdRun|MpCopyAccelerator|MsSense|Sense[A-Za-z]*|SecurityHealthService)$' { return 'Defender' }

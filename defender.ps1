@@ -1227,13 +1227,15 @@ $htmlFile = Join-Path $ReportPath "DefenderPerf_$runId.html"
 $aiExportFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-export.json" } else { $null }
 $aiPromptFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-prompt.md" } else { $null }
 
-$resourceSummary = Get-DefenderResourceSummary -Samples $resourceSamples
+$resourceReview = Get-DefenderResourceReview -Samples $resourceSamples -IntervalSeconds $SampleIntervalSeconds -IncludeGroups
+$resourceSummary = $resourceReview.Summary
 $pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds
 Write-Info "Defender CPU evidence: $($pressure.Status). Samples: $($resourceSummary.DefenderCpuSamples)."
 $endpoint = Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$IncludeDiagnostics
 $jsonData = [ordered]@{
     ResourceSamples = $resourceSamples
     ResourceSummary = $resourceSummary
+    ResourceActivity = $resourceReview.Activity
     ResourcePressure = $pressure
     Endpoint = $endpoint
     ReportMetadata     = [ordered]@{

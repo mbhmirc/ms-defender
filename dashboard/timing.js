@@ -33,7 +33,7 @@
       busy:timed?scanMs(busy):null,overlap:timed?scanMs(overlap):null,
       mean:count?scanMs(sum/count):null,p50:quantile(.5),p95:quantile(.95),p99:quantile(.99),max:quantile(1)};
   }
-  function scanTiming(report) {
+  function scanTiming(report,opts={}) {
     const p=report.ScanProfile,rows=arr(p.Rows);
     const valid=rows.filter(r=>r.State==='Measured'&&number(r.DurationMs)!=null&&r.DurationMs>=0)
       .map(row=>({row,start:scanTicks(row.OffsetMs),length:scanTicks(row.DurationMs)}));
@@ -274,7 +274,10 @@
       main.append(panel(head('Concurrent scans','Active time counts each moment once. Overlap counts time with at least two active scans.',
         link?button('Evidence link',showLink,'','lock'):null),
         body(plot,aligned,guide,windowForm,error)));
-      apply(start,end);
+      if(traceClock&&number(opts.fromMs)!=null&&number(opts.toMs)!=null) {
+        apply(Math.max(start,scanTicks(opts.fromMs)),Math.min(end,scanTicks(opts.toMs)));
+        main.append(hint('Interval selected from Resources. Half a sampling period was added at each end, limited to the trace.'));
+      } else apply(start,end);
     } else {
       showMetrics(recorded,true);
       drawGroups();

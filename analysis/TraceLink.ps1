@@ -95,6 +95,13 @@ function Join-MsDefenderTrace {
         WorkloadEndMs=if ($hasLoad) { $loadTo-$traceStart } else { $null }
         ReplayMinDurationMs=$b.MinDurationMs;ReplayScanLimit=$p.RequestedLimit
     }
+    $samples=@(Get-Prop $audit ResourceSamples)
+    if ($samples.Count -and -not (Get-Prop $audit ResourceActivity)) {
+        $interval=Get-ReportNumber (Get-Prop $a SampleIntervalSeconds)
+        if ($null -eq $interval -or $interval -lt 1 -or $interval -gt 300) { $interval=0 }
+        $review=Get-DefenderResourceReview -Samples $samples -IntervalSeconds $interval -IncludeGroups
+        $audit | Add-Member NoteProperty ResourceActivity $review.Activity
+    }
     $a.Kind='Investigation'
     $audit | Add-Member NoteProperty TraceLink $link -Force
     $audit | Add-Member NoteProperty ScanProfile $p -Force

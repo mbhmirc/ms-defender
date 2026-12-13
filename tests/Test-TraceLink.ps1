@@ -30,7 +30,7 @@ $replay.SourceInfo | Add-Member NoteProperty Format 'ETL'
 $replay.SourceInfo | Add-Member NoteProperty Sha256 ('a'*64)
 $audit=[pscustomobject]@{
     ReportMetadata=[pscustomobject]@{Kind='Audit';ComputerName='Laboratory';Demo=$true;SyntheticWorkload=$true;RealTimeProtection=$true
-        RecordingFile='Z:\inaccessible\saved.etl';RecordingSha256=('A'*64);RecordDuration=2;RecordingStartUnixMs=$origin-100
+        RecordingFile='Z:\inaccessible\saved.etl';RecordingSha256=('A'*64);RecordDuration=2;RecordingStartUnixMs=$origin-100;SampleIntervalSeconds=1
         GeneratedAt='2026-02-01 00:01:00';TopN=4;MinDurationMs=0}
     TopScanContexts=$replay.TopScanContexts;PerformanceImpactTable=$replay.PerformanceImpactTable
     ResourceSamples=@(
@@ -64,6 +64,7 @@ Confirm-Link ($link.Method -eq 'Recording SHA-256' -and $link.AuditSha256 -eq $h
 Confirm-Link ($link.RequestedStartMs -eq -100 -and $link.RequestedEndMs -eq 1900 -and $link.TraceSpanMs -eq 3000) 'distinct trace and requested windows'
 Confirm-Link ($link.SamplesInTrace -eq 4 -and $link.SamplesOutside -eq 1 -and $link.WorkloadStartMs -eq 600 -and $link.WorkloadEndMs -eq 1600) 'generator and counter clocks'
 Confirm-Link ($paired.ReportMetadata.Kind -eq 'Investigation' -and $paired.ReportMetadata.SyntheticWorkload -and $paired.ScanProfile.SourceRows -eq 4) 'retain classification and replay coverage'
+Confirm-Link ($paired.ResourceActivity.CpuReadings -eq 4 -and $paired.ResourceActivity.MissingCpu -eq 1 -and $paired.ResourceActivity.CpuP95 -eq 20) 'backfill original audit activity without touching counters'
 Confirm-Link ($paired.TopScanContexts.Count -eq 4 -and $paired.ResourceSamples.Count -eq 5 -and $paired.PerformanceImpactTable.Count -eq $audit.PerformanceImpactTable.Count) 'retain ranked evidence and original counters'
 Confirm-Link ((Get-FileHash -LiteralPath $a).Hash -eq $hash) 'immutable input'
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'linked.html') -Force

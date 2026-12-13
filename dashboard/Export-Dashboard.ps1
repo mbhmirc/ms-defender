@@ -95,7 +95,7 @@ function ConvertTo-RedactedReport {
         if ($null -eq $at) { continue }
         if ($null -eq $origin) { $origin=$at }
         $point=[ordered]@{AtMs=([double]$at-$origin)}
-        foreach ($k in 'DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam','Readings','DefenderCpuPeak') {
+        foreach ($k in 'DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam','Readings','DefenderCpuPeak','DefenderCpuSamples') {
             $point[$k]=Get-ReportNumber (Get-Prop $row $k)
         }
         [pscustomobject]$point
@@ -104,6 +104,16 @@ function ConvertTo-RedactedReport {
         $metadata.SampleIntervalSeconds=Get-ReportNumber (Get-Prop $source SampleIntervalSeconds)
         $view.ResourceSamples=$samples
         $view.ResourceSummary=Get-DefenderResourceSummary $samples
+        # A compacted journal has a different number of valid readings per
+        # counter and bucket. Project its numeric statistics, never the clocks.
+        $activity=Get-Prop $Report ResourceActivity
+        $measured=Get-Prop $Report ResourceSummary
+        if ($activity -and $measured -and $null -ne (Get-ReportNumber (Get-Prop $activity CpuReadings))) {
+            foreach ($key in $view.ResourceSummary.PSObject.Properties.Name) {
+                $view.ResourceSummary.$key=Get-ReportNumber (Get-Prop $measured $key)
+            }
+            $metadata.OriginalReadingSummary=$true
+        }
     }
     $measurement=Get-Prop $Report WorkloadMeasurement
     if ($measurement) {
@@ -139,7 +149,7 @@ function Write-DefenderDashboard {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink',
-                'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure',
+                'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
                 'Endpoint','WorkloadMeasurement','LoadEvidence','WithheldEvidence','Reviews','Exposure','SupportBundle','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
@@ -154,7 +164,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','events','endpoint','exposure') {
+    foreach ($part in 'insights','timing','events','endpoint','exposure','resources') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }
