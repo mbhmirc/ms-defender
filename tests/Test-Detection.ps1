@@ -4,9 +4,12 @@
     Opt-in live validation. Creates one standard EICAR text test file in a
     private temporary subdirectory. This can trigger genuine security alerts.
     Does not execute it, change Defender settings or clear detection history.
+.PARAMETER ScanIfPresent
+    If the file remains after ten seconds, request a custom scan of the new
+    test directory only. This is a separate control for on-demand scanning.
 #>
 [CmdletBinding()]
-param([switch]$Eicar,[ValidateRange(15,180)][int]$TimeoutSeconds=75)
+param([switch]$Eicar,[switch]$ScanIfPresent,[ValidateRange(15,180)][int]$TimeoutSeconds=75)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if (-not $Eicar) { throw 'Live EICAR validation requires explicit -Eicar on an authorised Windows test machine.' }
@@ -44,7 +47,7 @@ try {
     $before=Get-WinEvent -LogName $channel -MaxEvents 1
     try { $marker=[long]$before.RecordId } finally { $before.Dispose() }
     $id=[guid]::NewGuid().ToString('N')
-    $dir=Join-Path ([IO.Path]::GetTempPath()) "DefenderTest_$id"
+    $dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "DefenderTest_$id"
     $owned=New-Item -ItemType Directory -Path $dir
     $target=Join-Path $dir 'eicar.com.txt'
     $stage='test file creation'
@@ -53,6 +56,7 @@ try {
     catch [IO.IOException] { } # Defender can block a write. Only linked events count.
     catch [UnauthorizedAccessException] { }
     $stage='Defender event verification'
+    $requested=$false
     $timer=[Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Seconds 2
@@ -62,7 +66,23 @@ try {
             Get-DefenderTestResult $events $marker $since
         } $marker $since $target
         if ($result.Verdict -eq 'Detection and response' -and -not [IO.File]::Exists($target)) { break }
+        if ($ScanIfPresent -and -not $requested -and $timer.Elapsed.TotalSeconds -ge 10 -and [IO.File]::Exists($target)) {
+            $stage='custom scan of the test directory'
+            if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Test directory changed.' }
+            $requested=$true
+            Write-Host 'Test file still present. Requesting the separate on-demand control.'
+            Start-MpScan -ScanType CustomScan -ScanPath $dir -ErrorAction Stop | Out-Null
+            $stage='Defender event verification'
+        }
     } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    $stage='independent event query'
+    $recent=@(Get-WinEvent -FilterHashtable @{LogName=$channel;Id=1000,1001,1002,1116,1117,1118,1119;StartTime=$since.LocalDateTime} -MaxEvents 500 -ErrorAction SilentlyContinue |
+        Where-Object { $_.RecordId -gt $marker -and $_.ProviderName -eq 'Microsoft-Windows-Windows Defender' })
+    $ids=@($recent | Group-Object Id | ForEach-Object { $_.Name+'='+$_.Count })
+    $scoped=@($recent | Where-Object { $_.Id -in 1116,1117 -and $_.ToXml().Contains($id) })
+    Write-Host "Operational events $($ids -join ', '). Test directory detections/actions=$($scoped.Count), custom scan requested=$requested, test file present=$([IO.File]::Exists($target))."
+    $recordIds=@($scoped | ForEach-Object RecordId)
+    foreach ($event in $recent) { $event.Dispose() }
     if ($result.Verdict -ne 'Detection and response' -or [IO.File]::Exists($target)) {
         $totals=& $module {
             param($marker)
@@ -75,6 +95,7 @@ try {
     }
     $first=$result.Detection.Record
     $last=$result.Action.Record
+    if ($first -notin $recordIds -or $last -notin $recordIds) { throw 'Independent query did not match both records.' }
     $pair=$result.Detection.DetectionId
     Write-Host '[PASS] EICAR detection 1116 and protective action 1117 linked by GUID, exact path and fresh records. File absent before cleanup.'
 
@@ -87,6 +108,7 @@ try {
     & (Join-Path ([Environment]::SystemDirectory) 'wevtutil.exe') epl $channel $file "/q:$query" *> $null
     if ($LASTEXITCODE) { throw 'Event export failed.' }
     $stage='event ZIP replay'
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive=Join-Path $dir 'events.zip'
     $zip=[IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
