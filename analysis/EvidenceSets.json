@@ -1,4 +1,5 @@
 [
+  {"Path":"ScanSkips.Groups","Title":"Recorded skip groups","Fields":["Date","Reason","ErrorCode","TargetType","Count","FirstRecorded","LastRecorded"]},
   {"Path":"OperationalHistory.Rows","Title":"CAB event details","Fields":["Timestamp","Id","ScanId","ThreatId","TestLabel","Version","ErrorCode"]},
   {"Path":"ChangeHistory","Title":"Configuration events","Fields":["Timestamp","Setting","Field","Source"]},
   {"Path":"Findings","Title":"CAB observations","Fields":["FindingId","Severity","Category","Count"]},

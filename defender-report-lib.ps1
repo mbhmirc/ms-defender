@@ -1054,6 +1054,7 @@ function Get-DefenderRecommendationResult {
 . (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ImpactLog.ps1')
+. (Join-Path $PSScriptRoot 'analysis/ScanSkipLog.ps1')
 . (Join-Path $PSScriptRoot 'analysis/OperationalHistory.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
@@ -1526,25 +1527,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
     $scanSkipFiles = $cabFiles | Where-Object Name -Like 'MPScanSkip-*.log'
     if ($scanSkipFiles) {
-        $skipReasons = @{}
-        $totalSkips = 0
-        foreach ($scanSkipFile in $scanSkipFiles) {
-            foreach ($line in (Get-Content -LiteralPath $scanSkipFile.FullName -ErrorAction SilentlyContinue)) {
-                if ($line -match 'Reason\[(.+?)\]') {
-                    $reason = $Matches[1]
-                    if (-not $skipReasons.ContainsKey($reason)) { $skipReasons[$reason] = 0 }
-                    $skipReasons[$reason]++
-                    $totalSkips++
-                }
-            }
-        }
-
-        if ($totalSkips -gt 0) {
-            $cabIntel['ScanSkips'] = [PSCustomObject][ordered]@{
-                TotalSkipped = $totalSkips
-                ByReason     = [PSCustomObject]$skipReasons
-            }
-        }
+        $cabIntel['ScanSkips']=Get-DefenderSkipHistory $scanSkipFiles
     }
 
     $detectionFiles = $cabFiles | Where-Object Name -Like 'MPDetection-*.log'

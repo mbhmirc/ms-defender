@@ -574,6 +574,7 @@
       kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
       kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
     processEstimates(report);
+    skipHistory(cab);
     if(!report.SupportBundle) showSupportFindings(cab,true);
     if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
       col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
@@ -581,7 +582,7 @@
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
     const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,...other}=cab;
-    const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MitigationPolicy.Settings'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MitigationPolicy.Settings','ScanSkips.Groups','ScanSkips.Sources'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
       col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
@@ -669,12 +670,12 @@
       setChanges(area,vals(a),vals(b),stored);
     }
     const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory']);
-    const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k);
+    const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
     }
     else {
-      const map=r=>new Map(flatten(Object.fromEntries(Object.entries(r.CABIntelligence||{}).filter(([k])=>keepField(k))),'',[],0,recordFields).map(x=>[x.field,x.value]));
+      const map=r=>new Map(flatten(Object.fromEntries(Object.entries(r.CABIntelligence||{}).filter(([k])=>keepField(k))),'',[],0,new Set([...recordFields,'ScanSkips.Sources'])).map(x=>[x.field,x.value]));
       const left=map(a),right=map(b);
       for(const k of new Set([...left.keys(),...right.keys()])) if(keepField(k)&&left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
     }
@@ -754,6 +755,7 @@
       check(obj?.MitigationPolicy,part+'.MitigationPolicy',['Settings']);
     }
     check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence']);
+    check(report.CABIntelligence?.ScanSkips,'CABIntelligence.ScanSkips',['Groups','Sources']);
     check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
     check(report.CABIntelligence?.OperationalHistory,'CABIntelligence.OperationalHistory',['Summary','Rows','Scans','Sources']);
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);

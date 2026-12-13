@@ -62,7 +62,7 @@ function Add-CabChangeRows {
         $CurrentValue
     )
 
-    if ($Prefix.TrimStart('.') -in $recordRules.Path) {return}
+    if ($Prefix -eq '.ScanSkips.Sources' -or $Prefix.TrimStart('.') -in $recordRules.Path) {return}
     if ($BaselineValue -is [PSCustomObject] -or $CurrentValue -is [PSCustomObject]) {
         $names = @(
             foreach ($value in $BaselineValue, $CurrentValue) {

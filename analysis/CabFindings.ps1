@@ -233,7 +233,15 @@ function Add-CabFindings {
         if ($parser -eq 'MDE' -and $Intel['MDEOnboarding']) {
             Add-Observation 'MDE.OnboardingMetadataPresent' 'Info' 'Sensor' 'Onboarding metadata was found.' 'Tenant mapping present' 'Check current sensor status separately.'
         }
-        if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPScanSkip','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents','MpSigStub') { continue }
+        if ($parser -eq 'MPScanSkip') {
+            $skip=Get-Prop $Intel ScanSkips
+            $source=@(Get-Prop $skip Sources|Where-Object File -eq $entry.File)
+            if ($source.Count -eq 1 -and $source[0].Count -gt 0) {
+                Add-Observation 'ScanSkips.Present' 'Info' 'Performance' 'The scan log contains skip reasons.' 'Skip reason recorded' 'Review the recorded reasons separately from trace skip counts.' -Count $source[0].Count -Line $source[0].FirstLine
+            }
+            continue
+        }
+        if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents','MpSigStub') { continue }
         $lineNo=0
         $policyBlock=$false
         $counts=@{}
@@ -298,9 +306,6 @@ function Add-CabFindings {
                                 $key='MPRegistry.DisableFlag';$label="$name recorded as 1"
                             }
                         }
-                    }
-                    'MPScanSkip' {
-                        if ($line -match 'Reason\[') { $key='ScanSkips.Present';$label='Skip reason recorded' }
                     }
                     'MPDetection' {
                         if ($line -match '\b(?:threat|detection|quarantine)\b' -and $line -notmatch '\b(?:no threats?|no detection)\b') {
@@ -383,7 +388,6 @@ $script:CabObservations=@{
     'Connectivity.ProxyConfigurationPresent'=@('Info','Network','The package contains proxy fields.','Check the machine and service proxy contexts separately.')
     'TaskScheduler.DefenderTaskWarnings'=@('Warning','Maintenance','A Defender scheduled task was marked disabled.','Check the assigned scan schedule and last successful run.')
     'MPRegistry.DisableFlag'=@('Info','Configuration','A registry export includes a disable flag.','Compare this historical hint with the effective setting and its source.')
-    'ScanSkips.Present'=@('Info','Performance','The scan log contains skip reasons.','Check reason counts and exclusions before interpreting a gap in scan data.')
     'Detections.Present'=@('Info','Antivirus','A detection log mentions a threat or response.','Use linked Operational events to verify the result.')
     'DeviceControl.PolicyMissing'=@('Info','Device control','A device control record reported no policy.','Compare the snapshot with the intended device scope.')
     'MPLog.DynamicSignatureDrops'=@('Info','Intelligence','The engine recorded dynamic signature drops.','Review nearby cloud intelligence events and the update timeline.')

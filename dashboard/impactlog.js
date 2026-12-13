@@ -1,3 +1,35 @@
+  function skipHistory(cab) {
+    const s=cab.ScanSkips;
+    if(!arr(s?.Groups).length) return;
+    const target=el('div','comparison'),totals=el('div','trend');
+    const explanation='Historical log mentions can repeat. Counts are separate from ETL records and do not identify distinct files.';
+    const view=row=>{
+      const source=arr(s.Sources).find(x=>x.File===row.File);
+      detail(text(row.Reason),
+        group('Recorded group',descriptions([['Count',row.Count],['Reason',row.Reason],['Code as logged',row.ErrorCode],['Target type',row.TargetType]])),
+        group('Source locations',descriptions([['First in file',row.FirstRecorded],['First line',row.FirstLine],['Last in file',row.LastRecorded],
+          ['Last line',row.LastLine],['Member',row.File],['SHA-256',source?.Sha256]])),
+        hint('Lines between these locations may belong to other groups. Inspect the original log for individual entries.'));
+    };
+    function build(reason='') {
+      target.firstChild?.dispose?.();
+      target.replaceChildren(grid('Historical scan skips',arr(s.Groups),[
+        openCol('Reason','Reason',view),numCol('Count','Count'),col('Date','Date'),col('Error code','ErrorCode'),col('Target type','TargetType'),
+        col('Member','File'),numCol('First line','FirstLine'),numCol('Last line','LastLine')
+      ],{sort:1,size:8,filters:[['Skip reasons',x=>x.Reason,reason],['Target types',x=>x.TargetType],['Skip error codes',x=>x.ErrorCode]],
+        sub:'Grouped by file, reported date, reason, target type and code. Pick a reason for the original line numbers.'}));
+    }
+    const mix=Object.entries(s.ByReason||{}).filter(([,n])=>number(n)>0).sort((a,b)=>b[1]-a[1]);
+    for(const [reason,n] of mix.slice(0,6)) {
+      const share=s.TotalSkipped>0?n/s.TotalSkipped:0;
+      const b=button(el('span','',reason),()=>build(reason),'rank');
+      b.append(track(share),el('b','',fmt(n)+' · '+percent(100*share)));
+      totals.append(b);
+    }
+    main.append(panel(head('Recorded skip reasons',explanation),body(totals,
+      hint('Select a bar to filter the table. '+fmt(s.TotalSkipped)+' accepted · '+fmt(s.Unrecognised)+' unrecognised · '+fmt(s.Ungrouped)+' outside the group limit.'))),target);
+    build();
+  }
   function processEstimates(report) {
     const cab=report.CABIntelligence||{},history=cab.MPLogHighlights;
     const rows=arr(history?.ImpactRecords),coverage=history?.ImpactCoverage;
