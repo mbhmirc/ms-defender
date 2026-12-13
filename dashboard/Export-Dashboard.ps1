@@ -170,6 +170,8 @@ function Write-DefenderDashboard {
     }
     $rules=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/Configuration.json'))
     $code=$code.Replace('/*@@CONFIGURATION_RULES@@*/[]',$rules.Trim().Replace("`r`n","`n"))
+    $records=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/EvidenceSets.json'))
+    $code=$code.Replace('/*@@RECORD_RULES@@*/[]',$records.Trim().Replace("`r`n","`n"))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($code))) }
     finally { $sha.Dispose() }

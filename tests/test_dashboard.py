@@ -180,6 +180,16 @@ def check_fixtures(page, root):
 
 def insights(page, root):
     root = root.parent / "insights"
+    for mode in ("saved", "pair"):
+        page.goto((root / f"records-{mode}.html").as_uri())
+        page.locator("nav").get_by_text("Compare runs").first.click()
+        table = page.get_by_role("table", name="Recorded evidence overlap")
+        expect(table.locator("tbody tr")).to_have_count(5)
+        events = table.locator("tbody tr").filter(has_text="Configuration events")
+        assert events.locator("td").all_inner_texts()[1:] == ["Both", "2", "2", "1", "1", "1"]
+        cloud = table.locator("tbody tr").filter(has_text="Cloud intelligence")
+        assert cloud.locator("td").all_inner_texts()[1:] == ["Current only", "—", "1", "—", "—", "—"]
+        expect(page.locator("main")).not_to_contain_text("omitted-raw-sample")
     csv_by_mode = []
     for mode in ("saved", "pair"):
         page.goto((root / f"configuration-{mode}.html").as_uri())

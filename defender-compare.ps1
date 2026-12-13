@@ -62,6 +62,7 @@ function Add-CabChangeRows {
         $CurrentValue
     )
 
+    if ($Prefix.TrimStart('.') -in $recordRules.Path) {return}
     if ($BaselineValue -is [PSCustomObject] -or $CurrentValue -is [PSCustomObject]) {
         $names = @(
             foreach ($value in $BaselineValue, $CurrentValue) {
@@ -213,6 +214,7 @@ $suppressedChanges = Get-StringSetDelta -BaselineItems @(Get-Prop $baseline 'Sup
 $hotspotChanges = @(Get-HotspotChanges $baseline $current)
 $scanContextChanges = Get-ScanContextChanges -BaselineContexts @(Get-Prop $baseline 'TopScanContexts') -CurrentContexts @(Get-Prop $current 'TopScanContexts')
 $cabRows = [System.Collections.Generic.List[object]]::new()
+$recordRules=Get-Content -LiteralPath (Join-Path $scriptDir 'analysis/EvidenceSets.json') -Raw -Encoding UTF8|ConvertFrom-Json
 Add-CabChangeRows -Rows $cabRows -Prefix '' -BaselineValue (Get-Prop $baseline 'CABIntelligence') -CurrentValue (Get-Prop $current 'CABIntelligence')
 $cabChanges = @($cabRows | Sort-Object Field)
 $configuration=Get-DefenderConfigurationReview $baseline $current
@@ -266,6 +268,7 @@ $compareResult = [ordered]@{
     }
     CABIntelligenceChanges     = @($cabChanges)
     ConfigurationReview        = $configuration
+    EvidenceSets               = @(Compare-DefenderEvidenceSets $baseline $current $recordRules)
 }
 
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'

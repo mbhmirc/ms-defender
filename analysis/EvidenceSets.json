@@ -1,0 +1,8 @@
+[
+  {"Path":"ChangeHistory","Title":"Configuration events","Fields":["Timestamp","Setting","Field","Source"]},
+  {"Path":"Findings","Title":"CAB observations","Fields":["FindingId","Severity","Category","Count"]},
+  {"Path":"MPLogHighlights.ImpactRecords","Title":"Process impact estimates","Fields":["Timestamp","ProcessImageName","ProcessPath","ProcessName","ImageName","Pid","Count","TotalTimeMs","MaxTimeMs","MaxTimeFile","EstimatedImpact"]},
+  {"Path":"MPLogHighlights.RecentDynamicSignatureEvents","Title":"Dynamic signatures","Fields":["Timestamp","SignatureType","SignaturePath","CompilationTimestamp","PersistenceType","TimeRemaining"]},
+  {"Path":"CloudOperationalEvents.RecentCloudEvents","Title":"Cloud intelligence","Fields":["Timestamp","SecurityIntelligenceVersion","EngineVersion","IntelligenceType","PersistencePath","CompilationTimestamp","PersistenceLimitType","PersistenceLimit"]},
+  {"Path":"RecentDetections","Title":"Detection log excerpts","Fields":["@"]}
+]

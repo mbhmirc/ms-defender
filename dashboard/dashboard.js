@@ -555,10 +555,11 @@
       el('ul','',...arr(guidance.Principles).map(x=>el('li','',text(x)))),
       el('details','',el('summary','','Reference addresses'),...arr(guidance.Sources).map(x=>el('p','muted',text(x)))))));
   }
-  function flatten(obj,prefix='',out=[],depth=0) {
+  function flatten(obj,prefix='',out=[],depth=0,skip) {
     for(const [name,value] of Object.entries(obj||{})) {
       const field=prefix?prefix+'.'+name:name;
-      if(value && typeof value==='object' && !Array.isArray(value) && depth<12) flatten(value,field,out,depth+1);
+      if(skip?.has(field)) continue;
+      if(value && typeof value==='object' && !Array.isArray(value) && depth<12) flatten(value,field,out,depth+1,skip);
       else out.push({field,value:Array.isArray(value)?value.map(text).join('\n'):value,section:field.split('.')[0]});
     }
     return out;
@@ -669,12 +670,12 @@
       setChanges(area,vals(a),vals(b),stored);
     }
     const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy']);
-    const keepField=k=>!excluded.has(text(k).split('.')[0]);
+    const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k);
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
     }
     else {
-      const map=r=>new Map(flatten(Object.fromEntries(Object.entries(r.CABIntelligence||{}).filter(([k])=>keepField(k)))).map(x=>[x.field,x.value]));
+      const map=r=>new Map(flatten(Object.fromEntries(Object.entries(r.CABIntelligence||{}).filter(([k])=>keepField(k))),'',[],0,recordFields).map(x=>[x.field,x.value]));
       const left=map(a),right=map(b);
       for(const k of new Set([...left.keys(),...right.keys()])) if(keepField(k)&&left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
     }
@@ -720,6 +721,7 @@
     }
     if(!a.ReportMetadata.Redacted&&!b.ReportMetadata.Redacted) {
       showConfiguration(a,b);
+      showRecordOverlap(a,b);
       main.append(changes(a,b));
     }
   }

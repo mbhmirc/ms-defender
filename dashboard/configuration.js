@@ -1,5 +1,43 @@
   // The same scope and identity fields are used in defender-compare.ps1.
   const configurationRules=/*@@CONFIGURATION_RULES@@*/[];
+  const recordRules=/*@@RECORD_RULES@@*/[];
+  const recordFields=new Set(recordRules.map(rule=>rule.Path));
+  function recordOverlap(a,b) {
+    const rows=[];
+    for(const rule of recordRules) {
+      const pick=r=>rule.Path.split('.').reduce((value,k)=>value?.[k],r.CABIntelligence);
+      const left=pick(a),right=pick(b),x=Array.isArray(left),y=Array.isArray(right);
+      if(!x&&!y) continue;
+      const item={Title:rule.Title,Path:rule.Path,Status:!x?'Current only':!y?'Baseline only':'Both',
+        Baseline:x?left.length:null,Current:y?right.length:null};
+      if(x&&y) {
+        const counts=new Map();
+        const key=row=>JSON.stringify(rule.Fields.map(k=>k==='@'?row:row[k]));
+        for(const row of left) if(row!=null) {
+          const id=key(row);
+          counts.set(id,(counts.get(id)||0)+1);
+        }
+        item.Shared=0;
+        for(const row of right) if(row!=null) {
+          const id=key(row);
+          if(counts.get(id)>0) {item.Shared++;counts.set(id,counts.get(id)-1);}
+        }
+        item.BaselineOnly=left.length-item.Shared;
+        item.CurrentOnly=right.length-item.Shared;
+      }
+      rows.push(item);
+    }
+    return rows;
+  }
+  function showRecordOverlap(a,b) {
+    const saved=baseline===0&&current===1?payload.Comparison?.EvidenceSets:null;
+    const rows=saved||recordOverlap(a,b);
+    if(!rows.length) return;
+    main.append(grid('Recorded evidence overlap',rows,[
+      col('Sample','Title'),col('Reports','Status'),numCol('Baseline','Baseline'),numCol('Current','Current'),
+      numCol('Shared','Shared'),numCol('Baseline only','BaselineOnly'),numCol('Current only','CurrentOnly')
+    ],{sub:'Matches use selected fields and preserve repeated rows. The sample may end at a collection limit. A different sample cannot establish when a change happened.'}));
+  }
   const configurations=new WeakMap();
   function configurationIndex(report) {
     if(configurations.has(report)) return configurations.get(report);

@@ -149,3 +149,55 @@ function Get-DefenderConfigurationReview($Baseline,$Current) {
     }
     [pscustomobject]@{Coverage=$coverage.ToArray();Changes=@($changes|Sort-Object Area,Setting,Key)}
 }
+
+# Count multiplicity across samples without copying raw log lines or file
+# inventories into the comparison. Encode boundaries and types in each key.
+function Compare-DefenderEvidenceSets($Baseline,$Current,$Rules) {
+    if ((Get-Prop (Get-Prop $Baseline ReportMetadata) Redacted) -or (Get-Prop (Get-Prop $Current ReportMetadata) Redacted)) {return}
+    foreach ($rule in $Rules) {
+        $path='CABIntelligence.'+$rule.Path
+        $before=Get-ConfigurationSection $Baseline $path
+        $after=Get-ConfigurationSection $Current $path
+        $hasLeft=$before -is [array]
+        $hasRight=$after -is [array]
+        if (-not ($hasLeft -or $hasRight)) {continue}
+        $status=if (-not $hasLeft) {'Current only'} elseif (-not $hasRight) {'Baseline only'} else {'Both'}
+        $shared=$null
+        if ($status -eq 'Both') {
+            $shared=0
+            $counts=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+            $builder=[Text.StringBuilder]::new()
+            foreach ($side in 0,1) {
+                if ($side) {$rows=$after} else {$rows=$before}
+                foreach ($row in $rows) {
+                    if ($null -eq $row) {continue}
+                    [void]$builder.Clear()
+                    foreach ($name in $rule.Fields) {
+                        $v=$null
+                        if ($name -eq '@') {$v=$row}
+                        elseif ($row.PSObject.Properties[$name]) {$v=$row.$name}
+                        if ($null -eq $v) { [void]$builder.Append('-');continue }
+                        $t=if ($v -is [string]) {'s'} elseif ($v -is [bool]) {'b'} else {'n'}
+                        $value=[string]$v
+                        [void]$builder.Append($t).Append($value.Length).Append('#').Append($value)
+                    }
+                    $key=$builder.ToString()
+                    if (-not $side) {
+                        if ($counts.ContainsKey($key)) { $counts[$key]++ } else { $counts[$key]=1 }
+                    } elseif ($counts.ContainsKey($key) -and $counts[$key] -gt 0) {
+                        $shared++
+                        $counts[$key]--
+                    }
+                }
+            }
+        }
+        [pscustomobject]@{
+            Path=$rule.Path;Title=$rule.Title;Status=$status
+            Baseline=if ($hasLeft) {$before.Count} else {$null}
+            Current=if ($hasRight) {$after.Count} else {$null}
+            Shared=$shared
+            BaselineOnly=if ($null -ne $shared) {$before.Count-$shared} else {$null}
+            CurrentOnly=if ($null -ne $shared) {$after.Count-$shared} else {$null}
+        }
+    }
+}
