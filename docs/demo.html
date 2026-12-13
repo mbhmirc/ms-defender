@@ -1,0 +1,1060 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oBdX0bGMM3NSvKJVTPHf79+6790HegeW1ve7/A2/ffE='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Defender · Performance advisor</title>
+<style>:root {
+  color-scheme:light;
+  --bg:#f4f6fb; --surface:#fff; --subtle:#f7f9fc; --ink:#14213a; --muted:#586983; --border:#dfe5ef;
+  --accent:#215dd8; --tint:#edf3ff; --line:#e9edf4; --rail:224px;
+  --ok:#077552; --okbg:#e1f7ed; --warn:#955305; --warnbg:#fff3d8; --bad:#bc3146; --badbg:#ffe9ed;
+  --shade:0 2px 3px #16264504,0 4px 12px #16264503;
+  --c1:#356ff1; --c2:#11b7ac; --c3:#8a68ed; --c4:#f6ab39; --c5:#ec6686; --c6:#9cacbf;
+  font:14px/1.48 "Segoe UI",system-ui,sans-serif;
+}
+:root.dark {
+  color-scheme:dark;
+  --bg:#0e1728; --surface:#162238; --subtle:#1d2b45; --ink:#edf3ff; --muted:#adbed7; --border:#2e405b;
+  --accent:#8cb9ff; --tint:#203a61; --line:#283952; --ok:#69e0b2; --okbg:#134037;
+  --warn:#ffcd7b; --warnbg:#47351d; --bad:#ff9eae; --badbg:#4e2739; --shade:none;
+}
+* {box-sizing:border-box}
+body,h1,h2,h3,p,dl,dd {margin:0}
+body {background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+button,select,input {font:inherit;color:inherit;border:1px solid var(--border);border-radius:8px;background:var(--surface);min-height:36px;padding:7px 12px;max-width:100%}
+button,select,summary {cursor:pointer}
+button {display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:13px;font-weight:600;line-height:1.35}
+select,input {min-width:0;font-size:13px}
+button:hover,select:hover {background:var(--subtle);border-color:var(--muted)}
+button:disabled {opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible {outline:3px solid #54acff;outline-offset:3px}
+a {color:var(--accent)}
+[hidden] {display:none!important}
+:focus:not(:focus-visible),main:focus {outline:0}
+.skip {position:fixed;left:8px;top:-80px;background:var(--surface);padding:10px;z-index:10}
+.skip:focus {top:8px}
+.ico {flex:none;width:18px;height:18px;vertical-align:middle;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#rail {position:fixed;inset:0 auto 0 0;width:var(--rail);background:#101d35;color:#eaf1ff;padding:0 14px;display:flex;flex-direction:column;overflow:auto;z-index:3}
+.brand {display:flex;align-items:center;gap:11px;font-size:21px;font-weight:650;letter-spacing:-.7px;line-height:1.22;margin:28px 8px 26px}
+.brand small {display:block;font-size:11.5px;font-weight:500;letter-spacing:.15px;color:#a6bad7;margin-top:3px}
+nav h2 {margin:24px 12px 10px;color:#8da2c1;font-size:10px;letter-spacing:1.6px;text-transform:uppercase;font-weight:650}
+nav button {width:100%;gap:12px;justify-content:start;color:#bbcae3;font-size:13.5px;font-weight:500;padding:12px;margin:3px 0;background:none;border:0;text-align:left}
+nav button:hover {background:#1d2f4d;color:white}
+nav button[aria-current] {background:#285fd4;color:white;font-weight:600;box-shadow:0 3px 10px #020e211a}
+nav .count {margin-left:auto;background:#ffffff1a;border-radius:5px;padding:2px 7px;font-size:11px}
+.privacy {margin:auto 10px 0;color:#9eb1cd;border-top:1px solid #2a3953;padding:19px 0 26px;font-size:12px}
+#offline {display:flex;gap:8px;align-items:center;color:#e1ebff;font-size:13px;font-weight:600;margin-bottom:5px}
+#offline .ico {color:#58d4c2;width:16px}
+#workspace {margin-left:var(--rail)}
+header,#run,.tools,.row,.heading,.meta,.panel-head,.actions,.pager,.line,.legend-item,.filters,.k-label,.label {display:flex;align-items:center;gap:10px;min-width:0}
+header,.heading,.panel-head,.pager,.line {justify-content:space-between}
+header {padding:0 3%;min-height:66px;background:var(--surface);border-bottom:1px solid var(--border)}
+#run {font-weight:600;font-size:13px;gap:11px}
+#run .ico,.meta .ico {color:var(--muted);width:16px}
+#run select {max-width:36vw}
+.sep {color:var(--muted);opacity:.55}
+.tools {gap:8px;flex-shrink:0}
+.square {width:36px;padding:0}
+.tools .ico,.actions .ico {width:16px}
+#load {color:var(--accent)}
+.primary {background:#265fd5;color:#fff;border:1px solid #2157c8;padding:9px 15px;box-shadow:0 1px 3px #1446991a}
+.primary:hover {background:#164cbd}
+main,#message {max-width:1550px;margin:0 auto;padding:26px 3% 40px}
+main {display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+#message {color:var(--bad);padding-bottom:0}
+h1,h2,h3 {line-height:1.25;font-weight:650}
+h1 {font-size:clamp(24px,2.1vw,32px);letter-spacing:-.9px}
+h2 {font-size:17px;letter-spacing:-.3px}
+h3 {font-size:15px}
+.meta,.muted,.hint,small {color:var(--muted)}
+.meta {font-size:13px;gap:7px 15px;flex-wrap:wrap;margin-top:7px}
+.meta span,.label {display:inline-flex;gap:6px;align-items:center}
+.heading {gap:16px}
+.hint,small {font-size:12px;line-height:1.5}
+.hint {margin-top:5px}
+.panel,.kpi {background:var(--surface);border:1px solid var(--border);border-radius:13px;box-shadow:var(--shade);min-width:0}
+.metrics,.graphs,.pair {display:grid;gap:16px}
+.metrics {grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpi {padding:17px 19px}
+.k-label {gap:9px;font-weight:600;font-size:13px;color:var(--muted)}
+.iconbox {border-radius:9px;display:grid;place-items:center;width:32px;height:32px;flex:none;color:var(--accent);background:var(--tint)}
+.iconbox.purple {background:#efeaff;color:#7047c3}
+.kpi strong {display:block;font-size:26px;letter-spacing:-.8px;font-weight:650;line-height:1.25;margin:10px 0 3px}
+.bad,.high {color:var(--bad);background:var(--badbg)}
+.warn,.medium {color:var(--warn);background:var(--warnbg)}
+.ok {color:var(--ok);background:var(--okbg)}
+.low,.info {color:var(--accent);background:var(--tint)}
+.notice {border-radius:9px;display:flex;align-items:flex-start;gap:10px;padding:12px 15px;font-size:13px}
+.notice .ico {margin-top:1px}
+.pill {display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:20px;white-space:nowrap;line-height:1.4}
+.pill:before {content:'';display:block;width:6px;height:6px;background:currentColor;border-radius:50%}
+.graphs {grid-template-columns:minmax(0,1.22fr) minmax(0,1fr)}
+.pair {grid-template-columns:repeat(2,minmax(0,1fr))}
+.panel-head {padding:19px 21px 14px;flex-wrap:wrap;gap:10px}
+.panel-body {padding:6px 21px 20px}
+.segments {display:flex;padding:3px;gap:2px;background:var(--subtle);border-radius:8px;border:1px solid var(--line);max-width:100%;overflow:auto}
+.segments button {border:none;background:none;min-height:26px;padding:4px 10px;color:var(--muted);font-size:12px;border-radius:6px;white-space:nowrap}
+.segments button[aria-pressed=true] {color:var(--accent);background:var(--surface);box-shadow:0 1px 5px #0f24451c}
+.segments button:hover {color:var(--accent)}
+.ghost,.link,.rank,.legend-item,.sort {background:none;border:none;padding:0;min-height:0;border-radius:5px}
+.link {color:var(--accent);font-weight:600;text-align:left;gap:4px}
+.link .ico {width:15px}
+.link:hover,.sort:hover {color:var(--accent);background:none;text-decoration:underline}
+.bars,.distribution {min-height:215px}
+.bars {display:flex;flex-direction:column;justify-content:center;gap:8px}
+.rank {width:100%;display:grid;grid-template-columns:minmax(90px,31%) minmax(50px,1fr) 65px;gap:14px;text-align:left;min-height:29px;font-size:13px}
+.rank>span:first-child {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:500}
+.rank b,.legend-item b {font-weight:600;text-align:right}
+.track {background:var(--line);height:9px;border-radius:5px;overflow:hidden;display:block}
+.fill {display:block;height:100%;background:var(--c1);border-radius:inherit}
+.distribution {display:flex;align-items:center;justify-content:space-around;gap:7%}
+.donut {position:relative;flex:0 0 46%;max-width:192px;aspect-ratio:1}
+.donut svg {display:block;width:100%;height:100%;transform:rotate(-90deg)}
+.donut circle {fill:none;stroke-width:14}
+.donut .middle {position:absolute;inset:20%;display:grid;align-content:center;justify-items:center;text-align:center;gap:1px}
+.middle strong {font-size:22px;letter-spacing:-.7px}
+.legend {flex:1;min-width:0}
+.legend-item {display:grid;grid-template-columns:10px 1fr auto;width:100%;gap:9px;text-align:left;padding:7px 0;font-weight:500}
+.swatch {height:10px;width:10px;border-radius:3px;background:var(--c1)}
+.legend-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.legend-item b {color:var(--muted)}
+.filters,.actions {flex-wrap:wrap}
+.filters {padding:3px 21px 16px}
+.filters input {flex:1;min-width:min(100%,160px)}
+.table-box {overflow-x:auto;border-radius:0 0 12px 12px}
+table {border-collapse:collapse;width:100%;font-size:13px;text-align:left}
+th,td {padding:12px 14px;vertical-align:middle;border-bottom:1px solid var(--line);max-width:420px;min-width:80px}
+th:first-child,td:first-child {padding-left:21px}
+th:last-child,td:last-child {padding-right:21px}
+td:first-child {font-weight:550}
+th {background:var(--subtle);border-top:1px solid var(--line);white-space:nowrap;color:var(--muted);font-weight:600;font-size:12px;padding-top:10px;padding-bottom:10px}
+tr:last-child td {border-bottom:0}
+tbody tr:hover {background:var(--subtle)}
+td small {display:block;max-width:405px;margin-top:2px;font-weight:400}
+td.number,th.number {text-align:right;white-space:nowrap}
+td.path {min-width:200px}
+.sort {color:inherit;font-size:inherit;font-weight:inherit;gap:4px}
+.sort .ico {width:14px;height:14px;opacity:.65}
+[aria-sort] .sort {color:var(--accent)}
+td .track {width:60px;height:5px}
+td .fill {background:var(--c2)}
+td .label {gap:9px}
+.pager {padding:12px 21px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);flex-wrap:wrap}
+.pager button {padding:4px 9px;min-height:28px;font-size:12px}
+.empty {text-align:center;color:var(--muted);padding:35px 20px;line-height:1.7}
+.detail-group {padding:18px 0;border-bottom:1px solid var(--border)}
+.detail-group h3 {margin-bottom:7px}
+dl {display:grid;grid-template-columns:minmax(90px,34%) minmax(0,1fr);gap:7px 15px;font-size:13px}
+dt {color:var(--muted)}
+dd {white-space:pre-wrap}
+pre,code {font:12.5px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre {padding:12px;background:var(--subtle);border-radius:7px}
+dialog {width:min(590px,100%);height:100%;max-height:100%;max-width:100%;margin:0 0 0 auto;padding:0 23px 24px;color:var(--ink);background:var(--surface);border:0;box-shadow:-10px 0 55px #0c193525;overflow-wrap:anywhere}
+dialog::backdrop {background:#04132b66}
+dialog .line {position:sticky;top:0;padding:20px 0;background:var(--surface);border-bottom:1px solid var(--border);gap:16px}
+dialog h2 {font-size:20px}
+dialog .square {flex:none}
+dialog .link {margin-top:14px}
+details {border-top:1px solid var(--border);padding:15px 0}
+summary {font-weight:600}
+details p,details li {margin:9px 0}
+.picker {display:grid;gap:6px;color:var(--muted);font-weight:600;font-size:12px}
+.picker select {width:100%;color:var(--ink);font-weight:500}
+.inc {color:var(--bad)}
+.dec {color:var(--ok)}
+.chart-note {font-size:12px;color:var(--muted);padding:0 21px 16px}
+.timeline {display:block;width:100%;height:155px}
+.timeline rect {fill:var(--c1)}
+.timeline rect:hover {fill:var(--c3)}
+.timeline line {stroke:var(--border)}
+.timeline text {fill:var(--muted);font-size:11px}
+.trend {display:grid;gap:12px}
+.trend .rank {grid-template-columns:minmax(100px,28%) minmax(70px,1fr) 100px}
+@media(min-width:1650px){.kpi{padding:21px 24px}.bars,.distribution{min-height:250px}.bars{gap:12px}}
+@media(max-width:1270px){
+  :root{--rail:200px}.kpi{padding:14px}.metrics,.graphs{gap:12px}.panel-head{padding:16px 16px 12px}.panel-body{padding:5px 16px 18px}
+  .rank{gap:9px}.distribution{gap:5%}.donut{flex-basis:45%}.middle strong{font-size:19px}
+  nav button{font-size:13px;gap:9px}.brand{margin-left:3px}.brand small{font-size:11px}
+}
+@media(max-width:1080px){
+  :root{--rail:0px}
+  #rail{position:static;width:auto;padding:0 3%;display:block}
+  .brand{margin:13px 0 8px;font-size:18px;gap:8px}.brand small{display:inline;margin-left:10px;font-size:13px}.brand svg{width:26px;height:29px}
+  nav{display:flex;overflow:auto;gap:4px;padding-bottom:7px}
+  nav h2,.privacy{display:none}nav button{width:auto;flex:none;padding:10px;gap:7px}
+  header{min-height:56px}
+}
+@media(max-width:850px){
+  .metrics,.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .graphs{grid-template-columns:minmax(0,1fr)}
+  .bars,.distribution{min-height:0}.distribution{justify-content:center;gap:10%}.legend{max-width:250px}
+  .meta{gap:6px 10px}.panel-head{align-items:flex-start}
+  main{gap:15px;padding-top:20px}
+}
+@media(max-width:570px){
+  .heading{flex-direction:column;align-items:flex-start;gap:10px}
+  header{gap:7px}.tools{gap:5px}#run{font-size:12px;gap:6px}#run .sep,#run .muted,#run .ico{display:none}
+  #run select{max-width:100%;width:100%}#load{padding:7px 9px}#load .ico{display:none}
+  .metrics{gap:9px}.kpi{padding:12px}.iconbox{width:24px;height:24px;border-radius:6px}.iconbox .ico{width:15px}
+  .k-label{gap:6px;font-size:12px}.kpi strong{font-size:21px}.hint,small{font-size:11.5px}
+  .distribution{gap:6%}.middle strong{font-size:16px}.middle small{font-size:10px}.legend-item{padding:5px 0}
+  .rank{grid-template-columns:minmax(72px,34%) minmax(40px,1fr) 60px;font-size:12px}
+  .pair{grid-template-columns:1fr}.filters{padding:3px 15px 14px}
+  .panel-head{gap:10px}.trend .rank{grid-template-columns:90px minmax(30px,1fr) 80px}
+  .meta{font-size:12px}.pill{font-size:11px}.filters input{flex-basis:100%}
+}
+@media print{
+  :root,:root.dark{color-scheme:light;--surface:white;--bg:white;--ink:#111;--muted:#333;--border:#ccc;--subtle:#f4f5f8;--accent:#183a8b;--rail:0}
+  body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  #rail,header,.primary,.actions,.filters,.pager,.sort .ico,.segments,dialog{display:none!important}
+  main{display:block;padding:0}.panel,.metrics,.heading,.notice{margin-bottom:14px}.panel,.kpi{box-shadow:none}
+  .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.graphs{grid-template-columns:1fr 1fr}
+  .graphs,.kpi,tr,.panel-head{break-inside:avoid}.panel-head{break-after:avoid}
+  .table-box{overflow:visible}th,td,td.path{min-width:0;max-width:none;padding:6px;font-size:10px}
+  th,td.number,th.number,.sort{white-space:normal}.link{font-size:10px}td .track{display:none}
+  .table-box table{table-layout:fixed}td:first-child,th:first-child,td:last-child,th:last-child{padding:6px}
+}
+
+.comparison {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+@media(max-width:570px){
+  nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding-bottom:12px}
+  nav button {display:flex;flex-direction:column;justify-content:center;gap:4px;width:100%;margin:0;padding:7px 2px;font-size:11.5px}
+  nav .count {display:none}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to report</a>
+<aside id="rail">
+  <div class="brand">
+    <svg viewBox="0 0 42 46" width="38" height="42" aria-hidden="true">
+      <path d="M21 1 40 8v12q0 15-19 25Q2 35 2 20V8Z" fill="#397bff"/>
+      <path d="M21 1 40 8v12q0 15-19 25Z" fill="#55baff"/>
+      <path d="M6 22h8l4-9 5 17 4-8h8" stroke="#fff" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    </svg>
+    <div>Defender<small>Performance advisor</small></div>
+  </div>
+  <nav aria-label="Report sections"></nav>
+  <div class="privacy"><div id="offline">Offline report</div>Files stay in this tab.</div>
+</aside>
+<div id="workspace">
+  <header>
+    <div class="run" id="run"></div>
+    <div class="tools">
+      <input type="file" id="files" accept=".json,application/json" multiple hidden>
+      <button id="load">Open JSON</button>
+      <button id="print" class="square" title="Print visible report" aria-label="Print visible report"></button>
+      <button id="theme" class="square" aria-label="Switch to dark theme"></button>
+    </div>
+  </header>
+  <div id="message" role="alert" hidden></div>
+  <main id="content" tabindex="-1">
+    <noscript><h1>Defender scan performance</h1>
+      Enable JavaScript for charts and filtering. The impact rows below can overlap.
+      <h2>Host 01 &middot; Run 1</h2>
+<table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>
+<tr><td>Process</td><td>Process 01</td><td>7083</td><td>626</td></tr>
+<tr><td>Extension</td><td>Extension 01</td><td>6642</td><td>626</td></tr>
+<tr><td>File</td><td>File 01</td><td>1727</td><td>12</td></tr>
+<tr><td>Scan</td><td>Scan 01</td><td>864</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 02</td><td>576</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 01</td><td>288</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 02</td><td>9258</td><td>1017</td></tr>
+<tr><td>Extension</td><td>Extension 02</td><td>9889</td><td>1017</td></tr>
+<tr><td>File</td><td>File 02</td><td>2571</td><td>13</td></tr>
+<tr><td>Scan</td><td>Scan 03</td><td>1286</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 04</td><td>857</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 03</td><td>428</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 03</td><td>5213</td><td>634</td></tr>
+<tr><td>Extension</td><td>Extension 03</td><td>4802</td><td>634</td></tr>
+<tr><td>File</td><td>File 03</td><td>1249</td><td>14</td></tr>
+<tr><td>Scan</td><td>Scan 05</td><td>624</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 06</td><td>416</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 05</td><td>208</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 04</td><td>1166</td><td>233</td></tr>
+<tr><td>Extension</td><td>Extension 04</td><td>1353</td><td>233</td></tr>
+<tr><td>File</td><td>File 04</td><td>352</td><td>15</td></tr>
+<tr><td>Scan</td><td>Scan 07</td><td>176</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 08</td><td>117</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 07</td><td>100</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 05</td><td>1421</td><td>216</td></tr>
+<tr><td>Extension</td><td>Extension 05</td><td>1595</td><td>216</td></tr>
+<tr><td>File</td><td>File 05</td><td>415</td><td>16</td></tr>
+<tr><td>Scan</td><td>Scan 09</td><td>208</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 10</td><td>138</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 09</td><td>100</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 06</td><td>1155</td><td>183</td></tr>
+<tr><td>Extension</td><td>Extension 06</td><td>1228</td><td>183</td></tr>
+<tr><td>File</td><td>File 06</td><td>319</td><td>17</td></tr>
+<tr><td>Scan</td><td>Scan 11</td><td>160</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 12</td><td>106</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 11</td><td>100</td><td>1</td></tr>
+</tbody></table>
+<h2>Host 01 &middot; Run 2</h2>
+<table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>
+<tr><td>Process</td><td>Process 01</td><td>14166</td><td>1252</td></tr>
+<tr><td>Extension</td><td>Extension 01</td><td>13285</td><td>1252</td></tr>
+<tr><td>File</td><td>File 01</td><td>3454</td><td>12</td></tr>
+<tr><td>Scan</td><td>Scan 01</td><td>1727</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 02</td><td>1151</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 01</td><td>576</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 02</td><td>12645</td><td>1389</td></tr>
+<tr><td>Extension</td><td>Extension 02</td><td>13507</td><td>1389</td></tr>
+<tr><td>File</td><td>File 02</td><td>3512</td><td>13</td></tr>
+<tr><td>Scan</td><td>Scan 03</td><td>1756</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 04</td><td>1171</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 03</td><td>585</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 03</td><td>8109</td><td>986</td></tr>
+<tr><td>Extension</td><td>Extension 03</td><td>7470</td><td>986</td></tr>
+<tr><td>File</td><td>File 03</td><td>1942</td><td>14</td></tr>
+<tr><td>Scan</td><td>Scan 05</td><td>971</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 06</td><td>647</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 05</td><td>324</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 04</td><td>3156</td><td>631</td></tr>
+<tr><td>Extension</td><td>Extension 04</td><td>3662</td><td>631</td></tr>
+<tr><td>File</td><td>File 04</td><td>952</td><td>15</td></tr>
+<tr><td>Scan</td><td>Scan 07</td><td>476</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 08</td><td>317</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 07</td><td>159</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 05</td><td>2744</td><td>417</td></tr>
+<tr><td>Extension</td><td>Extension 05</td><td>3080</td><td>417</td></tr>
+<tr><td>File</td><td>File 05</td><td>801</td><td>16</td></tr>
+<tr><td>Scan</td><td>Scan 09</td><td>400</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 10</td><td>267</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 09</td><td>134</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 06</td><td>1680</td><td>267</td></tr>
+<tr><td>Extension</td><td>Extension 06</td><td>1786</td><td>267</td></tr>
+<tr><td>File</td><td>File 06</td><td>464</td><td>17</td></tr>
+<tr><td>Scan</td><td>Scan 11</td><td>232</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 12</td><td>155</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 11</td><td>100</td><td>1</td></tr>
+</tbody></table>
+<h2>Host 01 &middot; Run 3</h2>
+<table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>
+<tr><td>Process</td><td>Process 01</td><td>18640</td><td>1648</td></tr>
+<tr><td>Extension</td><td>Extension 01</td><td>17480</td><td>1648</td></tr>
+<tr><td>File</td><td>File 01</td><td>4545</td><td>12</td></tr>
+<tr><td>Scan</td><td>Scan 01</td><td>2272</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 02</td><td>1515</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 01</td><td>758</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 02</td><td>11290</td><td>1240</td></tr>
+<tr><td>Extension</td><td>Extension 02</td><td>12060</td><td>1240</td></tr>
+<tr><td>File</td><td>File 02</td><td>3136</td><td>13</td></tr>
+<tr><td>Scan</td><td>Scan 03</td><td>1568</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 04</td><td>1045</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 03</td><td>523</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 03</td><td>7240</td><td>880</td></tr>
+<tr><td>Extension</td><td>Extension 03</td><td>6670</td><td>880</td></tr>
+<tr><td>File</td><td>File 03</td><td>1734</td><td>14</td></tr>
+<tr><td>Scan</td><td>Scan 05</td><td>867</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 06</td><td>578</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 05</td><td>289</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 04</td><td>3430</td><td>686</td></tr>
+<tr><td>Extension</td><td>Extension 04</td><td>3980</td><td>686</td></tr>
+<tr><td>File</td><td>File 04</td><td>1035</td><td>15</td></tr>
+<tr><td>Scan</td><td>Scan 07</td><td>518</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 08</td><td>345</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 07</td><td>172</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 05</td><td>2450</td><td>372</td></tr>
+<tr><td>Extension</td><td>Extension 05</td><td>2750</td><td>372</td></tr>
+<tr><td>File</td><td>File 05</td><td>715</td><td>16</td></tr>
+<tr><td>Scan</td><td>Scan 09</td><td>358</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 10</td><td>238</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 09</td><td>119</td><td>1</td></tr>
+<tr><td>Process</td><td>Process 06</td><td>1750</td><td>278</td></tr>
+<tr><td>Extension</td><td>Extension 06</td><td>1860</td><td>278</td></tr>
+<tr><td>File</td><td>File 06</td><td>484</td><td>17</td></tr>
+<tr><td>Scan</td><td>Scan 11</td><td>242</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 12</td><td>161</td><td>1</td></tr>
+<tr><td>Scan</td><td>Scan 11</td><td>100</td><td>1</td></tr>
+</tbody></table>
+    </noscript>
+  </main>
+</div>
+<dialog id="detail" aria-labelledby="detail-title"></dialog>
+<script id="report-data" type="application/json">{"Reports":[{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 1","RecordDuration":180,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":626,"DurationMs":7083,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":626,"DurationMs":6642,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":1727,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":864,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":576,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":288,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1017,"DurationMs":9258,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1017,"DurationMs":9889,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":2571,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1286,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":857,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":428,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":634,"DurationMs":5213,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":634,"DurationMs":4802,"Impact":"MEDIUM"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1249,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":624,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":416,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":208,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":233,"DurationMs":1166,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":233,"DurationMs":1353,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":352,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":176,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":117,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":100,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":216,"DurationMs":1421,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":216,"DurationMs":1595,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":415,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":208,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":138,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":100,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":183,"DurationMs":1155,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":183,"DurationMs":1228,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":319,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":160,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":106,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":6642,"Count":626,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":9889,"Count":1017,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":4802,"Count":634,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":1353,"Count":233,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":1595,"Count":216,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1228,"Count":183,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}]},{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 2","RecordDuration":300,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":1252,"DurationMs":14166,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":1252,"DurationMs":13285,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":3454,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":1727,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":1151,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":576,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1389,"DurationMs":12645,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1389,"DurationMs":13507,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":3512,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1756,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":1171,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":585,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":986,"DurationMs":8109,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":986,"DurationMs":7470,"Impact":"HIGH"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1942,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":971,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":647,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":324,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":631,"DurationMs":3156,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":631,"DurationMs":3662,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":952,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":476,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":317,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":159,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":417,"DurationMs":2744,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":417,"DurationMs":3080,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":801,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":400,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":267,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":134,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":267,"DurationMs":1680,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":267,"DurationMs":1786,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":464,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":232,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":155,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":13285,"Count":1252,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":13507,"Count":1389,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":7470,"Count":986,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":3662,"Count":631,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":3080,"Count":417,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1786,"Count":267,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}]},{"ReportMetadata":{"Redacted":true,"ComputerName":"Host 01","GeneratedAt":"Run 3","RecordDuration":300,"TopN":25,"MinDurationMs":0,"HighThresholdMs":null,"MediumThresholdMs":null,"Demo":true,"SyntheticWorkload":false,"RealTimeProtection":true},"PerformanceImpactTable":[{"Category":"Process","Item":"Process 01","Count":1648,"DurationMs":18640,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 01","Count":1648,"DurationMs":17480,"Impact":"HIGH"},{"Category":"File","Item":"File 01","Count":12,"DurationMs":4545,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":2272,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 02","Count":1,"DurationMs":1515,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 01","Count":1,"DurationMs":758,"Impact":"LOW"},{"Category":"Process","Item":"Process 02","Count":1240,"DurationMs":11290,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 02","Count":1240,"DurationMs":12060,"Impact":"HIGH"},{"Category":"File","Item":"File 02","Count":13,"DurationMs":3136,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":1568,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 04","Count":1,"DurationMs":1045,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 03","Count":1,"DurationMs":523,"Impact":"LOW"},{"Category":"Process","Item":"Process 03","Count":880,"DurationMs":7240,"Impact":"HIGH"},{"Category":"Extension","Item":"Extension 03","Count":880,"DurationMs":6670,"Impact":"HIGH"},{"Category":"File","Item":"File 03","Count":14,"DurationMs":1734,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":867,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 06","Count":1,"DurationMs":578,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 05","Count":1,"DurationMs":289,"Impact":"LOW"},{"Category":"Process","Item":"Process 04","Count":686,"DurationMs":3430,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 04","Count":686,"DurationMs":3980,"Impact":"MEDIUM"},{"Category":"File","Item":"File 04","Count":15,"DurationMs":1035,"Impact":"MEDIUM"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":518,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 08","Count":1,"DurationMs":345,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 07","Count":1,"DurationMs":172,"Impact":"LOW"},{"Category":"Process","Item":"Process 05","Count":372,"DurationMs":2450,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 05","Count":372,"DurationMs":2750,"Impact":"MEDIUM"},{"Category":"File","Item":"File 05","Count":16,"DurationMs":715,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":358,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 10","Count":1,"DurationMs":238,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 09","Count":1,"DurationMs":119,"Impact":"LOW"},{"Category":"Process","Item":"Process 06","Count":278,"DurationMs":1750,"Impact":"MEDIUM"},{"Category":"Extension","Item":"Extension 06","Count":278,"DurationMs":1860,"Impact":"MEDIUM"},{"Category":"File","Item":"File 06","Count":17,"DurationMs":484,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":242,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 12","Count":1,"DurationMs":161,"Impact":"LOW"},{"Category":"Scan","Item":"Scan 11","Count":1,"DurationMs":100,"Impact":"LOW"}],"ExtensionHotspots":[{"Extension":"Extension 01","DominantFolderPath":"Folder 01","DominantProcessPath":"Process 01","TotalDurationMs":17480,"Count":1648,"ObservedCoveragePercent":84,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 02","DominantFolderPath":"Folder 02","DominantProcessPath":"Process 02","TotalDurationMs":12060,"Count":1240,"ObservedCoveragePercent":73,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 03","DominantFolderPath":"Folder 03","DominantProcessPath":"Process 03","TotalDurationMs":6670,"Count":880,"ObservedCoveragePercent":62,"DominantFolderShare":100,"EstimatedImpact":"HIGH"},{"Extension":"Extension 04","DominantFolderPath":"Folder 04","DominantProcessPath":"Process 04","TotalDurationMs":3980,"Count":686,"ObservedCoveragePercent":54,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 05","DominantFolderPath":"Folder 05","DominantProcessPath":"Process 05","TotalDurationMs":2750,"Count":372,"ObservedCoveragePercent":46,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"},{"Extension":"Extension 06","DominantFolderPath":"Folder 06","DominantProcessPath":"Process 06","TotalDurationMs":1860,"Count":278,"ObservedCoveragePercent":22,"DominantFolderShare":100,"EstimatedImpact":"MEDIUM"}]}],"Comparison":null}</script>
+<script>(() => {
+  'use strict';
+  // Paths, comments, configuration and imported files are untrusted data.
+  // Build nodes directly, never interpolate a report value into markup.
+  const $ = sel => document.querySelector(sel);
+  function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.append(...children.filter(x => x != null));
+    return node;
+  }
+  function svg(tag, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  }
+  const paths = {
+    overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    impact:'M3 3v18h18 M8 16v-6 M13 16V4 M18 16v-4',
+    activity:'M2 12h5l3-9 4 18 3-9h5',
+    compare:'M3 6h16m-4-4 4 4-4 4 M21 18H5m4-4-4 4 4 4',
+    exclusions:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M8.5 12h7',
+    diagnostics:'M6 3h9l4 4v14H5V3z M14 3v5h5 M9 12h6 M9 16h4',
+    clock:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20 M12 6v6l4 2',
+    device:'M3 4h18v13H3z M12 17v3 M8 20h8',
+    calendar:'M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18',
+    shield:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M8 12l3 3 5-6',
+    lock:'M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3 M12 14v3',
+    print:'M6 9V3h12v6 M6 18H3V9h18v9h-3 M6 14h12v7H6z M17 11h1',
+    open:'M3 18V5h7l2 3h8v3 M3 19l3-8h16l-3 8H3Z',
+    download:'M4 16v4h16v-4 M12 3v12 M7 10l5 5 5-5',
+    moon:'M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z',
+    sun:'M12 7a5 5 0 1 1 0 10 5 5 0 1 1 0-10 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+    alert:'M12 3 2 21h20L12 3Z M12 9v5m0 3v.2',
+    scan:'M3 9V4h5 M16 4h5v5 M3 15v5h5 M16 20h5v-5 M2 12h20',
+    next:'M5 12h14 M13 6l6 6-6 6', close:'M6 6l12 12 M18 6 6 18',
+    up:'M6 15l6-6 6 6', down:'M6 9l6 6 6-6', sort:'M8 9l4-4 4 4 M8 15l4 4 4-4'
+  };
+  function icon(key) {
+    const node=svg('svg',{viewBox:'0 0 24 24',class:'ico','aria-hidden':'true'});
+    node.append(svg('path',{d:paths[key]}));
+    return node;
+  }
+  function button(label, fn, cls='', glyph) {
+    const b=el('button',cls,glyph && icon(glyph),label);
+    b.type='button';
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function select(label, options, value, change) {
+    const s=el('select');
+    s.setAttribute('aria-label',label);
+    options.forEach(([val, text]) => s.add(new Option(text,val)));
+    s.value=value;
+    s.onchange=() => change(s.value);
+    return s;
+  }
+  function segments(label, options, value, change) {
+    const group=el('div','segments');
+    group.setAttribute('role','group');
+    group.setAttribute('aria-label',label);
+    for (const option of options) {
+      const b=button(option,()=>{
+        for (const item of group.children) item.setAttribute('aria-pressed',item===b);
+        change(option);
+      });
+      b.setAttribute('aria-pressed',option===value);
+      group.append(b);
+    }
+    return group;
+  }
+  const arr = x => Array.isArray(x) ? x.filter(v=>v!=null) : [];
+  const text = x => x==null || x==='' ? '—' : typeof x==='object' ? JSON.stringify(x) : String(x);
+  const number = x => typeof x==='number' && Number.isFinite(x) ? x : null;
+  const fmt = (x,dp=0) => number(x)==null ? '—' : x.toLocaleString('en-GB',{maximumFractionDigits:dp});
+  const duration = x => number(x)==null ? '—' : x>=60000 ? fmt(x/60000,2)+' min' : x>=1000 ? fmt(x/1000,2)+' s' : fmt(x,2)+' ms';
+  const percent = x => number(x)==null ? '—' : fmt(x,1)+'%';
+  const file = x => text(x).split(/[\\/]/).pop() || text(x);
+  const lower = x => text(x).toLowerCase();
+  const sum = (rows,key) => rows.length && rows.every(r=>number(r[key])!=null) ? rows.reduce((a,r)=>a+r[key],0) : null;
+  const rate = (x,seconds) => number(x)!=null && number(seconds)>0 ? x*60/seconds : null;
+  const hint = x => el('p','hint',x);
+  const empty = x => el('div','empty',x);
+  const notice = (x,tone='warn') => el('div',`notice ${tone}`,icon(tone==='info'?'diagnostics':'alert'),el('span','',x));
+  const tag = (x,c='info') => el('span',`pill ${c}`,x);
+  const impact = x => ['high','medium','low'].includes(lower(x)) ? tag(x[0].toUpperCase()+lower(x).slice(1), lower(x)) : '—';
+  const head = (title,sub,action) => el('div','panel-head',el('div','',el('h2','',title),sub && hint(sub)),action);
+  const panel = (...kids) => el('section','panel',...kids);
+  const body = (...kids) => el('div','panel-body',...kids);
+  const kpi = (title,value,sub,glyph,tone='') => el('section','kpi',el('div','k-label',el('span','iconbox '+tone,icon(glyph)),title),el('strong','',value),el('small','',sub));
+  function track(ratio) {
+    const fill=el('span','fill');
+    fill.style.width= Math.min(100,Math.max(0,ratio*100))+'%';
+    return el('span','track',fill);
+  }
+  function dateLabel(raw) {
+    const m=/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?/.exec(text(raw));
+    if (!m) return text(raw);
+    const date=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+    return date.toLocaleDateString('en-GB',{day:'numeric', month:'short',year:'numeric',timeZone:'UTC'})+` · ${m[4]}:${m[5]}:${m[6]||'00'}`;
+  }
+  function descriptions(entries) {
+    const dl=el('dl');
+    for (const [label,value] of entries) dl.append(el('dt','',label),el('dd','',text(value)));
+    return dl;
+  }
+  function group(title,...kids) {
+    return el('section','detail-group',el('h3','',title),...kids);
+  }
+  const dialog=$('#detail');
+  function detail(title,...children) {
+    const h=el('h2','',title);
+    h.id='detail-title';
+    const close=button('',()=>dialog.close(),'square','close');
+    close.setAttribute('aria-label','Close details');
+    dialog.replaceChildren(el('div','line',h,close), ...children.filter(Boolean));
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop=0;
+  }
+  dialog.addEventListener('click', e=>{ if(e.target===dialog && e.clientX<dialog.getBoundingClientRect().left) dialog.close(); });
+
+  // One data source for display, search, numeric sorting, pagination and exports.
+  function csv(rows,cols,name) {
+    const quote = value => {
+      let v=value==null?'':text(value);
+      if (typeof value!=='number' && /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
+      return '"'+v.replace(/"/g,'""')+'"';
+    };
+    const lines=[cols.map(c=>quote(c.csv||c.title)).join(',')];
+    for (const row of rows) lines.push(cols.map(c=>quote(c.value(row))).join(','));
+    const url=URL.createObjectURL(new Blob(['\ufeff',lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    const a=el('a');
+    a.href=url;
+    a.download='Defender-'+name.replace(/\W+/g,'-')+'.csv';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  }
+  const col=(title,key,render,numeric=false,cls='',csvTitle)=>({
+    title,value:typeof key==='function'?key:r=>r[key],render,numeric,cls,csv:csvTitle
+  });
+  const timeCol=(title,key)=>col(title,key,duration,true,'',title+' (ms)');
+  const numCol=(title,key)=>col(title,key,v=>fmt(v,2),true);
+  const impactCol=(key='Impact')=>col('Impact',key,impact);
+  const openCol=(title,key,open,cls='')=>col(title,key,(v,row)=>button(text(v),()=>open(row),'link'),false,cls);
+  const collator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+  const printable=new Set();
+  function grid(title,rows,cols,options={}) {
+    const {sub,filters=[],query='',size=12,compact=false,action,sort,desc=true}=options;
+    const table=el('table'), thead=el('thead'), tbody=el('tbody'), pager=el('div','pager');
+    table.setAttribute('aria-label',title);
+    table.append(thead,tbody);
+    const search=el('input');
+    search.type='search'; search.placeholder='Search '+title.toLowerCase()+'…'; search.value=query;
+    search.setAttribute('aria-label','Search '+title.toLowerCase());
+    const results=el('span','muted');
+    results.setAttribute('aria-live','polite');
+    let page=0, sortBy=sort, direction=desc?-1:1, active=[];
+    const fields=filters.map(([label,fn,initial])=>{
+      const values=[...new Set(rows.map(r=>text(fn(r))))].sort(collator.compare);
+      const control=select(label,[['','All '+label.toLowerCase()],...values.map(v=>[v,v])],initial||'',reset);
+      return {control,fn};
+    });
+    const output=button('CSV',()=>csv(active,cols,title),'','download');
+    output.title='Export all filtered rows';
+    const controls=el('div','filters',search,...fields.map(f=>f.control),output);
+    const status=empty('No matching rows. Clear the filters to see all records.');
+    const root=panel(head(title,sub,action),controls,el('div','table-box',table),status,pager);
+    controls.hidden=compact; pager.hidden=compact;
+    if (!rows.length) {
+      controls.hidden=true; table.hidden=true; pager.hidden=true;
+      status.textContent=options.blank||'No records in this report.';
+      return root;
+    }
+    const header=el('tr');
+    const headers=cols.map((c,i)=>{
+      const th=el('th',c.numeric?'number':'');
+      th.scope='col';
+      const b=button(c.title,()=>{
+        direction=sortBy===i ? -direction : c.numeric?-1:1;
+        sortBy=i;
+        reset();
+      },'sort');
+      th.append(b); header.append(th);
+      return [th,b];
+    });
+    thead.append(header);
+    function reset(){page=0;update();}
+    function update(){
+      const needle=search.value.toLowerCase().trim();
+      active=rows.filter(row=>fields.every(({control,fn})=>!control.value||control.value===text(fn(row))) &&
+        (!needle||cols.some(c=>lower(c.value(row)).includes(needle))||lower(row).includes(needle)));
+      headers.forEach(([th,b],i)=>{
+        if (sortBy===i) th.setAttribute('aria-sort',direction===1?'ascending':'descending');
+        else th.removeAttribute('aria-sort');
+        b.replaceChildren(cols[i].title,icon(sortBy===i?(direction===1?'up':'down'):'sort'));
+      });
+      if (cols[sortBy]) {
+        const c=cols[sortBy];
+        active.sort((x,y)=>{
+          const a=c.value(x),b=c.value(y);
+          if(a==null || b==null) return (a==null)-(b==null);
+          if (c.render===impact) return direction*(['low','medium','high'].indexOf(lower(a))-['low','medium','high'].indexOf(lower(b)));
+          return direction*(c.numeric?a-b:collator.compare(text(a),text(b)));
+        });
+      }
+      const prev=button('Previous',()=>{page--;paint();});
+      const next=button('Next',()=>{page++;paint();});
+      function paint(){
+        const start=page*size;
+        draw(active.slice(start,start+size));
+        results.textContent=active.length?`${start+1}–${Math.min(start+size,active.length)} of ${fmt(active.length)}${active.length===rows.length?'':' filtered'}`:'0 matching';
+        prev.disabled=!page;
+        next.disabled=start+size>=active.length;
+        output.disabled=!active.length;
+        status.hidden=active.length>0;
+        const clear=button('Reset',()=>{search.value='';fields.forEach(f=>f.control.value='');reset();},'link');
+        pager.replaceChildren(results,el('div','actions',active.length!==rows.length?clear:null,active.length>size?prev:null,active.length>size?next:null));
+      }
+      paint();
+    }
+    function draw(items) {
+      tbody.replaceChildren();
+      for (const row of items) {
+        const tr=el('tr');
+        for (const c of cols) {
+          const v=c.value(row);
+          tr.append(el('td',c.numeric?'number':c.cls,c.render?c.render(v,row):text(v)));
+        }
+        tbody.append(tr);
+      }
+    }
+    search.oninput=reset;
+    if(!compact) printable.add(printing=>{if(root.isConnected) printing?draw(active):update();});
+    update();
+    return root;
+  }
+  window.addEventListener('beforeprint',()=>printable.forEach(fn=>fn(true)));
+  window.addEventListener('afterprint',()=>printable.forEach(fn=>fn(false)));
+
+  const payload=JSON.parse($('#report-data').textContent);
+  const reports=payload.Reports;
+  const pages={overview:'Overview',impact:'Impact explorer',activity:'Scan activity',compare:'Compare runs',exclusions:'Exclusions',diagnostics:'Diagnostics'};
+  const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
+  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':'overview';
+  const main=$('main'),nav=$('nav');
+  const label=i=>`${text(reports[i].ReportMetadata.ComputerName)} · ${dateLabel(reports[i].ReportMetadata.GeneratedAt)}`;
+  function go(page,opts={}) {
+    if (dialog.open) dialog.close();
+    view=page;
+    render(opts);
+    main.focus({preventScroll:true});
+    window.scrollTo(0,0);
+  }
+  function choose(index) {
+    if (index===baseline) baseline=current;
+    current=index;
+    go(view);
+  }
+  function render(opts={}) {
+    const report=reports[current], m=report.ReportMetadata;
+    printable.clear();
+    nav.replaceChildren();
+    for(const [key,value] of Object.entries(pages)) {
+      if (m.Redacted && (['exclusions','activity','diagnostics'].includes(key)||(key==='compare'&&reports.length===1))) continue;
+      if(key==='overview'||key==='exclusions') nav.append(el('h2','',key==='overview'?'Analysis':'Security'));
+      const b=button(value,()=>go(key),'',key);
+      if(key===view) b.setAttribute('aria-current','page');
+      if(key==='compare' && reports.length>1) b.append(el('span','count',reports.length));
+      nav.append(b);
+    }
+    const options=reports.map((_,i)=>[i,label(i)]);
+    $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
+      reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(m.ComputerName)));
+    document.title=`${titles[view]} · ${text(m.ComputerName)} · Defender`;
+    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),number(m.RecordDuration)>0?fmt(m.RecordDuration)+' s recording':'Unknown duration'));
+    if(m.Redacted) meta.append(tag('Redacted'));
+    if(m.Demo) meta.append(tag('Sample data'));
+    else if(m.SyntheticWorkload===true) meta.append(tag('Validation run','warn'));
+    else if(m.SyntheticWorkload===false) meta.append(tag('Workload capture'));
+    const heading=el('div','heading',el('div','',el('h1','',titles[view]),meta));
+    if(view==='overview'&&(!m.Redacted||reports.length>1)) heading.append(button('Compare runs',()=>go('compare'),'primary','compare'));
+    main.replaceChildren(heading);
+    if(m.Redacted) main.append(notice('Identifiers are aliases. Diagnostics, scan contexts and policy details were omitted.','info'));
+    if(m.SyntheticWorkload===true) main.append(notice('Synthetic workload enabled. Use this run for validation only. Repeat with the affected workload before changing policy.'));
+    if(m.CABSnapshot?.StaleFallbackUsed) main.append(notice('The support CAB predates this recording. Its settings and events may be out of date.'));
+    if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
+      main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
+    if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
+    ({overview,impact:explorer,activity,compare,exclusions,diagnostics})[view](report,opts);
+  }
+
+  function hotspots(report) {
+    return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
+  }
+  function impacts(report) {
+    const rows=arr(report.PerformanceImpactTable);
+    if(rows.length) return rows;
+    return hotspots(report).map(h=>({Category:'Extension',Item:h.Extension,DurationMs:h.TotalDurationMs,Count:h.Count,Impact:h.EstimatedImpact}));
+  }
+  function overview(report) {
+    const m=report.ReportMetadata, rows=impacts(report);
+    const processes=rows.filter(r=>r.Category==='Process'), extensions=hotspots(report);
+    const sample=processes.length?processes:rows.filter(r=>r.Category===rows[0].Category);
+    const category=sample[0]?.Category||'Item';
+    const high=rows.filter(r=>r.Impact==='HIGH').length, total=sum(sample,'DurationMs');
+    const real=m.RealTimeProtection;
+    const known=rows.filter(r=>r.Impact).length;
+    const scans=sum(sample,'Count');
+    const avg=scans && total!=null?total/scans:null;
+    main.append(el('div','metrics',
+      kpi(category+' scan time',duration(total),sample.length?`Across ${fmt(sample.length)} top ${lower(category)}${sample.length===1?'':category==='Process'?'es':'s'}`:'No measurements','clock'),
+      kpi('Reported scans',fmt(scans),avg==null?'Count unavailable':duration(avg)+' per scan on average','scan','purple'),
+      kpi('High impact',known?fmt(high):'—',known?`Of ${fmt(known)} rated rows · ≥ ${duration(m.HighThresholdMs??5000)}`:'No rated rows','alert','warn'),
+      kpi('Real-time protection',real===true?'Enabled':real===false?'Disabled':'Unknown',m.DefenderEngine && m.DefenderEngine!=='N/A'?'Platform '+text(m.DefenderEngine):'Platform unavailable','shield',real===true?'ok':real===false?'bad':'')));
+    if (!rows.length) main.append(notice('No performance rows were returned. Confirm that the workload ran during capture and check the minimum scan duration.'));
+    if (rows.length) {
+      const area=el('div','bars');
+      const metric=segments('Rank by',['Time','Scans'],'Time',bars);
+      const chart=panel(head('Top '+(category==='Process'?'processes':lower(category)+'s'),'Ranked within the returned sample',metric),body(area));
+      function bars(mode) {
+        area.replaceChildren();
+        const key=mode==='Time'?'DurationMs':'Count';
+        const top=sample.filter(r=>number(r[key])!=null).sort((a,b)=>b[key]-a[key]).slice(0,6);
+        if (!top.length) area.append(empty('No measurements available.'));
+        top.forEach(row=>{
+          const b=button(el('span','',file(row.Item)),()=>showImpact(row),'rank');
+          b.title=text(row.Item);
+          b.append(track(row[key]/(top[0][key]||1)),el('b','',mode==='Time'?duration(row[key]):fmt(row[key])));
+          area.append(b);
+        });
+      }
+      bars('Time');
+      const split=extensions.length?extensions:rows.filter(r=>r.Category==='Extension').map(r=>({Extension:r.Item,TotalDurationMs:r.DurationMs}));
+      main.append(el('div','graphs',chart,distribution(split)));
+    }
+    const all=button('View all',()=>go('impact',{category:'Extension'}),'link');
+    all.append(icon('next'));
+    if(extensions.length) main.append(hotspotTable(extensions.slice(0,5),true,all));
+    else if(rows.length) main.append(impactTable(rows.slice().sort((a,b)=>b.DurationMs-a.DurationMs).slice(0,5),{compact:true,action:button('View all',()=>go('impact'),'link')}));
+    main.append(hint('Scan durations can overlap. They measure reported scan work, not CPU use or time saved. Files, processes, extensions and individual scans describe overlapping activity.'));
+  }
+  function distribution(rows) {
+    const data=rows.filter(r=>number(r.TotalDurationMs)>0).sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
+    const total=sum(data,'TotalDurationMs');
+    const card=panel(head('Time by extension','Share of reported extension scan time'));
+    if(!total) {card.append(empty('No extension durations available.'));return card;}
+    const chart=svg('svg',{viewBox:'0 0 120 120','aria-hidden':'true'});
+    const legend=el('div','legend');
+    const groupOther=data.length>6;
+    const parts=groupOther?data.slice(0,5).concat({Extension:'Other',TotalDurationMs:sum(data.slice(5),'TotalDurationMs')}):data;
+    let offset=0;
+    parts.forEach((item,i)=>{
+      const share=item.TotalDurationMs/total*100,colour=`var(--c${i+1})`;
+      const width=parts.length===1?100:share-Math.min(.55,share*.1);
+      const circle=svg('circle',{cx:60,cy:60,r:50,pathLength:100,stroke:colour,'stroke-dasharray':`${width} ${100-width}`,'stroke-dashoffset':-offset});
+      offset+=share; chart.append(circle);
+      const swatch=el('i','swatch');
+      swatch.style.background=colour;
+      const b=button(swatch,()=>groupOther&&i===5?go('impact',{category:'Extension'}):showHotspot(item),'legend-item');
+      b.title=`${text(item.Extension)} · ${duration(item.TotalDurationMs)}`;
+      b.append(el('span','',text(item.Extension)),el('b','',percent(share)));
+      legend.append(b);
+    });
+    card.append(body(el('div','distribution',el('div','donut',chart,el('div','middle',el('strong','',duration(total)),el('small','','Scan time'))),legend)));
+    return card;
+  }
+  function hotspotTable(rows,compact=false,action) {
+    return grid('Extension hotspots',rows,[
+      openCol('Extension','Extension',showHotspot),timeCol('Scan time','TotalDurationMs'),numCol('Scans','Count'),
+      col('Dominant folder','DominantFolderPath',(v,r)=>el('div','',text(v),el('small','',text(r.DominantProcessPath||r.DominantProcessImage))),false,'path'),
+      col('Coverage','ObservedCoveragePercent',v=>number(v)==null?'—':v>100?'Overlap':el('span','label',track(v/100),percent(v)),true,'','Coverage (%)'),
+      impactCol('EstimatedImpact')
+    ],{sub:'Coverage measures how much scan time could be attributed to folders.',compact,action,sort:1});
+  }
+  function showHotspot(h) {
+    const folders=arr(h.HotspotFolders);
+    const matched=arr(reports[current].TopScanContexts).filter(c=>lower(c.TargetPath).endsWith(lower(h.Extension)));
+    detail(text(h.Extension)+' hotspot',
+      group('Extension evidence',descriptions([
+        ['Total scan time',duration(h.TotalDurationMs)],['Scans',fmt(h.Count)],['Impact',h.EstimatedImpact],
+        ['Folder coverage',h.ObservedCoveragePercent>100?'Overlapping observations':percent(h.ObservedCoveragePercent)],
+        ['Evidence source',h.AttributionSource],['Dominant folder',h.DominantFolderPath],['Dominant process',h.DominantProcessPath||h.DominantProcessImage],
+        ['Share within observed folders',percent(h.DominantFolderShare)]])),
+      hint('Folder share uses only the attributed portion. A large share with limited coverage is weak evidence for changing policy.'),
+      ...folders.map(f=>group(text(f.FolderPath),descriptions([
+        ['Time',duration(f.TotalDurationMs)],['Share',percent(f.ShareOfObservedDuration)],['Process',f.TopProcessPath||f.TopProcessImage],['Examples',arr(f.ExamplePaths).join('\n')]]))),
+      matched.length?button('Inspect matching scans',()=>go('activity',{query:text(h.Extension)}),'link','next'):null);
+  }
+  function showImpact(r) {
+    const report=reports[current];
+    if(r.Category==='Extension') {
+      const h=hotspots(report).find(x=>lower(x.Extension)===lower(r.Item));
+      if(h){showHotspot(h);return;}
+    }
+    const query=text(r.Item).replace(/^.+? \| /,'');
+    const matches=arr(report.TopScanContexts).filter(c=>[c.ProcessPath,c.ProcessImage,c.TargetPath].some(item=>item&&lower(item).includes(lower(query))));
+    detail(text(r.Item),group('Impact evidence',descriptions([
+      ['Category',r.Category],['Duration',duration(r.DurationMs)],['Scans',fmt(r.Count)],['Impact',r.Impact],
+      ['Average',duration(r.Count && number(r.DurationMs)!=null?r.DurationMs/r.Count:null)],
+      ['Per recorded minute',duration(rate(r.DurationMs,report.ReportMetadata.RecordDuration))]])),
+      matches.length?button('View matching scan contexts',()=>go('activity',{query}),'link','next'):hint('No matching context in the returned top scans.'),
+      ...matches.slice(0,5).map(c=>group(text(c.TargetPath),descriptions([['Process',c.ProcessPath],['Duration',duration(c.DurationMs)],['Started',c.StartTimeLocal],['Type',c.ScanType]]))));
+  }
+  function impactTable(rows,opts) {
+    return grid('Performance impact',rows,[
+      openCol('Item','Item',showImpact,'path'),col('Category','Category'),timeCol('Duration','DurationMs'),numCol('Scans','Count'),
+      timeCol('Mean',r=>number(r.Count)>0&&number(r.DurationMs)!=null?r.DurationMs/r.Count:null),impactCol()
+    ],{...opts,sort:2,filters:[['Categories',r=>r.Category,opts.category],['Impact levels',r=>r.Impact]]});
+  }
+  function explorer(report,opts) {
+    main.append(impactTable(impacts(report),opts));
+    if(hotspots(report).length) main.append(hotspotTable(hotspots(report)));
+    main.append(hint('Select any item to inspect its evidence. Similar scan work appears in multiple categories. Compare like categories only.'));
+  }
+  function showScan(r) {
+    detail(text(r.TargetPath),group('Scan context',descriptions([
+      ['Process',r.ProcessPath||r.ProcessImage],['Start (host time)',r.StartTimeLocal],['Duration',duration(r.DurationMs)],
+      ['Scan type',r.ScanType],['Reason',r.Reason],['Skip reason',r.SkipReason],['Related files',r.RelatedFileCount]])),
+      ...arr(r.RelatedFolders).map(f=>group(text(f.FolderPath),descriptions([['Duration',duration(f.TotalDurationMs)],['Examples',arr(f.ExamplePaths).join('\n')]]))),
+      ...arr(r.CommentSamples).map(c=>el('pre','',text(c))));
+  }
+  function activity(report,opts) {
+    const scans=arr(report.TopScanContexts);
+    // Calendar arithmetic without converting the endpoint's wall time to browser time.
+    const dated=scans.map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
+    if(dated.length>1) {
+      const bins=Array(32).fill(0);
+      const first=Math.min(...dated.map(x=>x[1])),last=Math.max(...dated.map(x=>x[1]));
+      dated.forEach(([r,t])=>{bins[Math.floor(31*(t-first)/(last-first||1))]+=r.DurationMs;});
+      const chart=svg('svg',{class:'timeline',viewBox:'0 0 800 155',role:'img','aria-label':'Top scan durations grouped by start time'});
+      const max=Math.max(...bins,1);
+      for(let i=0;i<3;i++) {
+        const y=122-i*54;
+        chart.append(svg('line',{x1:70,x2:795,y1:y,y2:y}));
+        const tick=svg('text',{x:0,y:y+4});
+        tick.textContent=duration(max*i/2);
+        chart.append(tick);
+      }
+      bins.forEach((value,i)=>{
+        const h=108*value/max;
+        const bar=svg('rect',{x:72+i*22.5,y:122-h,width:16,height:h,rx:3});
+        const title=svg('title',{});
+        title.textContent=duration(value);
+        bar.append(title);chart.append(bar);
+      });
+      const time=t=>new Date(t).toISOString().slice(11,19);
+      main.append(panel(head('Scan activity','Top scan durations grouped by start time. Gaps can reflect the capture filter.'),body(chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
+    }
+    main.append(grid('Scan contexts',scans,[
+      openCol('Target','TargetPath',showScan,'path'),col('Process',r=>r.ProcessPath||r.ProcessImage),timeCol('Duration','DurationMs'),
+      col('Started','StartTimeLocal'),col('Type','ScanType'),col('Reason','Reason'),impactCol('EstimatedImpact')
+    ],{sort:2,filters:[['Scan types',r=>r.ScanType],['Impact levels',r=>r.EstimatedImpact]],query:opts.query,sub:'Select a target for related folders, skip reasons and trace comments.'}));
+  }
+
+  function exclusions(report) {
+    const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
+    const pending=arr(report.ExclusionSuggestions);
+    const suppressed=arr(report.SuppressedCandidates);
+    const found=['Paths','Processes','Extensions'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
+    const validation=report.ReportMetadata.SyntheticWorkload===true;
+    main.append(notice('These are review candidates. Exclusions reduce coverage. Confirm the workload, file permissions and policy owner before any change. This dashboard cannot change Defender settings.','info'));
+    if(!d.Source || d.Source==='none'||d.Source==='CAB-MPLog') main.append(notice('Current exclusions could not be verified. Log mentions can be historical and policy may hide entries.'));
+    function showCandidate(c,held) {
+      detail(text(c.Value),notice(held?'Validation evidence only. Do not apply these examples.':'A performance finding alone does not justify an exclusion.'),
+        group('Why this appears',descriptions([['Type',c.Type],['Priority',c.Preference],['Reason',c.Reason],['Scope',c.Scope],['Advisory',c.Advisory],
+          ['Observed share',percent(c.RelativeSharePercent)+' '+(c.RelativeShareBasis||'')],['Concentration',percent(c.ConcentrationPercent)+' '+(c.ConcentrationBasis||'')],
+          ['Evidence',c.Evidence],['Withheld because',c.SuppressedBecause]])),
+        ...[c.Command,...arr(c.Commands)].filter(Boolean).map(cmd=>group('Recorded command',el('pre','',text(cmd)))),
+        ...arr(c.Fallbacks).map(x=>el('pre','',text(x))));
+    }
+    const candidateGrid=(name,data,held)=>grid(name,data,[
+      openCol('Candidate','Value',c=>showCandidate(c,held),'path'),col('Type','Type'),impactCol(),col(held?'Withheld because':'Reason',c=>held?c.SuppressedBecause||c.Reason:c.Reason)
+    ],{blank:held?'No validation candidates recorded.':'No exclusion change recommended from this sample.'});
+    main.append(candidateGrid('Review candidates',validation?[]:pending,false),
+      candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
+      grid('Discovered exclusions',found,[col('Category','category'),col('Value','value')],{filters:[['Categories',r=>r.category]],sub:'Source · '+text(d.Source),blank:'No entries visible to this report.'}));
+    if (Object.keys(guidance).length) main.append(panel(head('Review guidance'),body(
+      descriptions([['Contextual support',guidance.ContextualExclusionsSupported],['Local admin merge disabled',guidance.LocalAdminMergeDisabled]]),
+      el('ul','',...arr(guidance.Principles).map(x=>el('li','',text(x)))),
+      el('details','',el('summary','','Reference addresses'),...arr(guidance.Sources).map(x=>el('p','muted',text(x)))))));
+  }
+  function flatten(obj,prefix='',out=[],depth=0) {
+    for(const [name,value] of Object.entries(obj||{})) {
+      const field=prefix?prefix+'.'+name:name;
+      if(value && typeof value==='object' && !Array.isArray(value) && depth<12) flatten(value,field,out,depth+1);
+      else out.push({field,value:Array.isArray(value)?value.map(text).join('\n'):value,section:field.split('.')[0]});
+    }
+    return out;
+  }
+  function diagnostics(report) {
+    const cab=report.CABIntelligence||{},m=report.ReportMetadata;
+    const snap=m.CABSnapshot;
+    main.append(el('div','metrics',
+      kpi('CAB snapshot',snap?.Fresh?'Fresh':snap?.StaleFallbackUsed?'Stale':'Unknown',snap?.LastWriteTime||'No timestamp','diagnostics',snap?.Fresh?'ok':'warn'),
+      kpi('Network protection',text(cab.NetworkProtection?.Mode),'Reported mode','shield'),
+      kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
+      kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
+    if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
+    const rows=[...flatten(cab),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    main.append(grid('Diagnostic evidence',rows,[
+      col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
+      col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
+    ],{filters:[['Sections',r=>r.section]],sub:'Select a field for the full value. CSV includes the complete filtered values.'}));
+  }
+
+  function runWarnings(a,b) {
+    const warnings=[];
+    const left=a.ReportMetadata,right=b.ReportMetadata;
+    for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
+      if(lower(left[field])!==lower(right[field])) warnings.push(`Different ${name} (${text(left[field])} vs ${text(right[field])}).`);
+    }
+    if(![left,right].every(m=>number(m.RecordDuration)>0)) warnings.push('Recording length missing. Rates may be unavailable.');
+    if([left,right].some(m=>m.SyntheticWorkload===true)) warnings.push('Includes a validation capture.');
+    if([left,right].some(m=>m.CABSnapshot?.StaleFallbackUsed)) warnings.push('Includes a stale CAB.');
+    if(!left.Redacted && [a,b].some(r=>!r.ExclusionDiscovery?.Source||r.ExclusionDiscovery.Source==='none')) warnings.push('Exclusion visibility is uncertain.');
+    return warnings;
+  }
+  function comparisonRows(a,b,category) {
+    const map=r=>{
+      const data=category==='Extension'&&hotspots(r).length?
+        hotspots(r).map(x=>({Item:x.Extension,DurationMs:x.TotalDurationMs,Count:x.Count,Folder:x.DominantFolderPath,Process:x.DominantProcessPath})):
+        impacts(r).filter(x=>x.Category===category);
+      return new Map(data.map(x=>[lower(x.Item),x]));
+    };
+    const left=map(a),right=map(b);
+    return [...new Set([...left.keys(),...right.keys()])].map(k=>{
+      const x=left.get(k),y=right.get(k), before=number(x?.DurationMs),after=number(y?.DurationMs);
+      const oldRate=rate(before,a.ReportMetadata.RecordDuration),newRate=rate(after,b.ReportMetadata.RecordDuration);
+      const delta=oldRate!=null && newRate!=null?newRate-oldRate:null;
+      const change=delta!=null&&oldRate>0?delta*100/oldRate:null;
+      return {name:y?.Item||x.Item,before,after,oldRate,newRate,delta,change,
+        presence:!x?'Current only':!y?'Baseline only':'Both',oldCount:x?.Count,newCount:y?.Count,
+        oldFolder:x?.Folder,newFolder:y?.Folder,oldProcess:x?.Process,newProcess:y?.Process};
+    }).sort((x,y)=>(y.delta==null?-1:Math.abs(y.delta))-(x.delta==null?-1:Math.abs(x.delta)));
+  }
+  function changeGrid(a,b,category) {
+    const rows=comparisonRows(a,b,category);
+    const mean=(ms,n)=>ms!=null && number(n)>0?ms/n:null;
+    const show=r=>detail(text(r.name),group('Per recorded minute',descriptions([['Baseline',duration(r.oldRate)],['Current',duration(r.newRate)],['Change',percent(r.change)]])),
+      group('Baseline',descriptions([['Total time',duration(r.before)],['Scans',fmt(r.oldCount)],['Mean time per scan',duration(mean(r.before,r.oldCount))],['Dominant folder',r.oldFolder],['Process',r.oldProcess]])),
+      group('Current',descriptions([['Total time',duration(r.after)],['Scans',fmt(r.newCount)],['Mean time per scan',duration(mean(r.after,r.newCount))],['Dominant folder',r.newFolder],['Process',r.newProcess]])));
+    const signed=(v,unit='')=>v==null?'—':el('span',v>0?'inc':v<0?'dec':'',(v>0?'+':'')+fmt(v,2)+unit);
+    const lead=rows.find(r=>r.delta!=null&&Math.abs(r.delta)>=.01);
+    const section=el('div','comparison');
+    if(lead) {
+      const direction=lead.delta>0?'more':'less';
+      const reason=el('div','',el('h3','',file(lead.name)+' · '+duration(Math.abs(lead.delta))+' '+direction+' per minute'));
+      const before=mean(lead.before,lead.oldCount),after=mean(lead.after,lead.newCount);
+      if(before!=null && after!=null) {
+        const aRate=rate(lead.oldCount,a.ReportMetadata.RecordDuration), bRate=rate(lead.newCount,b.ReportMetadata.RecordDuration);
+        reason.append(hint('Scans per minute moved from '+fmt(aRate,1)+' to '+fmt(bRate,1)+'. Mean scan time moved from '+duration(before)+' to '+duration(after)+'.'));
+      } else reason.append(hint('This item has the largest absolute rate change among matching rows.'));
+      section.append(panel(el('div','panel-head',reason,button('Inspect change',()=>show(lead),'link','next'))));
+    }
+    section.append(grid('Scan time comparison',rows,[
+      openCol(category,'name',show),timeCol('Before','before'),timeCol('After','after'),
+      numCol('Before ms/min','oldRate'),numCol('After ms/min','newRate'),
+      col('Δ ms/min','delta',v=>signed(v),true),col('Rate change','change',v=>signed(v,'%'),true,'','Rate change (%)'),col('In report','presence')
+    ],{filters:[['Presence states',x=>x.presence]],sub:'Change uses scan milliseconds per recorded minute. An item missing from a top list has no measured delta.'}));
+    return section;
+  }
+  function changes(a,b) {
+    // When opened from the CLI compare workflow, use its exact full diff for that pair.
+    const delta=payload.Comparison;
+    const result=[];
+    const add=(area,key,before,after)=>result.push({area,key,before,after});
+    function setChanges(area,l,r,stored) {
+      const left=new Map(l.map(x=>[lower(x),x])),right=new Map(r.map(x=>[lower(x),x]));
+      const added=stored?arr(stored.Added):r.filter(x=>!left.has(lower(x)));
+      const removed=stored?arr(stored.Removed):l.filter(x=>!right.has(lower(x)));
+      for(const x of added) add(area,'Added',null,x);
+      for(const x of removed) add(area,'Removed',x,null);
+    }
+    const saved=baseline===0&&current===1?delta:null;
+    for(const key of ['Paths','Processes','Extensions']) {
+      const vals=r=>arr(r.ExclusionDiscovery?.[key]).map(x=>key==='Extensions'?'.'+text(x).replace(/^\.+/,''):x);
+      setChanges('Exclusions · '+key,vals(a),vals(b),saved?.ExclusionDiscoveryChanges?.[key]);
+    }
+    for(const [area,key,fields,stored] of [
+      ['Recommendations','ExclusionSuggestions',['Type','Value','Command'],saved?.RecommendationChanges],
+      ['Suppressed','SuppressedCandidates',['Type','Value'],saved?.SuppressedCandidateChanges],
+      ['Scan contexts','TopScanContexts',['TargetPath','ProcessPath','ScanType'],saved?.ScanContextChanges]]) {
+      const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
+      setChanges(area,vals(a),vals(b),stored);
+    }
+    if(saved) for(const row of arr(saved.CABIntelligenceChanges)) add('CAB',row.Field,row.Baseline,row.Current);
+    else {
+      const map=r=>new Map(flatten(r.CABIntelligence).map(x=>[x.field,x.value]));
+      const left=map(a),right=map(b);
+      for(const k of new Set([...left.keys(),...right.keys()])) if(left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
+    }
+    return grid('Evidence changes',result,[col('Area','area'),col('Change','key'),col('Baseline','before'),col('Current','after')],{filters:[['Areas',r=>r.area]],blank:'No differences in reported configuration or scan context membership.'});
+  }
+  function compare() {
+    if(reports.length===1) {
+      main.append(panel(head('Choose a baseline'),body(el('p','muted','Open one or more previous DefenderPerf JSON reports. The active report stays selected as current. Files are read in this tab.'),el('br'),button('Open baseline JSON',()=>$('#files').click(),'primary','open'))));
+      return;
+    }
+    const options=reports.map((_,i)=>[i,(i+1)+' · '+label(i)]);
+    const pick=(name,index,fn)=>el('label','picker',name,select(name,options,index,v=>fn(+v)));
+    const a=reports[baseline],b=reports[current];
+    main.append(el('div','pair',
+      pick('Baseline',baseline,i=>{if(i===current) current=baseline;baseline=i;go('compare');}),
+      pick('Current',current,choose)));
+    const warnings=runWarnings(a,b);
+    if(warnings.length) main.append(notice(warnings.join(' ')));
+    const tabs=el('div'),target=el('div'),history=el('div','trend');
+    function switchCategory(category) {
+      target.replaceChildren(changeGrid(a,b,category));
+      history.replaceChildren();
+      const totals=reports.map(r=>{
+        const values=category==='Extension'&&hotspots(r).length?sum(hotspots(r),'TotalDurationMs'):sum(impacts(r).filter(x=>x.Category===category),'DurationMs');
+        return rate(values,r.ReportMetadata.RecordDuration);
+      });
+      const max=Math.max(1,...totals);
+      totals.forEach((value,i)=>{
+        const btn=button(el('span','',label(i)),()=>choose(i),'rank');
+        btn.title=label(i);
+        btn.append(track(value/max),el('b','',duration(value)));
+        btn.querySelector('.fill').style.background=i===current?'var(--c1)':i===baseline?'var(--c2)':'var(--c6)';
+        history.append(btn);
+      });
+    }
+    const categories=['Process','Extension','File'].filter(c=>[a,b].some(r=>impacts(r).some(x=>x.Category===c)||(c==='Extension'&&hotspots(r).length)));
+    if(categories.length) {
+      const selected=categories.includes('Extension')?'Extension':categories[0];
+      tabs.append(segments('Compare category',categories,selected,switchCategory));
+      main.append(panel(head('Reported time per minute','One category per run, in loaded order. Select a bar to make it current.',tabs),body(history)),target);
+      switchCategory(selected);
+    }
+    if(!a.ReportMetadata.Redacted) main.append(changes(a,b));
+  }
+  function validate(report) {
+    const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
+    if(!report?.ReportMetadata || typeof report.ReportMetadata!=='object' || report.ReportMetadata.Redacted || report.HandoffVersion ||
+      !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
+    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates']) {
+      if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
+    }
+    return report;
+  }
+  async function load(files) {
+    const message=$('#message');
+    message.hidden=true;
+    if(!files.length) return;
+    try {
+      if(reports[0].ReportMetadata.Redacted) throw Error('Generate a new redacted dashboard with all runs together so aliases match.');
+      const added=[];
+      for(const f of files) {
+        if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
+        added.push(validate(JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
+      }
+      baseline=reports.length;
+      reports.push(...added);
+      go('compare');
+    } catch (e) {
+      message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
+      message.hidden=false;
+    }
+  }
+  $('#files').onchange=e=>{ load(Array.from(e.target.files));e.target.value=''; };
+  document.addEventListener('dragover',e=>e.preventDefault());
+  document.addEventListener('drop',e=>{e.preventDefault();load(Array.from(e.dataTransfer.files));});
+  $('#offline').prepend(icon('lock'));
+  $('#load').hidden=!!reports[0].ReportMetadata.Redacted;
+  $('#load').prepend(icon('open'));
+  $('#load').onclick=()=>$('#files').click();
+  $('#print').append(icon('print'));
+  $('#print').onclick=()=>window.print();
+  function theme(dark) {
+    document.documentElement.classList.toggle('dark',dark);
+    const b=$('#theme');
+    b.replaceChildren(icon(dark?'sun':'moon'));
+    b.title='Switch to '+(dark?'light':'dark')+' theme';
+    b.setAttribute('aria-label',b.title);
+  }
+  $('#theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'));
+  theme(false);
+  render();
+})();
+</script>
+</body>
+</html>

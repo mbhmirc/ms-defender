@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 
 function Get-Prop($Object, [string]$Name) {
     if ($null -eq $Object -or [string]::IsNullOrWhiteSpace($Name)) { return $null }
+    if ($Object -is [System.Collections.IDictionary]) { return $Object[$Name] }
     $property = $Object.PSObject.Properties[$Name]
     if ($property) { return $property.Value }
     return $null
@@ -25,9 +26,54 @@ function Format-ExtensionDisplay([string]$Extension) {
     return ".$normalized"
 }
 
+function Get-DefenderCabExclusions {
+    # MpRegistry.txt can contain bracketed .reg headers and reg query output.
+    # A new key always ends the preceding section, even without a blank line.
+    param([AllowEmptyString()][string]$Content)
+    $found = @{
+        Paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Processes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    }
+    $section = $null
+    foreach ($line in ($Content -split '\r?\n')) {
+        $entry = $line.Trim()
+        if ($entry -match '^(?:\[|HKLM[:\\]|HKEY_LOCAL_MACHINE\\)') {
+            $section = $null
+            if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?:Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(Paths|Processes|Extensions)\]?$') {
+                $section = $Matches[1]
+            }
+            continue
+        }
+        if (-not $section) { continue }
+        if ($entry -match '^(.+?)\s+REG_DWORD\s+(?:0x)?0+$') {
+            $value = $Matches[1].Trim()
+        }
+        elseif ($entry -match '^"(.+)"\s*=\s*dword:0+$') {
+            $value = $Matches[1].Replace('\\','\').Replace('\"','"')
+        }
+        else { continue }
+        if (-not $value -or $value -eq '(Default)') { continue }
+        if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
+        if ($value) { [void]$found[$section].Add($value) }
+    }
+    [pscustomobject]@{
+        Paths = @($found.Paths | Sort-Object)
+        Processes = @($found.Processes | Sort-Object)
+        Extensions = @($found.Extensions | Sort-Object)
+    }
+}
+
 function Convert-DisabledFlagToEnabled($Value) {
     if ($null -eq $Value) { return $null }
-    return (-not [bool]$Value)
+    if ($Value -is [bool]) { return -not $Value }
+    switch ([string]$Value) {
+        '0' { return $true }
+        'false' { return $true }
+        '1' { return $false }
+        'true' { return $false }
+        default { return $null }
+    }
 }
 
 function Get-PathDirectory([string]$Path) {
@@ -46,17 +92,14 @@ function Join-PatternPath([string]$FolderPath, [string]$LeafPattern) {
     return ('{0}\{1}' -f $FolderPath.TrimEnd('\'), $LeafPattern.TrimStart('\'))
 }
 
-function Get-DurationMs($Item) {
+function Get-DurationMs($Item, [switch]$RawTicks) {
     if ($null -eq $Item) { return 0 }
 
-    $value = $null
-    if ($Item.PSObject.Properties['TotalDuration']) {
-        $value = $Item.TotalDuration
-    }
-    elseif ($Item.PSObject.Properties['Duration']) {
-        $value = $Item.Duration
-    }
-
+    $value = Get-Prop $Item 'TotalDuration'
+    if ($null -eq $value) { $value = Get-Prop $Item 'Duration' }
+    # Defender -Raw returns UInt64 ticks. JSON rehydrates those as signed
+    # integers, so keep the unit explicit for saved data and legacy ms callers.
+    if ($value -is [uint64] -or $RawTicks) { return Convert-TraceDurationValueToMs $value }
     if ($null -eq $value) { return 0 }
     if ($value -is [TimeSpan]) { return $value.TotalMilliseconds }
     if ($value -is [double] -or $value -is [single] -or $value -is [decimal]) { return [double]$value }
@@ -165,7 +208,7 @@ function Convert-FolderAggregateMapToRows {
         $topProcessEntry = @($entry.ProcessDurations.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1)
         $topProcessKey = if ($topProcessEntry.Count -gt 0) { [string]$topProcessEntry[0].Key } else { $null }
         $topProcessPath = if ($topProcessKey -and -not $topProcessKey.StartsWith('Image:', [System.StringComparison]::OrdinalIgnoreCase)) { $topProcessKey } else { $null }
-        $topProcessImage = if ($topProcessPath) { Split-Path $topProcessPath -Leaf -ErrorAction SilentlyContinue } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
+        $topProcessImage = if ($topProcessPath) { [IO.Path]::GetFileName($topProcessPath) } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
         $shareOfObserved = if ($ObservedDurationMs -gt 0) { [math]::Round(($entry.TotalDurationMs / $ObservedDurationMs) * 100, 1) } else { 0 }
 
         [PSCustomObject]@{
@@ -248,6 +291,8 @@ function Test-SafeSuggestedFolderPath {
         [string[]]$DangerousPathPrefixes
     )
 
+    if ($Path -notmatch '^[A-Za-z]:\\[^\\]' -or $Path -match '(^|\\)\.{1,2}(\\|$)|[*/?"<>|%]|[. ]($|\\)|[\x00-\x1f]' -or
+        $Path.Substring(2).Contains(':') -or $Path -match '(?i)^[A-Z]:\\(Windows|Users|Program Files( \(x86\))?|ProgramData)$|\\DefenderWorkload_') { return $false }
     return (-not (Test-PathStartsWithAnyPrefix -Path $Path -Prefixes $DangerousPathPrefixes))
 }
 
@@ -257,6 +302,7 @@ function Test-SafeSuggestedProcessPath {
         [string[]]$SystemProcessPathPrefixes
     )
 
+    if ($Path -match '(^|\\)\.{1,2}(\\|$)|[*/?"<>|%]|[. ](\\|$)|[\x00-\x1f]') { return $false }
     return (-not (Test-PathStartsWithAnyPrefix -Path $Path -Prefixes $SystemProcessPathPrefixes))
 }
 
@@ -291,7 +337,9 @@ function Get-DefenderRiskCatalog {
     return [ordered]@{
         BlockedExtensions = @(
             'exe', 'dll', 'ps1', 'bat', 'cmd', 'vbs', 'js', 'wsf', 'msi', 'scr',
-            'com', 'hta', 'inf', 'reg', 'sys', 'cpl', 'lnk', 'pif', 'ocx', 'drv'
+            'com', 'hta', 'inf', 'reg', 'sys', 'cpl', 'lnk', 'pif', 'ocx', 'drv',
+            'psm1', 'psd1', 'vbe', 'jse', 'wsh', 'msp', 'msix', 'py', 'pyc', 'pyo',
+            'rb', 'class', 'so', 'wasm', 'whl', 'egg', 'gem'
         )
         CautionExtensions = @(
             'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'pptm',
@@ -301,11 +349,11 @@ function Get-DefenderRiskCatalog {
             'tmp', 'bak', 'dat', 'bin', 'db', 'cache'
         )
         SafeExtensions = @(
-            'py', 'pyc', 'pyo', 'java', 'rb', 'go', 'rs', 'class',
+            'java', 'go', 'rs',
             'cs', 'cpp', 'c', 'h', 'hpp', 'ts', 'tsx', 'jsx', 'vue', 'svelte',
             'css', 'scss', 'less', 'sass', 'md', 'rst', 'lock', 'sum',
-            'o', 'obj', 'lib', 'a', 'so', 'pdb', 'idb', 'map',
-            'wasm', 'whl', 'egg', 'gem', 'nupkg', 'crate'
+            'o', 'obj', 'lib', 'a', 'pdb', 'idb', 'map',
+            'nupkg', 'crate'
         )
         DangerousProcesses = @(
             'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe',
@@ -317,6 +365,7 @@ function Get-DefenderRiskCatalog {
             'defender-workload-helper.exe'
         )
         DangerousPathPrefixes = @(
+            $SystemRoot,
             "$SystemRoot\System32",
             "$SystemRoot\SysWOW64",
             "$SystemRoot\Temp",
@@ -351,17 +400,18 @@ function Get-DefenderTopScanContexts {
     param(
         [object[]]$TopScans,
         [double]$HighThresholdMs = 5000,
-        [double]$MediumThresholdMs = 1000
+        [double]$MediumThresholdMs = 1000,
+        [switch]$RawTicks
     )
 
     if (-not $TopScans) { return @() }
 
     return @(
         foreach ($scan in $TopScans) {
-            $durationMs = Get-DurationMs $scan
+            $durationMs = Get-DurationMs -RawTicks:$RawTicks $scan
             $scanPath = if (Get-Prop $scan 'Path') { $scan.Path } elseif (Get-Prop $scan 'File') { $scan.File } elseif (Get-Prop $scan 'Process') { $scan.Process } else { '<unresolved scan target>' }
             $processPath = if (Get-Prop $scan 'ProcessPath') { $scan.ProcessPath } elseif (Get-Prop $scan 'Process') { $scan.Process } else { $null }
-            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { Split-Path $processPath -Leaf -ErrorAction SilentlyContinue } else { $null }
+            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { [IO.Path]::GetFileName($processPath) } else { $null }
             $relatedFolderMap = @{}
             $commentSamples = [System.Collections.Generic.List[string]]::new()
             $scanComments = @()
@@ -388,17 +438,14 @@ function Get-DefenderTopScanContexts {
                     -ExamplePath $parsedComment.Path
             }
 
-            $relatedFolders = if ($relatedFolderMap.Count -gt 0) {
+            $relatedFolders = @()
+            if ($relatedFolderMap.Count -gt 0) {
                 $observedRelatedDurationMs = 0.0
                 foreach ($folderEntry in $relatedFolderMap.Values) {
                     $observedRelatedDurationMs += [double]$folderEntry['TotalDurationMs']
                 }
-                Convert-FolderAggregateMapToRows -Map $relatedFolderMap -ObservedDurationMs $observedRelatedDurationMs | Select-Object -First 5
+                $relatedFolders = @(Convert-FolderAggregateMapToRows -Map $relatedFolderMap -ObservedDurationMs $observedRelatedDurationMs | Select-Object -First 5)
             }
-            else {
-                @()
-            }
-
             [PSCustomObject]@{
                 EstimatedImpact  = Get-ImpactLevel -DurationMs $durationMs -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
                 DurationMs       = [math]::Round($durationMs, 2)
@@ -424,7 +471,8 @@ function Get-DefenderExtensionHotspots {
         [object[]]$TopExtensions,
         [object[]]$TopScanContexts,
         [double]$HighThresholdMs = 5000,
-        [double]$MediumThresholdMs = 1000
+        [double]$MediumThresholdMs = 1000,
+        [switch]$RawTicks
     )
 
     if (-not $TopExtensions) { return @() }
@@ -435,7 +483,7 @@ function Get-DefenderExtensionHotspots {
             if (-not $rawExtension) { continue }
 
             $folderMap = @{}
-            $totalDurationMs = Get-DurationMs $extensionEntry
+            $totalDurationMs = Get-DurationMs -RawTicks:$RawTicks $extensionEntry
             $commentMatches = 0
 
             foreach ($scan in @(Get-Prop $extensionEntry 'Scans')) {
@@ -443,13 +491,17 @@ function Get-DefenderExtensionHotspots {
                 $folderPath = Get-PathDirectory $scanPath
                 Add-FolderAggregateObservation -Map $folderMap `
                     -FolderPath $folderPath `
-                    -DurationMs (Get-DurationMs $scan) `
+                    -DurationMs (Get-DurationMs -RawTicks:$RawTicks $scan) `
                     -ProcessPath (Get-Prop $scan 'ProcessPath') `
                     -Image (Get-Prop $scan 'Image') `
                     -ExamplePath $scanPath
             }
 
-            foreach ($scanContext in @($TopScanContexts)) {
+            # The same scan can appear in both top lists. Use a single source
+            # per extension so repeated evidence never inflates coverage.
+            $attribution = if ($folderMap.Count) { 'Extension scans' } else { 'Scan contexts' }
+            foreach ($scanContext in $TopScanContexts) {
+                if ($attribution -eq 'Extension scans') { break }
                 $hasExtensionComment = $false
                 foreach ($comment in @($scanContext.CommentSamples)) {
                     $parsedComment = Parse-ScanComment $comment
@@ -483,11 +535,9 @@ function Get-DefenderExtensionHotspots {
                 $observedDurationMs += [double]$entry.TotalDurationMs
             }
 
-            $hotspotFolders = if ($folderMap.Count -gt 0) {
-                Convert-FolderAggregateMapToRows -Map $folderMap -ObservedDurationMs $observedDurationMs | Select-Object -First 5
-            }
-            else {
-                @()
+            $hotspotFolders = @()
+            if ($folderMap.Count -gt 0) {
+                $hotspotFolders = @(Convert-FolderAggregateMapToRows -Map $folderMap -ObservedDurationMs $observedDurationMs | Select-Object -First 5)
             }
 
             $dominantFolder = @($hotspotFolders | Select-Object -First 1)
@@ -502,7 +552,8 @@ function Get-DefenderExtensionHotspots {
                 Count                   = if (Get-Prop $extensionEntry 'Count') { [int]$extensionEntry.Count } else { 1 }
                 ObservedDurationMs      = [math]::Round($observedDurationMs, 2)
                 ObservedDuration        = Format-Duration $observedDurationMs
-                ObservedCoveragePercent = $observedCoveragePercent
+                ObservedCoveragePercent = if ($totalDurationMs -gt 0 -and $observedDurationMs -le $totalDurationMs) { $observedCoveragePercent } else { $null }
+                AttributionSource       = $attribution
                 CommentMatchCount       = $commentMatches
                 DominantFolderPath      = if ($dominantFolder.Count -gt 0) { $dominantFolder[0].FolderPath } else { $null }
                 DominantFolderShare     = if ($dominantFolder.Count -gt 0) { $dominantFolder[0].ShareOfObservedDuration } else { $null }
@@ -522,44 +573,56 @@ function Get-DefenderRecommendationResult {
         [bool]$ValidateLoad,
         [double]$HighThresholdMs = 5000,
         [double]$MediumThresholdMs = 1000,
-        [switch]$RequireExistingProcessPath
+        [switch]$RequireExistingProcessPath,
+        [switch]$RawTicks
     )
 
     $riskCatalog = Get-DefenderRiskCatalog
-    $topScanContexts = Get-DefenderTopScanContexts -TopScans $PerfReport.TopScans -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
-    $extensionHotspots = Get-DefenderExtensionHotspots -TopExtensions $PerfReport.TopExtensions -TopScanContexts $topScanContexts -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
+    $metadata = Get-Prop $PerfReport 'ReportMetadata'
+    if ((Get-Prop $metadata 'RawDurationUnit') -eq 'ticks') { $RawTicks = $true }
+    if ((Get-Prop $metadata 'SyntheticWorkload') -eq $true) { $ValidateLoad = $true }
+    $topScans = @(Get-Prop $PerfReport 'TopScans' | Where-Object { $null -ne $_ })
+    $topProcesses = @(Get-Prop $PerfReport 'TopProcesses' | Where-Object { $null -ne $_ })
+    $topExtensions = @(Get-Prop $PerfReport 'TopExtensions' | Where-Object { $null -ne $_ })
+    $topScanContexts = @(Get-DefenderTopScanContexts -TopScans $topScans -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs -RawTicks:$RawTicks)
+    $extensionHotspots = @(Get-DefenderExtensionHotspots -TopExtensions $topExtensions -TopScanContexts $topScanContexts -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs -RawTicks:$RawTicks)
 
     $suggestions = [System.Collections.Generic.List[object]]::new()
     $suppressedCandidates = [System.Collections.Generic.List[object]]::new()
     $suggestedPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $suggestedContextualKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $coveredFolders = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $suggestedProcesses = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $coveredProcessPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-    $existingPathsLower = @($DiscoveredExclusions.Paths | ForEach-Object { [string]$_ } | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
-    $existingProcsLower = @($DiscoveredExclusions.Processes | ForEach-Object { [string]$_ } | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
-    $existingExtsLower = @($DiscoveredExclusions.Extensions | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ })
-    $totalTopScanMs = [double](@($PerfReport.TopScans | ForEach-Object { Get-DurationMs $_ }) | Measure-Object -Sum).Sum
-    $totalTopProcessMs = [double](@($PerfReport.TopProcesses | ForEach-Object { Get-DurationMs $_ }) | Measure-Object -Sum).Sum
-    $totalTopExtensionMs = [double](@($PerfReport.TopExtensions | ForEach-Object { Get-DurationMs $_ }) | Measure-Object -Sum).Sum
+    $existingPathsLower = @(Get-Prop $DiscoveredExclusions 'Paths' | ForEach-Object { [string]$_ } | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
+    $existingProcsLower = @(Get-Prop $DiscoveredExclusions 'Processes' | ForEach-Object { [string]$_ } | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
+    $existingExtsLower = @(Get-Prop $DiscoveredExclusions 'Extensions' | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ })
+    $totalTopScanMs = [double](@($topScans | ForEach-Object { Get-DurationMs -RawTicks:$RawTicks $_ }) | Measure-Object -Sum).Sum
+    $totalTopProcessMs = [double](@($topProcesses | ForEach-Object { Get-DurationMs -RawTicks:$RawTicks $_ }) | Measure-Object -Sum).Sum
+    $totalTopExtensionMs = [double](@($topExtensions | ForEach-Object { Get-DurationMs -RawTicks:$RawTicks $_ }) | Measure-Object -Sum).Sum
 
-    if ($ContextualExclusionsSupported -and $PerfReport.TopScans) {
-        foreach ($scan in $PerfReport.TopScans) {
-            $ms = Get-DurationMs $scan
+    if (-not $ValidateLoad -and $ContextualExclusionsSupported -and $topScans) {
+        foreach ($scan in $topScans) {
+            $ms = Get-DurationMs -RawTicks:$RawTicks $scan
             if ($ms -lt $MediumThresholdMs) { continue }
             $scanPath = if (Get-Prop $scan 'Path') { $scan.Path } elseif (Get-Prop $scan 'File') { $scan.File } else { $null }
             $procPath = if ((Get-Prop $scan 'ProcessPath') -and $scan.ProcessPath) { $scan.ProcessPath } elseif ((Get-Prop $scan 'Process') -and $scan.Process) { $scan.Process } else { $null }
             if (-not $scanPath -or -not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:$RequireExistingProcessPath)) { continue }
 
-            $procName = Split-Path $procPath -Leaf -ErrorAction SilentlyContinue
+            $procName = [IO.Path]::GetFileName($procPath)
             if (-not $procName) { $procName = $procPath }
             if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
             if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
 
-            $target = Split-Path $scanPath -Parent -ErrorAction SilentlyContinue
+            $target = Get-PathDirectory $scanPath
             if (-not $target) { continue }
             if (-not (Test-SafeSuggestedFolderPath -Path $target -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
-            if ($ValidateLoad -and $target -match 'DefenderWorkload_') { continue }
+            if ($riskCatalog.ValidationOnlyProcesses -contains $procName) { continue }
+            if (Test-PathStartsWithAnyPrefix -Path $procPath -Prefixes $riskCatalog.DangerousPathPrefixes) { continue }
+            $targetExtension = Normalize-Extension ([IO.Path]::GetExtension($scanPath))
+            if (-not $targetExtension -or $riskCatalog.BlockedExtensions -contains $targetExtension) { continue }
+            if ($existingExtsLower -contains $targetExtension -or $existingPathsLower -contains $scanPath) { continue }
             if ($existingPathsLower -contains $target.ToLowerInvariant()) { continue }
 
             $contextKey = "{0}|{1}" -f $target.ToLowerInvariant(), $procPath.ToLowerInvariant()
@@ -567,6 +630,7 @@ function Get-DefenderRecommendationResult {
             if (-not $suggestedPaths.Add($target)) { continue }
 
             $contextualPath = Format-ContextualExclusionPath -Path $target -PathType 'folder' -ScanTrigger 'OnAccess' -ProcessPath $procPath
+            if ($existingPathsLower -contains $contextualPath) { continue }
             $processFallback = New-RankedFallback -TierOrder 4 -Label 'Exact process fallback' -Command (Format-ExclusionProcessCommand -ProcessPath $procPath)
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopScanMs
             $suggestions.Add([PSCustomObject]@{
@@ -591,16 +655,18 @@ function Get-DefenderRecommendationResult {
         }
     }
 
-    if ($PerfReport.TopProcesses) {
-        foreach ($processEntry in $PerfReport.TopProcesses) {
-            $ms = Get-DurationMs $processEntry
+    if ($topProcesses) {
+        foreach ($processEntry in $topProcesses) {
+            $ms = Get-DurationMs -RawTicks:$RawTicks $processEntry
             if ($ms -lt $MediumThresholdMs) { continue }
             $procPath = if ((Get-Prop $processEntry 'Process') -and $processEntry.Process) { $processEntry.Process } elseif ((Get-Prop $processEntry 'ProcessPath') -and $processEntry.ProcessPath) { $processEntry.ProcessPath } else { continue }
-            if (-not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:$RequireExistingProcessPath)) { continue }
+            # The temporary native helper is normally gone by analysis time.
+            $isHelper = [IO.Path]::GetFileName($procPath) -in $riskCatalog.ValidationOnlyProcesses
+            if (-not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:($RequireExistingProcessPath -and -not $isHelper))) { continue }
 
-            $procName = Split-Path $procPath -Leaf -ErrorAction SilentlyContinue
+            $procName = [IO.Path]::GetFileName($procPath)
             if (-not $procName) { $procName = $procPath }
-            if ($ValidateLoad -and ($riskCatalog.ValidationOnlyProcesses -contains $procName.ToLowerInvariant())) {
+            if ($riskCatalog.ValidationOnlyProcesses -contains $procName) {
                 $relSharePct = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
                 $suppressedCandidates.Add([PSCustomObject]@{
                     Type              = 'ValidationOnlyProcess'
@@ -610,6 +676,8 @@ function Get-DefenderRecommendationResult {
                     SuppressedBecause = 'Validation-only evidence: this process is the synthetic workload helper. Captured as proof that native-exe scan load was observed, but not promoted into a live recommendation.'
                     Commands          = @(Format-ExclusionProcessCommand -ProcessPath $procPath)
                     Scope             = 'MDAV real-time opened-file exclusion for this process'
+                    Evidence          = $procPath
+                    Fallbacks         = @()
                     Preference        = 'Tier 4 - Validation-only process observation'
                     RelativeSharePercent  = $relSharePct
                     RelativeShareBasis    = 'of observed top-process scan duration in this run'
@@ -620,6 +688,8 @@ function Get-DefenderRecommendationResult {
             }
             if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
             if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
+            if ($ValidateLoad -or $procPath -match 'DefenderWorkload_') { continue }
+            if (-not (Test-SafeSuggestedFolderPath -Path (Get-PathDirectory $procPath) -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
             if ($existingProcsLower -contains $procPath.ToLowerInvariant()) { continue }
             if (-not $suggestedProcesses.Add($procPath)) { continue }
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
@@ -645,13 +715,13 @@ function Get-DefenderRecommendationResult {
         }
     }
 
-    if ($PerfReport.TopExtensions) {
-        foreach ($extensionEntry in $PerfReport.TopExtensions) {
-            $ms = Get-DurationMs $extensionEntry
+    if ($topExtensions) {
+        foreach ($extensionEntry in $topExtensions) {
+            $ms = Get-DurationMs -RawTicks:$RawTicks $extensionEntry
             if ($ms -lt $MediumThresholdMs) { continue }
 
             $ext = Normalize-Extension (Get-Prop $extensionEntry 'Extension')
-            if (-not $ext) { continue }
+            if ($ext -notmatch '^[a-z0-9][a-z0-9_+-]{0,63}$') { continue }
 
             $extensionDisplay = Format-ExtensionDisplay $ext
             $hotspot = @($extensionHotspots | Where-Object { $_.RawExtension -eq $ext } | Select-Object -First 1)
@@ -675,7 +745,7 @@ function Get-DefenderRecommendationResult {
                     $allObservedFolders |
                     Where-Object {
                         (Test-SafeSuggestedFolderPath -Path $_.FolderPath -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes) -and
-                        -not ($ValidateLoad -and $_.FolderPath -match 'DefenderWorkload_')
+                        -not $_.SyntheticOnly -and -not $ValidateLoad
                     } |
                     Select-Object -First 3
                 )
@@ -690,8 +760,7 @@ function Get-DefenderRecommendationResult {
             $suggestionType = 'Extension'
             $suggestionValue = $extensionDisplay
             $reason = "Extension scans consumed $(Format-Duration $ms)"
-            $scope = "MDAV broad extension exclusion across real-time, scheduled, and on-demand scans"
-            $safeObservedPatternExamples = @($safeObservedFolders | ForEach-Object { Join-PatternPath $_.FolderPath "*$extensionDisplay" })
+            $scope = ''
             $preference = ''
             $tierOrder = 90
             $fallbacks = @()
@@ -704,12 +773,16 @@ function Get-DefenderRecommendationResult {
             if ($recommendedFolder) {
                 $folderPath = $recommendedFolder.FolderPath
                 $patternPath = Join-PatternPath $folderPath "*$extensionDisplay"
+                if ($existingPathsLower -contains $folderPath -or $existingPathsLower -contains $patternPath) { continue }
+                if ($null -eq $hotspot[0].ObservedCoveragePercent -or $recommendedFolder.TotalDurationMs -lt $MediumThresholdMs) { continue }
+                if ($recommendedFolder.TopProcessPath -match 'defender-workload-helper\.exe$') { continue }
                 $shareText = if ($recommendedFolder.ShareOfObservedDuration) { "$($recommendedFolder.ShareOfObservedDuration)% of observed hotspot duration" } else { 'the heaviest observed hotspot activity' }
 
                 if ($recommendedFolder.TopProcessPath -and
                     (Test-EligibleProcessPath -Path $recommendedFolder.TopProcessPath -RequireExistingPath:$RequireExistingProcessPath) -and
+                    -not (Test-PathStartsWithAnyPrefix -Path $recommendedFolder.TopProcessPath -Prefixes $riskCatalog.DangerousPathPrefixes) -and
                     (Test-SafeSuggestedProcessPath -Path $recommendedFolder.TopProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
-                    $topProcessName = Split-Path $recommendedFolder.TopProcessPath -Leaf -ErrorAction SilentlyContinue
+                    $topProcessName = [IO.Path]::GetFileName($recommendedFolder.TopProcessPath)
                     if ($topProcessName -and ($riskCatalog.DangerousProcesses -notcontains $topProcessName.ToLowerInvariant())) {
                         $contextualProcessPath = $recommendedFolder.TopProcessPath
                     }
@@ -731,7 +804,6 @@ function Get-DefenderRecommendationResult {
                 $suggestionType = 'ExtensionHotspot'
                 $suggestionValue = "$extensionDisplay @ $folderPath"
                 $reason = "The heaviest observed $extensionDisplay scans clustered in this folder ($shareText)"
-                $scope = "Prefer file-pattern scoping for this extension hotspot; broader global extension exclusions remain a fallback"
                 $relatedProcessPath = $contextualProcessPath
                 $concentrationPercent = if ($recommendedFolder.ShareOfObservedDuration) { [double]$recommendedFolder.ShareOfObservedDuration } else { $null }
                 $concentrationBasis = 'of observed folder-attributed duration for this extension'
@@ -746,6 +818,7 @@ function Get-DefenderRecommendationResult {
 
                 if ($ContextualExclusionsSupported -and $contextualProcessPath) {
                     $contextualPattern = Format-ContextualExclusionPath -Path $patternPath -PathType 'file' -ScanTrigger 'OnAccess' -ProcessPath $contextualProcessPath
+                    if ($existingPathsLower -contains $contextualPattern) { continue }
                     $command = "Add-MpPreference -ExclusionPath '$($contextualPattern -replace "'", "''")'"
                     $scope = "MDAV on-access only for $extensionDisplay files in this folder and exact process path"
                     $preference = 'Tier 1 - Preferred contextual file-pattern recommendation'
@@ -756,6 +829,7 @@ function Get-DefenderRecommendationResult {
                         New-RankedFallback -TierOrder 4 -Label 'Exact process fallback' -Command $processFallbackCommand
                     )
                     [void]$coveredProcessPaths.Add($contextualProcessPath)
+                    [void]$coveredFolders.Add("$folderPath <= $topProcessName")
                 }
                 else {
                     $command = $patternFallbackCommand
@@ -767,29 +841,7 @@ function Get-DefenderRecommendationResult {
                     )
                 }
 
-                if ($risk -ne 'SAFE') {
-                    $command += "`n     # Global fallback only if truly necessary: Add-MpPreference -ExclusionExtension '$extensionDisplay'"
-                    $fallbacks += New-RankedFallback -TierOrder 6 -Label 'Global extension fallback only if truly necessary' -Command "Add-MpPreference -ExclusionExtension '$extensionDisplay'"
-                }
-
-                $advisory = "Start with the narrowest folder-scoped option here. Dominant observed process: $processText. Protect that folder with restrictive ACLs."
-            }
-            elseif ($safeObservedPatternExamples.Count -gt 0) {
-                $suggestionType = 'ExtensionHotspot'
-                $suggestionValue = "$extensionDisplay @ multiple folders"
-                $reason = "Observed $extensionDisplay scans clustered in multiple safe folders"
-                $scope = "MDAV file-pattern exclusions for $extensionDisplay files in the observed folders across scan types"
-                $patternCommands = @($safeObservedPatternExamples | ForEach-Object { "Add-MpPreference -ExclusionPath '$($_ -replace "'", "''")'" })
-                $command = ($patternCommands -join "`n")
-                $preference = 'Tier 3 - Preferred file-pattern recommendation'
-                $tierOrder = 3
-                $concentrationPercent = if ($hotspot[0].DominantFolderShare) { [double]$hotspot[0].DominantFolderShare } else { $null }
-                $concentrationBasis = 'of observed folder-attributed duration for this extension'
-                if ($risk -ne 'SAFE') {
-                    $command += "`n     # Global fallback only if truly necessary: Add-MpPreference -ExclusionExtension '$extensionDisplay'"
-                    $fallbacks += New-RankedFallback -TierOrder 6 -Label 'Global extension fallback only if truly necessary' -Command "Add-MpPreference -ExclusionExtension '$extensionDisplay'"
-                }
-                $advisory = "Prefer these concrete file-pattern exclusions over a global $extensionDisplay exclusion."
+                $advisory = "Review the evidence before any change. Dominant observed process is $processText. Protect the folder with restrictive ACLs."
             }
             elseif ($hotspotIsSyntheticOnly) {
                 $suppressedBecause = 'Validation-only evidence: observed folders are synthetic workload paths and the dominant process is a Windows/system scripting engine, so this was not promoted into a live exclusion recommendation.'
@@ -801,7 +853,8 @@ function Get-DefenderRecommendationResult {
 
                 if ($ContextualExclusionsSupported -and
                     $hotspot[0].DominantProcessPath -and
-                    (Test-EligibleProcessPath -Path $hotspot[0].DominantProcessPath -RequireExistingPath:$RequireExistingProcessPath) -and
+                    ($riskCatalog.DangerousProcesses -notcontains [IO.Path]::GetFileName($hotspot[0].DominantProcessPath)) -and
+                    (Test-EligibleProcessPath -Path $hotspot[0].DominantProcessPath) -and
                     (Test-SafeSuggestedProcessPath -Path $hotspot[0].DominantProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
                     $suppressedCommands = @(
                         $allObservedFolders |
@@ -828,6 +881,7 @@ function Get-DefenderRecommendationResult {
                         SuppressedBecause = $suppressedBecause
                         Commands          = @($suppressedCommands | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                         Scope             = $suppressedScope
+                        Fallbacks         = @()
                         Evidence          = $evidenceText
                         Preference        = $suppressedPreference
                         RelativeSharePercent = $relativeShare
@@ -877,6 +931,8 @@ function Get-DefenderRecommendationResult {
 
         $retainedSuggestions = [System.Collections.Generic.List[object]]::new()
         foreach ($suggestion in @($suggestions)) {
+            # A narrower recommendation already carries the folder as a fallback.
+            if ($suggestion.Type -eq 'ContextualPath' -and $coveredFolders.Contains($suggestion.Value)) { continue }
             if ($suggestion.Type -eq 'Process' -and
                 -not [string]::IsNullOrWhiteSpace([string]$suggestion.RelatedProcessPath) -and
                 $coveredProcessPaths.Contains([string]$suggestion.RelatedProcessPath)) {
@@ -933,7 +989,33 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
     $cabIntel = [ordered]@{}
 
-    $fileVersionsFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'FileVersions.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $effConfigFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter "MPSupportEffectiveConfig.json" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($effConfigFile) {
+        try {
+            $effConfig = Get-Content -LiteralPath $effConfigFile.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $disableRealtimeMonitoring = Get-Prop $effConfig 'DisableRealtimeMonitoring'
+            $disableBehaviorMonitoring = Get-Prop $effConfig 'DisableBehaviorMonitoring'
+            $disableIOAVProtection = Get-Prop $effConfig 'DisableIOAVProtection'
+            $disableScriptScanning = Get-Prop $effConfig 'DisableScriptScanning'
+            $cabIntel['EffectiveConfig'] = [PSCustomObject][ordered]@{
+                CloudProtection               = Get-Prop $effConfig 'MAPSReporting'
+                CloudBlockLevel               = Get-Prop $effConfig 'CloudBlockLevel'
+                SubmitSamplesConsent          = Get-Prop $effConfig 'SubmitSamplesConsent'
+                PUAProtection                 = Get-Prop $effConfig 'PUAProtection'
+                RealTimeProtectionEnabled     = Convert-DisabledFlagToEnabled $disableRealtimeMonitoring
+                BehaviorMonitoringEnabled     = Convert-DisabledFlagToEnabled $disableBehaviorMonitoring
+                IOAVProtectionEnabled         = Convert-DisabledFlagToEnabled $disableIOAVProtection
+                ScriptScanningEnabled         = Convert-DisabledFlagToEnabled $disableScriptScanning
+                DisableRealtimeMonitoring     = $disableRealtimeMonitoring
+                DisableBehaviorMonitoring     = $disableBehaviorMonitoring
+                DisableIOAVProtection         = $disableIOAVProtection
+                DisableScriptScanning         = $disableScriptScanning
+            }
+        }
+        catch { Write-Warning "Could not parse effective config JSON: $_" }
+    }
+
+    $fileVersionsFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'FileVersions.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($fileVersionsFile) {
         $fileVersionsContent = Read-NormalizedTextFile $fileVersionsFile.FullName
         $platformVersions = [ordered]@{}
@@ -953,7 +1035,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $mpStateFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'MPStateInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $mpStateFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPStateInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($mpStateFile) {
         $mpStateContent = Read-NormalizedTextFile $mpStateFile.FullName
         $healthState = [ordered]@{}
@@ -983,7 +1065,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $networkProtectionFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'NetworkProtectionState.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $networkProtectionFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'NetworkProtectionState.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($networkProtectionFile) {
         $networkProtectionContent = Read-NormalizedTextFile $networkProtectionFile.FullName
         $networkProtection = [ordered]@{}
@@ -1014,7 +1096,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $deviceControlFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'DeviceControlInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $deviceControlFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'DeviceControlInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($deviceControlFile) {
         $deviceControlContent = Read-NormalizedTextFile $deviceControlFile.FullName
         $deviceControl = [ordered]@{}
@@ -1035,7 +1117,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             $deviceControl['PoliciesLastUpdated'] = $Matches[1].Trim()
         }
 
-        $deviceControlLog = Get-ChildItem -Path $ExtractedDirectory -Filter 'MPDeviceControl-*.log' -Recurse -ErrorAction SilentlyContinue |
+        $deviceControlLog = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPDeviceControl-*.log' -Recurse -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
         if ($deviceControlLog) {
@@ -1056,7 +1138,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $operationalEventsFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'MPOperationalEvents.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $operationalEventsFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPOperationalEvents.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($operationalEventsFile) {
         $operationalEventsContent = Read-NormalizedTextFile $operationalEventsFile.FullName
         $cloudOperationalEvents = [ordered]@{}
@@ -1117,7 +1199,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $wscInfoFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'WSCInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $wscInfoFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'WSCInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($wscInfoFile) {
         $wscLines = Get-NormalizedTextLines $wscInfoFile.FullName
         $rawProducts = [System.Collections.Generic.List[object]]::new()
@@ -1168,7 +1250,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $senseSource = Get-ChildItem -Path $ExtractedDirectory -Recurse -File -ErrorAction SilentlyContinue |
+    $senseSource = Get-ChildItem -LiteralPath $ExtractedDirectory -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -in @('.txt', '.log', '.json') } |
         Select-String -Pattern 'OnboardedInfo|MdeAadTenantIdMapping' -List -ErrorAction SilentlyContinue |
         Select-Object -First 1
@@ -1198,7 +1280,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $mpLogFiles = @(Get-ChildItem -Path $ExtractedDirectory -Filter 'MPLog-*.log' -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+    $mpLogFiles = @(Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPLog-*.log' -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
     if ($mpLogFiles) {
         $mpLogHighlights = [ordered]@{
             FileCount           = $mpLogFiles.Count
@@ -1212,7 +1294,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $extensionExclusions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
         foreach ($mpLogFile in $mpLogFiles | Select-Object -First 3) {
-            $mpLogLines = Get-NormalizedTextLines $mpLogFile.FullName
+            $mpLogLines = @(Get-NormalizedTextLines $mpLogFile.FullName)
             $currentImpactRecord = $null
             $currentTimestamp = $null
 
@@ -1321,7 +1403,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $mpSigStubFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'MpSigStub.log' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $mpSigStubFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MpSigStub.log' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($mpSigStubFile) {
         $mpSigStubContent = Read-NormalizedTextFile $mpSigStubFile.FullName
         $signatureUpdateStub = [ordered]@{}
@@ -1350,7 +1432,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $scanSkipFiles = Get-ChildItem -Path $ExtractedDirectory -Filter 'MPScanSkip-*.log' -Recurse -ErrorAction SilentlyContinue
+    $scanSkipFiles = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPScanSkip-*.log' -Recurse -ErrorAction SilentlyContinue
     if ($scanSkipFiles) {
         $skipReasons = @{}
         $totalSkips = 0
@@ -1373,7 +1455,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $detectionFiles = Get-ChildItem -Path $ExtractedDirectory -Filter 'MPDetection-*.log' -Recurse -ErrorAction SilentlyContinue
+    $detectionFiles = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPDetection-*.log' -Recurse -ErrorAction SilentlyContinue
     if ($detectionFiles) {
         $detections = [System.Collections.Generic.List[string]]::new()
         foreach ($detectionFile in $detectionFiles) {
@@ -1386,7 +1468,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $cabIntel['RecentDetections'] = @($detections)
     }
 
-    $fltmcFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'FltmcInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $fltmcFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'FltmcInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($fltmcFile) {
         $drivers = [System.Collections.Generic.List[object]]::new()
         foreach ($line in (Get-Content $fltmcFile.FullName -ErrorAction SilentlyContinue)) {
@@ -1405,7 +1487,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $ifeoFile = Get-ChildItem -Path $ExtractedDirectory -Filter 'IFEO.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $ifeoFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'IFEO.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($ifeoFile) {
         $ifeoContent = Get-Content $ifeoFile.FullName -Raw -ErrorAction SilentlyContinue
         $debuggerHijacks = [System.Collections.Generic.List[string]]::new()

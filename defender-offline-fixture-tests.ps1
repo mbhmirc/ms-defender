@@ -244,6 +244,9 @@ if ($compareJson) {
     Add-TestResult -Name 'Compare fixture: hotspot change detected' -Passed (@($compareResult.ExtensionHotspotChanges | Where-Object { $_.Extension -eq '.pdb' }).Count -eq 1)
 }
 
+Write-Host "Running reporting and safety regressions..." -ForegroundColor Cyan
+& { . (Join-Path $scriptDir 'tests\Test-Reporting.ps1') -Root $scriptDir -Output $OutputRoot }
+
 $result = [ordered]@{
     GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
     OutputRoot  = (Resolve-Path -LiteralPath $OutputRoot).Path

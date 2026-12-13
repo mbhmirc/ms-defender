@@ -2,13 +2,14 @@
 <#
 .SYNOPSIS
     Fully automated test harness for defender.ps1.
-    Runs the script, validates all outputs, reports pass/fail.
+    Runs synthetic load and temporarily changes Defender exclusions to test discovery.
+    Validates all outputs and reports pass/fail.
     Writes a machine-readable validation summary for external tools to consume.
 #>
 [CmdletBinding()]
 param(
-    [int]$RecordingSeconds = 20,
-    [int]$TopN = 15,
+    [ValidateRange(10,900)][int]$RecordingSeconds = 20,
+    [ValidateRange(5,100)][int]$TopN = 15,
     [string]$OutputRoot,
     [datetime]$StartAt,
     [string]$StartAtTime,
@@ -17,7 +18,8 @@ param(
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
     [string]$SyntheticWorkloadMode = 'Mixed',
     [switch]$NoAutoClose,
-    [switch]$NoOpenReport
+    [switch]$NoOpenReport,
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
 )
 
 $ErrorActionPreference = 'Continue'
@@ -80,6 +82,7 @@ try {
     $defenderParams = @{
         RecordingSeconds   = $RecordingSeconds
         TopN               = $TopN
+        MinDurationMs      = $MinDurationMs
         ReportPath         = $reportDir
         ValidateLoad       = $true
         SyntheticWorkloadMode = $SyntheticWorkloadMode
@@ -99,7 +102,9 @@ try {
         $defenderParams['AIMode'] = $true
     }
 
+    $LASTEXITCODE = 0
     & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
+    if ($LASTEXITCODE -ne 0) { $scriptError = "Audit exited with code $LASTEXITCODE" }
 }
 catch {
     $scriptError = $_.ToString()
@@ -153,19 +158,10 @@ else {
 if ($defenderSource) {
     Add-Test "Portable exclusion validation path" $(if ($defenderSource -notmatch 'C:\\DefenderPerfTest_') { "PASS" } else { "FAIL" }) ""
 
-    $safeBlockMatch = [regex]::Match($defenderSource, '(?s)\$safeExtensions\s*=\s*@\((.*?)\)\s*\r?\n')
-    $cautionBlockMatch = [regex]::Match($defenderSource, '(?s)\$cautionExtensions\s*=\s*@\((.*?)\)\s*\r?\n')
-    if ($safeBlockMatch.Success -and $cautionBlockMatch.Success) {
-        $safeBlock = $safeBlockMatch.Groups[1].Value
-        $cautionBlock = $cautionBlockMatch.Groups[1].Value
-        # py/java are intentionally SAFE (source code); jar stays CAUTION (executable archive)
-        $forbiddenSafe = @('jar') | Where-Object { $safeBlock -match "'$_'" }
-        $missingCaution = @('jar') | Where-Object { $cautionBlock -notmatch "'$_'" }
-        Add-Test "Extension tier guardrails" $(if ($forbiddenSafe.Count -eq 0 -and $missingCaution.Count -eq 0) { "PASS" } else { "FAIL" }) $(if ($forbiddenSafe.Count -eq 0 -and $missingCaution.Count -eq 0) { "" } else { "Safe overlap: $($forbiddenSafe -join ', ') Missing caution: $($missingCaution -join ', ')" })
-    }
-    else {
-        Add-Test "Extension tier guardrails" "WARN" "Could not parse extension tier blocks"
-    }
+    $catalog = & { . (Join-Path $scriptDir 'defender-report-lib.ps1'); Get-DefenderRiskCatalog }
+    $guarded = ($catalog.CautionExtensions -contains 'jar') -and ($catalog.SafeExtensions -notcontains 'jar') -and
+        ($catalog.BlockedExtensions -contains 'py') -and ($catalog.BlockedExtensions -contains 'exe')
+    Add-Test "Extension tier guardrails" $(if ($guarded) { "PASS" } else { "FAIL" }) "Shared risk catalog"
 }
 
 # ── Test 3: JSON report exists and is valid ─────────────────────────────────
@@ -190,6 +186,8 @@ else {
 # ── Test 4: HTML report exists ──────────────────────────────────────────────
 $htmlFiles = Get-ChildItem $reportDir -Filter "*.html" -ErrorAction SilentlyContinue
 if ($htmlFiles -and $htmlFiles.Count -gt 0) {
+    $markup = Get-Content -LiteralPath ($htmlFiles | Select-Object -First 1).FullName -Raw -Encoding UTF8
+    Add-Test "Dashboard payload and script present" $(if ($markup.Contains('id="report-data"') -and $markup.Contains('script-src')) { 'PASS' } else { 'FAIL' }) ""
     Add-Test "HTML report created" "PASS" "$([math]::Round(($htmlFiles | Select-Object -First 1).Length / 1KB, 1)) KB"
 }
 else {
@@ -290,6 +288,9 @@ if ($jsonContent -and $jsonContent.TopScans) {
 }
 
 # ── Test 7: Exclusion suggestions have risk tiers ───────────────────────────
+if ($jsonContent -and $jsonContent.ReportMetadata.SyntheticWorkload) {
+    Add-Test "Validation runs never publish live candidates" $(if (@($jsonContent.ExclusionSuggestions).Count -eq 0) { "PASS" } else { "FAIL" }) ""
+}
 if ($jsonContent -and $jsonContent.ExclusionSuggestions) {
     $suggestions = @($jsonContent.ExclusionSuggestions)
     if ($suggestions.Count -gt 0) {
@@ -483,11 +484,11 @@ if ($jsonContent -and $jsonContent.PSObject.Properties['SuppressedCandidates']) 
                 })
             Add-Test "Suppressed contextual candidates include relative share" $(if ($missingSuppressedRelativeShare.Count -eq 0) { "PASS" } else { "FAIL" }) "$($contextualSuppressed.Count) contextual candidate(s)"
         }
-        elseif ($ValidateLoad) {
+        elseif ($jsonContent.ReportMetadata.SyntheticWorkload) {
             Add-Test "Suppressed contextual candidates use scoped syntax" "WARN" "No validation-only contextual candidates recorded"
         }
     }
-    elseif ($ValidateLoad) {
+    elseif ($jsonContent.ReportMetadata.SyntheticWorkload) {
         Add-Test "Suppressed candidates captured during validation load" "WARN" "No suppressed candidates recorded"
     }
 
@@ -617,10 +618,10 @@ if (Test-Path $logFile) {
             Add-Test "Exclusion validation" "WARN" "No discovery methods could detect test exclusion"
         }
     }
-    elseif ($logContent -match 'Test exclusion removed') {
+    elseif ($logContent -match 'The test exclusion is no longer visible') {
         Add-Test "Exclusion validation" "PASS" "Test exclusion lifecycle completed"
     }
-    elseif ($logContent -match 'MANUAL CLEANUP NEEDED') {
+    elseif ($logContent -match 'Manual cleanup required|Verify removal of') {
         Add-Test "Exclusion validation" "FAIL" "Test exclusion was not cleaned up!"
     }
     elseif ($logContent -match 'Exclusion validation skipped') {

@@ -1,0 +1,20 @@
+#Requires -Version 5.1
+# Run from either Windows PowerShell or pwsh without elevation.
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+try {
+    Get-ChildItem -Recurse -File -Include *.ps1,*.psm1,*.psd1 | ForEach-Object {
+      $errors = $null
+      $null = [Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
+      if ($errors) { throw "$($_.Name) $errors" }
+    }
+    $LASTEXITCODE = 0
+    .\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
+    if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
+    .\tests\Test-WorkloadIsolation.ps1
+    .\examples\New-SampleDashboard.ps1
+}
+finally { Pop-Location }

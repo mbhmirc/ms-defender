@@ -10,7 +10,8 @@ Validate that the project still works end to end and identify gaps in test cover
 
 - Parser sanity for all `.ps1` files
 - Module manifest and import behavior
-- Offline fixture tests
+- Run `tests/Invoke-OfflineChecks.ps1` under Windows PowerShell 5.1 and PowerShell 7
+- Test the offline demo, comparisons, CSV and redaction with `tests/test_dashboard.py`
 - Recommendation ranking fixtures
 - Compare mode output generation
 - Synthetic workload helper expectations

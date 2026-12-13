@@ -1,260 +1,124 @@
-# ms-defender
+# Microsoft Defender Antivirus performance advisor
 
-PowerShell tooling for Microsoft Defender Antivirus performance analysis, exclusion discovery, configuration review, and validation.
+Find which processes, files and extensions account for Defender scan time during a slow build, backup or server workload.  Compare recordings, inspect individual scans and review protection settings in one portable HTML file.
 
-The main script is [defender.ps1](./defender.ps1). It is designed to run as Administrator on Windows and helps answer four practical questions:
+**[Download the redacted demo](https://github.com/mbhmirc/ms-defender/raw/refs/heads/main/docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Engineering review and peer comparison](docs/engineering-review.md) · [Parameter reference](#parameter-reference)
 
-1. Is Defender configured and running as expected?
-2. Which files, processes, extensions, and scan contexts are driving scan overhead?
-3. What exclusions already exist, and can they be discovered reliably?
-4. If exclusions are needed, what is the narrowest reasonable Microsoft Defender Antivirus recommendation?
+![Offline dashboard showing a fictional five-minute build with ranked processes, time by extension and attribution coverage](docs/dashboard.png)
 
-The preferred use case is an active workload or performance issue on the affected machine, especially on servers where the goal is to diagnose Defender impact first and avoid exclusions unless the evidence clearly supports a narrow, justified change.
+## Try it without administrator rights
 
-## What The Project Does
+Download the demo and open the HTML file locally in a modern browser.  The three fictional builds have numbered aliases.  This preview includes Overview, Impact explorer and Compare runs.  Select **Compare runs**, choose two recordings and switch between processes, files and extensions.  The report works offline without a server, CDN or installed dashboard software.
 
-`defender.ps1` performs an end-to-end Defender audit:
+To explore all six views with the full fictional dataset, keep the repository together and run this from its root in Windows PowerShell 5.1 or PowerShell 7 on Windows.
 
-1. Optionally validates exclusion discovery by creating a temporary exclusion and checking whether each discovery method can find it.
-2. Discovers current exclusions from `Get-MpPreference`, direct registry reads, and `MpCmdRun.exe -GetFiles` CAB extraction.
-3. Extracts useful intelligence from `MpSupportFiles.cab`, including effective config, product health, network protection, scan skips, MPLog highlights, device control state, Security Center registrations, and related diagnostics.
-4. Records a Defender performance trace with `New-MpPerformanceRecording`.
-5. Optionally generates synthetic load during the recording to exercise the scan pipeline.
-6. Analyzes the trace with `Get-MpPerformanceReport -Raw`.
-7. Produces console output plus JSON and HTML reports.
-8. Generates exclusion recommendations using a narrow-first approach:
-   file-pattern path exclusions before broader folder or global extension exclusions
-9. Suppresses unsafe or validation-only recommendations instead of promoting them into live exclusions.
+```powershell
+$page = .\examples\New-SampleDashboard.ps1
+Invoke-Item -LiteralPath $page.FullName
+```
 
-## Design Intent
+The generator writes three JSON reports and a dashboard to `tests\results\demo`.  It uses fictional data and makes no Defender calls.
 
-This is a Defender performance advisor, not a generic exclusion wizard.
+## Capture a real workload
 
-- It is intended to be run during the real workload issue when possible, not only as an offline lab exercise.
-- It is especially useful on servers where clients want to avoid exclusions unless there is strong evidence for a tightly scoped exception.
-- Exclusions are treated as a last resort.
-- Narrow path or file-pattern exclusions are preferred over broad folder or extension exclusions.
-- Process or contextual exclusions are not recommended for Windows or other system binaries.
-- Synthetic validation workload results can be surfaced for review, but not promoted into live recommendations.
-- The tool is intended to support Microsoft Defender Antivirus tuning, not replace controls such as ASR, CFA, indicators, or Defender for Endpoint automation exclusions.
+Use an elevated PowerShell session on a Windows machine with Microsoft Defender Antivirus, `New-MpPerformanceRecording` and `Get-MpPerformanceReport` available.  Keep the `dashboard` folder, module and supporting scripts in their original locations.  Run from the repository root and use an access-controlled output directory.
 
-## Best Time To Run It
+```powershell
+.\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath C:\DefenderReports
+```
 
-For the highest-value results, run the tool while the real issue is happening:
+Start the affected workload when recording starts.  Version 0.2 includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit reviews exclusion visibility and Defender settings, collects support diagnostics, records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation.  Use `-NoOpenReport` for unattended runs.
 
-- during a backup, restore, compile, build, package, indexing, or archive-heavy workload
-- during the actual server-side performance complaint, not only after the fact
-- before adding exclusions, so you capture evidence first
+For an overnight recording, the single-run wrapper can prompt for elevation immediately and wait until the next occurrence of the specified local time.
 
-Use `-ValidateLoad` when you are testing the tool itself, validating the reporting pipeline, or building confidence in a lab. For production troubleshooting, real workload evidence is preferred. When validating synthetic attribution, you can choose `-SyntheticWorkloadMode Mixed`, `PowerShell`, or `NativeExe`.
+```powershell
+.\defender-single-run.ps1 -StartAtTime '23:30' -RecordingSeconds 300 -TopN 30 -OutputRoot C:\DefenderReports\Night
+```
 
-If your goal is to prove contextual recommendations end to end, prefer `-SyntheticWorkloadMode NativeExe`. That mode drives the synthetic file churn from the bundled helper executable instead of `powershell.exe`, which makes it much easier to validate contextual file-pattern recommendations without a Windows scripting host dominating the attribution.
+Use `-StartAt` for one specific future local date and time.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
 
-Recommendation ladder:
+> [!IMPORTANT]
+> The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically.  Reserve these tests for an approved lab.  If cleanup cannot be verified or a test is interrupted, review the temporary exclusion on the machine.  Hidden exclusions can make discovery inconclusive.
 
-1. Tier 1: contextual file-pattern recommendation
-2. Tier 2: contextual folder recommendation
-3. Tier 3: file-pattern path recommendation
-4. Tier 4: exact process fallback recommendation
-5. Broad folder exclusions stay manual and exceptional
-6. Tier 6: global extension fallback only if truly necessary
+## Reopen or compare saved reports
 
-The report now shows the preferred recommendation first and then lists fallbacks in order, so a process exclusion is treated as a later fallback instead of the default first answer.
-
-The recommendation output also shows:
-
-- `Share`: how much of the observed activity for that category happened in this run
-- `Focus`: how concentrated the activity was in the dominant folder for that extension
-
-Absolute duration is still used as the safety floor, so a tiny quiet-run spike does not get promoted just because its percentage is high.
-
-## Repository Contents
-
-- [defender.ps1](./defender.ps1): main script
-- [defender-workload.ps1](./defender-workload.ps1): synthetic build/cache/log style workload generator used by `-ValidateLoad`
-- [defender-test.ps1](./defender-test.ps1): automated validation harness for the main script
-- [defender-single-run.ps1](./defender-single-run.ps1): self-elevating one-shot runner that captures logs and a run summary
-- [defender-validation-loop.ps1](./defender-validation-loop.ps1): self-elevating repeat-run loop harness
-- [defender-compare.ps1](./defender-compare.ps1): compare mode for diffing two saved report JSON files
-- [defender-offline-fixture-tests.ps1](./defender-offline-fixture-tests.ps1): offline fixture suite for CAB parsing, recommendation ranking, and compare-mode checks
-- [MSDefender](./MSDefender): PowerShell module manifest and reusable command entrypoints
-- [extract_cab.ps1](./extract_cab.ps1): standalone `MpSupportFiles.cab` extraction and inventory helper
-- [tests/fixtures](./tests/fixtures): deterministic offline samples used by the fixture suite
-
-## Requirements
-
-- Windows 10, Windows 11, or Windows Server with Microsoft Defender Antivirus available
-- Administrator rights for the main analysis flow
-- Microsoft Defender Antivirus cmdlets and support tooling available on the machine
-- PowerShell 5.1 or later
-
-## PowerShell Module
-
-The repository also ships a reusable PowerShell module in [MSDefender](./MSDefender).
-
-Import it from the repo root:
+Open a full dashboard and use **Open JSON** or drop full `DefenderPerf_*.json` audit files onto the page.  Imported files stay in the current tab.  Reloading restores the embedded reports.  For a persistent multi-run dashboard, use the module in a regular PowerShell session.
 
 ```powershell
 Import-Module .\MSDefender\MSDefender.psd1
-Get-Command -Module MSDefender
+$reports = '.\before.json', '.\after.json'
+Export-MsDefenderDashboard -ReportPath $reports -OutputPath .\review.html
+Export-MsDefenderDashboard -ReportPath $reports -OutputPath .\review-redacted.html -Redact
 ```
 
-Example module usage:
+Supply full audit JSON files in chronological order.  The last file opens first.  The exporter protects existing files unless `-Force` is specified.  AI exports, comparison summaries and raw ETL files are separate formats.
+
+For a machine-readable comparison and the interactive view together, run the following command.
 
 ```powershell
-Invoke-MsDefenderPerformanceAudit -RecordingSeconds 300 -TopN 30
-Invoke-MsDefenderSingleRun -RecordingSeconds 180 -ValidateLoad -SyntheticWorkloadMode NativeExe
-Compare-MsDefenderPerformanceReport -BaselineReport .\before.json -CurrentReport .\after.json
-Test-MsDefenderOfflineFixtures
+.\defender-compare.ps1 -BaselineReport .\before.json -CurrentReport .\after.json -OutputPath .\comparison -NoOpenReport
 ```
 
-The script entrypoints remain supported and are still the easiest choice for UAC-driven interactive runs. The module is useful when you want reusable commands for your own automation, scheduled tasks, or test pipelines.
+The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
 
-## Main Usage
+### How to interpret the results
 
-Run the main script from an elevated PowerShell session:
+| View | What to check |
+| --- | --- |
+| Overview | Switch between scan time and count.  Select a process or extension to investigate the rows behind it. |
+| Impact explorer | Search, sort and filter individual categories.  Export the full filtered selection as CSV, including rows on later pages. |
+| Scan activity | Inspect the returned scans and their context.  The duration filter and the top-N limit can omit scans. |
+| Compare runs | Look for higher scan frequency or a higher mean duration per scan.  Check warnings about workload, host, filter and recording length. |
+| Exclusions | Keep discovered settings, review candidates and withheld evidence separate.  A failed discovery method can hide existing policy. |
+| Diagnostics | Review support CAB freshness, configuration, protection state, scan skips and other available evidence. |
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\defender.ps1
-```
+**Scan time can overlap.**  Process, extension, file and scan lists describe different views of the same activity.  Never add the views together.  The displayed process sum covers only returned rows.  It cannot establish CPU consumption, user wait time or expected savings.
 
-For scheduled starts, the easiest path is usually [defender-single-run.ps1](./defender-single-run.ps1). It prompts for UAC immediately, then keeps the elevated PowerShell window open until the scheduled start time.
+**Compare like workloads.**  A process with 12,000 ms of reported scans over two minutes and 30,000 ms over five minutes has the same rate of 6,000 ms per minute.  Rate normalisation corrects for window length only.  Use equivalent inputs, cache state, top-N limits and filters, then measure the actual workload independently.  An item missing from a ranked list may simply have fallen below the cut-off.
 
-Recommended real-world server workflow:
+**Check attribution.**  Coverage is the share of reported extension scan time that could be assigned to folders.  Low or unavailable coverage weakens conclusions about a particular folder.  A high impact label only flags time for investigation.  The default medium and high thresholds are 1,000 ms and 5,000 ms.
 
-```powershell
-# Start this while the workload issue is actually happening.
-Set-ExecutionPolicy -Scope Process Bypass
-.\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath "C:\DefenderReports"
-```
+**Review scope before changing policy.**  Investigate avoidable file churn and workload configuration first.  The advisor prioritises narrow file patterns and contextual scope where supported.  A process fallback can apply to many files.  Review ownership, write permissions, risk and rollback with the security team.  Synthetic evidence is withheld from live recommendations.  The advisor does not generate global extension exclusions.  See [Microsoft's performance analyser guidance](https://learn.microsoft.com/en-us/defender-endpoint/performance-analyzer-reference).
 
-Scheduled overnight example:
+### Protect the reports
 
-```powershell
-# Elevate now, then begin at the next 23:30 local time.
-.\defender-single-run.ps1 -StartAtTime "23:30" -RecordingSeconds 300 -TopN 30 -OutputRoot "C:\DefenderRuns\Night"
-```
+Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes local files for review.  Review them before sharing.
 
-Validation workflow:
+`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
 
-```powershell
-# Use this when validating the tool and proving contextual recommendation handling.
-.\defender.ps1 -RecordingSeconds 180 -ValidateLoad -ValidateExclusions -SyntheticWorkloadMode NativeExe -TopN 100
-```
+## Parameter reference
 
-Useful examples:
+The [MSDefender module](MSDefender) also exposes commands for capture, comparison, analysis of extracted support files, workload generation and testing.  Run `Get-Command -Module MSDefender` after import for the complete list.  When passing serialised raw durations to `Get-MsDefenderRecommendationResult`, use `-RawTicks` for 100 ns ticks if type information was lost.  Previously exported duration fields in milliseconds should stay in milliseconds.
 
-```powershell
-.\defender.ps1 -RecordingSeconds 300 -TopN 30
-.\defender.ps1 -ValidateLoad -ValidateExclusions -VerboseCAB
-.\defender.ps1 -ValidateLoad -ValidateExclusions -SyntheticWorkloadMode PowerShell -TopN 100 -NoOpenReport
-.\defender.ps1 -ValidateLoad -ValidateExclusions -SyntheticWorkloadMode NativeExe -TopN 100
-.\defender.ps1 -RecordingSeconds 120 -ReportPath "C:\Reports"
-.\defender.ps1 -StartAt "2026-04-03 23:30" -RecordingSeconds 300 -ReportPath "C:\Reports"
-.\defender.ps1 -StartAtTime "23:30" -RecordingSeconds 300 -ReportPath "C:\Reports"
-.\defender.ps1 -StrictCAB -RecordingSeconds 300 -ReportPath "C:\Reports"
-.\defender.ps1 -RecordingSeconds 120 -AIMode
-.\defender.ps1 -RecordingSeconds 180 -ValidateLoad -ValidateExclusions -NoOpenReport
-.\defender-compare.ps1 -BaselineReport C:\Reports\RunA.json -CurrentReport C:\Reports\RunB.json -OutputPath C:\Reports\Compare
-.\defender-offline-fixture-tests.ps1
-```
+### [`defender.ps1`](defender.ps1)
 
-Scheduling notes:
-
-- Use `-StartAt` for a one-off future local date and time.
-- Use `-StartAtTime` for the next daily occurrence of a local time such as `23:30`.
-- If you use the self-elevating helper wrappers, UAC is prompted immediately and the elevated window waits until the scheduled start.
-- For fully unattended overnight execution without leaving a PowerShell window open, use Windows Task Scheduler with the same script parameters.
-
-Typical console flow:
-
-```text
-+==================================================================+
-|  1 - Discovering Existing Exclusions                             |
-+==================================================================+
-  [OK]   Exclusions discovered via Get-MpPreference
-
-+==================================================================+
-|  5 - Recording Defender Performance                              |
-+==================================================================+
-  [info] Recording started for 180 seconds
-  [info] Waiting for live workload activity
-
-+==================================================================+
-|  COMPLETE                                                       |
-+==================================================================+
-  [info] JSON report             : C:\Reports\DefenderPerf_20260403_171252.json
-  [info] HTML report             : C:\Reports\DefenderPerf_20260403_171252.html
-  [info] Transcript log          : C:\Reports\DefenderPerf_20260403_171252.transcript.log
-```
-
-## Main Script Options
-
-### `defender.ps1`
+Capture and analyse performance during a workload.  Requires elevation.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-RecordingSeconds` | `int` | `600` | Length of the Defender performance recording in seconds. Valid range: `10` to `900`. |
 | `-TopN` | `int` | `25` | Number of top items to show in each impact category. Valid range: `5` to `100`. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-ReportPath` | `string` | script directory | Directory where JSON, HTML, transcript, and related outputs are written. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for a one-off scheduled start. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next occurrence, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Forces the run to bind itself to one fresh `MpSupportFiles.cab` snapshot and stop if only stale CAB data is available. |
 | `-ValidateLoad` | `switch` | off | Runs the synthetic workload during the recording so the tool has meaningful test data. |
-| `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Prefer `NativeExe` when you want to validate contextual recommendation logic. |
+| `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Use `NativeExe` to exercise attribution to a compiled process. |
 | `-ValidateExclusions` | `switch` | off | Creates a temporary exclusion, checks discovery methods, and verifies cleanup. |
-| `-VerboseCAB` | `switch` | off | Includes fuller `MpSupportFiles.cab` diagnostic extraction and display. |
+| `-VerboseCAB` | `switch` | off | Print more details from the parsed support CAB. |
 | `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically. |
 | `-AIMode` | `switch` | off | Generates an AI export JSON and review prompt alongside the normal report outputs. |
 
-Typical output files:
+### [`defender-single-run.ps1`](defender-single-run.ps1)
 
-```text
-DefenderPerf_20260403_171252.json
-DefenderPerf_20260403_171252.html
-DefenderPerf_20260403_171252.transcript.log
-DefenderPerf_20260403_171252.ai-export.json
-DefenderPerf_20260403_171252.ai-prompt.md
-```
-
-Example JSON fields:
-
-```json
-{
-  "ReportMetadata": {
-    "GeneratedAt": "2026-04-03 17:12:52",
-    "RecordDuration": 180,
-    "SyntheticWorkload": true,
-    "ExclusionValidation": true
-  },
-  "ExclusionSuggestions": [],
-  "SuppressedCandidates": [
-    {
-      "Type": "ValidationOnlyContextualPattern",
-      "Value": ".json @ synthetic workload folders",
-      "Commands": [
-        "Add-MpPreference -ExclusionPath 'C:\\Users\\User\\AppData\\Local\\Temp\\DefenderWorkload_...\\cache\\restore\\*.json\\:{PathType:file,ScanTrigger:OnAccess,Process:\"C:\\Tools\\defender-workload-helper.exe\"}'"
-      ],
-      "Preference": "Tier 1 - Validation-only preferred contextual file-pattern recommendation",
-      "Fallbacks": [
-        "Tier 4 - Exact process fallback: Add-MpPreference -ExclusionProcess 'C:\\Tools\\defender-workload-helper.exe'"
-      ]
-    }
-  ]
-}
-```
-
-## Helper Script Options
-
-### `defender-single-run.ps1`
-
-Self-elevating wrapper around `defender.ps1` that launches one run, captures a UTF-8 log, and writes a `run_summary.json`.
+Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-RecordingSeconds` | `int` | `120` | Recording duration passed to `defender.ps1`. |
 | `-TopN` | `int` | `25` | Top item count passed to `defender.ps1`. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-OutputRoot` | `string` | timestamped folder under script directory | Root folder for the run log, summary, and reports. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled run, such as `23:30`. |
@@ -265,89 +129,48 @@ Self-elevating wrapper around `defender.ps1` that launches one run, captures a U
 | `-AIMode` | `switch` | off | Enables AI export and AI prompt generation. |
 | `-NoOpenReport` | `switch` | off | Prevents the final HTML report from opening automatically. |
 
-Example:
+### [`defender-compare.ps1`](defender-compare.ps1)
 
-```powershell
-.\defender-single-run.ps1 -RecordingSeconds 180 -ValidateLoad -ValidateExclusions -SyntheticWorkloadMode NativeExe -TopN 100
-.\defender-single-run.ps1 -RecordingSeconds 180 -ValidateLoad -SyntheticWorkloadMode PowerShell -TopN 100 -NoOpenReport
-.\defender-single-run.ps1 -StartAtTime "23:30" -RecordingSeconds 300 -TopN 30
-```
-
-Typical output:
-
-```text
-[2026-04-03 17:08:47] [START] Output root: C:\Runs\single_run_20260403_170847
-[2026-04-03 17:08:47] [RUN] Launching defender.ps1 for 180s
-[2026-04-03 17:12:53] [DONE] Summary written: C:\Runs\single_run_20260403_170847\run_summary.json
-```
-
-Example `run_summary.json`:
-
-```json
-{
-  "RecordingSeconds": 180,
-  "ValidateLoad": true,
-  "SyntheticWorkloadMode": "NativeExe",
-  "ValidateExclusions": true,
-  "ExitCode": 0,
-  "JsonReport": "C:\\Runs\\single_run_20260403_170847\\DefenderPerf_20260403_171252.json",
-  "HtmlReport": "C:\\Runs\\single_run_20260403_170847\\DefenderPerf_20260403_171252.html"
-}
-```
-
-### `defender-validation-loop.ps1`
-
-Self-elevating loop harness that repeatedly calls `defender-test.ps1` and maintains a `loop_summary.json`.
+Read two complete saved audits and write a comparison JSON and dashboard.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `-Iterations` | `int` | `2` | Number of validation cycles to run. Valid range: `1` to `20`. |
-| `-RecordingSeconds` | `int` | `180` | Recording duration per cycle. |
-| `-TopN` | `int` | `25` | Top item count per cycle. |
-| `-WaitMinutes` | `int` | `15` | Delay between validation runs. Valid range: `0` to `240`. |
-| `-OutputRoot` | `string` | timestamped loop folder | Folder where cycle subfolders and `loop_summary.json` are written. |
-| `-StartAt` | `datetime` | immediate | Exact future local date and time for the first validation cycle. |
-| `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next first-cycle start. |
-| `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to each validation cycle. |
-| `-SyntheticWorkloadMode` | `string` | `Mixed` | Passes the synthetic workload profile through to each validation cycle. |
-| `-StopOnFailure` | `switch` | off | Stops the loop after the first failed cycle. |
+| `-BaselineReport` | `string` | required | Older or reference report JSON file. |
+| `-CurrentReport` | `string` | required | Newer report JSON file to compare against the baseline. |
+| `-OutputPath` | `string` | current report folder | Folder where compare JSON and HTML outputs are written. |
+| `-NoOpenReport` | `switch` | off | Prevents the generated HTML compare report from opening automatically. |
 
-Example:
+### [`defender-offline-fixture-tests.ps1`](defender-offline-fixture-tests.ps1)
+
+Check parsing, recommendation scope, comparisons and reporting without elevation or a live trace.  See the [test instructions](docs/engineering-review.md#verification).
+
+| Parameter | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `-OutputRoot` | `string` | timestamped folder under `tests\results` | Folder where the fixture result JSON and compare-mode outputs are written. |
+
+### [`defender-workload.ps1`](defender-workload.ps1)
+
+Generate test files inside a newly created `DefenderWorkload_<GUID>` child of the specified parent.  Cleanup removes only that child.  `NativeExe` builds the [C# helper](defender-workload-helper.cs) there with the Windows .NET Framework compiler.  `Mixed` can continue with PowerShell if the compiler is unavailable.  Use `PowerShell` if local policy prohibits compiled helpers.
 
 ```powershell
-.\defender-validation-loop.ps1 -Iterations 3 -RecordingSeconds 180 -WaitMinutes 3
-.\defender-validation-loop.ps1 -Iterations 1 -RecordingSeconds 180 -TopN 100 -SyntheticWorkloadMode PowerShell -WaitMinutes 0
-.\defender-validation-loop.ps1 -Iterations 1 -RecordingSeconds 180 -TopN 100 -SyntheticWorkloadMode NativeExe -WaitMinutes 0
-.\defender-validation-loop.ps1 -StartAtTime "23:30" -Iterations 2 -RecordingSeconds 180 -WaitMinutes 3
+.\defender-workload.ps1 -DurationSeconds 30 -Mode PowerShell
 ```
 
-Typical output:
+| Parameter | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `-DurationSeconds` | `int` | `30` | Length of the synthetic workload run. |
+| `-WorkDir` | `string` | `%TEMP%` | Parent directory for the unique workload folder. |
+| `-Mode` | `string` | `Mixed` | Chooses the synthetic workload profile: `Mixed`, `PowerShell`, or `NativeExe`. |
 
-```text
-[2026-04-03 13:47:20] [START] Running 3 cycle(s) with a 3 minute pause between runs.
-[2026-04-03 13:47:20] [CYCLE] Starting cycle 1 of 3
-[2026-04-03 13:55:10] [CYCLE] Starting cycle 2 of 3
-[2026-04-03 14:03:02] [CYCLE] Starting cycle 3 of 3
-```
+### [`defender-test.ps1`](defender-test.ps1)
 
-Example output structure:
-
-```text
-validation_loop_20260403_134720\
-  loop_summary.json
-  cycle_01_20260403_134723\
-  cycle_02_20260403_135110\
-  cycle_03_20260403_135502\
-```
-
-### `defender-test.ps1`
-
-Automated harness that runs `defender.ps1` with validation flags enabled, then checks the generated outputs and JSON structure.
+**Lab only.**  Runs a synthetic workload and temporarily adds a Defender exclusion to test discovery, then checks the report and writes `test_result_*.json`.  Requires elevation.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-RecordingSeconds` | `int` | `20` | Recording duration for the test run. |
 | `-TopN` | `int` | `15` | Top item count for the test run. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-OutputRoot` | `string` | script directory | Root folder for test logs, reports, and validation result JSON. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled validation run. |
@@ -357,204 +180,34 @@ Automated harness that runs `defender.ps1` with validation flags enabled, then c
 | `-NoAutoClose` | `switch` | off | Keeps the harness window open at the end. |
 | `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening. |
 
-Example:
+### [`defender-validation-loop.ps1`](defender-validation-loop.ps1)
 
-```powershell
-.\defender-test.ps1 -RecordingSeconds 180 -TopN 25 -OutputRoot C:\DefenderTestRuns -NoOpenReport
-.\defender-test.ps1 -RecordingSeconds 180 -TopN 100 -SyntheticWorkloadMode PowerShell -OutputRoot C:\DefenderTestRuns -NoOpenReport
-.\defender-test.ps1 -RecordingSeconds 180 -TopN 100 -SyntheticWorkloadMode NativeExe -OutputRoot C:\DefenderTestRuns -NoOpenReport
-.\defender-test.ps1 -StartAtTime "23:30" -RecordingSeconds 180 -TopN 25 -NoOpenReport
-```
-
-Typical output:
-
-```text
-================================================================
-  DEFENDER PERFORMANCE TEST HARNESS
-================================================================
-  [+] Script execution -- Completed in 246.1s
-  [+] JSON report valid -- 180.4 KB
-  [+] HTML report created -- 46.8 KB
-  [+] Structured exclusion validation details
-```
-
-Typical generated files:
-
-```text
-test_run_20260403_171252.log
-test_result_20260403_171252.json
-test_reports_20260403_171252\
-```
-
-### `defender-workload.ps1`
-
-Synthetic workload generator used to create build, cache, archive, and log churn while Defender recording is active.
+**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `-DurationSeconds` | `int` | `30` | Length of the synthetic workload run. |
-| `-WorkDir` | `string` | temp folder under `%TEMP%` | Root temporary directory for generated workload files. |
-| `-Mode` | `string` | `Mixed` | Chooses the synthetic workload profile: `Mixed`, `PowerShell`, or `NativeExe`. |
+| `-Iterations` | `int` | `2` | Number of validation cycles to run. Valid range: `1` to `20`. |
+| `-RecordingSeconds` | `int` | `180` | Recording duration per cycle. |
+| `-TopN` | `int` | `25` | Top item count per cycle. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
+| `-WaitMinutes` | `int` | `15` | Delay between validation runs. Valid range: `0` to `240`. |
+| `-OutputRoot` | `string` | timestamped loop folder | Folder where cycle subfolders and `loop_summary.json` are written. |
+| `-StartAt` | `datetime` | immediate | Exact future local date and time for the first validation cycle. |
+| `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next first-cycle start. |
+| `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to each validation cycle. |
+| `-SyntheticWorkloadMode` | `string` | `Mixed` | Passes the synthetic workload profile through to each validation cycle. |
+| `-StopOnFailure` | `switch` | off | Stops the loop after the first failed cycle. |
+| `-AIMode` | `switch` | off | Generate local AI review files for each cycle. |
 
-Example:
+### [`extract_cab.ps1`](extract_cab.ps1)
 
-```powershell
-.\defender-workload.ps1 -DurationSeconds 180
-.\defender-workload.ps1 -DurationSeconds 180 -Mode PowerShell
-.\defender-workload.ps1 -DurationSeconds 180 -Mode NativeExe
-```
-
-Typical output:
-
-```text
-[workload] Started - generating Defender scan activity for 180s
-[workload] WorkDir: C:\Users\<User>\AppData\Local\Temp\DefenderWorkload_20260403_170947
-[workload] Phase 1: Create hot build/cache/log files
-[workload] Phase 2: Re-open, append, and mirror hot files
-[workload] Phase 3: Child processes writing build/cache outputs
-```
-
-### `extract_cab.ps1`
-
-Standalone helper for extracting and inventorying `MpSupportFiles.cab`.
+Extract and inventory a Defender support CAB in a temporary directory.  Access to the support CAB may require elevation.  The resulting log can contain sensitive data.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-CabPath` | `string` | `C:\ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab` | CAB file to extract. |
 | `-LogPath` | `string` | `cab_contents.log` in script directory | Output log file for the extraction report. |
 
-Example:
+## Maintenance
 
-```powershell
-.\extract_cab.ps1
-.\extract_cab.ps1 -LogPath C:\Temp\cab_contents.log
-```
-
-Typical output:
-
-```text
-=== MpSupportFiles.cab Extraction Report ===
-Date: 04/03/2026 17:09:18
-CAB Path: C:\ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab
---- Extracting to: C:\Users\<User>\AppData\Local\Temp\MpSupportFiles_Extract_20260403_170918 ---
-Extraction complete.
-Log saved to: C:\Temp\cab_contents.log
-```
-
-### `defender-compare.ps1`
-
-Compare mode for two saved `DefenderPerf_*.json` reports. It highlights changes in discovered exclusions, recommendation output, extension hotspots, scan contexts, and CAB-derived intelligence, then writes a JSON and HTML comparison report.
-
-| Parameter | Type | Default | Purpose |
-| --- | --- | --- | --- |
-| `-BaselineReport` | `string` | required | Older or reference report JSON file. |
-| `-CurrentReport` | `string` | required | Newer report JSON file to compare against the baseline. |
-| `-OutputPath` | `string` | current report folder | Folder where compare JSON and HTML outputs are written. |
-| `-NoOpenReport` | `switch` | off | Prevents the generated HTML compare report from opening automatically. |
-
-Example:
-
-```powershell
-.\defender-compare.ps1 -BaselineReport C:\Reports\DefenderPerf_A.json -CurrentReport C:\Reports\DefenderPerf_B.json -OutputPath C:\Reports\Compare
-```
-
-Typical output:
-
-```text
-JSON compare report: C:\Reports\Compare\DefenderPerfCompare_20260403_201804.json
-HTML compare report: C:\Reports\Compare\DefenderPerfCompare_20260403_201804.html
-```
-
-### `defender-offline-fixture-tests.ps1`
-
-Runs the deterministic offline fixture suite. This validates CAB parsing, recommendation ranking, and compare mode without needing a live Defender trace, admin rights, or a fresh support CAB.
-
-| Parameter | Type | Default | Purpose |
-| --- | --- | --- | --- |
-| `-OutputRoot` | `string` | timestamped folder under `tests\results` | Folder where the fixture result JSON and compare-mode outputs are written. |
-
-Example:
-
-```powershell
-.\defender-offline-fixture-tests.ps1
-.\defender-offline-fixture-tests.ps1 -OutputRoot C:\Temp\DefenderOfflineTests
-```
-
-## Outputs
-
-The main script produces some or all of the following files in the report folder:
-
-- `DefenderPerf_<timestamp>.json`
-- `DefenderPerf_<timestamp>.html`
-- `DefenderPerf_<timestamp>.transcript.log`
-- `DefenderPerf_<timestamp>.ai-export.json`
-- `DefenderPerf_<timestamp>.ai-prompt.md`
-
-The helper wrappers can also produce:
-
-- `single_run_<timestamp>.log`
-- `run_summary.json`
-- `test_run_<timestamp>.log`
-- `test_result_<timestamp>.json`
-- `loop_summary.json`
-- `DefenderPerfCompare_<timestamp>.json`
-- `DefenderPerfCompare_<timestamp>.html`
-- `tests\results\offline_<timestamp>\offline_fixture_test_result.json`
-
-Example output folder layout:
-
-```text
-powershell-work\
-  defender.ps1
-  defender-test.ps1
-  single_run_ai_mode_20260403_163700\
-    DefenderPerf_20260403_163709.json
-    DefenderPerf_20260403_163709.html
-    DefenderPerf_20260403_163709.ai-export.json
-    DefenderPerf_20260403_163709.ai-prompt.md
-    run_summary.json
-```
-
-## Report Content
-
-Depending on the run mode and available diagnostics, the generated report can include:
-
-- current exclusion discovery results
-- exclusion validation results
-- Defender performance impact tables
-- top scan contexts
-- extension hotspots by folder and process
-- live exclusion suggestions
-- suppressed validation-only candidates
-- effective configuration and product health
-- network protection details
-- device control state
-- MPLog highlights
-- scan skip analysis
-- Security Center product registrations
-
-## Notes On Recommendations
-
-- Prefer capturing real workload evidence before considering exclusions.
-- On servers, use the tool to justify avoiding exclusions unless there is a strong, narrow, defensible recommendation.
-- Review every suggested exclusion before applying it.
-- Prefer exact path or file-pattern scoping over broader exclusions.
-- Avoid excluding system directories, scripting engines, or executable file types.
-- Treat synthetic workload results as validation data, not production recommendations.
-- Protect excluded folders with restrictive NTFS ACLs.
-
-## Review Subagents
-
-Reusable review briefs live in [subagents](./subagents/README.md).
-
-They provide a structured improvement workflow for:
-
-- code audit
-- latest-guidance validation
-- documentation validation
-- testing and validation review
-- next-step idea generation
-
-## License
-
-This project is licensed under the MIT License. See [LICENSE](./LICENSE).
+[Engineering review and tests](docs/engineering-review.md) · [Reusable review briefs](subagents/README.md) · [MIT licence](LICENSE)
