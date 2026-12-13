@@ -318,6 +318,22 @@
       numCol('Bytes','Bytes'),col('SHA-256','Sha256',v=>v?text(v).slice(0,12)+'…':'—')],
       {filters:[['Inventory results',x=>x.ParserStatus]],sub:'Select a member to inspect its complete digest and linked observations.'}));
   }
+  function showTraceIndex(rows) {
+    if(!rows.length) return;
+    const coverage=x=>x.Limited?'More records':x.Sampled?'End reached':'No records';
+    const inspect=x=>detail(text(x.Scenario),
+      group('Trace sample',descriptions([
+        ['Member',x.SourceFile],['SHA-256',x.SourceHash],['Records retained',fmt(x.Sampled)],['Record limit',fmt(x.Limit)],
+        ['Coverage',coverage(x)],['First timestamp (UTC)',x.FirstUtc],['Last timestamp (UTC)',x.LastUtc],
+        ['Missing timestamps',fmt(x.Sampled-x.Timed)],['Missing providers',fmt(x.MissingProvider)]])),
+      group('Provider IDs',hint('Up to 12 providers by number of sampled records. Missing or all-zero IDs count as unknown.'),el('pre','',text(x.ProviderSummary))),
+      hint('The span covers the earliest and latest timestamps in the sample. It cannot establish how long an update took or which tasks ran throughout.'));
+    main.append(grid('Trace index',rows,[
+      openCol('Family','Scenario',inspect),col('Coverage',coverage),numCol('Records','Sampled'),numCol('Timed','Timed'),
+      numCol('Providers','ProviderCount'),timeCol('Sample span','SpanMs'),col('First (UTC)','FirstUtc'),col('Last (UTC)','LastUtc'),col('Member','SourceFile')
+    ],{filters:[['Trace families',x=>x.Scenario],['Sample coverage',coverage]],size:6,
+      sub:'ETL metadata only. Select a family for source and provider IDs. File names suggest purpose. These records are separate from Defender scan totals.'}));
+  }
   function support(r) {
     const s=r.SupportBundle||{},m=r.ReportMetadata,cab=r.CABIntelligence||{};
     const files=arr(s.Files),checks=arr(s.Findings);
@@ -391,6 +407,7 @@
     if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
       col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
       {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));
+    showTraceIndex(arr(s.TraceIndex));
     if(arr(s.PerformanceRows).length) main.append(grid('Recorded performance rows',s.PerformanceRows,[
       col('Group','Category'),numCol('Rank','Rank'),numCol('Count','Count'),col('Duration','DurationMs',scanLabel,true,'','Duration (ms)'),
       col('Scan type','ScanType'),timeCol('Min','MinimumMs'),timeCol('Mean','AverageMs'),timeCol('Max','MaximumMs'),

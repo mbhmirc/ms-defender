@@ -760,7 +760,7 @@
     check(report.CABIntelligence?.DetectionLogs,'CABIntelligence.DetectionLogs',['Rows','Digests']);
     check(report.CABIntelligence?.OperationalHistory,'CABIntelligence.OperationalHistory',['Summary','Rows','Scans','Sources']);
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
-    check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','PerformanceRows','Components','Diagnostics','Policies',
+    check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','TraceIndex','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);
     check(report.ScanProfile,'ScanProfile',['Rows']);
     check(report.LoadEvidence,'LoadEvidence',['Matches']);

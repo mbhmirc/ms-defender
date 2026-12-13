@@ -81,6 +81,7 @@ function Export-MsDefenderWorkbook {
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
         AnalyzerOptions=@('Option','Scenario','Coverage','Evidence','RelatedCount','Members','SourceFile')
         AnalyzerFindings=@('Severity','Category','Id','Check','CheckResult','Guidance','SourceFile','SourceHash')
+        TraceIndex=@('SourceFile','Scenario','Sampled','Timed','Limit','Limited','FirstUtc','LastUtc','SpanMs','ProviderCount','MissingProvider','ProviderSummary','SourceHash')
         RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
         Components=@('Section','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
         Software=@('Product','Version','Publisher','Installed','Source')
@@ -162,6 +163,7 @@ function Export-MsDefenderWorkbook {
             AnalyzerFiles { Get-Prop $bundle Files }
             AnalyzerOptions { Get-Prop $bundle Options }
             AnalyzerFindings { Get-Prop $bundle Findings }
+            TraceIndex { Get-Prop $bundle TraceIndex }
             RecordedPerformance { Get-Prop $bundle PerformanceRows }
             Components { Get-Prop $bundle Components }
             Software { Get-Prop $bundle Software }

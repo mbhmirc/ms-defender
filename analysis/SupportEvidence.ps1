@@ -47,6 +47,7 @@ function Get-SupportBundleDetails {
     $facts=[Collections.Generic.List[object]]::new()
     $software=[Collections.Generic.List[object]]::new()
     $packages=[Collections.Generic.List[object]]::new()
+    $traceIndex=[Collections.Generic.List[object]]::new()
     $formatted=[Collections.Generic.List[object]]::new()
     $kb=[Collections.Generic.List[object]]::new()
     $events=[Collections.Generic.List[object]]::new()
@@ -133,6 +134,15 @@ function Get-SupportBundleDetails {
                             Publisher=Get-Prop $x Publisher;Installed=Get-Prop $x InstallDate;Source=$name})
                     }
                 }
+                'Trace index' {
+                    if ($env:OS -ne 'Windows_NT') { $row.Status='Requires Windows';break }
+                    $log=[Diagnostics.Eventing.Reader.EventLogReader]::new($file,[Diagnostics.Eventing.Reader.PathType]::FilePath)
+                    try { $index=Read-SupportTraceIndex $log $row } finally { $log.Dispose() }
+                    $traceIndex.Add($index)
+                    $row.Status=if ($index.Sampled) { 'Sampled' } else { 'No events' }
+                    $row.Signals="Providers in sample $($index.ProviderCount), records $($index.Sampled)"
+                    if ($index.Limited) { $row.Signals+=' (more available)' }
+                }
                 'Event log' {
                     $hasLogs=$true
                     if ($env:OS -ne 'Windows_NT') { $row.Status='Requires Windows'; break }
@@ -201,7 +211,7 @@ function Get-SupportBundleDetails {
                 }
                 default {
                     if ($row.Parser -in 'Defender state','Defender log') { $row.Status='CAB parser';break }
-                    if ($row.Parser -in 'Trace index','Counter log' -and $env:OS -ne 'Windows_NT') { $row.Status='Requires Windows';break }
+                    if ($row.Parser -eq 'Counter log' -and $env:OS -ne 'Windows_NT') { $row.Status='Requires Windows';break }
                     if ($row.Parser -eq 'Counter log' -and $PSVersionTable.PSEdition -eq 'Desktop' -and -not (Get-Command Import-Counter -ErrorAction SilentlyContinue)) {
                         $row.Status='Requires Import-Counter'
                         break
@@ -217,7 +227,7 @@ function Get-SupportBundleDetails {
                     }
                     if ($row.Parser -eq 'Binary metadata') { $row.Status='Header only' }
                     elseif ($row.Parser -eq 'File metadata') { $row.Status='Metadata only' }
-                    elseif ($row.Parser -in 'Trace index','Counter log') { $row.Status='Sampled' }
+                    elseif ($row.Parser -eq 'Counter log') { $row.Status='Sampled' }
                     elseif ($row.Parser -eq 'Text signals' -and $row.Signals -match '^Lines \d+$') { $row.Status='Line count only' }
                 }
             }
@@ -275,6 +285,7 @@ function Get-SupportBundleDetails {
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
         Packages=$packages.ToArray();UpdateReferences=$kb.ToArray()
         PerformanceRows=$formatted.ToArray()
+        TraceIndex=$traceIndex.ToArray()
         Detections=$detections.ToArray()
         Activity=if ($hasLogs -and $env:OS -eq 'Windows_NT') {
             Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected -Selections $selections.ToArray()

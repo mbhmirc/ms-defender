@@ -1,8 +1,9 @@
 # Summaries for optional Client Analyzer scenarios. No bundled code is run.
 function Get-AnalyzerScenario([string]$Path) {
     switch -Regex ($Path) {
+        '(^|/)(WindowsUpdate(\.\d{8}\.\d{6}\.\d{3}\.\d{1,5})?|UpdateSessionOrchestration|NotificationUxBroker)\.etl$' { 'Windows Update';break }
         '(\bDLP/|dlpdiagnos|dlppol|nodlp|dlptrace|FileEAs)' { 'Endpoint DLP';break }
-        '(PerfReport|merged\.etl)' { 'Antivirus performance';break }
+        '(^|/)(PerfReport\.txt|merged\.etl)$' { 'Antivirus performance';break }
         'CfaDiags' { 'Controlled folder access';break }
         '(\.m?dmp$|WerRegBackup)' { 'Memory diagnostics';break }
         '(\.pml$|Procmon.*csv$|Psr\.zip)' { 'Process activity';break }
@@ -192,6 +193,43 @@ function Get-PartialXmlSignals([string]$Path) {
     return "Incomplete XML. Literal counts only. $totals"
 }
 
+# Index only ETW record metadata. One extra read distinguishes a complete
+# sample at the exact limit from a longer file. Do not retain the probe.
+function Read-SupportTraceIndex {
+    param($Reader,$Member,[ValidateRange(1,2000)][int]$Limit=2000)
+    $n=0;$timed=0;$missing=0
+    $first=$null;$last=$null;$providers=@{}
+    $limited=$false
+    while ($event=$Reader.ReadEvent()) {
+        try {
+            if ($n -ge $Limit) { $limited=$true;break }
+            $n++
+            $id=$event.ProviderId
+            if ($id -and $id -ne [guid]::Empty) { $providers[[string]$id]+=1 } else { $missing++ }
+            $time=$event.TimeCreated
+            if ($null -eq $time) {continue}
+            $stamp=$time.ToUniversalTime()
+            if ($null -eq $first -or $stamp -lt $first) { $first=$stamp }
+            if ($null -eq $last -or $stamp -gt $last) { $last=$stamp }
+            $timed++
+        } finally { $event.Dispose() }
+    }
+    $top=@($providers.GetEnumerator() | Sort-Object -Property @{Expression='Value';Descending=$true},Key |
+        Select-Object -First 12 | ForEach-Object {"$($_.Key) ($($_.Value))"})
+    $row=[pscustomobject]@{
+        SourceFile=$Member.File;SourceHash=$Member.Sha256;Scenario=$Member.Scenario
+        Sampled=$n;Timed=$timed;Limit=$Limit;Limited=$limited
+        FirstUtc=$null;LastUtc=$null;SpanMs=$null;ProviderCount=$providers.Count
+        ProviderSummary=$top -join ', ';MissingProvider=$missing
+    }
+    if ($timed) {
+        $row.FirstUtc=$first.ToString('o')
+        $row.LastUtc=$last.ToString('o')
+        $row.SpanMs=($last.Ticks-$first.Ticks)/10000.0
+    }
+    return $row
+}
+
 function Get-FileSignals {
     param([string]$Path,[string]$Parser)
     $leaf=[IO.Path]::GetFileName($Path)
@@ -236,14 +274,6 @@ function Get-FileSignals {
                 if ($magic -match '^PML_') { return 'Process Monitor header. Exported CSV supports operation totals.' }
                 return 'Binary content omitted. Use a specialist viewer.'
             } finally { $file.Dispose() }
-        }
-        'Trace index' {
-            $providers=@{}
-            Get-WinEvent -Path $Path -Oldest -MaxEvents 2001 -ErrorAction Stop | ForEach-Object {
-                $n++
-                if ($n -le 2000) { $providers[[string]$_.ProviderId]+=1 }
-            }
-            return "Providers in sample $($providers.Count), events read $n (limit 2001)"
         }
         'Counter log' {
             # Import-Counter is a Windows PowerShell cmdlet. Its PS7
