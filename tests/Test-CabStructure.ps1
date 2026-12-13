@@ -49,6 +49,22 @@ try {
         $raw=([IO.File]::ReadAllText($file.FullName)).Replace("`0",'')
         $fields=@(foreach ($key in $patterns.Keys) { if ($raw -match $patterns[$key]) { $key } })
         if ($fields) { Write-Host "Signals $name $($fields -join ', ')" }
+        if ($name -in 'MPRegistry.txt','MPOperationalEvents.txt','MPLog.log','WindowsProxyInfo.txt','WdatpInfo.txt') {
+            $groups=[ordered]@{
+                RegHeader='(?m)^\s*\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\'
+                LocalStore='(?i)\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\'
+                PolicyStore='(?i)\\Software\\Policies\\Microsoft\\Windows Defender\\Exclusions\\'
+                QueryFormat='\bREG_DWORD\b'; RegExport='(?i)=dword:'
+                Provider='(?i)Provider[ :\\]'; GPO='(?i)\bGPO\b'; MdmPath='(?i)\\PolicyManager\\current\\device\\defender'
+                ExcludedPaths='(?i)ExcludedPaths'; DirectPath='(?i)ExclusionPath'; PathMention='(?i)PathExclusion:'
+                Event5007='(?i)\b5007\b'; NewValue='(?i)New Value:'; OldValue='(?i)Old Value:'
+                EventCode='(?i)Event ID:'; ProductVersion='(?i)productversion'; Sensor='(?i)Sense'; Onboard='(?i)onboardingstate'
+                ProcessImage='(?i)ProcessImageName'; Process='(?i)ProcessName'; Path='(?i)ProcessPath'
+                Source='(?i)\bsource\b'; Proxy='(?i)proxy'; PAC='(?i)AutoConfigURL'; TLS='(?i)\bTLS\b'
+            }
+            $stats=@(foreach ($k in $groups.Keys) { $n=[regex]::Matches($raw,$groups[$k]).Count; if ($n) { "$k=$n" } })
+            Write-Host "Indicators $name $($stats -join ', ')"
+        }
         if ($name -eq 'MPSupportEffectiveConfig.json') {
             try {
                 $obj=ConvertFrom-Json -InputObject $raw
@@ -59,6 +75,33 @@ try {
                     $p.Name+'='+$type
                 })
                 Write-Host ('Config structure '+($schema -join ', '))
+                $items=@($obj.settings)
+                $shape=@($items | Select-Object -First 1 | ForEach-Object { $_.PSObject.Properties.Name } | Where-Object { $_ -match '^[A-Za-z_]{1,60}$' })
+                Write-Host "Setting count=$($items.Count) fields=$($shape -join ', ')"
+                foreach ($k in $shape) {
+                    $matchesKey=@($items | Where-Object { $_.$k -is [string] -and $_.$k -match '(?i)exclusion|excluded|adminmerge|networkprotection|controlledfolder|^mapsreporting|realtime|^PUAProtection|signatureupdate' })
+                    if ($matchesKey.Count) {
+                        $keys=@($matchesKey | ForEach-Object { $_.$k } | Where-Object { $_ -match '^[a-zA-Z_]{1,64}$' } | Sort-Object -Unique)
+                        Write-Host "Relevant settings $k $($keys -join ', ')"
+                        foreach ($m in ($matchesKey | Select-Object -First 10)) {
+                            $structure=@(foreach ($p in $m.PSObject.Properties) {
+                                if ($p.Name -notin $shape) { continue }
+                                $kind=if ($null -eq $p.Value) { 'null' } else { $p.Value.GetType().Name }
+                                if ($p.Name -match '^(origin|source|type|provider|policytype|configtype|configurationSource)$' -and [string]$p.Value -match '^([a-zA-Z _-]{1,30}|\d{1,2})$') { $kind+=' ('+$p.Value+')' }
+                                if ($p.Value -is [array] -and $p.Value.Count -and $p.Value[0] -is [pscustomobject]) {
+                                    $names=@($p.Value[0].PSObject.Properties.Name | Where-Object { $_ -match '^[A-Za-z_]{1,32}$' })
+                                    $kind+=' ('+($names -join ', ')+')'
+                                }
+                                $p.Name+'='+$kind
+                            })
+                            if ($m.$k -match '^[a-zA-Z_]{1,64}$') { Write-Host "Field $($m.$k) $($structure -join ', ')" }
+                        }
+                    }
+                    if ($k -match '^(source|origin|provider|configurationSource|policytype)$') {
+                        $labels=@($items | ForEach-Object { $_.$k } | Where-Object { [string]$_ -match '^([a-zA-Z _-]{1,30}|\d{1,2})$' } | Sort-Object -Unique)
+                        Write-Host "Origin labels $k $($labels -join ', ')"
+                    }
+                }
             } catch { Write-Host 'Config format unsupported' }
         }
     }
