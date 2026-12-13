@@ -12,7 +12,8 @@
   function visible(key,r) {
     const m=r.ReportMetadata;
     if(key==='support') return !!r.SupportBundle&&!m.Redacted;
-    if(key==='diagnostics' && r.SupportBundle) return !m.Redacted;
+    if(key==='diagnostics' && r.SupportBundle) return !m.Redacted&&m.BundleType!=='EVTX';
+    if(key==='compare' && r.SupportBundle) return reports.length>1;
     if(key==='compare') return !m.Redacted || reports.length>1;
     if(key==='fleet') return reports.length>1 || !!reports[0].FleetErrors;
     if(key==='resources') return !!(r.ResourceSamples?.length || r.WorkloadMeasurement);
@@ -20,6 +21,7 @@
     if(m.Kind==='Replay' && ['exclusions','diagnostics'].includes(key)) return false;
     if(key==='map') return impacts(r).some(x=>['File','Process','Extension','Path'].includes(x.Category));
     if(key==='endpoint') return !!r.Endpoint && !m.Redacted;
+    if(key==='events') return !!eventSelection(r) && !m.Redacted;
     if(key==='exposure') return !!r.Exposure && !m.Redacted;
     if(m.Redacted && ['exclusions','activity','diagnostics'].includes(key)) return false;
     if(!impacts(r).length && startPage(r)!=='overview' && !r.FleetErrors) return key==='exclusions' && !!r.ExclusionDiscovery;
@@ -338,6 +340,7 @@
       kpi('ASR rules',fmt(arr(e.ASR).length),'Visible in preferences','lock'),
       kpi('Events',Array.isArray(e.Events)?fmt(e.Events.length):'—','Collected across channels','diagnostics')));
     if(arr(e.UnavailableOrEmpty).length) main.append(notice('Unavailable or empty · '+e.UnavailableOrEmpty.map(text).join(', ')));
+    eventJump(e.Activity);
     showDetectionEvents(e.Detections);
     const facts=flatten({Status:st,Preferences:e.Preferences,Management:e.Management,Proxy:e.Proxy});
     main.append(grid('Endpoint settings',facts,[col('Section','section'),col('Field','field'),col('Value','value')],{filters:[['Sections',r=>r.section]]}));
@@ -423,13 +426,25 @@
       stats.Files++;stats.Bytes+=Number(f.Bytes)||0;
       if(limited(f)) stats.Limited++; else stats.Parsed++;
     }
-    main.append(el('div','metrics',
-      kpi(text(m.BundleType)+' files',fmt(files.length),fmt(missing.length)+' limited or inventory only','open'),
-      kpi('Analyzer errors',checks.length?fmt(errors):'—',fmt(checks.length)+' reported findings','alert',errors?'bad':''),
-      kpi('Warnings',checks.length?fmt(warnings):'—','Client Analyzer','diagnostics',warnings?'warn':''),
-      kpi('Onboarding IDs',s.OnboardingOrgMatches==null?'Unknown':s.OnboardingOrgMatches?'Match':'Mismatch','Current vs policy organisation','shield',s.OnboardingOrgMatches===false?'bad':'')));
+    const cards=el('div','metrics',kpi(text(m.BundleType)+' files',fmt(files.length),fmt(missing.length)+' limited or inventory only','open'));
+    if(checks.length) cards.append(
+      kpi('Analyzer errors',fmt(errors),fmt(checks.length)+' reported findings','alert',errors?'bad':''),
+      kpi('Warnings',fmt(warnings),'Client Analyzer','diagnostics',warnings?'warn':''),
+      kpi('Onboarding IDs',s.OnboardingOrgMatches==null?'Unknown':s.OnboardingOrgMatches?'Match':'Mismatch','Current vs policy organisation','shield',s.OnboardingOrgMatches===false?'bad':''));
+    else if(s.Activity) cards.append(
+      kpi('Indexed events',fmt(arr(s.Events).length),'All recorded providers','diagnostics'),
+      kpi('Detections',fmt(s.Activity.Detections),fmt(s.Activity.LinkedResponses)+' with linked responses','alert'),
+      kpi('Completed scans',fmt(s.Activity.CompletedScans),'Linked start and finish','scan','ok'));
+    else {
+      const observed=arr(cab.Findings),high=observed.filter(x=>x.Severity==='High').length;
+      cards.append(kpi('Observations',fmt(observed.length),fmt(high)+' high priority','alert',high?'bad':''),
+        kpi('Member hashes',fmt(files.filter(x=>x.Sha256).length),'SHA-256 recorded','lock','ok'),
+        kpi('Evidence areas',fmt(byScenario.size),'Grouped by purpose','map','purple'));
+    }
+    main.append(cards);
     if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
     if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
+    eventJump(s.Activity);
     showSupportFindings(cab);
     if(checks.length) main.append(grid('Client Analyzer findings',checks,[
       col('Severity','severity',v=>tag(text(v),lower(v)==='error'?'bad':lower(v)==='warning'?'warn':'info')),

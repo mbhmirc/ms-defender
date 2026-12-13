@@ -43,6 +43,11 @@ try {
     $predicate=($expected | ForEach-Object { 'EventRecordID='+[long]$_.Record }) -join ' or '
     & (Join-Path ([Environment]::SystemDirectory) 'wevtutil.exe') epl $channel $file "/q:*[System[($predicate)]]" *> $null
     if ($LASTEXITCODE) { throw 'Event export failed.' }
+    $stage='direct event file replay'
+    $direct=Import-MsDefenderSupportBundle -Path $file -OutputPath $dir -WarningAction SilentlyContinue
+    $single=Get-Content -LiteralPath $direct.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($single.ReportMetadata.BundleType -ne 'EVTX' -or $single.ReportMetadata.SourceSha256 -ne (Get-FileHash -LiteralPath $file).Hash -or
+        $single.SupportBundle.Events.Count -ne $expected.Count -or $single.SupportBundle.Activity.Limited) { throw 'Single EVTX replay mismatch.' }
     $stage='event ZIP replay'
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -61,10 +66,15 @@ try {
     }
     Write-Host "[PASS] Defender endpoint report and EVTX ZIP replay. Verified provider, event and record IDs for $($expected.Count) records."
     if ($positive) {
-        foreach ($source in 'Endpoint','SupportBundle') {
+        foreach ($source in 'Endpoint','SupportBundle','EVTX') {
             $stage="$source report verification"
-            if ($source -eq 'Endpoint') { $records=$live.Endpoint.Detections;$page=$report.HtmlReport }
-            else { $records=$bundle.Detections;$page=$report2.HtmlReport }
+            if ($source -eq 'Endpoint') { $results=$live.Endpoint;$page=$report.HtmlReport }
+            elseif ($source -eq 'EVTX') { $results=$single.SupportBundle;$page=$direct.HtmlReport }
+            else { $results=$bundle;$page=$report2.HtmlReport }
+            $records=$results.Detections
+            $incident=@($results.Activity.Incidents | Where-Object { $_.Link -eq $pair -and $_.Outcome -eq 'Protective action recorded' })
+            if ($incident.Count -ne 1 -or $incident[0].StartRecord -ne $Detection.Record -or $incident[0].EndRecord -ne $Action.Record -or
+                $null -eq $incident[0].ElapsedMs -or $incident[0].ElapsedMs -lt 0) { throw 'No verified response interval.' }
             $linked=@($records | Where-Object { $_.DetectionId -eq $pair -and $_.Record -in $Detection.Record,$Action.Record })
             $html=[IO.File]::ReadAllText($page)
             if ($linked.Count -ne 2 -or $linked.Id -notcontains 1116 -or $linked.Id -notcontains 1117 -or
@@ -74,7 +84,8 @@ try {
             Write-Host "[PASS] Detection and response preserved in $source JSON and HTML."
         }
     } else {
-        if ($bundle.Detections.Count -ne 0) { throw 'Unexpected detection from non-threat records.' }
+        if ($bundle.Detections.Count -ne 0 -or $single.SupportBundle.Detections.Count -ne 0 -or
+            $bundle.Activity.Detections -or $single.SupportBundle.Activity.ProtectiveResponses) { throw 'Unexpected detection from non-threat records.' }
         Write-Host '[PASS] Ordinary Defender events produced no false detection in the imported report.'
     }
 } catch {

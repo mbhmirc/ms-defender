@@ -22,6 +22,7 @@ try {
     .\tests\Test-ScanProfile.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1
+    .\tests\Test-EventAnalysis.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }

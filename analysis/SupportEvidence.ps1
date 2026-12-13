@@ -44,6 +44,10 @@ function Get-SupportBundleDetails {
     $software=[Collections.Generic.List[object]]::new()
     $events=[Collections.Generic.List[object]]::new()
     $detections=[Collections.Generic.List[object]]::new()
+    $activity=[Collections.Generic.List[object]]::new()
+    $rejected=0
+    $limited=$false
+    $hasLogs=$false
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
@@ -79,6 +83,7 @@ function Get-SupportBundleDetails {
                     }
                 }
                 'Event log' {
+                    $hasLogs=$true
                     if ($env:OS -ne 'Windows_NT') { $row.Status='Requires Windows'; break }
                     $log=[Diagnostics.Eventing.Reader.EventLogReader]::new($file,[Diagnostics.Eventing.Reader.PathType]::FilePath)
                     try {
@@ -86,21 +91,20 @@ function Get-SupportBundleDetails {
                         while ($event=$log.ReadEvent()) {
                             try {
                                 if (++$n -gt 500 -or $events.Count -ge 3000) { $row.Status='Truncated';break }
-                                $events.Add([pscustomobject]@{Log=$name;Provider=$event.ProviderName;Id=$event.Id
+                                $events.Add([pscustomobject]@{Log=$row.File;Provider=$event.ProviderName;Id=$event.Id
                                     Timestamp=if ($event.TimeCreated) { $event.TimeCreated.ToUniversalTime().ToString('u') } else { $null }
                                     Level=$event.Level;Record=$event.RecordId})
                             } finally { $event.Dispose() }
                         }
                     } finally { $log.Dispose() }
-                    if ($detections.Count -lt 1000) {
-                        $limit=[math]::Min(500,1000-$detections.Count)
-                        $hits=@(Read-DefenderDetections -FilePath $file -Limit $limit)
-                        foreach ($hit in $hits) {
-                            $hit | Add-Member NoteProperty Log $row.File
-                            $detections.Add($hit)
-                        }
-                        if ($hits.Count -eq $limit) { $row.Status='Truncated' }
-                    } else { $row.Status='Truncated' }
+                    $threatLimit=[math]::Min(500,1000-$detections.Count)
+                    $opLimit=[math]::Min(500,3000-($activity.Count-$detections.Count))
+                    $selection=Read-DefenderActivity -FilePath $file -Log $row.File -ThreatLimit $threatLimit -EventLimit $opLimit
+                    foreach ($hit in $selection.Detections) { $detections.Add($hit) }
+                    foreach ($v in $selection.Rows) { $activity.Add($v) }
+                    $rejected+=$selection.Rejected
+                    if ($selection.Limited) { $limited=$true; $row.Status='Truncated' }
+                    if ($selection.Rejected) { $row.Status='Partial event data' }
                 }
                 'Diagnostics' {
                     if ($name -eq 'MDEClientAnalyzer.txt') {
@@ -152,6 +156,7 @@ function Get-SupportBundleDetails {
             }
         } catch {
             $row.Status='Unreadable or malformed'
+            if ($row.Parser -eq 'Event log') { $limited=$true }
             # Avoid returning exception messages or paths from untrusted files.
             $errorType=$_.Exception.GetBaseException().GetType().Name
             if ($errorType -eq 'XmlException' -and $row.Parser -eq 'Structured XML' -and
@@ -202,6 +207,9 @@ function Get-SupportBundleDetails {
         Files=@($Inventory | Select-Object File,Bytes,ModifiedUtc,Sha256,Scenario,Parser,Status,Signals)
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
         Detections=$detections.ToArray()
+        Activity=if ($hasLogs -and $env:OS -eq 'Windows_NT') {
+            Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected
+        } else { $null }
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=$match
     }

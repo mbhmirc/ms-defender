@@ -31,6 +31,9 @@ function Export-MsDefenderWorkbook {
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
         TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
+        LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
+        OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream')
+        Detections=@('Timestamp','Id','Record','DetectionId','Threat','Outcome','Action','ActionId','ErrorCode','Log','Stream')
     }
     function Write-Part([string]$Name,[string]$Data) {
         $writer=[IO.StreamWriter]::new($zip.CreateEntry($Name).Open(),[Text.UTF8Encoding]::new($false))
@@ -84,6 +87,8 @@ function Export-MsDefenderWorkbook {
                 Write-Row $number (@('Host','Run')+$fields)
                 foreach ($report in $reports) {
                     $m=Get-Prop $report ReportMetadata
+                    $source=Get-Prop $report SupportBundle
+                    if (-not $source) { $source=Get-Prop $report Endpoint }
                     $items=switch ($name) {
                         Runs { $m }
                         ASR { Get-Prop (Get-Prop $report Endpoint) ASR }
@@ -91,12 +96,15 @@ function Export-MsDefenderWorkbook {
                         ScanRecords { Get-Prop (Get-Prop $report ScanProfile) Rows }
                         SupportFindings { Get-Prop (Get-Prop $report CABIntelligence) Findings }
                         SupportMembers { Get-Prop (Get-Prop (Get-Prop $report CABIntelligence) Manifest) Files }
+                        LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }
+                        OperationalEvents { Get-Prop (Get-Prop $source Activity) Events }
+                        Detections { Get-Prop $source Detections }
                         default { Get-Prop $report $name }
                     }
                     foreach ($item in $items) {
                         if (-not $item) { continue }
                         $number++
-                        $cells=@($m.ComputerName,$m.GeneratedAt)
+                        $cells=@((Get-Prop $m ComputerName),(Get-Prop $m GeneratedAt))
                         foreach ($field in $fields) { $cells+=,(Get-Prop $item $field) }
                         Write-Row $number $cells
                     }

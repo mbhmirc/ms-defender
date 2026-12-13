@@ -150,10 +150,10 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'insights.js')).Replace("`r`n","`n")
-    $code = $code.Replace('/*@@INSIGHTS@@*/', $extra)
-    $timing = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'timing.js')).Replace("`r`n","`n")
-    $code = $code.Replace('/*@@TIMING@@*/', $timing)
+    foreach ($part in 'insights','timing','events') {
+        $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
+        $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
+    }
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($code))) }
     finally { $sha.Dispose() }

@@ -20,6 +20,7 @@
     resources:'M2 12h5l3-9 4 18 3-9h5',
     fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
     support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
+    events:'M4 5h16M4 12h8M4 19h6 M19 11a5 5 0 1 0 .1 0 M19 14v2l2 1',
     endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
     exposure:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M12 7v5m0 4v.2',
     overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -246,7 +247,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -271,7 +272,7 @@
     nav.replaceChildren();
     for(const [key,value] of Object.entries(pages)) {
       if(!visible(key,report)) continue;
-      if(!nav.children.length || key==='exclusions') nav.append(el('h2','',['exclusions','exposure','endpoint'].includes(key)?'Security':'Analysis'));
+      if(!nav.children.length || key==='exclusions') nav.append(el('h2','',['exclusions','exposure','endpoint','events'].includes(key)?'Security':'Analysis'));
       const b=button(value,()=>go(key),'',key);
       if(key===view) b.setAttribute('aria-current','page');
       if(key==='compare' && reports.length>1) b.append(el('span','count',reports.length));
@@ -308,11 +309,12 @@
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
     if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
-    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,resources,compare,fleet,exclusions,endpoint,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,resources,compare,fleet,exclusions,endpoint,events:eventReview,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
   /*@@TIMING@@*/
+  /*@@EVENTS@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -699,7 +701,7 @@
     for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
     }
-    for(const [name,collection] of Object.entries({ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+    for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
       if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }

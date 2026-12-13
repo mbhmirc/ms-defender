@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'Detections.ps1')
+. (Join-Path $PSScriptRoot 'EventAnalysis.ps1')
 
 function Select-DefenderFields {
     param($Source,[string[]]$Names)
@@ -54,8 +55,11 @@ function Get-DefenderEndpointEvidence {
         try { $result.Management[$name]=Get-ItemPropertyValue -LiteralPath $paths[$name] -Name $name -ErrorAction Stop }
         catch { $result.Management[$name]=$null }
     }
-    try { $result.Detections=@(Read-DefenderDetections -Limit $Limit) }
-    catch { $missing.Add('Defender detection events') }
+    try {
+        $selected=Read-DefenderActivity -ThreatLimit $Limit -EventLimit $Limit
+        $result.Detections=$selected.Detections
+        $result.Activity=Get-DefenderEventAnalysis -Rows $selected.Rows -Truncated:$selected.Limited -Rejected $selected.Rejected
+    } catch { $missing.Add('Defender detection and activity events') }
     $channels=[ordered]@{
         Antivirus='Microsoft-Windows-Windows Defender/Operational'
         Sense='Microsoft-Windows-SENSE/Operational'

@@ -110,7 +110,7 @@ function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {
 function Import-MsDefenderSupportBundle {
     <#
     .SYNOPSIS
-        Read a Defender support CAB, Client Analyzer result ZIP or extracted directory.
+        Read a Defender support CAB, Client Analyzer result ZIP, EVTX or extracted directory.
         Produce a standalone local evidence report. No collection or elevation required.
     #>
     [CmdletBinding()]
@@ -208,10 +208,14 @@ function Import-MsDefenderSupportBundle {
         [void][IO.Directory]::CreateDirectory($staging)
         $base=$source.FullName
         if (-not $source.PSIsContainer) {
-            if ($source.Extension -notin '.zip','.cab') { throw 'Expected a ZIP, CAB or directory.' }
+            if ($source.Extension -notin '.zip','.cab','.evtx') { throw 'Expected a ZIP, CAB, EVTX or directory.' }
             if ($source.Length -gt 2GB) { throw 'Support archive exceeds 2 GiB.' }
             $digest=(Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
-            if ($source.Extension -eq '.cab') {
+            if ($source.Extension -eq '.evtx') {
+                $kind='EVTX'
+                Stage-Entry $source $source.Name $false
+                if ($inventory[0].Sha256 -and $inventory[0].Sha256 -ne $digest) { throw 'Event log changed while reading.' }
+            } elseif ($source.Extension -eq '.cab') {
                 $kind='CAB'
                 $base=Join-Path $folder 'cab'
                 Expand-DefenderCab $source.FullName $base $budget $limit
@@ -220,7 +224,7 @@ function Import-MsDefenderSupportBundle {
                 Read-ZipEntries $base ''
             }
         }
-        if ($kind -ne 'ZIP') {
+        if ($kind -notin 'ZIP','EVTX') {
             foreach ($item in (Read-BundleDirectory $base)) {
                 Stage-Entry $item ($item.FullName.Substring($base.Length).TrimStart('\','/')) $false
             }
