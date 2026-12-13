@@ -50,19 +50,34 @@ jobs:
           path: tests/results/ci/offline_fixture_test_result.json
           if-no-files-found: warn
 
-  windows-capture:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '89b3ca8c5fba5653a8347d4ba170a55918356589' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
-    name: One-off read-only capture (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
+  macos-sampling:
+    name: macOS process sampler and history
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native process reads and a history round trip
+        shell: pwsh
+        run: |
+          Import-Module ./MSDefender/MSDefender.psd1 -Force
+          $out = Join-Path $env:RUNNER_TEMP 'history'
+          $samples = @(Watch-MsDefenderPerformance -HistoryDirectory $out -DurationSeconds 4 -IntervalSeconds 1 -Detail -LiveDashboard)
+          if ($samples.Count -lt 2 -or $samples[0].Cores -lt 1 -or $samples[0].Groups.Count -lt 1) { throw 'macOS sampler failed' }
+          $page = Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddMinutes(-1))
+          if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
+          Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
+
+  windows-arm-attribution:
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'aa337a7a66265f864c168bf2c8e154970c5486e5' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
+    name: One-off active protection attribution check
+    runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Record once and verify outputs without changing Defender settings
+      - name: Require existing active protection and verify timed scan rows
         shell: powershell
-        run: .\tests\Test-Capture.ps1 -OutputRoot $env:RUNNER_TEMP
+        run: .\tests\Test-Capture.ps1 -OutputRoot $env:RUNNER_TEMP -RequireAttribution -RecordingSeconds 30

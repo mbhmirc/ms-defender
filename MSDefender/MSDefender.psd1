@@ -17,6 +17,8 @@
         'Invoke-MsDefenderFleet'
         'Import-MsDefenderRecording'
         'Import-MsDefenderExposure'
+        'Export-MsDefenderWorkbook'
+        'New-MsDefenderReview'
         'Invoke-MsDefenderPerformanceAudit',
         'Invoke-MsDefenderSingleRun',
         'Invoke-MsDefenderValidationLoop',

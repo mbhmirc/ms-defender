@@ -12,14 +12,17 @@ function Get-DefenderProcessGroup([string]$Name) {
 }
 
 function ConvertTo-DefenderSample {
-    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail)
+    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail, [switch]$Mac)
     $groups = @{}
     $top = @()
     $engine = $null
     foreach ($row in $Processes) {
         if (-not $row -or $row.Name -in '_Total','Idle') { continue }
         $name = $row.Name -replace '#\d+$',''
-        $group = Get-DefenderProcessGroup $name
+        $isEngine = if ($Mac) { $name -in 'wdavdaemon','wdavdaemon_unprivileged' } else { $name -eq 'MsMpEng' }
+        $group = if ($Mac) {
+            if ($name -match '^(wdavdaemon(?:_.*)?|telemetryd_v\d+|com\.microsoft\.wdav\..+|mdatp)$') { 'Defender' } else { 'Other' }
+        } else { Get-DefenderProcessGroup $name }
         if (-not $Detail -and $group -ne 'Defender') { continue }
         if (-not $groups.ContainsKey($group)) {
             $groups[$group] = [ordered]@{ Group=$group; Cpu=0.0; MiB=0.0; IoMiBs=0.0; Count=0 }
@@ -34,7 +37,7 @@ function ConvertTo-DefenderSample {
         if ($null -ne $pct -and $pct -ge 0 -and $pct -le 100 -and $null -ne $g.Cpu) { $g.Cpu += $pct } else { $g.Cpu = $null }
         if ($null -ne $mb -and $null -ne $g.MiB) { $g.MiB += $mb } else { $g.MiB = $null }
         if ($null -ne $io -and $null -ne $g.IoMiBs) { $g.IoMiBs += $io } else { $g.IoMiBs = $null }
-        if ($name -eq 'MsMpEng' -and $null -ne $pct -and $pct -le 100) { $engine = [double]$engine + $pct }
+        if ($isEngine -and $null -ne $pct -and $pct -le 100) { $engine = [double]$engine + $pct }
         if ($Detail -and $null -ne $pct -and $pct -gt 0) {
             $top += [pscustomobject]@{ Name=$name; Group=$group; Cpu=[Math]::Round($pct,2); MiB=$mb; IoMiBs=$io }
         }
@@ -73,7 +76,11 @@ function Get-MsDefenderResourceSample {
     #>
     [CmdletBinding()]
     param([switch]$Detail)
-    if ($env:OS -ne 'Windows_NT') { throw 'Windows CIM counters are required. Use the macOS collector on a Mac.' }
+    if ($PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS) {
+        . (Join-Path $PSScriptRoot 'Mac.ps1')
+        return Get-MacDefenderSample -Detail:$Detail
+    }
+    if ($env:OS -ne 'Windows_NT') { throw 'Resource sampling requires Windows or macOS.' }
     $query = @{ ErrorAction='Stop'; OperationTimeoutSec=5 }
     $cpu = $memory = $processes = $null
     try { $cpu = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -Property PercentProcessorTime @query).PercentProcessorTime } catch { Write-Verbose $_ }

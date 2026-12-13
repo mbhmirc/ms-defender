@@ -7,7 +7,7 @@
     results directory and never publish it as a CI artifact.
 #>
 [CmdletBinding()]
-param([string]$OutputRoot, [switch]$ProbeOnly)
+param([string]$OutputRoot, [switch]$ProbeOnly, [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -18,6 +18,9 @@ $state = if ($service) { [string]$service.Status } else { 'Unavailable' }
 $cmdlets = @(Get-Command New-MpPerformanceRecording, Get-MpPerformanceReport -ErrorAction SilentlyContinue)
 $ready = $admin -and $state -eq 'Running' -and $cmdlets.Count -eq 2
 Write-Host "Elevated=$admin DefenderService=$state PerformanceCmdlets=$($cmdlets.Count)"
+$active=try { (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled -eq $true } catch { $false }
+Write-Host "Real-time protection confirmed active=$active"
+if ($RequireAttribution -and -not $active) { throw 'Attribution needs active real-time protection. No capture was started.' }
 if ($ProbeOnly) {
     if ($env:GITHUB_OUTPUT) { "ready=$($ready.ToString().ToLowerInvariant())" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
     if (-not $ready) { Write-Warning 'Live trace unavailable on this image. Capture skipped.' }
@@ -41,7 +44,7 @@ $probe=Get-MsDefenderResourceSample -Detail
 Write-Host "[PASS] Preflight. CPU counter present=$($null -ne $probe.DefenderCpu)."
 $global:LASTEXITCODE = 0
 try {
-    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds 20 -TopN 15 -ValidateLoad -AIMode -NoOpenReport -OutputRoot $dir *> $log
+    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds $RecordingSeconds -TopN 15 -ValidateLoad -AIMode -NoOpenReport -OutputRoot $dir *> $log
 }
 catch {
     $errorType = $_.Exception.GetType().Name
@@ -73,7 +76,7 @@ foreach ($file in $meta.RecordingFile, $meta.TranscriptLog, $meta.AIExportFile, 
 if ($meta.MinDurationMs -ne 0) { throw 'Default collection filtered short scans.' }
 $rows = @($report.PerformanceImpactTable | Where-Object { $null -ne $_ })
 Write-Host "[PASS] ETL, JSON, HTML, transcript and AI outputs present. Ranked rows=$($rows.Count). Fresh CAB=$($meta.CABSnapshot.Fresh)."
-if (-not $rows.Count) { Write-Warning 'No scans met the duration filter. Attribution was not exercised.' }
+if (-not $rows.Count) { Write-Warning 'Defender returned no ranked scans. Live attribution is inconclusive.' }
 
 $summary = Get-Content -LiteralPath (Join-Path $dir 'run_summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($summary.ExitCode -or $summary.JsonReport -ne $reports[0].FullName -or $summary.MinDurationMs -ne 0) {
@@ -100,14 +103,18 @@ if (@($report.ResourceSamples | Where-Object { $_.AtMs -lt $meta.RecordingStartU
 Write-Host "[PASS] Defender and host counters verified in the recording window. Samples=$($report.ResourceSummary.DefenderCpuSamples)."
 Import-Module (Join-Path $root 'MSDefender\MSDefender.psd1') -Force
 try {
-    $replay=Import-MsDefenderRecording -Path $meta.RecordingFile -OutputPath (Join-Path $dir replay) -TopN 15 -RecordingSeconds 20 -WarningAction SilentlyContinue
+    $replay=Import-MsDefenderRecording -Path $meta.RecordingFile -OutputPath (Join-Path $dir replay) -TopN 15 -RecordingSeconds $RecordingSeconds -WarningAction SilentlyContinue
     $saved=Get-Content -LiteralPath $replay.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
     $scans=@($saved.PerformanceImpactTable | Where-Object Category -EQ 'Scan')
     if ($scans.Count -ne $rankedScans.Count -or -not (Test-Path -LiteralPath $replay.HtmlReport)) { throw 'Replay mismatch' }
-    $aligned=@($saved.TopScanContexts | Where-Object { $_.StartUnixMs -ge $meta.RecordingStartUnixMs -and $_.StartUnixMs -le $meta.RecordingStartUnixMs + 22000 })
+    $aligned=@($saved.TopScanContexts | Where-Object { $_.StartUnixMs -ge $meta.RecordingStartUnixMs -and $_.StartUnixMs -le $meta.RecordingStartUnixMs + 1000*($RecordingSeconds+2) })
     Write-Host "[PASS] Existing trace replayed offline. Timed scan starts in window=$($aligned.Count)."
 } catch {
     $type=$_.Exception.GetType().Name
     $line=$_.InvocationInfo.ScriptLineNumber
     throw "Offline replay failed at line $line ($type). Raw evidence kept local."
+}
+
+if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count)) {
+    throw 'Attribution requires non-empty ranked scans with timestamps inside the window.'
 }

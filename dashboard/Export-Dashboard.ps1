@@ -12,7 +12,7 @@ function Read-DefenderReport {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
-    foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','FleetErrors') {
+    foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors') {
         if ($fields[$key] -and $null -ne $report.$key -and $report.$key -isnot [array]) {
             throw "Expected an array for $key in $Path"
         }
@@ -136,7 +136,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure',
-                'Endpoint','WorkloadMeasurement','WithheldEvidence','Exposure','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','WithheldEvidence','Reviews','Exposure','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view

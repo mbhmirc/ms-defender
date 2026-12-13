@@ -1637,6 +1637,10 @@ $jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object
         }
     })
 
+$jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
+$jsonData.ReportMetadata['AttributionStatus']=if ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
+    elseif ($script:impactTableRows.Count) { 'Rankings only' }
+    else { 'Inconclusive' }
 $jsonData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
 Write-OK "Updated JSON report: $jsonFile"
 
@@ -1690,6 +1694,8 @@ if ($AIMode) {
             ScanSkips            = Get-Prop $cabIntel 'ScanSkips'
             RecentDetections     = Get-Prop $cabIntel 'RecentDetections'
         }
+        ResourceSummary = $resourceSummary
+        ResourcePressure = $pressure
         ExclusionSuggestions = $jsonData.ExclusionSuggestions
         SuppressedCandidates = $jsonData['SuppressedCandidates']
         TopScanContexts      = @($script:topScanContexts | Select-Object -First 12)
@@ -1813,7 +1819,10 @@ Write-Info "Transcript log          : $script:transcriptFile"
 Write-Info "Exclusion source        : $exclusionSource"
 Write-Host ""
 
-if ($highCount -gt 0) {
+if (-not $script:impactTableRows.Count) {
+    Write-Warn "Inconclusive. No ranked scans were returned. Check active real-time protection, workload timing and filters."
+}
+elseif ($highCount -gt 0) {
     if ($script:suggestions.Count -gt 0) {
         Write-Warn "$highCount HIGH-impact item(s) detected. Review the scan evidence before considering any change."
     }

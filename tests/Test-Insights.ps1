@@ -18,6 +18,10 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
         catch { if ($_.Exception.Message -like "*$Expected*") { $checks.Add($Expected);return };throw }
         throw "Expected rejection for $Expected"
     }
+    $mac=ConvertFrom-MacProcessSample @(' 64.0 1024 /opt/mdatp/wdavdaemon_unprivileged','32,0 2048 /opt/mdatp/wdavdaemon','16.0 4096 /usr/app/Other') 8 100 -Detail
+    Check ($mac.HostCpu -eq 14 -and $mac.EngineCpu -eq 12 -and $mac.DefenderMiB -eq 3) 'macOS process scaling'
+    Check ($null -eq $mac.DefenderIoMiBs -and $null -eq $mac.HostRam) 'unreported macOS readings remain unknown'
+    Reject { ConvertFrom-MacProcessSample @('bad row') 4 100 } 'No readable macOS'
     $memory=@{TotalVisibleMemorySize=8192;FreePhysicalMemory=2048}
     $processes=@(foreach ($name in 'MsMpEng','MsSense','chrome#1','frxsvc','CtxApp','WINWORD','svchost','build','Idle','_Total') {
         [pscustomobject]@{Name=$name;PercentProcessorTime=80;WorkingSet=8MB;IOReadBytesPersec=1MB;IOWriteBytesPersec=2MB}
@@ -137,7 +141,30 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check ($snapshot.Exposure.Records[0].Score -eq 9.3 -and $snapshot.Exposure.Records[1].Severity -eq 'Low') 'severity and numeric fields'
     Reject {Import-MsDefenderExposure -Path $one.JsonReport -OutputPath $dir} 'Expected DeviceName'
     Reject {Export-MsDefenderDashboard -ReportPath $import.JsonReport -OutputPath $page.FullName -Redact} 'restricted data'
-    foreach ($pair in @(@('exposure',$import.HtmlReport),@('history',$window.HtmlReport),@('fleet',$fleet.HtmlReport),@('benchmark',$two.HtmlReport),@('endpoint',$diag.HtmlReport))) {
+    $plan=@{Ticket='Case 125';Owner='review-private';Reason='Confirm matched run';ReviewBy=[datetimeoffset]::UtcNow.AddDays(7);OutputPath=$dir}
+    $review=New-MsDefenderReview @plan -ReportPath $two.JsonReport -Decision Investigate
+    $next=New-MsDefenderReview @plan -ReportPath $review.JsonReport -Decision Retest
+    $log=Read-DefenderReport $next.JsonReport
+    Check ($log.Reviews.Count -eq 2 -and $log.Reviews[1].ReportSha256 -eq (Get-FileHash -LiteralPath $review.JsonReport).Hash) 'review provenance and follow-up'
+    Reject { New-MsDefenderReview @plan -ReportPath $review.JsonReport -Decision Keep -RollbackPlan 'Restore prior policy' } 'matched non-demo'
+    $shared=Export-MsDefenderDashboard -ReportPath $review.JsonReport -OutputPath (Join-Path $dir shared.html) -Redact
+    Check (-not [IO.File]::ReadAllText($shared.FullName).Contains('review-private')) 'review and owner redaction'
+    $sheet=Join-Path $dir 'review.xlsx'
+    $special=Read-DefenderReport $replay.JsonReport
+    $special.PerformanceImpactTable[0].Item='=1+1 <tag> & "quotes"'
+    $safe=Save-DefenderReport $special $dir
+    $book=Export-MsDefenderWorkbook -ReportPath $safe.JsonReport,$window.JsonReport,$import.JsonReport -OutputPath $sheet
+    Check ($book.Length -gt 1024) 'real workbook written'
+    Reject { Export-MsDefenderWorkbook -ReportPath $safe.JsonReport -OutputPath $sheet } 'already exists'
+    $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($sheet),[IO.Compression.ZipArchiveMode]::Read)
+    try {
+        $reader=[IO.StreamReader]::new($zip.GetEntry('xl/worksheets/sheet3.xml').Open())
+        try { $xml=[xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+        $cells=$xml.worksheet.sheetData.row[1].c
+        Check ($cells[3].t -eq 'inlineStr' -and $cells[3].is.t.InnerText -eq $special.PerformanceImpactTable[0].Item) 'workbook formula text and XML escaping'
+        Check ($cells[4].v -eq '123.45') 'invariant numeric cell'
+    } finally { $zip.Dispose() }
+    foreach ($pair in @(@('review',$next.HtmlReport),@('exposure',$import.HtmlReport),@('history',$window.HtmlReport),@('fleet',$fleet.HtmlReport),@('benchmark',$two.HtmlReport),@('endpoint',$diag.HtmlReport))) {
         Copy-Item -LiteralPath $pair[1] -Destination (Join-Path (Split-Path $dir -Parent) ($pair[0]+'.html')) -Force
     }
     Write-Host "[PASS] $($checks.Count) resource, history, evidence, benchmark, diagnostics, replay, fleet and exposure checks."

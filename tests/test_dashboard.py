@@ -160,6 +160,7 @@ def insights(page, root):
     root = root.parent / "insights"
     for filename, title, evidence in [
         ("exposure", "Exposure", "Update editor"),
+        ("review", "Resources", "Case 125"),
         ("history", "Resources", "72%"),
         ("fleet", "Fleet", "Invalid or missing report"),
         ("benchmark", "Compare runs", "Workload verification"),

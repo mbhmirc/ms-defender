@@ -287,6 +287,14 @@
     const heading=el('div','heading',el('div','',el('h1','',titles[view]),meta));
     if(view==='overview'&&(!m.Redacted||reports.length>1)) heading.append(button('Compare runs',()=>go('compare'),'primary','compare'));
     main.replaceChildren(heading);
+    if(!m.Redacted && arr(report.Reviews).length) {
+      const entries=arr(report.Reviews).slice().reverse();
+      const last=entries[0],due=Date.parse(text(last.ReviewByUtc).replace(' ','T'));
+      if(last.Decision!=='Closed' && due<Date.now()) main.append(notice('Review overdue · '+text(last.Ticket)+' · '+text(last.Owner),'bad'));
+      main.append(grid('Decision history',entries,[openCol('Ticket','Ticket',r=>detail(text(r.Ticket),
+        descriptions(Object.entries(r)))),col('Owner','Owner'),col('Decision','Decision'),col('Reason','Reason'),
+        col('Review by','ReviewByUtc'),col('Verification',r=>r.Verification?.Verdict)],{sub:'Select a ticket for the rollback plan and evidence hashes. Decisions are records only. No settings have been applied.'}));
+    }
     if(m.Redacted) main.append(notice('Identifiers are aliases. Diagnostics, scan contexts and policy details were omitted.','info'));
     if(m.SyntheticWorkload===true) main.append(notice('Synthetic workload enabled. Use this run for validation only. Repeat with the affected workload before changing policy.'));
     if(m.CABSnapshot?.StaleFallbackUsed) main.append(notice('The support CAB predates this recording. Its settings and events may be out of date.'));
@@ -327,7 +335,7 @@
         fmt(s.DefenderCpuSamples)+' usable readings · '+(report.ResourcePressure?.Status||'Open the timeline to inspect activity'),
         button('View resources',()=>go('resources'),'link','next'))));
     }
-    if (!rows.length) main.append(notice('No performance rows were returned. Confirm that the workload ran during capture and check the minimum scan duration.'));
+    if (!rows.length) main.append(notice('No performance rows were returned. Attribution is inconclusive. Confirm active real-time protection, workload timing and scan filters.'));
     if (rows.length) {
       const area=el('div','bars');
       const metric=segments('Rank by',['Time','Scans'],'Time',bars);
@@ -439,11 +447,19 @@
     // Calendar arithmetic without converting the endpoint's wall time to browser time.
     const dated=scans.map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
     if(dated.length>1) {
-      const bins=Array(32).fill(0);
+      const volumes=new Map();
+      const by=r=>text(r.ProcessPath||r.ProcessImage||'Unattributed');
+      for(const [row] of dated) volumes.set(by(row),(volumes.get(by(row))||0)+row.DurationMs);
+      const keys=[...volumes.keys()].sort((a,b)=>volumes.get(b)-volumes.get(a)).slice(0,5);
+      if(volumes.size>keys.length) keys.push('Other processes');
+      const bins=Array.from({length:32},()=>keys.map(()=>0));
       const first=Math.min(...dated.map(x=>x[1])),last=Math.max(...dated.map(x=>x[1]));
-      dated.forEach(([r,t])=>{bins[Math.floor(31*(t-first)/(last-first||1))]+=r.DurationMs;});
+      dated.forEach(([r,t])=>{
+        const i=keys.indexOf(by(r)),b=Math.floor(31*(t-first)/(last-first||1));
+        bins[b][i<0?5:i]+=Math.max(0,r.DurationMs);
+      });
       const chart=svg('svg',{class:'timeline',viewBox:'0 0 800 155',role:'img','aria-label':'Top scan durations grouped by start time'});
-      const max=Math.max(...bins,1);
+      const max=Math.max(...bins.map(values=>values.reduce((a,b)=>a+b,0)),1);
       for(let i=0;i<3;i++) {
         const y=122-i*54;
         chart.append(svg('line',{x1:70,x2:795,y1:y,y2:y}));
@@ -451,15 +467,25 @@
         tick.textContent=duration(max*i/2);
         chart.append(tick);
       }
-      bins.forEach((value,i)=>{
-        const h=108*value/max;
-        const bar=svg('rect',{x:72+i*22.5,y:122-h,width:16,height:h,rx:3});
-        const title=svg('title',{});
-        title.textContent=duration(value);
-        bar.append(title);chart.append(bar);
+      bins.forEach((values,i)=>{
+        let y=122;
+        values.forEach((value,j)=>{
+          if(!value) return;
+          const h=108*value/max;
+          y-=h;
+          const bar=svg('rect',{x:72+i*22.5,y,width:16,height:h,rx:2});
+          bar.style.fill='var(--c'+(j+1)+')';
+          const title=svg('title',{});
+          title.textContent=keys[j]+' · '+duration(value);
+          bar.append(title);chart.append(bar);
+        });
       });
+      const legend=el('div','run-times',...keys.map((key,i)=>{
+        const dot=el('i','swatch');dot.style.background='var(--c'+(i+1)+')';
+        const item=el('span','label',dot,file(key));item.title=key;return item;
+      }));
       const time=t=>new Date(t).toISOString().slice(11,19);
-      main.append(panel(head('Scan activity','Top scan durations grouped by start time. Gaps can reflect the capture filter.'),body(chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
+      main.append(panel(head('Scan activity','Ranked scan time by process and start time. Gaps can reflect the capture filter.'),body(legend,chart,el('div','line',hint(time(first)),hint('Host time'),hint(time(last))))));
     }
     main.append(grid('Scan contexts',scans,[
       openCol('Target','TargetPath',showScan,'path'),col('Process',r=>r.ProcessPath||r.ProcessImage),timeCol('Duration','DurationMs'),
@@ -652,7 +678,7 @@
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
     if(!report?.ReportMetadata || typeof report.ReportMetadata!=='object' || report.ReportMetadata.Redacted || report.HandoffVersion ||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
-    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','FleetErrors']) {
+    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
     }
     for(const [name,collection] of Object.entries({Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,

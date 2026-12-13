@@ -91,9 +91,14 @@ function Measure-MsDefenderWorkload {
         $digest=[BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','')
     } finally { $hash.Dispose() }
     $windows=$env:OS -eq 'Windows_NT'
+    $mac=$PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS
     $rtp=$null
     if ($windows) {
         try { $rtp=(Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { Write-Verbose $_ }
+    }
+    if ($mac -and (Test-Path -LiteralPath '/usr/local/bin/mdatp' -PathType Leaf)) {
+        $mode=& /usr/local/bin/mdatp health --field real_time_protection_enabled 2>$null
+        if ($LASTEXITCODE -eq 0 -and $mode -in 'true','false') { $rtp=[bool]::Parse($mode) }
     }
     $job=$null
     $samples=@()
@@ -102,7 +107,7 @@ function Measure-MsDefenderWorkload {
     try {
         for ($i=-$Warmup;$i -lt $Iterations;$i++) {
             if ($i -eq 0) {
-                if ($windows) { $job=Start-DefenderSampler -IntervalSeconds 1 }
+                if ($windows -or $mac) { $job=Start-DefenderSampler -IntervalSeconds 1 }
                 $start=[datetimeoffset]::UtcNow
             }
             $global:LASTEXITCODE=0
