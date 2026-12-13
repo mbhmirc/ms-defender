@@ -31,7 +31,8 @@ function Get-BundleParser([string]$Name) {
         '\.blg$' { return 'Counter log' }
         '\.(pcapng|pcap|npcap)$' { return 'Network capture' }
         '\.(dmp|mdmp|pml)$' { return 'Binary metadata' }
-        default { return 'Inventory only' }
+        '\.(htm|html|mht|mhtml|xsl|xslt|js|vbs|cmd|bat|ps1|psm1|psd1|exe|dll|msi|lnk|url|com|zip|cab|jpg|gif|png|bmp|mp4)$' { return 'Inventory only' }
+        default { return 'File metadata' }
     }
 }
 
@@ -185,7 +186,7 @@ function Import-MsDefenderSupportBundle {
             Parser=$parser;Status='Inventory only';Signals=$null;Location=$null}
         $inventory.Add($row)
         if ($parser -eq 'Inventory only') { return }
-        if ($Entry.Length -gt $limit -and $parser -in 'Network capture','Binary metadata','Trace index','Counter log','Event log','Network CAB','Nested ZIP') {
+        if ($Entry.Length -gt $limit -and $parser -in 'File metadata','Network capture','Binary metadata','Trace index','Counter log','Event log','Network CAB','Nested ZIP') {
             $row.Status='Over limit'
             return
         }
@@ -255,6 +256,23 @@ function Import-MsDefenderSupportBundle {
             } else { $state.Wfp.Status='Requires Windows' }
         }
         if (-not $inventory.Count) { throw 'The support bundle is empty.' }
+        # One ZIP can carry its own settings file as well as a CAB snapshot.
+        # Never choose which conflicting policy was effective by enumeration order.
+        $snapshots=@($inventory | Where-Object {
+            $_.Parser -eq 'Defender state' -and $_.Status -eq 'Selected' -and
+            [IO.Path]::GetFileName($_.Location) -eq 'MPSupportEffectiveConfig.json'
+        })
+        if ($snapshots.Count -gt 1) {
+            $digests=@($snapshots | ForEach-Object { (Get-FileHash -LiteralPath $_.Location -Algorithm SHA256).Hash } | Sort-Object -Unique)
+            if ($digests.Count -gt 1) {
+                foreach ($snap in $snapshots) {
+                    $snap.Status='Conflicting snapshots'
+                    $snap.Signals='Effective settings withheld. Import the different snapshots separately.'
+                    # Only remove the staged copy, never the source.
+                    [IO.File]::Delete($snap.Location)
+                }
+            }
+        }
         $issues=@()
         $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -WarningVariable issues -WarningAction SilentlyContinue
         $details=Get-SupportBundleDetails $inventory

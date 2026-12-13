@@ -110,6 +110,32 @@ function Get-FileSignals {
     $n=0
     switch ($Parser) {
         'Network capture' { return Get-NetworkCaptureSummary $Path }
+        'File metadata' {
+            $file=[IO.File]::OpenRead($Path)
+            try {
+                $buf=[byte[]]::new(512)
+                $size=$file.Read($buf,0,$buf.Length)
+                $prefix=[Text.Encoding]::ASCII.GetString($buf,0,$size)
+                $kind=switch -Regex ($prefix) {
+                    '^SQLite format 3\x00' { 'SQLite';break }
+                    '^MSCF' { 'Cabinet';break }
+                    '^PK\x03\x04' { 'ZIP';break }
+                    '^ElfFile\x00' { 'EVTX';break }
+                    '^regf' { 'Registry hive';break }
+                    '^MDMP|^PAGE(DUMP|DU64)' { 'Dump';break }
+                    '^MZ' { 'Windows executable';break }
+                    '^PML_' { 'Process Monitor';break }
+                    { $size -ge 3 -and $buf[0] -eq 31 -and $buf[1] -eq 139 -and $buf[2] -eq 8 } { 'Gzip';break }
+                    default {
+                        if ($prefix.Replace("`0",'') -match '^[?\s]*[{\[]') { 'Structured text prefix' }
+                        elseif ($prefix.Replace("`0",'') -match '^[?\s]*<') { 'Markup prefix' }
+                        elseif ($prefix.Replace("`0",'') -notmatch '[\x01-\x08\x0e-\x1f]' -and $prefix -match '[a-z]{3}') { 'Text-like prefix' }
+                        else { 'Unidentified binary' }
+                    }
+                }
+            } finally { $file.Dispose() }
+            return "$kind. SHA-256 $((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash)"
+        }
         'Binary metadata' {
             $file=[IO.File]::OpenRead($Path)
             try {
@@ -131,6 +157,21 @@ function Get-FileSignals {
             return "Providers in sample $($providers.Count), events read $n (limit 2001)"
         }
         'Counter log' {
+            # Import-Counter is a Windows PowerShell cmdlet. Its PS7
+            # compatibility proxy can lose nested samples during remoting.
+            # Project inside 5.1 and transport only the final summary string.
+            if ($PSVersionTable.PSEdition -ne 'Desktop') {
+                $exe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+                $summary=& $exe -NoProfile -NonInteractive -Command {
+                    param($Reader,$InputFile)
+                    $ErrorActionPreference='Stop'
+                    $ProgressPreference='SilentlyContinue'
+                    . $Reader
+                    Get-FileSignals -Path $InputFile -Parser 'Counter log'
+                } -Args $PSCommandPath,$Path 2>$null
+                if ($LASTEXITCODE -or $summary -notmatch '^Samples \d+ ') { throw 'Counter sample unavailable.' }
+                return [string]$summary
+            }
             $cpu=[Collections.Generic.List[double]]::new()
             $engine=[Collections.Generic.List[double]]::new()
             Import-Counter -Path $Path -MaxSamples 600 -ErrorAction Stop | ForEach-Object {
@@ -150,7 +191,9 @@ function Get-FileSignals {
             $opt=[Xml.XmlReaderSettings]::new()
             $opt.DtdProcessing=[Xml.DtdProcessing]::Prohibit
             $opt.XmlResolver=$null
-            $opt.MaxCharactersInDocument=16MB
+            $opt.MaxCharactersInDocument=64MB
+            # Windows setup logs can contain multiple sibling XML fragments.
+            if ($leaf -in 'diagerr.xml','diagwrn.xml') { $opt.ConformanceLevel=[Xml.ConformanceLevel]::Fragment }
             $file=[IO.File]::OpenRead($Path)
             try {
                 $reader=[Xml.XmlReader]::Create($file,$opt)
@@ -158,7 +201,11 @@ function Get-FileSignals {
                     while ($reader.Read()) {
                         if ($reader.NodeType -ne [Xml.XmlNodeType]::Element) {continue}
                         $n++
-                        if ($reader.LocalName -in 'Warning','Error','Policy','Rule','Setting','AppConfig','Mitigation','Filter','Event','Provider') { $counts[$reader.LocalName]+=1 }
+                        if ($counts.Count -lt 100 -and $reader.LocalName -in 'Warning','Error','Policy','Rule','Setting','AppConfig','Mitigation','Filter','Event','Provider','item','filterKey','subLayerKey','calloutKey','providerKey','Action','MitigationPolicy','LogEntry') { $counts[$reader.LocalName]+=1 }
+                        if ($reader.LocalName -in 'entry','LogEntry','Event') {
+                            $severity=$reader.GetAttribute('level')
+                            if ($severity -in 'error','warning','info','critical') { $counts["Level $severity"]+=1 }
+                        }
                     }
                 } finally { $reader.Dispose() }
             } finally { $file.Dispose() }
@@ -194,6 +241,16 @@ function Get-FileSignals {
             foreach ($raw in [IO.File]::ReadLines($Path)) {
                 $n++
                 $line=$raw.Replace("`0",'').Trim()
+                if ($line -match '^\[?(?:HKLM\\|HKEY_LOCAL_MACHINE\\|HKEY_USERS\\)') { $counts['Registry keys']+=1 }
+                if ($line -match '^"[^"]{1,512}"=(dword|hex|"|qword)') { $counts['Registry values']+=1 }
+                if ($line -match '\sREG_(DWORD|QWORD|SZ|MULTI_SZ|EXPAND_SZ|BINARY)\s') { $counts['Registry values']+=1 }
+                if ($line -match '^"?(OnboardingState|DisableLocalAdminMerge|HideExclusionsFromLocalAdmins|TPExclusions|ForceUseProxyOnly|ProxyEnable|EnableControlledFolderAccess|PUAProtection|DisableRealtimeMonitoring|EnableNetworkProtection)"?=dword:([a-f0-9]{1,8})$') {
+                    $counts[$Matches[1]]='0x'+$Matches[2]
+                }
+                if ($line -match '^(?:Return code|Exit code|Result code|Error code)\s*[:=]\s*(0x[a-f0-9]{1,8}|[0-9]{1,10})\b') { $counts['Last result code']=$Matches[1] }
+                if ($line -match '^(?:Results Summary:|No infection found|No threats found|Infection found|Successfully Submitted|Scan started|Scan completed)\b') { $counts['Scan markers']+=1 }
+                if ($line -match '^(?:ServiceName|SERVICE_NAME)\s*:\s*(sense|windefend|wdnissvc|securityhealthservice)$') { $counts["Service $($Matches[1])"]='present' }
+                if ($line -match '^(?:STATE\s*:\s*\d+\s+|Status\s*:\s*)(RUNNING|STOPPED|START_PENDING|STOP_PENDING)\b') { $counts[$Matches[1]]+=1 }
                 if ($isTls) {
                     if ($line -match '^(?:HKEY_|HKLM|Registry::|\[HKEY_)') {
                         $protocol=$null

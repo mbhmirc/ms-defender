@@ -117,7 +117,11 @@ function Get-SupportPolicyEvidence {
             if ($line -match '^(\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T]\d{1,2}:\d\d:\d\d(?:\.\d+)?(?: [AP]M|Z)?)') {
                 $stamp=$Matches[1];$active=$false
             }
-            if ($line -match '\b5007\b' -and $line -notmatch '^(Old|New) Value:') { $active=$true;$events++ }
+            # IDs can appear in paths, versions or explanatory text. Accept only
+            # an event field or the timestamped header used by MpSupportFiles.
+            if ($line -match '^(?:Event\s*ID\s*[:=]\s*5007\b|5007$|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T].{0,100}\b5007\b)') {
+                $active=$true;$events++
+            }
             if (-not $active -or $line -notmatch '^(Old|New) Value:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)$') { continue }
             $side=$Matches[1]
             $source=if ($Matches[2]) { 'Policy registry' } else { 'Local registry' }

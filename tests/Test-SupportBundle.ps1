@@ -101,6 +101,10 @@ $members+=@(
     @('WdatpInfo.txt','OnboardingState REG_DWORD 0x1'),
     @('Procmonlog.csv',"Operation,Result,Path`nReadFile,SUCCESS,do-not-copy`nReadFile,ACCESS DENIED,do-not-copy"),
     @('Procmonlog.pml','PML_do-not-copy'),
+    @('Defender/blob.bin','do-not-copy'),
+    @('Defender/data.db',"SQLite format 3`0do-not-copy"),
+    @('Defender/SecurityHealthRegistry.txt','"OnboardingState"=dword:00000001'),
+    @('Defender/diagerr.xml','<Entry level="error"/><Entry level="warning"/>'),
     @('sense.dmp','MDMPdo-not-copy'),
     @('WfpState.xml','<State><Filter/><Filter/><Provider name="do-not-copy"/></State>'),
     @('Events.json','[{"severity":"Warning","name":"do-not-copy"},{"status":"failed"}]'),
@@ -125,6 +129,9 @@ foreach ($flag in $flags) {
     $observed=$s.Options | Where-Object Option -eq "-$flag"
     Check ($null -ne $observed -and -not [string]::IsNullOrWhiteSpace($observed.Scenario)) "recorded option $flag"
 }
+Check (($s.Options | Where-Object Option -eq '-cfa').Evidence -eq '1 related, 1 processed') 'option matched by file'
+Check (($s.Options | Where-Object Option -eq '-z').Evidence -eq 'No corresponding file found') 'missing output remains visible'
+Check (($s.Options | Where-Object Option -eq '-r').Evidence -eq 'Context only') 'context switch has no file requirement'
 Check ((Member 'MDM/MDMLogs.zip').Status -eq 'Expanded' -and (Member 'MDM/MDMLogs.zip/Report.xml').Signals -match 'Policy 2') 'nested MDM structures'
 Check ((Member 'MDM/MDMLogs.zip/ArcLogs.zip').Status -eq 'Inventory only') 'nested ZIP depth bound'
 Check ((Member 'SystemInfoLogs/SCHANNEL.txt').Signals -match 'TLS 1.2 Client Enabled 0x1') 'value bound to Schannel key'
@@ -139,6 +146,10 @@ Check ((Member 'SystemInfo.txt').Signals -match 'OS Version 10.0.26100') 'system
 Check ((Member 'WdatpInfo.txt').Signals -match 'OnboardingState 0x1') 'sensor state'
 Check ((Member 'Procmonlog.csv').Signals -match 'ReadFile 2' -and (Member 'Procmonlog.csv').Signals -match 'ACCESS DENIED 1') 'file operation and result counts'
 Check ((Member 'Procmonlog.pml').Status -eq 'Header only' -and (Member 'sense.dmp').Signals -like 'Minidump*') 'binary privacy'
+Check ((Member 'Defender/blob.bin').Status -eq 'Metadata only' -and (Member 'Defender/blob.bin').Signals -match 'SHA-256 [A-F0-9]{64}$') 'opaque file fingerprint'
+Check ((Member 'Defender/data.db').Signals -like 'SQLite*') 'database header recognised'
+Check ((Member 'Defender/diagerr.xml').Signals -match 'Level error 1') 'multiple diagnostic XML fragments'
+Check ((Member 'Defender/SecurityHealthRegistry.txt').Signals -match 'OnboardingState 0x00000001') 'registry export keys'
 Check ((Member 'WfpState.xml').Signals -match 'Filter 2') 'WFP element totals'
 Check ((Member 'Events.json').Signals -match 'severity Warning 1') 'JSON summary'
 foreach ($name in 'test.pcap','ConvertedTrace.pcapng') {
@@ -166,6 +177,18 @@ Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 's
 $evil=@'
 <!DOCTYPE D [<!ENTITY x SYSTEM "file:///nonexistent">]><MDEResults><general>&x;</general></MDEResults>
 '@
+$conflict=New-TestArchive @(
+    @('DefenderAV/MPSupportEffectiveConfig.json',$effective),
+    @('Cabinet/MPSupportEffectiveConfig.json','{"DisableRealtimeMonitoring":1}'),
+    @('MPOperationalEvents.txt',"Text containing 5007`nNew Value: HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\D:\Example = 0"),
+    @('RegOnboardedInfoCurrent.json','{"orgId":"first"}'),@('other/RegOnboardedInfoCurrent.json','{"orgId":"another"}'),
+    @('RegOnboardingInfoPolicy.json','{"orgId":"first"}')
+)
+$conflicting=Import-MsDefenderSupportBundle -Path $conflict -OutputPath $dir
+$contradiction=Get-Content $conflicting.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+Check ($null -eq $contradiction.CABIntelligence.EffectiveConfig -and $contradiction.SupportBundle.Files[0].Status -eq 'Conflicting snapshots') 'no arbitrary choice of effective config'
+Check ($null -eq $contradiction.SupportBundle.OnboardingOrgMatches) 'ambiguous organisation stays unknown'
+Check ($contradiction.CABIntelligence.PolicySummary.ChangeEvents -eq 0) 'incidental 5007 ignored'
 $broken=New-TestArchive @(@('MDEClientAnalyzer.xml',$evil),@('MPSupportEffectiveConfig.json','{broken'))
 $partial=Import-MsDefenderSupportBundle -Path $broken -OutputPath $dir
 $data=Get-Content $partial.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
@@ -203,12 +226,13 @@ if ($env:OS -eq 'Windows_NT') {
     $network=Import-MsDefenderSupportBundle -Path $wfp -OutputPath $dir
     $net=Get-Content -LiteralPath $network.JsonReport -Encoding UTF8 -Raw | ConvertFrom-Json
     Check ($net.SupportBundle.Files[0].Status -eq 'Expanded' -and $net.SupportBundle.Files[1].Parser -eq 'Text signals' -and -not $net.CABIntelligence.ExclusionEvidence) 'network CAB separated from Defender state'
-    if (Get-Command Import-Counter -ErrorAction SilentlyContinue) {
+    if ($PSVersionTable.PSEdition -ne 'Desktop' -or (Get-Command Import-Counter -ErrorAction SilentlyContinue)) {
         $path=Join-Path $folder 'perf.blg'
         # The PS7 Get-Counter object and the Windows PowerShell Export-Counter
         # proxy are different types. Generate a native BLG in the same process.
         $create={
             param($Destination)
+            $ProgressPreference='SilentlyContinue'
             $ErrorActionPreference='Stop'
             Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 2 |
                 Export-Counter -Path $Destination -FileFormat BLG

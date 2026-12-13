@@ -47,6 +47,7 @@ function Get-SupportBundleDetails {
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
     $onboard=@{}
+    $ambiguous=$false
     foreach ($row in $Inventory) {
         if ($row.Status -ne 'Selected') { continue }
         $file=$row.Location
@@ -109,7 +110,11 @@ function Get-SupportBundleDetails {
                     if ($body -is [string]) { $object=ConvertFrom-Json -InputObject $body -ErrorAction Stop }
                     elseif ($body) { $object=$body }
                     $org=Get-Prop $object orgId
-                    if ($org) { $onboard[$name]=[string]$org } else { $row.Status='Unknown schema' }
+                    if ($org -isnot [string] -or [string]::IsNullOrWhiteSpace($org)) { $row.Status='Unknown schema' }
+                    elseif ($onboard.ContainsKey($name) -and $onboard[$name] -ne $org) {
+                        $ambiguous=$true
+                        $row.Status='Conflicting snapshots'
+                    } else { $onboard[$name]=$org }
                 }
                 'Policy' {
                     $obj=ConvertFrom-Json -InputObject (Read-NormalizedTextFile $file) -ErrorAction Stop
@@ -124,19 +129,56 @@ function Get-SupportBundleDetails {
                 default {
                     if ($row.Parser -in 'Defender state','Defender log') { $row.Status='CAB parser';break }
                     if ($row.Parser -in 'Trace index','Counter log' -and $env:OS -ne 'Windows_NT') { $row.Status='Requires Windows';break }
-                    if ($row.Parser -eq 'Counter log' -and -not (Get-Command Import-Counter -ErrorAction SilentlyContinue)) {
+                    if ($row.Parser -eq 'Counter log' -and $PSVersionTable.PSEdition -eq 'Desktop' -and -not (Get-Command Import-Counter -ErrorAction SilentlyContinue)) {
                         $row.Status='Requires Import-Counter'
                         break
                     }
                     $row.Signals=Get-FileSignals -Path $file -Parser $row.Parser
                     if ($row.Parser -eq 'Binary metadata') { $row.Status='Header only' }
+                    elseif ($row.Parser -eq 'File metadata') { $row.Status='Metadata only' }
                     elseif ($row.Parser -in 'Trace index','Counter log') { $row.Status='Sampled' }
                     elseif ($row.Parser -eq 'Text signals' -and $row.Signals -match '^Lines \d+$') { $row.Status='Line count only' }
                 }
             }
-        } catch { $row.Status='Unreadable or malformed' }
+        } catch {
+            $row.Status='Unreadable or malformed'
+            # Avoid returning exception messages or paths from untrusted files.
+            $errorType=$_.Exception.GetBaseException().GetType().Name
+            if ($errorType -in 'XmlException','InvalidDataException','DecoderFallbackException','EndOfStreamException','ArgumentException','IOException','FormatException','FileNotFoundException') {
+                $row.Signals="Reader stopped ($errorType)"
+            }
+        }
     }
-    $match=if ($onboard.Count -eq 2) { @($onboard.Values | Sort-Object -Unique).Count -eq 1 }
+    foreach ($option in $options) {
+        $pattern=switch ($option.Option) {
+            '-h' { 'FullSenseClient\.etl$' }
+            '-l' { '\.blg$' }
+            '-c' { '\.pml$|Procmon.*\.csv$' }
+            '-b' { '\.pml$|Procmon.*\.csv$' }
+            '-n' { 'NetTrace\.etl$|\.pcap(ng)?$' }
+            '-w' { 'WfpDiag\.cab$|wfpstate\.xml$' }
+            '-i' { 'NetTraces/|NetTrace\.etl$|\.pcap(ng)?$|pfirewall\.log$' }
+            '-a' { 'merged\.etl$|PerfReport\.txt$' }
+            '-e' { 'merged\.etl$|MP.*\.etl$' }
+            '-v' { 'MP.*\.etl$|MpSupportFiles\.cab$' }
+            '-t' { 'DLP.*\.(etl|log|txt)$' }
+            '-q' { 'DLPDiagnosing\.log$|dlppol.*\.txt$' }
+            '-cfa' { 'CfaDiags\.txt$' }
+            '-d' { '\.m?dmp$' }
+            '-k' { '\.m?dmp$' }
+            '-z' { 'WerRegBackup\.reg$' }
+            '-o' { 'URLCheckLog\.txt$|MDEClientAnalyzer\.xml$' }
+            '-g' { 'URLCheckLog\.txt$|MDEClientAnalyzer\.xml$' }
+            default { $null }
+        }
+        $option.Evidence=if (-not $pattern) { 'Context only' } else {
+            $related=@($Inventory | Where-Object File -Match $pattern)
+            $parsed=@($related | Where-Object Status -In 'Analysed','Sampled','Expanded','CAB parser')
+            if (-not $related.Count) { 'No corresponding file found' }
+            else { "$($related.Count) related, $($parsed.Count) processed" }
+        }
+    }
+    $match=if (-not $ambiguous -and $onboard.Count -eq 2) { @($onboard.Values | Sort-Object -Unique).Count -eq 1 }
     [pscustomobject]@{
         Options=$options.ToArray()
         Files=@($Inventory | Select-Object File,Bytes,Scenario,Parser,Status,Signals)

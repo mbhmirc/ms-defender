@@ -378,8 +378,8 @@
       col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
     if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
     if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
-      col('Option','Option'),col('Purpose','Scenario'),col('Source','Evidence')],
-      {sub:'From the command-line section of the Analyzer log. An option alone cannot confirm collection succeeded.'}));
+      col('Option','Option'),col('Purpose','Scenario'),col('Related files','Evidence')],
+      {sub:'From the command-line section of the Analyzer log. File matches are by name. Check individual results below to verify collection.'}));
     if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
       col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
       {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));

@@ -30,6 +30,8 @@ try {
         if ([IO.Path]::GetFileName($_.File) -match "^($known)\.(xml|txt|log|evtx)$") { $Matches[1] }
     } | Sort-Object -Unique)
     Write-Host "Limited standard types $($limited -join ', ')"
+    $fail=@($s.Files | Where-Object Status -eq 'Unreadable or malformed' | Group-Object Signals | ForEach-Object { $_.Name+'='+$_.Count })
+    Write-Host "Reader limits $($fail -join ', ')"
     $stage='independent extraction'
     $expand=Join-Path ([Environment]::SystemDirectory) expand.exe
     $independent=Join-Path $owned.FullName 'reference'
