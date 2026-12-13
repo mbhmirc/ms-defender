@@ -37,21 +37,25 @@ function Get-AnalyzerOptions([string]$Path) {
     $inArgs=$false
     $lines=0
     $seen=@{}
-    foreach ($raw in [IO.File]::ReadLines($Path)) {
-        $line=$raw.Replace("`0",'').Trim()
-        if ($line -match 'MDE CommandLine usage information') { $inArgs=$true;continue }
-        if (-not $inArgs) {continue}
-        if ($line -match '^#{3}|^\d{4}-\d\d-\d\dT') { break }
-        if (++$lines -gt 100) { break }
-        if ($line -match '^-([A-Za-z]+)(?:$|[\s:])') {
-            $flag=$Matches[1].ToLowerInvariant()
-            if ($aliases.ContainsKey($flag)) { $flag=$aliases[$flag] }
-            if ($labels.Contains($flag) -and -not $seen[$flag]) {
-                $seen[$flag]=$true
-                [pscustomobject]@{Option='-'+$flag;Scenario=$labels[$flag];Evidence='Recorded command options'}
+    # Windows PowerShell can leave the ReadLines handle open on early exit.
+    $reader=[IO.File]::OpenText($Path)
+    try {
+        while ($null -ne ($raw=$reader.ReadLine())) {
+            $line=$raw.Replace("`0",'').Trim()
+            if ($line -match 'MDE CommandLine usage information') { $inArgs=$true;continue }
+            if (-not $inArgs) {continue}
+            if ($line -match '^#{3}|^\d{4}-\d\d-\d\dT') { break }
+            if (++$lines -gt 100) { break }
+            if ($line -match '^-([A-Za-z]+)(?:$|[\s:])') {
+                $flag=$Matches[1].ToLowerInvariant()
+                if ($aliases.ContainsKey($flag)) { $flag=$aliases[$flag] }
+                if ($labels.Contains($flag) -and -not $seen[$flag]) {
+                    $seen[$flag]=$true
+                    [pscustomobject]@{Option='-'+$flag;Scenario=$labels[$flag];Evidence='Recorded command options'}
+                }
             }
         }
-    }
+    } finally { $reader.Dispose() }
 }
 
 function Get-NetworkCaptureSummary([string]$Path) {
@@ -108,15 +112,19 @@ function Get-NetworkCaptureSummary([string]$Path) {
 function Get-PartialXmlSignals([string]$Path) {
     $counts=@{}
     $lines=0
-    foreach ($raw in [IO.File]::ReadLines($Path)) {
-        $line=$raw.Replace("`0",'')
-        if ($line -match '<!\s*(DOCTYPE|ENTITY)') { return }
-        $lines++
-        foreach ($m in [regex]::Matches($line,'(?i)<(filterKey|subLayerKey|calloutKey|providerKey|filter|item|entry|error|warning|event|logentry)\b|\b(FWP_ACTION_BLOCK|FWP_ACTION_PERMIT|error|warning|failed)\b')) {
-            $key=if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
-            $counts[$key]+=1
+    # Windows PowerShell can leave the ReadLines handle open on early exit.
+    $reader=[IO.File]::OpenText($Path)
+    try {
+        while ($null -ne ($raw=$reader.ReadLine())) {
+            $line=$raw.Replace("`0",'')
+            if ($line -match '<!\s*(DOCTYPE|ENTITY)') { return }
+            $lines++
+            foreach ($m in [regex]::Matches($line,'(?i)<(filterKey|subLayerKey|calloutKey|providerKey|filter|item|entry|error|warning|event|logentry)\b|\b(FWP_ACTION_BLOCK|FWP_ACTION_PERMIT|error|warning|failed)\b')) {
+                $key=if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+                $counts[$key]+=1
+            }
         }
-    }
+    } finally { $reader.Dispose() }
     $counts['Lines']=$lines
     $totals=@($counts.Keys | Sort-Object | ForEach-Object { "$_ $($counts[$_])" }) -join ', '
     return "Incomplete XML. Literal counts only. $totals"

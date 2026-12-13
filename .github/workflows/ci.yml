@@ -68,20 +68,3 @@ jobs:
           $page = Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddMinutes(-1))
           if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
-
-  support-cab:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'c29a57caf4b40d19137e3e2a653dc6d324fabd8b' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
-    name: Verify support archive import (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Check archive and diagnostic schemas without logging values
-        shell: powershell
-        run: .\tests\Test-CabStructure.ps1 -OutputRoot $env:RUNNER_TEMP

@@ -1,0 +1,119 @@
+# Defender performance and support reports · 0.3
+
+Use a private working directory.  An original report can contain personal data, tenant identifiers, application names, security events, paths and policy information.  The examples below use the repository root as the working directory.  Keep the `analysis` and `dashboard` folders beside the scripts.
+
+```powershell
+Import-Module .\MSDefender\MSDefender.psd1 -Force
+$out = 'C:\DefenderReports'
+```
+
+## Start with the evidence you already have
+
+| Input | Command |
+| --- | --- |
+| A Defender support cabinet | `Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out` |
+| A completed Client Analyzer ZIP | `Import-MsDefenderSupportBundle -Path .\MDEClientAnalyzerResult.zip -OutputPath $out` |
+| An already extracted directory | `Import-MsDefenderSupportBundle -Path .\Expanded -OutputPath $out` |
+| An existing trace or directory of traces on Windows | `Import-MsDefenderRecording -Path .\build.etl -SourceHost Build01 -RecordingSeconds 300 -OutputPath $out` |
+| Saved JSON reports | `Invoke-MsDefenderFleet -ReportPath .\before.json,.\after.json -OutputPath $out` |
+| Defender vulnerability export shards from one snapshot | `Import-MsDefenderExposure -Path .\devices.csv,.\machines.jsonl.gz -OutputPath $out` |
+| An Excel workbook of saved performance reports | `Export-MsDefenderWorkbook -ReportPath .\before.json,.\after.json -OutputPath .\review.xlsx` |
+
+Use the [Client Analyzer result package](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) generated on the endpoint.  The Microsoft tool download itself has no collected device evidence.  A bundle import makes no network requests and starts no endpoint recording.  Files are staged in a new temporary directory and removed on exit.  The report shows a SHA-256 digest for an archive.  An optional `-SourceHost` names the source machine.  Leave it blank if unknown.
+
+**Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison exposes the match result only.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
+
+**Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
+
+### Which Client Analyzer outputs can I investigate?
+
+**Recorded Analyzer options** reads recognised switches from the command-line section of `MDEClientAnalyzer.txt`.  The importer never launches the Analyzer.  No argument values are copied.  Some collections stop before writing the log or contain files from several runs.  The related-file count is based on names.  A processed file can be a sample or a routed cabinet.  **Scenario coverage** groups the files actually present.  Use **File signals** for summary counts and **File inventory** for every member, including empty, unrecognised, oversized and damaged evidence.
+
+The following table covers all 20 aliased parameters in Microsoft's Windows package with script version `15Jul2026`.  The [Windows result list](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) and [advanced collection reference](https://learn.microsoft.com/en-us/defender-endpoint/data-collection-analyzer) explain the scenarios.  File names are examples.  Options, output and localised field names vary by release and device.
+
+| Recorded options | Evidence to examine | How far the reader goes |
+| --- | --- | --- |
+| Standard collection | MDEResults XML, registration, installation CSVs, certificate logs, onboarding JSON, management policy and EVTX | Findings, guidance as inert text, component fields, registration state, mismatched organisations, policy metadata and event index.  EVTX is limited to 500 records per log and 3,000 overall. |
+| `-h` | `FullSenseClient.etl` | Windows event and provider sample.  Use a trace viewer for stacks and timing. |
+| `-l` | PerfMon BLG | Up to 600 samples using Import-Counter where available.  On Windows, PowerShell 7 runs the local BLG reader through Windows PowerShell 5.1.  Host and MsMpEng peaks require matching English counter names.  The engine reading here is a sum across cores. |
+| `-c`, `-b` | `Procmonlog.pml` or Process Monitor CSV, optional screen recording | PML signature and CSV operation and result counts.  Images and screen recordings remain unopened. |
+| `-i`, `-n`, `-w` or `-wfp` | NetTraces, WfpDiag.cab, start and stop netstat, firewall log, ETL, PCAP and PCAPNG | Connection states, firewall actions, XML element and event counts.  Little-endian packet files expose interface, packet and captured-byte totals.  No payload or peer list is reported.  The package declares `-n` and `-w` as additional aliases.  Their presence alone does not establish a capture took place. |
+| `-a`, `-e`, `-v` | `merged.etl`, `PerfReport.txt`, Defender traces and MpSupportFiles.cab | Event sample, labelled report fields where present and the support analysis below.  Use `Import-MsDefenderRecording` separately on a compatible Defender performance ETL for ranked scans.  General WPR traces may lack those events. |
+| `-t`, `-q` | DLP trace, DLPDiagnosing.log, dlppol.txt, FileEAs.txt | Troubleshooting keywords, reported modes and diagnostic codes.  No inference about actual enforcement on a particular document. |
+| `-cfa` | CfaDiags.txt, Defender settings and event channels | Counts of folder references, controlled folder access state and event metadata. |
+| `-o`, `-g` or `-Geo` | Connectivity checks, regional results, Schannel, enabled ciphers, URL and proxy logs | Analyzer findings, reported TLS registry values, cipher and proxy indicators.  No live URL probes or import of onboarding scripts. |
+| `-d`, `-z`, `-k` | Existing dumps and diagnostic logs | Header recognition and size only for dumps.  These options can have serious side effects during collection.  No memory examination, crash or reboot is initiated here. |
+| `-r`, `-m` | Execution context and duration options | Presence in the log only.  The actual collection duration cannot be inferred. |
+
+For unknown binary members the report gives a SHA-256 digest and a tentative header classification.  It cannot decode proprietary binary records.  Additional CAB members include system build and architecture, update references, USN journal sizing, Windows proxy fields, onboarding state, registry values, mitigations and WFP filters.  For damaged diagerr.xml, diagwrn.xml or wfpstate.xml the **XML text only** fallback counts literal markers.  It never treats them as validated XML records or enforcement actions.  The reader uses a short list of recognised patterns.  A text file with no matching indicators is labelled **Line count only**.  A count of lines containing “error” can include messages such as “no error”.  Check the structured results and source before acting.  The file names, paths, detailed support findings, Defender logs and policy entries are sensitive even when file summaries omit content.
+
+### What can be established about an exclusion?
+
+| Observation | Interpretation |
+| --- | --- |
+| An effective list contains an entry | The entry was listed in that snapshot.  Check snapshot freshness, scope and the workload separately. |
+| An item carries its own `configuredBy` label | The report preserves that exact entry label. |
+| Only the list carries `configuredBy` | The displayed source belongs to the list.  Its members may come from different writers. |
+| A matching value appears under the local or policy registry branch | The report names the observed store.  A policy registry location alone cannot identify the winning GPO, management service, administrator or assignment. |
+| Both registry stores contain the same entry | Both are retained.  A duplicate is not proof of precedence. |
+| MPLog or event 5007 mentions a value | It goes into history.  A previous value may have been removed. |
+| The archive contains different effective configuration files | The importer withholds effective settings when the files differ byte for byte.  Inspect the snapshots separately. |
+| An effective list is missing or unreadable | Availability is unknown.  No empty list is inferred. |
+
+Inspect `DisableLocalAdminMerge`, exclusion visibility, automatic exclusions and tamper protection evidence alongside the list.  Microsoft documents [how local and managed lists merge](https://learn.microsoft.com/en-us/defender-endpoint/configure-local-policy-overrides-microsoft-defender-antivirus).  A CSP name describes a policy field and cannot prove an Intune assignment.  If ownership matters, compare the effective settings with your managed policy assignment and change records.  Localised event text may yield fewer recognised changes.  The operational change table reports a maximum of 1,000 recognised old/new fields.
+
+**Archive boundaries.**  Windows handles native CAB and EVTX.  A ZIP can include one MpSupportFiles.cab and one WfpDiag.cab.  The reader also opens one level of MDMLogs.zip and ArcLogs.zip.  Secondary archives cannot supply effective Defender settings.  Other nested archives and supplied HTML, scripts and stylesheets stay unopened.  Windows expands a validated, single-part CAB into temporary storage.  Only recognised evidence is staged for analysis.  The importer rejects unsafe paths, links, duplicate names and excessive expansion.  Defaults are 64 MiB per selected member and 512 MiB in total, configurable with `-MaxFileMB` and `-MaxTotalMB`.  Oversized optional ZIP traces, event files, nested diagnostic archives and dumps stay in the inventory without being staged.  The cabinet limit covers all cabinet files.  There is a 4,096-entry limit, a 2 GiB archive limit and an ASCII name requirement for CAB members.  Untrusted large files still consume parsing time.  Use a low-privilege, isolated workstation.  Reports containing support evidence cannot use the performance-only redaction mode.
+
+## Investigate a slowdown
+
+```powershell
+.\defender.ps1 -RecordingSeconds 300 -SampleIntervalSeconds 2 -TopN 50 -ReportPath $out
+```
+
+Open **Resources**.  Compare Defender, antivirus engine and host CPU over the same time interval.  Switch to working set or read/write throughput.  Select a sample to see the workload groups, busiest processes and nearby scan starts.  Only returned top scans are marked.  Use **Treemap** to switch between ranked time and counts, roll up sampled files to a folder depth of two to six and inspect the underlying rows.  Folders are aggregates of returned files.  An exact policy match does not establish wildcard or contextual coverage.
+
+CPU percentages are normalised by logical processor count.  Summed working sets may double count shared pages.  Process I/O is throughput, not physical disk latency.  Process groups are name-based estimates.  The collector adds measurement overhead and cannot assign all kernel activity to a process.  Unknown readings stay blank.  The live audit withholds existing candidates unless it has three valid readings, at least 70% sample coverage, a mean Defender CPU of at least 15% or peak of 30%, at least two seconds for the item and at least 20% of its returned category.  These are screening thresholds, not a policy approval.  A recording with no ranked rows is inconclusive.
+
+```powershell
+Watch-MsDefenderPerformance -HistoryDirectory $out -IntervalSeconds 5 -RetentionDays 7 -Detail -LiveDashboard
+# In another window or after stopping with Ctrl+C
+Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddHours(-6))
+```
+
+Open `DefenderHistory\DefenderDashboard_Live_<host>.html` while watching.  It shows the last 720 samples and reloads at most once every five seconds.  Pause updates to investigate.  `-AlertCpu` defaults to 30%, with a five-minute warning cooldown.  Activity runs in the foreground until stopped or `-DurationSeconds` is reached.  No service is installed.  Retention applies to the host's own dated journals during collection.  Keep one writer for a host's live page.  A history export buckets readings to fit `-MaxPoints`, keeping the Defender CPU peak.  Averages in the history chart weight populated buckets equally.  History exports omit process detail.  macOS requires PowerShell 7 and uses process CPU estimates and resident memory.  Windows CIM I/O, host RAM and ETW are unavailable there.
+
+### Monitor from the Windows notification area
+
+Run `.\defender-monitor.ps1 -HistoryDirectory $out` from a desktop session.  Use the tray icon to open the live page or exit.  An elevated session also enables **Record now** and optional periodic recording with `-RecordEveryMinutes`.  The default is off.  The interval starts after the previous recording completes.  Exit waits for an active recording.  Each recording creates a new local directory.  Journal retention does not delete captures.  Monitor disk space and handle the reports as sensitive.  The tray test exercises state, menus and exit behaviour without running a capture.
+
+## Verify the change against real work
+
+Only supply a trusted, repeatable operation.  It runs once per warm-up and timed iteration with the caller's privileges.  Keep inputs, dependencies, storage, cache state, system load and build options consistent.  Use a workload ID that includes the input version.  The hash covers the PowerShell block, not files or captured variables.
+
+```powershell
+$work = { dotnet build .\Service.sln --no-restore --no-incremental }
+$a = Measure-MsDefenderWorkload -WorkloadId 'service-rev42' -Workload $work -Iterations 5 -OutputPath $out
+# Repeat after the separately reviewed change
+$b = Measure-MsDefenderWorkload -WorkloadId 'service-rev42' -Workload $work -Iterations 5 -OutputPath $out -BaselineReport $a.JsonReport
+$b.Verification
+New-MsDefenderReview -ReportPath $b.JsonReport -BaselineReport $a.JsonReport -OutputPath $out `
+    -Ticket 'CHG-42' -Owner 'Build team' -Decision Retest -Reason 'Confirm during peak load' `
+    -ReviewBy ([datetimeoffset]::UtcNow.AddDays(7))
+```
+
+The result needs a matching host, workload ID and hash, OS, core count, capture options, warm-up and repetition count.  Both runs need enabled protection, three or more valid times, no overlap and at least a 5% median shift for a directional verdict.  This is a conservative comparison rule, not a significance test.  It cannot prove causality.  Missing counters are separate from elapsed-time evidence.  The review command records a decision in new JSON and HTML files.  Use its output as the next input for follow-up.  `Keep` additionally requires a matched faster comparison, a rollback plan and non-demo input.  Hashes help link evidence.  They are not signatures.  There is no automatic policy change, rollback or scheduled expiry.
+
+## Fleets and additional data
+
+```powershell
+# Existing authorised Windows PowerShell sessions, with this revision on each server
+Invoke-MsDefenderFleet -Session $sessions -RemoteRoot 'C:\Tools\ms-defender' -ThrottleLimit 4 `
+    -RecordingSeconds 120 -IncludeDiagnostics -OutputPath $out
+Export-MsDefenderDiagnostics -OutputPath $out -Detailed -Limit 100
+```
+
+The fleet collector uses existing authenticated sessions and leaves them open.  Remote captures need administrative access and local free space.  Budget for traces, reports and support files on the workers.  The dashboard uses the last loaded report for each named machine, displays collection failures and compares selected endpoint settings.  Investigate differences in workload, hardware and time period before attributing an outlier to Defender.  A host is flagged at ten percentage points above the median with three or more measured hosts.  The reference is observational, not a compliance baseline.
+
+Detailed snapshots include recent event messages, firewall policy and proxy information.  Optional `-IncludePurview` reads metadata via an existing authorised Purview session.  `Import-MsDefenderExposure` accepts CSV, JSON, JSONL or NDJSON with optional gzip.  Include a DeviceId or DeviceName plus CveId.  The first row wins for repeated device, CVE, vendor, product and version.  Use one snapshot per import.  Severity and updates come from the supplied data.  There is no active device scanning, automatic vulnerability enrichment or cloud deployment.
+
+Use CSV on a filtered table, Excel for multiple sheets or print the current view to PDF.  `-Redact` on performance workbook or dashboard export replaces identifiers, removes absolute times, drops policy and event data and discards decision history.  Distinctive numbers can still identify a workload.

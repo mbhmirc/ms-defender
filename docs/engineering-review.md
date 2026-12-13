@@ -1,5 +1,7 @@
 # Engineering review for 0.2.0
 
+For the 0.3 feature matrix, live results and remaining differences, see the [current review](peer-review.md).
+
 This review covers the [starting revision](https://github.com/mbhmirc/ms-defender/tree/dc7e7259034d984e9bc414322b153d3f534dd976), including live collection, support CAB parsing, workload generation, the module, scheduled wrappers, comparison, reporting and tests.
 
 ## What other tools do well
