@@ -146,6 +146,7 @@ function Add-CabFindings {
     }
     $limits=@{Omitted=0}
     $readers=@{}
+    $devicePolicySource=$null
     foreach ($entry in $Inventory) {
         $leaf=($entry.File -split '/')[-1]
         $parser=if (-not $entry.Nested) { Get-CabReader $leaf }
@@ -232,6 +233,7 @@ function Add-CabFindings {
         }
         if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPScanSkip','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents','MpSigStub') { continue }
         $lineNo=0
+        $policyBlock=$false
         $counts=@{}
         $first=@{}
         $lastTask=$false
@@ -242,6 +244,8 @@ function Add-CabFindings {
                 if (++$lineNo -gt 100000) { $truncated++; $item.ParserStatus='Sampled';break }
                 $line=$raw.Replace("`0",'').Trim()
                 if (-not $line) { continue }
+                if ($parser -in 'MPOperationalEvents','MPDeviceControl' -and
+                    $line -match '(?:<|&(?:amp;)?lt;)(?:PolicyGroups|PolicyRules)\b') { $policyBlock=$true }
                 if ($line.Length -gt 8192) { $line=$line.Substring(0,8192) }
                 $key=$null
                 $label=$null
@@ -324,6 +328,16 @@ function Add-CabFindings {
             }
         } catch { $item.ParserStatus='Failed' }
         finally { if ($read) { $read.Dispose() } }
+        if ($policyBlock -and $devicePolicySource -ne $entry.Sha256) {
+            try {
+                if ($devicePolicySource) { throw 'Multiple possible device policies.' }
+                $Intel.DeviceControlPolicy=Read-DefenderDevicePolicy -Path $entry.Location -SourceFile $entry.File -SourceHash $entry.Sha256
+            } catch {
+                $Intel.Remove('DeviceControlPolicy')
+                Add-Observation 'DeviceControl.UnresolvedPolicy' 'Warning' 'Device control' 'Device control policy fragments could not be linked to one snapshot.' 'Unresolved policy XML' 'Review groups and rules from the same export separately.'
+            }
+            $devicePolicySource=$entry.Sha256
+        }
         foreach ($key in ($counts.Keys | Sort-Object)) {
             $definition=$script:CabObservations[$key]
             $argsForFinding=$first[$key]

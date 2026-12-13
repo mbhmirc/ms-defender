@@ -283,12 +283,13 @@
       nav.append(b);
     }
     const options=reports.map((_,i)=>[i,label(i)]);
-    const identity=m.ComputerName||m.BundleType||(m.Kind==='Replay'?report.SourceInfo?.Format||'Recording':m.Kind);
+    const policyLabel=report.Endpoint?.PolicyOnly?(m.PolicyFormat==='DeviceControl'?'Device control':'Exploit protection'):null;
+    const identity=m.ComputerName||m.BundleType||policyLabel||(m.Kind==='Replay'?report.SourceInfo?.Format||'Recording':m.Kind);
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
       reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
     const length=report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
-      m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
+      policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
       number(m.RecordDuration)>0?fmt(m.RecordDuration,3)+' s recording':
       report.ScanProfile?.Clock==='Trace start'&&number(report.ScanProfile.SpanMs)>0?duration(report.ScanProfile.SpanMs)+' trace':'Unknown duration';
     const meta=el('div','meta',el('span','',icon('calendar'),report.Exposure?.AsOf?exposureDate(report.Exposure.AsOf):dateLabel(m.GeneratedAt)),el('span','',icon('clock'),length));
@@ -329,6 +330,7 @@
   /*@@ENDPOINT@@*/
   /*@@EXPOSURE@@*/
   /*@@RESOURCES@@*/
+  /*@@DEVICE@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -724,6 +726,12 @@
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
     for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
+    }
+    for(const dc of [report.Endpoint?.DeviceControlPolicy,report.CABIntelligence?.DeviceControlPolicy]) {
+      if(!dc) continue;
+      for(const field of ['Sources','Rules','Groups','Entries','Descriptors']) {
+        if(!Array.isArray(dc[field])||dc[field].some(row=>!row||Array.isArray(row)||typeof row!=='object')) throw Error('Invalid device control '+field+'.');
+      }
     }
     for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,ReplayMatches:report.LoadReplay?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       CpuWindows:report.ResourceActivity?.Windows,WorkloadGroups:report.ResourceActivity?.Groups,

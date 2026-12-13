@@ -295,6 +295,7 @@
   }
   function showSupportFindings(cab,includeInventory=false) {
     showMitigations(cab.MitigationPolicy);
+    showDeviceControl(cab.DeviceControlPolicy);
     const rows=arr(cab.Findings),manifest=cab.Manifest||{},coverage=arr(manifest.ParserCoverage);
     if(rows.length) main.append(grid('Support findings',rows,[
       col('Priority','Severity',v=>tag(text(v),v==='High'?'bad':v==='Warning'?'warn':'info')),

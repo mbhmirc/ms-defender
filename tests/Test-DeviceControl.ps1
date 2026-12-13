@@ -1,0 +1,123 @@
+#Requires -Version 5.1
+# Offline examples. No device or account lookup, and no policy writes.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
+$checks=0
+function Confirm-Device([bool]$Pass,[string]$Test) {
+    if (-not $Pass) {throw "Device policy failed for $Test"}
+    $script:checks++
+}
+$root=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ('device-'+[guid]::NewGuid().ToString('N')))).FullName
+$cab=[IO.Directory]::CreateDirectory((Join-Path $root 'input')).FullName
+$groupPath=Join-Path $root 'groups.xml'
+$rulePath=Join-Path $root 'rules.xml'
+$log=Join-Path $cab 'MPOperationalEvents.txt'
+$groups=@'
+<PolicyGroups>
+  <Group Id="{11111111-1111-4111-8111-111111111111}" Type="Device"><Name>Storage</Name><MatchType>MatchAny</MatchType>
+    <DescriptorIdList><PrimaryId>RemovableMediaDevices</PrimaryId><PrimaryId>CdRomDevices</PrimaryId></DescriptorIdList></Group>
+  <Group Id="22222222-2222-4222-8222-222222222222"><Name>Example product</Name><MatchType>MatchAll</MatchType>
+    <DescriptorIdList><VID_PID>34AB_12*</VID_PID><SerialNumberId>TEST-01</SerialNumberId></DescriptorIdList></Group>
+  <Group Id="33333333-3333-4333-8333-333333333333"><Name>Review exception</Name><MatchType>MatchAny</MatchType>
+    <DescriptorIdList><InstancePathId>USB\TRAINING&amp;ID=42</InstancePathId></DescriptorIdList></Group>
+  <Group Id="44444444-4444-4444-8444-444444444444" Type="File" MatchType="MatchAny">
+    <DescriptorIdList><PathId>*.example</PathId></DescriptorIdList></Group>
+</PolicyGroups>
+'@
+$rules=@'
+<PolicyRules>
+  <PolicyRule Id="{aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}"><Name>Storage rule &amp; &lt;/script&gt;</Name>
+    <IncludedIdList><GroupId>{11111111-1111-4111-8111-111111111111}</GroupId><GroupId>{22222222-2222-4222-8222-222222222222}</GroupId></IncludedIdList>
+    <ExcludedIdList><GroupId>{33333333-3333-4333-8333-333333333333}</GroupId></ExcludedIdList>
+    <Entry Id="{bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb}"><Type>Deny</Type><AccessMask>19</AccessMask><Options>0</Options>
+      <ComputerSid>S-1-5-21-1-2-3-123</ComputerSid><Sid>S-1-5-21-1-2-3-456</Sid>
+      <Parameters MatchType="MatchAll"><File MatchType="MatchAny"><GroupId>{44444444-4444-4444-8444-444444444444}</GroupId></File></Parameters></Entry>
+    <Entry Id="{cccccccc-cccc-4ccc-8ccc-cccccccccccc}"><Type>AuditDenied</Type><AccessMask>64</AccessMask><Options>2</Options></Entry>
+  </PolicyRule>
+  <PolicyRule Id="{dddddddd-dddd-4ddd-8ddd-dddddddddddd}"><Name>Unresolved target</Name>
+    <IncludedIdList><GroupId>{99999999-9999-4999-8999-999999999999}</GroupId></IncludedIdList>
+    <Entry Id="{eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee}"><Type>Allow</Type><AccessMask>128</AccessMask></Entry>
+  </PolicyRule>
+</PolicyRules>
+'@
+[IO.File]::WriteAllText($rulePath,$rules)
+[IO.File]::WriteAllText($groupPath,$groups.Replace('PolicyGroups','Groups'))
+$opts=@{Format='DeviceControl';OutputPath=$root;Path=$rulePath;GroupPath=$groupPath}
+$report=Import-MsDefenderPolicy @opts
+$model=Get-Content $report.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
+$dc=$model.Endpoint.DeviceControlPolicy
+Confirm-Device ($dc.Sources.Count -eq 2 -and $dc.Rules.Count -eq 2 -and $dc.Groups.Count -eq 4 -and $dc.Descriptors.Count -eq 6 -and $dc.Entries.Count -eq 3) 'rules and groups from separate files'
+Confirm-Device ($dc.Sources[0].SourceHash -eq (Get-FileHash $rulePath).Hash -and $dc.Groups[0].SourceHash -eq (Get-FileHash $groupPath).Hash) 'exact input hashes'
+Confirm-Device ($dc.Groups[-1].Type -eq 'File' -and $dc.Groups[-1].MatchType -eq 'MatchAny') 'parameter group match attribute'
+Confirm-Device ($dc.Rules[0].Included.Count -eq 2 -and $dc.Rules[0].Excluded.Count -eq 1 -and $dc.Rules[0].Unresolved.Count -eq 0) 'conjunction and exclusion kept distinct'
+Confirm-Device ($dc.Rules[1].Unresolved.Count -eq 1 -and $dc.MissingGroups -eq 1) 'unresolved group remains visible'
+$entry=$dc.Entries[0]
+Confirm-Device ($entry.AccessMask -eq 19 -and ($entry.Operations -join ',') -eq 'Disk read,Disk write,File write') 'bit mask decoded independently'
+Confirm-Device ($entry.Action -eq 'Deny' -and $entry.Sid -like '*456' -and $entry.ComputerSid -like '*123' -and
+    $entry.ParameterGroups.Count -eq 1 -and $entry.Restricted -and $entry.Order -eq 1) 'user, device and parameter conditions'
+Confirm-Device ($dc.Entries[1].Action -eq 'AuditDenied' -and $dc.Entries[1].Order -eq 2 -and $dc.Entries[1].Operations[0] -eq 'Print') 'separate notification and enforcement'
+Confirm-Device ($dc.Entries[2].UnknownBits -eq 128 -and $dc.Entries[2].Operations.Count -eq 0) 'unknown mask bits not reinterpreted'
+Confirm-Device (-not $dc.DefaultEnforcement -and -not $dc.Verdict -and -not [IO.File]::ReadAllText($report.HtmlReport).Contains('Storage rule & </script>')) 'no implied default or access verdict and safe embedding'
+Copy-Item -LiteralPath $report.HtmlReport -Destination (Join-Path $OutputRoot 'device-policy.html') -Force
+[IO.File]::WriteAllText($groupPath,$groups.Replace('MatchAll','MatchExcludeAll'))
+$alternative=Import-MsDefenderPolicy @opts
+Copy-Item -LiteralPath $alternative.HtmlReport -Destination (Join-Path $OutputRoot 'device-exclude.html') -Force
+$joined=$groups+[environment]::NewLine+$rules
+foreach ($level in 0,1,2) {
+    $escaped=$joined
+    for ($i=0;$i -lt $level;$i++) { $escaped=[Net.WebUtility]::HtmlEncode($escaped) }
+    [IO.File]::WriteAllText($log,('private-log-content'+[environment]::NewLine+'DefaultEnforcement: DefaultDeny'+[environment]::NewLine+$escaped),[Text.Encoding]::Unicode)
+    $packed=Import-MsDefenderPolicy -Path $log -Format DeviceControl -OutputPath $root
+    $doc=[IO.File]::ReadAllText($packed.JsonReport)
+    $p=($doc|ConvertFrom-Json).Endpoint.DeviceControlPolicy
+    Confirm-Device ($p.Groups.Count -eq 4 -and $p.Rules.Count -eq 2 -and $p.Entries.Count -eq 3 -and $p.DefaultEnforcement -eq 'DefaultDeny' -and
+        $p.Descriptors[4].Value -eq 'USB\TRAINING&ID=42' -and $p.Sources[0].DecodingLayers -eq $level -and
+        $doc -notmatch 'private-log-content') "raw or encoded XML layer $level"
+}
+$intel=Get-MsDefenderCabIntelligence -ExtractedDirectory $cab
+Confirm-Device ($intel.DeviceControlPolicy.Groups.Count -eq 4 -and $intel.DeviceControlPolicy.Rules.Count -eq 2 -and $intel.DeviceControlPolicy.Sources[0].SourceFile -eq 'MPOperationalEvents.txt') 'automatic recognition in support logs'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$bundle=Join-Path $root 'device.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($cab,$bundle)
+$package=Import-MsDefenderSupportBundle -Path $bundle -OutputPath $root
+$z=Get-Content $package.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
+Confirm-Device ($z.CABIntelligence.DeviceControlPolicy.Entries.Count -eq 3 -and $z.CABIntelligence.DeviceControlPolicy.Sources[0].SourceHash -eq (Get-FileHash $log).Hash) 'support bundle source'
+Copy-Item -LiteralPath $package.HtmlReport -Destination (Join-Path $OutputRoot 'device-bundle.html') -Force
+$worksheet=Export-MsDefenderWorkbook -ReportPath $report.JsonReport,$package.JsonReport -OutputPath (Join-Path $root 'device.xlsx')
+$zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($worksheet.FullName),[IO.Compression.ZipArchiveMode]::Read)
+try {
+    $reader=[IO.StreamReader]::new($zip.GetEntry('xl/workbook.xml').Open())
+    try {$names=@(([xml]$reader.ReadToEnd()).workbook.sheets.sheet.name)} finally {$reader.Dispose()}
+    foreach ($n in 'DeviceSources','DeviceGroups','DeviceDescriptors','DeviceRules','DeviceEntries') {
+        Confirm-Device ($names -contains $n) "$n worksheet"
+    }
+} finally {$zip.Dispose()}
+$partial=Import-MsDefenderPolicy -Format DeviceControl -Path $rulePath -OutputPath $root
+$unresolved=(Get-Content $partial.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).Endpoint.DeviceControlPolicy
+Confirm-Device ($unresolved.MissingGroups -eq 5 -and $unresolved.Groups.Count -eq 0) 'missing groups including parameters'
+foreach ($invalid in @(
+    'text without a known policy'
+    ($groups+$rules+$groups.Replace('TEST-01','TEST-02'))
+    ('<!DOCTYPE x [<!ENTITY fail "bad">]>'+$groups)
+    ([Net.WebUtility]::HtmlEncode('<!DOCTYPE x [<!ENTITY fail "bad">]>'+$groups))
+    $groups.Replace('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111')
+    $rules.Replace('19</AccessMask>','-1</AccessMask>')
+    $rules.Replace('19</AccessMask>','1</AccessMask><AccessMask>3</AccessMask>')
+    $rules.Replace('99999999-9999-4999-8999-999999999999','not-a-guid')
+    $rules.Replace('</PolicyRules>','')
+    ('<PolicyGroups>'+('<a>'*30)+('</a>'*30)+'</PolicyGroups>')
+)) {
+    [IO.File]::WriteAllText($log,$invalid)
+    $refused=$false
+    try {Import-MsDefenderPolicy -Path $log -Format DeviceControl -OutputPath $root | Out-Null}
+    catch { $refused=$true }
+    Confirm-Device $refused 'invalid input cannot yield an apparent match'
+    [IO.File]::Open($log,'Open','ReadWrite','None').Dispose()
+}
+[IO.File]::WriteAllText($log,$groups+$rules+$groups.Replace('TEST-01','TEST-02'))
+$ambiguous=Get-MsDefenderCabIntelligence -ExtractedDirectory $cab
+Confirm-Device (-not $ambiguous.DeviceControlPolicy -and $ambiguous.Findings.FindingId -contains 'DeviceControl.UnresolvedPolicy') 'ambiguous operational snapshots withheld'
+Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

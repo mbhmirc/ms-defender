@@ -92,6 +92,7 @@
     const e=r.Endpoint,st=e.Status||{},age=number(st.AntivirusSignatureAge);
     if(e.PolicyOnly===true) {
       showMitigations(e.MitigationPolicy);
+      showDeviceControl(e.DeviceControlPolicy);
       return;
     }
     main.append(el('div','metrics',kpi('Operating mode',text(st.AMRunningMode),'Defender Antivirus','shield'),

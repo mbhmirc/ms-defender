@@ -93,6 +93,8 @@ function Read-DefenderMitigationPolicy {
     }
 }
 
+. (Join-Path $PSScriptRoot 'DeviceControl.ps1')
+
 function Import-MsDefenderPolicy {
     <#
     .SYNOPSIS
@@ -102,19 +104,28 @@ function Import-MsDefenderPolicy {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][ValidateSet('ExploitProtection')][string]$Format,
+        [Parameter(Mandatory)][ValidateSet('ExploitProtection','DeviceControl')][string]$Format,
         [Parameter(Mandatory)][string]$OutputPath,
+        [string]$GroupPath,
         [string]$SourceHost
     )
     $ErrorActionPreference='Stop'
-    $policy=Read-DefenderMitigationPolicy -Path $Path
+    $snapshot=[ordered]@{PolicyOnly=$true}
+    if ($Format -eq 'DeviceControl') {
+        $snapshot.DeviceControlPolicy=Read-DefenderDevicePolicy -Path $Path -GroupPath $GroupPath
+        $primaryHash=$snapshot.DeviceControlPolicy.Sources[0].SourceHash
+    } else {
+        if ($GroupPath) { throw 'GroupPath is available only for DeviceControl.' }
+        $snapshot.MitigationPolicy=Read-DefenderMitigationPolicy -Path $Path
+        $primaryHash=$snapshot.MitigationPolicy.SourceHash
+    }
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             SchemaVersion=3;Kind='Diagnostics';ComputerName=$SourceHost
-            GeneratedAt=[datetime]::UtcNow.ToString('u');SourceSha256=$policy.SourceHash;PolicyFormat=$Format
+            GeneratedAt=[datetime]::UtcNow.ToString('u');SourceSha256=$primaryHash;PolicyFormat=$Format
         }
         PerformanceImpactTable=@()
-        Endpoint=[pscustomobject]@{PolicyOnly=$true;MitigationPolicy=$policy}
+        Endpoint=[pscustomobject]$snapshot
     }
     Save-DefenderReport $report $OutputPath 'DefenderPerf_Policy'
 }

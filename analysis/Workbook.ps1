@@ -48,6 +48,11 @@ function Export-MsDefenderWorkbook {
         RuntimeChecks=@('Area','State','Observation','Source','NextStep')
         MitigationPolicy=@('Applications','SystemSections','Flags','Conflicts','Unparsed','SourceFile','SourceHash')
         MitigationSettings=@('Scope','Application','Mitigation','Setting','Value','Status','SourceFile','Line','SourceHash')
+        DeviceSources=@('SourceFile','SourceHash','Documents','DecodingLayers')
+        DeviceGroups=@('GroupId','Name','Type','MatchType','Properties','Supported','SourceFile','SourceHash')
+        DeviceDescriptors=@('GroupId','Group','Property','Value','Supported')
+        DeviceRules=@('RuleId','Name','Included','Excluded','Parameters','Entries','Unresolved','ScopeKnown','SourceFile','SourceHash')
+        DeviceEntries=@('RuleId','Rule','EntryId','Order','Action','AccessMask','Operations','UnknownBits','Options','Sid','ComputerSid','ParameterGroups','Restricted','SourceFile','SourceHash')
         Services=@('Name','State','StartType')
         RuleCoverage=@('Rule','RuleId','Action','ExceptionRows','Blocked','Audited','Overrides')
         RuleExceptions=@('Rule','RuleId','Value','Index')
@@ -88,6 +93,9 @@ function Export-MsDefenderWorkbook {
             }
             MitigationSettings {
                 foreach ($owner in $endpoint,$cab) { Get-Prop (Get-Prop $owner MitigationPolicy) Settings }
+            }
+            { $_ -in 'DeviceSources','DeviceGroups','DeviceDescriptors','DeviceRules','DeviceEntries' } {
+                foreach ($owner in $endpoint,$cab) { Get-Prop (Get-Prop $owner DeviceControlPolicy) $Name.Substring(6) }
             }
             TimedRepetitions {
                 $iteration=0
