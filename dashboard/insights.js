@@ -333,32 +333,6 @@
       fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · '),
       blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'+rejected}));
   }
-  function endpoint(r) {
-    const e=r.Endpoint,st=e.Status||{};
-    main.append(el('div','metrics',kpi('Operating mode',text(st.AMRunningMode),'Defender Antivirus','shield'),
-      kpi('Signatures',number(st.AntivirusSignatureAge)!=null?fmt(st.AntivirusSignatureAge)+' d':'—',text(st.AntivirusSignatureVersion),'calendar'),
-      kpi('ASR rules',fmt(arr(e.ASR).length),'Visible in preferences','lock'),
-      kpi('Events',Array.isArray(e.Events)?fmt(e.Events.length):'—','Collected across channels','diagnostics')));
-    if(arr(e.UnavailableOrEmpty).length) main.append(notice('Unavailable or empty · '+e.UnavailableOrEmpty.map(text).join(', ')));
-    eventJump(e.Activity);
-    showDetectionEvents(e.Detections);
-    const facts=flatten({Status:st,Preferences:e.Preferences,Management:e.Management,Proxy:e.Proxy});
-    main.append(grid('Endpoint settings',facts,[col('Section','section'),col('Field','field'),col('Value','value')],{filters:[['Sections',r=>r.section]]}));
-    const add=(name,rows,keys,sub,filters=[])=>{
-      if(!Array.isArray(rows)) return;
-      main.append(grid(name,arr(rows),keys.map(k=>k==='Message'?openCol('Message',x=>text(x.Message).slice(0,100),row=>detail(text(row.Area),el('pre','',text(row.Message)))):col(k,k)),
-        {sub,filters:filters.map(k=>[k,x=>x[k]])}));
-    };
-    add('Attack surface reduction',e.ASR,['RuleId','Action'],'Actions are matched by rule index.',['Action']);
-    add('ASR exceptions',arr(e.ASRExceptions).map(Path=>({Path})),['Path']);
-    if(!e.Detailed) main.append(notice('Use a detailed endpoint snapshot to include events, proxy, management and firewall evidence.','info'));
-    add('Security events',e.Events,['When','Area','Id','Level','Source','Message'],'Select a message for full text.',['Area','Level','Source']);
-    add('Firewall profiles',e.Firewall,['Name','Enabled','DefaultInboundAction','DefaultOutboundAction','LogAllowed','LogBlocked','LogFileName']);
-    add('Firewall rules',e.FirewallRules,['Name','Direction','Action','Enabled','Profile','Protocol','LocalPort','RemotePort','Program'],e.FirewallRulesTruncated?'Sample limited by the collection cap.':'Active policy store.',['Direction','Action','Enabled']);
-    add('Firewall log',e.FirewallLog,['Time','Action','Protocol','Source','Destination','SourcePort','DestinationPort'],'Recent rows of the local default log.',['Action','Protocol']);
-    add('Purview policies',e.Purview?.Policies,['Name','Enabled','Mode','Workload','WhenChangedUTC']);
-    add('Purview rules',e.Purview?.Rules,['Name','Policy','Disabled','Mode','Workload','BlockAccess','EndpointDlpRestriction']);
-  }
   function exposure(r) {
     const rows=arr(r.Exposure.Records),distinct=(list,key)=>new Set(list.map(x=>lower(x[key]))).size;
     const critical=rows.filter(x=>lower(x.Severity)==='critical'),updates=new Map();

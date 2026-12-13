@@ -1,5 +1,6 @@
 . (Join-Path $PSScriptRoot 'Detections.ps1')
 . (Join-Path $PSScriptRoot 'EventAnalysis.ps1')
+. (Join-Path $PSScriptRoot 'Readiness.ps1')
 
 function Select-DefenderFields {
     param($Source,[string[]]$Names)
@@ -28,20 +29,20 @@ function Get-DefenderEndpointEvidence {
         'DisableLocalAdminMerge','DisableScriptScanning','SignatureFallbackOrder','SignatureUpdateInterval','ScanAvgCPULoadFactor',
         'DisableIOAVProtection','DisableBehaviorMonitoring','DisableRealtimeMonitoring','DeviceControlEnabled'
     )
-    $rules=@(Get-Prop $Preferences 'AttackSurfaceReductionRules_Ids' | Where-Object { $_ })
-    $actions=@(Get-Prop $Preferences 'AttackSurfaceReductionRules_Actions')
-    $asr=@(for ($i=0;$i -lt $rules.Count;$i++) {
-        $setting=if ($i -lt $actions.Count) { [string]$actions[$i] }
-        $label=switch ([string]$setting) {
-            '0' {'Disabled'} '1' {'Block'} '2' {'Audit'} '6' {'Warn'} default {'Unknown'}
-        }
-        [pscustomobject]@{RuleId=$rules[$i];Action=$label}
-    })
-    $result=[ordered]@{Status=$available; Preferences=$options; ASR=$asr; Detailed=[bool]$Detailed}
+    $asr=Get-DefenderAsrEvidence -Preferences $Preferences -IncludeEntries:$Detailed
+    $result=[ordered]@{
+        Status=$available;Preferences=$options;ASR=$asr.Reported;ASRReview=$asr;Detailed=[bool]$Detailed
+        Readiness=Get-DefenderReadiness $Status $Preferences @{} @{} @()
+    }
     if (-not $Detailed) { return [pscustomobject]$result }
     $missing=[Collections.Generic.List[string]]::new()
     $result.Proxy=Select-DefenderFields $Preferences @('ProxyServer','ProxyPacUrl','ProxyBypass','ForceUseProxyOnly')
     $result.ASRExceptions=@(Get-Prop $Preferences 'AttackSurfaceReductionOnlyExclusions' | Where-Object { $_ })
+    $result.ControlledFolders=@(foreach ($slot in 'DefaultProtectedFolders','ProtectedFolders','AllowedApplications') {
+        foreach ($v in (Get-Prop $Preferences ('ControlledFolderAccess'+$slot))) {
+            if ($v -is [string] -and $v.Trim()) { [pscustomobject]@{Kind=$slot;Value=$v} }
+        }
+    })
     $result.Management=[ordered]@{}
     $paths=@{
         OnboardingState='HKLM:\SOFTWARE\Microsoft\Windows Advanced Threat Protection\Status'
@@ -55,10 +56,20 @@ function Get-DefenderEndpointEvidence {
         try { $result.Management[$name]=Get-ItemPropertyValue -LiteralPath $paths[$name] -Name $name -ErrorAction Stop }
         catch { $result.Management[$name]=$null }
     }
+    $os=$null
+    try {
+        $os=Get-CimInstance -ClassName Win32_OperatingSystem -Property BuildNumber,ProductType,OSArchitecture -ErrorAction Stop
+        $result.OperatingSystem=Select-DefenderFields $os @('BuildNumber','ProductType','OSArchitecture')
+    } catch { $missing.Add('Operating system role') }
+    $result.Services=@(foreach ($service in (Get-Service -Name WinDefend,Sense,WdNisSvc,SecurityHealthService,wscsvc,CcmExec,IntuneManagementExtension -ErrorAction SilentlyContinue)) {
+        [pscustomobject]@{Name=$service.Name;State=[string]$service.Status;StartType=[string](Get-Prop $service StartType)}
+    })
+    $result.Readiness=Get-DefenderReadiness $Status $Preferences $result.Management $os $result.Services
     try {
         $selected=Read-DefenderActivity -ThreatLimit $Limit -EventLimit $Limit
         $result.Detections=$selected.Detections
         $result.Activity=Get-DefenderEventAnalysis -Rows $selected.Rows -Truncated:$selected.Limited -Rejected $selected.Rejected
+        $result.ASRReview=Get-DefenderAsrEvidence -Preferences $Preferences -Events $result.Activity.Events -Limited:$result.Activity.Limited -IncludeEntries
     } catch { $missing.Add('Defender detection and activity events') }
     $channels=[ordered]@{
         Antivirus='Microsoft-Windows-Windows Defender/Operational'
@@ -72,7 +83,7 @@ function Get-DefenderEndpointEvidence {
         try {
             foreach ($e in (Get-WinEvent -LogName $channels[$key] -MaxEvents $Limit -ErrorAction Stop)) {
                 $area=switch ($e.Id) {
-                    1121 {'ASR'} 1122 {'ASR'} 1123 {'Controlled folder access'} 1124 {'Controlled folder access'}
+                    1121 {'ASR'} 1122 {'ASR'} 1129 {'ASR'} 1123 {'Controlled folder access'} 1124 {'Controlled folder access'}
                     5007 {'Configuration'} default {$key}
                 }
                 [pscustomobject]@{Source=$key; Area=$area; Id=$e.Id; Level=$e.LevelDisplayName
