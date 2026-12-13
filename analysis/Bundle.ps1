@@ -13,7 +13,7 @@ function Get-BundleParser([string]$Name) {
         '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
         '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
         '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
-        '^(DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
+        '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
         '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
         '^dsregcmd\.txt$' { return 'Device registration' }
         '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
@@ -200,7 +200,7 @@ function Import-MsDefenderSupportBundle {
         $issues=@()
         $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -WarningVariable issues -WarningAction SilentlyContinue
         $details=Get-SupportBundleDetails $inventory
-        $details | Add-Member NoteProperty ParseWarnings @($issues).Count
+        $details | Add-Member NoteProperty ParseWarnings (@($issues).Count)
         $report=[pscustomobject]@{
             ReportMetadata=[pscustomobject]@{Kind='Support'; SchemaVersion=3; ComputerName=$SourceHost
                 GeneratedAt=[datetime]::UtcNow.ToString('u'); BundleType=$kind; SourceSha256=$digest}

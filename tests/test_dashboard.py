@@ -161,6 +161,7 @@ def insights(page, root):
     for filename, title, evidence in [
         ("exposure", "Exposure", "Update editor"),
         ("review", "Resources", "Case 125"),
+        ("support", "Support bundle", "Exclusion provenance"),
         ("history", "Resources", "72%"),
         ("fleet", "Fleet", "Invalid or missing report"),
         ("benchmark", "Compare runs", "Workload verification"),
@@ -175,6 +176,16 @@ def insights(page, root):
         if filename == "fleet":
             expect(page.locator("#load")).to_be_hidden()
             expect(page.locator("main")).not_to_contain_text("hidden-machine")
+        if filename == "support":
+            page.get_by_text("Connectivity check", exact=True).click()
+            expect(page.locator("dialog")).to_contain_text("Review proxy.")
+            expect(page.locator("img")).to_have_count(0)
+            page.keyboard.press("Escape")
+            page.get_by_label("Evidence states").select_option("Historical only")
+            expect(page.get_by_role("table", name="Exclusion provenance")).to_contain_text("build.exe")
+            page.get_by_text("Open diagnostics", exact=True).click()
+            expect(page.locator("main")).to_contain_text("DisableRealtimeMonitoring")
+            expect(page.locator("main")).to_contain_text("Configuration changes")
         if filename == "history":
             expect(page.get_by_label("Inspect sample")).to_be_disabled()
 

@@ -19,7 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
-foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Fleet','Exposure','Workbook','Review') {
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Fleet','Exposure','Workbook','Review','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
 
@@ -268,6 +268,7 @@ Export-ModuleMember -Function `
     Import-MsDefenderExposure, `
     Export-MsDefenderWorkbook, `
     New-MsDefenderReview, `
+    Import-MsDefenderSupportBundle, `
     Invoke-MsDefenderPerformanceAudit, `
     Invoke-MsDefenderSingleRun, `
     Invoke-MsDefenderValidationLoop, `

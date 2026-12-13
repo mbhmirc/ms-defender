@@ -19,6 +19,7 @@
         'Import-MsDefenderExposure'
         'Export-MsDefenderWorkbook'
         'New-MsDefenderReview'
+        'Import-MsDefenderSupportBundle'
         'Invoke-MsDefenderPerformanceAudit',
         'Invoke-MsDefenderSingleRun',
         'Invoke-MsDefenderValidationLoop',

@@ -109,8 +109,8 @@ function ConvertTo-RedactedReport {
             Warmup=Get-ReportNumber (Get-Prop $measurement Warmup)
         }
     }
-    if ((Get-Prop $Report Exposure) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
-        throw 'Endpoint-only and exposure reports contain restricted data with no redacted performance view.'
+    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
+        throw 'Support, endpoint-only and exposure reports contain restricted data with no redacted performance view.'
     }
     return [PSCustomObject]$view
 }
@@ -136,7 +136,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure',
-                'Endpoint','WorkloadMeasurement','WithheldEvidence','Reviews','Exposure','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','WithheldEvidence','Reviews','Exposure','SupportBundle','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view

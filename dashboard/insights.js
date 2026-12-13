@@ -2,6 +2,7 @@
   // refresh interval outside the individual reports, never a dropped JSON file.
   function startPage(r) {
     if(r.FleetErrors) return 'fleet';
+    if(r.SupportBundle) return 'support';
     if(r.Exposure) return 'exposure';
     if(!impacts(r).length && (r.ResourceSamples?.length || r.WorkloadMeasurement)) return 'resources';
     if(r.Endpoint && r.ReportMetadata.Kind==='Diagnostics') return 'endpoint';
@@ -9,6 +10,8 @@
   }
   function visible(key,r) {
     const m=r.ReportMetadata;
+    if(key==='support') return !!r.SupportBundle&&!m.Redacted;
+    if(key==='diagnostics' && r.SupportBundle) return !m.Redacted;
     if(key==='compare') return !m.Redacted || reports.length>1;
     if(key==='fleet') return reports.length>1 || !!reports[0].FleetErrors;
     if(key==='resources') return !!(r.ResourceSamples?.length || r.WorkloadMeasurement);
@@ -345,4 +348,38 @@
       grid('Remediation coverage',remediations,[col('Reported update','name'),numCol('Devices','assets'),numCol('Critical devices','critical'),numCol('CVEs','cves')],{sort:2,sub:'Separate update groups may overlap. Only supplied export data is used.'}),
       grid('Exposure records',rows,['Device','CVE','Severity','Vendor','Software','Version','Update','OS','FirstSeen','LastSeen','DeviceId'].map(k=>col(k,k)).concat(numCol('CVSS','Score')),
         {sort:11,filters:[['Severity',r=>r.Severity],['Operating systems',r=>r.OS],['Vendors',r=>r.Vendor]]}));
+  }
+
+  function support(r) {
+    const s=r.SupportBundle||{},m=r.ReportMetadata,cab=r.CABIntelligence||{};
+    const files=arr(s.Files),checks=arr(s.Findings);
+    const errors=checks.filter(x=>lower(x.severity)==='error').length;
+    const warnings=checks.filter(x=>lower(x.severity)==='warning').length;
+    const missing=files.filter(x=>!['Analysed','CAB parser','Expanded'].includes(x.Status));
+    main.append(el('div','metrics',
+      kpi(text(m.BundleType)+' files',fmt(files.length),fmt(missing.length)+' limited or inventory only','open'),
+      kpi('Analyzer errors',checks.length?fmt(errors):'—',fmt(checks.length)+' reported findings','alert',errors?'bad':''),
+      kpi('Warnings',checks.length?fmt(warnings):'—','Client Analyzer','diagnostics',warnings?'warn':''),
+      kpi('Onboarding IDs',s.OnboardingOrgMatches==null?'Unknown':s.OnboardingOrgMatches?'Match':'Mismatch','Current vs policy organisation','shield',s.OnboardingOrgMatches===false?'bad':'')));
+    if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
+    if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
+    if(checks.length) main.append(grid('Client Analyzer findings',checks,[
+      col('Severity','severity',v=>tag(text(v),lower(v)==='error'?'bad':lower(v)==='warning'?'warn':'info')),
+      col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))))),
+      col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
+    if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
+    if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
+    if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Keyword counts. Each line can contain more than one signal.'}));
+    if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
+    if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),numCol('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),numCol('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
+    if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
+    main.append(grid('File inventory',files,[col('Member','File'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status')],{filters:[['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
+    if(Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
+  }
+  function showOrigins(rows) {
+    if(!arr(rows).length) return;
+    main.append(grid('Exclusion provenance',rows,[col('Type','Type'),openCol('Entry','Value',x=>detail(text(x.Value),descriptions(Object.entries(x))),'path'),
+      col('Source evidence','Sources'),col('Effective list','Effective'),col('Evidence','Assessment'),col('Locations','Locations')],
+      {sub:'A store identifies where an entry was seen. It cannot prove who set it or whether a particular scan was skipped. Select an entry to inspect the evidence.',
+      filters:[['Types',r=>r.Type],['Evidence states',r=>r.Assessment],['Sources',r=>r.Sources]]}));
   }

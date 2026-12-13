@@ -18,6 +18,7 @@
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
     resources:'M2 12h5l3-9 4 18 3-9h5',
     fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
+    support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
     endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
     exposure:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M12 7v5m0 4v.2',
     overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -244,7 +245,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',diagnostics:'Diagnostics',exposure:'Exposure'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',support:'Support bundle',diagnostics:'Diagnostics',exposure:'Exposure'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -301,7 +302,7 @@
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
     if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
-    ({overview,impact:explorer,map:treemap,activity,resources,compare,fleet,exclusions,endpoint,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,resources,compare,fleet,exclusions,endpoint,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -496,6 +497,7 @@
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
+    showOrigins(report.CABIntelligence?.ExclusionEvidence);
     const suppressed=arr(report.SuppressedCandidates);
     const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
     const validation=report.ReportMetadata.SyntheticWorkload===true;
@@ -538,8 +540,16 @@
       kpi('Network protection',text(cab.NetworkProtection?.Mode),'Reported mode','shield'),
       kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
       kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
+    if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
+      col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
+    if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(grid('Estimated process impact',cab.MPLogHighlights.ImpactRecords,[
+      col('Recorded','Timestamp'),col('Process',r=>r.ProcessImageName||r.ProcessName||r.ProcessPath||r.ImageName),
+      col('Estimated impact','EstimatedImpact'),col('Log','SourceLog')],{sub:'Historical log estimates are distinct from timed ETL scans.'}));
+    if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
+    if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const rows=[...flatten(cab),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    const {Settings,ExclusionEvidence,ChangeHistory,...other}=cab;
+    const rows=[...flatten(other),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
       col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
@@ -701,7 +711,7 @@
       stopRefresh();
       baseline=reports.length;
       reports.push(...added);
-      if(added[0].Exposure){current=baseline;baseline=0;go('exposure');} else go('compare');
+      if(added[0].SupportBundle){current=baseline;baseline=0;go('support');} else if(added[0].Exposure){current=baseline;baseline=0;go('exposure');} else go('compare');
     } catch (e) {
       message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
       message.hidden=false;
