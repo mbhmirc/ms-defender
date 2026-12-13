@@ -13,6 +13,7 @@
     const m=r.ReportMetadata;
     if(key==='support') return !!r.SupportBundle&&!m.Redacted;
     if(key==='diagnostics' && r.SupportBundle) return !m.Redacted&&m.BundleType!=='EVTX';
+    if(['fleet','compare'].includes(key) && r.Exposure) return false;
     if(key==='compare' && r.SupportBundle) return reports.length>1;
     if(key==='compare') return !m.Redacted || reports.length>1;
     if(key==='fleet') return reports.length>1 || !!reports[0].FleetErrors;
@@ -333,24 +334,6 @@
       fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · '),
       blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'+rejected}));
   }
-  function exposure(r) {
-    const rows=arr(r.Exposure.Records),distinct=(list,key)=>new Set(list.map(x=>lower(x[key]))).size;
-    const critical=rows.filter(x=>lower(x.Severity)==='critical'),updates=new Map();
-    for(const row of rows) {
-      const k=lower(row.Update);
-      if(!updates.has(k)) updates.set(k,[]);
-      updates.get(k).push(row);
-    }
-    const remediations=[...updates.values()].map(list=>({name:list[0].Update||'No update supplied',assets:distinct(list,'DeviceId'),cves:distinct(list,'CVE'),critical:distinct(list.filter(x=>lower(x.Severity)==='critical'),'DeviceId')}));
-    main.append(el('div','metrics',kpi('Devices',fmt(distinct(rows,'DeviceId')),'In supplied export','device'),
-      kpi('Unique CVEs',fmt(distinct(rows,'CVE')),'Across software versions','exposure'),
-      kpi('Critical',fmt(distinct(critical,'DeviceId')),'Affected devices','alert','bad'),
-      kpi('Records',fmt(rows.length),fmt(r.Exposure.Duplicates)+' duplicates omitted','diagnostics')),
-      grid('Remediation coverage',remediations,[col('Reported update','name'),numCol('Devices','assets'),numCol('Critical devices','critical'),numCol('CVEs','cves')],{sort:2,sub:'Separate update groups may overlap. Only supplied export data is used.'}),
-      grid('Exposure records',rows,['Device','CVE','Severity','Vendor','Software','Version','Update','OS','FirstSeen','LastSeen','DeviceId'].map(k=>col(k,k)).concat(numCol('CVSS','Score')),
-        {sort:11,filters:[['Severity',r=>r.Severity],['Operating systems',r=>r.OS],['Vendors',r=>r.Vendor]]}));
-  }
-
   function showMember(row,cab) {
     const related=arr(cab.Findings).filter(x=>x.SourceFile===row.File);
     detail(text(row.File),

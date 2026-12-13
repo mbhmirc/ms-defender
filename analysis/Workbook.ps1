@@ -25,7 +25,12 @@ function Export-MsDefenderWorkbook {
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings')
         TopScanContexts=@('StartTimeLocal','TargetPath','ProcessPath','ScanType','DurationMs','Reason','SkipReason')
         ASR=@('RuleId','Action','Rule','Index')
-        Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen')
+        Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group')
+        ExposureSummary=@('Devices','NameOnlyDevices','Cves','CriticalDevices','WithoutUpdate','Records','KevDevices','KevCves','ScoredCves')
+        Remediations=@('Group','Update','UpdateId','Vendor','Records','Devices','Cves','CriticalDevices','KevDevices','MaxEpss')
+        ExposureChanges=@('State','Device','DeviceId','Identity','CVE','Vendor','Software','BeforeVersions','AfterVersions','VersionChanged')
+        ImportSources=@('Kind','Bytes','Sha256')
+        References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs')
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
@@ -68,6 +73,11 @@ function Export-MsDefenderWorkbook {
             Runs { Get-Prop $Report ReportMetadata }
             ASR { Get-Prop $endpoint ASR }
             Exposure { Get-Prop (Get-Prop $Report Exposure) Records }
+            ExposureSummary { Get-Prop (Get-Prop $Report Exposure) Summary }
+            Remediations { Get-Prop (Get-Prop $Report Exposure) Remediations }
+            ExposureChanges { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Comparison) Changes }
+            ImportSources { Get-Prop (Get-Prop $Report Exposure) Inputs }
+            References { Get-Prop (Get-Prop $Report Exposure) Reference }
             ScanRecords { Get-Prop (Get-Prop $Report ScanProfile) Rows }
             SupportFindings { Get-Prop $cab Findings }
             SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }

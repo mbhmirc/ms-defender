@@ -26,6 +26,7 @@ try {
     .\tests\Test-EventAnalysis.ps1
     .\tests\Test-EndpointReview.ps1
     .\tests\Test-Workbook.ps1
+    .\tests\Test-ExposureReview.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }

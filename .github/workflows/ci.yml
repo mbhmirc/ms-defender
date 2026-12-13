@@ -25,14 +25,10 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          node --check dashboard/dashboard.js
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --check dashboard/insights.js
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --check dashboard/timing.js
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --check dashboard/events.js
-          node --check dashboard/endpoint.js
+          foreach ($script in (Get-ChildItem -LiteralPath dashboard -Filter *.js -File)) {
+            node --check $script.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       - name: Check PowerShell syntax, fixtures and workload isolation
         shell: pwsh

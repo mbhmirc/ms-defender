@@ -287,11 +287,11 @@
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
       reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
-    const length=report.SupportBundle?(m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
+    const length=report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
       m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
       number(m.RecordDuration)>0?fmt(m.RecordDuration,3)+' s recording':
       report.ScanProfile?.Clock==='Trace start'&&number(report.ScanProfile.SpanMs)>0?duration(report.ScanProfile.SpanMs)+' trace':'Unknown duration';
-    const meta=el('div','meta',el('span','',icon('calendar'),dateLabel(m.GeneratedAt)),el('span','',icon('clock'),length));
+    const meta=el('div','meta',el('span','',icon('calendar'),report.Exposure?.AsOf?exposureDate(report.Exposure.AsOf):dateLabel(m.GeneratedAt)),el('span','',icon('clock'),length));
     if(m.Kind==='Replay') meta.append(tag(text(report.SourceInfo?.Format||'Trace')+' replay'));
     if(m.Redacted) meta.append(tag('Redacted'));
     if(m.Demo) meta.append(tag('Sample data'));
@@ -327,6 +327,7 @@
   /*@@TIMING@@*/
   /*@@EVENTS@@*/
   /*@@ENDPOINT@@*/
+  /*@@EXPOSURE@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -717,7 +718,9 @@
       RuleCoverage:report.Endpoint?.ASRReview?.Rules,RuleExceptions:report.Endpoint?.ASRReview?.RuleExceptions,
       Assignments:report.Endpoint?.ASRReview?.Reported,Checks:report.Endpoint?.Readiness?.Checks,
       ControlledFolders:report.Endpoint?.ControlledFolders,Services:report.Endpoint?.Services,
-      Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
+      Records:report.Exposure?.Records,Remediations:report.Exposure?.Remediations,
+      Sources:report.Exposure?.Inputs,SnapshotChanges:report.Exposure?.Comparison?.Changes,
+      Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
       if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }
     return report;
@@ -736,7 +739,12 @@
       stopRefresh();
       baseline=reports.length;
       reports.push(...added);
-      if(added[0].SupportBundle){current=baseline;baseline=0;go('support');} else if(added[0].Exposure){current=baseline;baseline=0;go('exposure');} else go('compare');
+      if(added[0].SupportBundle||added[0].Exposure||added[0].ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        const previous=current;
+        current=reports.length-1;
+        baseline=previous;
+        go(startPage(reports[current]));
+      } else go('compare');
     } catch (e) {
       message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
       message.hidden=false;
