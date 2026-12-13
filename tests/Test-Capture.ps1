@@ -31,7 +31,7 @@ $path = Join-Path $OutputRoot ('capture_' + [guid]::NewGuid().ToString('N'))
 $dir = (New-Item -ItemType Directory -Path $path -ErrorAction Stop).FullName
 $log = Join-Path $dir 'audit.log'
 # Catch parse errors before any trace. Include only the stage and line in logs.
-Get-ChildItem -LiteralPath $root -Recurse -File -Include *.ps1,*.psm1,*.psd1 | ForEach-Object {
+Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.ps1','.psm1','.psd1' } | ForEach-Object {
     $errors=$null
     $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
     if ($errors) { throw "Preflight syntax failure in $($_.Name) at line $($errors[0].Extent.StartLineNumber)" }
