@@ -162,6 +162,9 @@ def insights(page, root):
         ("exposure", "Exposure", "Update editor"),
         ("review", "Resources", "Case 125"),
         ("support", "Support bundle", "Exclusion provenance"),
+        ("generated", "Scan performance", "Generated workload"),
+        ("detection", "Endpoint", "Defender detections and responses"),
+        ("event-zip", "Support bundle", "Defender detections and responses"),
         ("history", "Resources", "72%"),
         ("fleet", "Fleet", "Invalid or missing report"),
         ("benchmark", "Compare runs", "Workload verification"),
@@ -170,6 +173,18 @@ def insights(page, root):
         page.goto((root / (filename + ".html")).as_uri())
         expect(page.locator("h1")).to_have_text(title)
         expect(page.locator("main")).to_contain_text(evidence)
+        if filename in ("detection", "event-zip"):
+            events = page.get_by_role("table", name="Defender detections and responses")
+            expect(events).to_contain_text("EICAR_Test_File")
+            expect(events).to_contain_text("1116")
+            expect(events).to_contain_text("1117")
+            if filename == "detection":
+                page.get_by_label("Outcomes", exact=True).select_option("No remediation")
+                expect(events.locator("tbody tr")).to_have_count(1)
+                expect(events).not_to_contain_text("Protective action recorded")
+        if filename == "generated":
+            expect(page.get_by_role("table", name="Generated workload")).to_contain_text("builder.exe")
+            expect(page.locator("main")).to_contain_text("1 of 9 ranked scans matched")
         if filename == "exposure":
             page.get_by_label("Severity", exact=True).select_option("Critical")
             expect(page.get_by_role("table", name="Exposure records").locator("tbody tr")).to_have_count(1)

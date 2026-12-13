@@ -308,6 +308,25 @@
     ],{filters:[['Hosts',r=>r.name],['States',r=>r.state]],sub:'Reference · '+text(reference.name)+'. Select a different active host to change the reference. Missing evidence is reported separately.',
       blank:'No reported differences. Uncollected settings cannot be compared.'}));
   }
+  function showDetectionEvents(rows) {
+    if(!arr(rows).length) return;
+    main.append(grid('Defender detections and responses',rows,[
+      col('Time (UTC)','Timestamp'),numCol('Event','Id'),col('Threat','Threat'),col('Outcome','Outcome',v=>
+        tag(text(v),v==='Protective action recorded'?'ok':v==='Action error'?'bad':'warn')),
+      col('Reported action','Action'),col('Code','ErrorCode'),col('Detection ID','DetectionId'),numCol('Record','Record'),col('Log','Log')
+    ],{filters:[['Outcomes',r=>r.Outcome],['Detection IDs',r=>r.DetectionId]],
+      sub:'Filter by detection ID to follow a response. Event 1116 records detection. Event 1117 can include an Allow action. Missing or truncated data cannot prove remediation.'}));
+  }
+  function showGenerator(r) {
+    const p=r.LoadEvidence;
+    if(!p||r.ReportMetadata.Redacted||!r.ReportMetadata.SyntheticWorkload) return;
+    const matched=arr(p.Matches);
+    main.append(grid('Generated workload',matched,[
+      numCol('Rank','Rank'),numCol('Start (ms)','OffsetMs'),col('Generated file','File'),col('Process','Process'),numCol('Scan (ms)','DurationMs')
+    ],{sub:[text(p.Mode),fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',
+      fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · '),
+      blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'}));
+  }
   function endpoint(r) {
     const e=r.Endpoint,st=e.Status||{};
     main.append(el('div','metrics',kpi('Operating mode',text(st.AMRunningMode),'Defender Antivirus','shield'),
@@ -315,6 +334,7 @@
       kpi('ASR rules',fmt(arr(e.ASR).length),'Visible in preferences','lock'),
       kpi('Events',Array.isArray(e.Events)?fmt(e.Events.length):'—','Collected across channels','diagnostics')));
     if(arr(e.UnavailableOrEmpty).length) main.append(notice('Unavailable or empty · '+e.UnavailableOrEmpty.map(text).join(', ')));
+    showDetectionEvents(e.Detections);
     const facts=flatten({Status:st,Preferences:e.Preferences,Management:e.Management,Proxy:e.Proxy});
     main.append(grid('Endpoint settings',facts,[col('Section','section'),col('Field','field'),col('Value','value')],{filters:[['Sections',r=>r.section]]}));
     const add=(name,rows,keys,sub,filters=[])=>{
@@ -376,6 +396,7 @@
       col('Severity','severity',v=>tag(text(v),lower(v)==='error'?'bad':lower(v)==='warning'?'warn':'info')),
       col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))))),
       col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
+    showDetectionEvents(s.Detections);
     if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
     if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
       col('Option','Option'),col('Purpose','Scenario'),col('Related files','Evidence')],
