@@ -16,6 +16,7 @@
   }
   const paths = {
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    mdatp:'M3 5h14 M3 11h10 M3 17h6 M20 4v2 M16 10v2 M12 16v2',
     timing:'M3 19h18 M4 14h6m-2-4h8m-3-4h7',
     resources:'M2 12h5l3-9 4 18 3-9h5',
     fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
@@ -247,7 +248,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',support:'Support bundle',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',support:'Support bundle',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -288,7 +289,7 @@
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
       reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
-    const length=report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
+    const length=report.Mdatp?'Saved statistics':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
       policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
       number(m.RecordDuration)>0?fmt(m.RecordDuration,3)+' s recording':
       report.ScanProfile?.Clock==='Trace start'&&number(report.ScanProfile.SpanMs)>0?duration(report.ScanProfile.SpanMs)+' trace':'Unknown duration';
@@ -321,7 +322,7 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,resources,compare,fleet,exclusions,endpoint,events:eventReview,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -333,6 +334,7 @@
   /*@@DEVICE@@*/
   /*@@CONFIGURATION@@*/
   /*@@IMPACTLOG@@*/
+  /*@@MDATP@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -762,6 +764,7 @@
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
     check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','TraceIndex','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);
+    check(report.Mdatp,'Mdatp',['Rows','Groups'],true);
     check(report.ScanProfile,'ScanProfile',['Rows']);
     check(report.LoadEvidence,'LoadEvidence',['Matches']);
     check(report.LoadReplay,'LoadReplay',['Matches']);

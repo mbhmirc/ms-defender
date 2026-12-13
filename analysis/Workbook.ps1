@@ -88,6 +88,9 @@ function Export-MsDefenderWorkbook {
         Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
         UpdateReferences=@('KB','Mentions','SourceFile')
         Reviews=@('Ticket','Owner','Decision','Reason','AtUtc','ReviewByUtc','RollbackPlan','ReportSha256','BaselineSha256')
+        MdatpSummary=@('Metric','Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs')
+        MdatpSources=@('Source','Identity','Rows','Count','SharePct','DurationMs')
+        MdatpRecords=@('Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount')
         WorkloadMeasurement=@('Warmup','Succeeded','Count','MinimumMs','MedianMs','MaximumMs','P95Ms','MadMs')
         TimedRepetitions=@('Iteration','ElapsedMs')
         ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
@@ -101,6 +104,9 @@ function Export-MsDefenderWorkbook {
         $cab=Get-Prop $Report CABIntelligence
         switch ($Name) {
             Runs { Get-Prop $Report ReportMetadata }
+            MdatpSummary { Get-Prop $Report Mdatp }
+            MdatpSources { Get-Prop (Get-Prop $Report Mdatp) Groups }
+            MdatpRecords { Get-Prop (Get-Prop $Report Mdatp) Rows }
             MitigationPolicy {
                 foreach ($owner in $endpoint,$cab) { Get-Prop $owner MitigationPolicy }
             }

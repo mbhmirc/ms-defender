@@ -115,6 +115,8 @@ function ConvertTo-RedactedReport {
             $metadata.OriginalReadingSummary=$true
         }
     }
+    $mdatp=Get-Prop $Report Mdatp
+    if ($mdatp) { $view.Mdatp=ConvertTo-RedactedMdatp $mdatp $Aliases }
     $measurement=Get-Prop $Report WorkloadMeasurement
     if ($measurement) {
         $metadata.WorkloadId=Get-ReportAlias $Aliases Workload (Get-Prop $source WorkloadId)
@@ -150,7 +152,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
@@ -164,7 +166,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','events','endpoint','exposure','resources','device','configuration','impactlog') {
+    foreach ($part in 'insights','timing','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

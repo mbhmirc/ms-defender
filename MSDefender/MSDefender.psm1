@@ -19,7 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
-foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','TraceProfile','TraceLink','Fleet','Exposure','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Mdatp','TraceProfile','TraceLink','Fleet','Exposure','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
 

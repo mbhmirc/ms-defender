@@ -23,6 +23,7 @@ try {
     .\tests\Test-CabFindings.ps1
     .\tests\Test-DashboardReplace.ps1
     .\tests\Test-ScanProfile.ps1
+    .\tests\Test-Mdatp.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1
     .\tests\Test-WorkloadReplay.ps1

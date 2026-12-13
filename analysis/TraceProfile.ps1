@@ -124,13 +124,13 @@ function Get-DefenderScanProfile {
 function Import-MsDefenderPerformanceReport {
     <#
     .SYNOPSIS
-        Convert a saved Get-MpPerformanceReport -Raw JSON object or a
-        DefenderLens 1.0 collector export into an offline report.
+        Convert a saved Get-MpPerformanceReport -Raw object, DefenderLens
+        1.0 export, mdatp statistics or hot event sources into an offline report.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][ValidateSet('DefenderRaw','DefenderLens')][string]$Format,
+        [Parameter(Mandatory)][ValidateSet('DefenderRaw','DefenderLens','MdatpStatistics','MdatpHotFiles','MdatpHotExecutables')][string]$Format,
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateRange(1,1000)][int]$TopN=100,
         [ValidateRange(0,86400)][int]$RecordingSeconds=0,
@@ -138,8 +138,35 @@ function Import-MsDefenderPerformanceReport {
     )
     $ErrorActionPreference='Stop'
     $file=Get-Item -LiteralPath $Path -ErrorAction Stop
-    if ($file.PSIsContainer -or $file.Length -gt 64MB -or $file.Extension -ne '.json') { throw 'Expected a JSON file up to 64 MiB.' }
-    $text=[IO.File]::ReadAllText($file.FullName)
+    $activity=$Format -like 'Mdatp*'
+    $formatted=$activity -and $file.Extension -eq '.txt'
+    if ($file.PSIsContainer -or $file.Length -gt 64MB -or ($file.Extension -ne '.json' -and -not $formatted)) {
+        throw 'Expected a JSON file or a formatted mdatp text export up to 64 MiB.'
+    }
+    # Hash the bytes read from the same open stream. A renamed or rewritten
+    # source must not attach an unrelated digest to the report.
+    $stream=[IO.File]::OpenRead($file.FullName)
+    try {
+        if ($stream.Length -gt 64MB) {throw 'Input exceeds 64 MiB.'}
+        $hash=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        $stream.Position=0
+        $reader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true)
+        try { $text=$reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+    if ($activity) {
+        if ($RecordingSeconds) { throw 'Saved mdatp activity does not establish a recording duration.' }
+        $profile=ConvertFrom-MdatpStatistics $text $Format $formatted $TopN
+        $report=[pscustomobject]@{
+            ReportMetadata=[pscustomobject]@{
+                SchemaVersion=3;Kind='Mdatp';GeneratedAt=[datetime]::UtcNow.ToString('u')
+                ComputerName=$SourceHost;TopN=$TopN
+            }
+            PerformanceImpactTable=@()
+            SourceInfo=[pscustomobject]@{File=$file.Name;Format=$Format;Sha256=$hash}
+            Mdatp=$profile
+        }
+        return Save-DefenderReport $report $OutputPath 'DefenderPerf_Mdatp'
+    }
     if (-not $text.TrimStart().StartsWith('{')) { throw 'Expected one report object.' }
     $source=ConvertFrom-Json -InputObject $text -ErrorAction Stop
     $lens=$Format -eq 'DefenderLens'
@@ -207,7 +234,7 @@ function Import-MsDefenderPerformanceReport {
     if (-not $entries -or $raw.TopScans.Count -gt 100000) {throw 'Expected ranked performance data with at most 100,000 scan rows.'}
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN 0 $file.Name
     $report.SourceInfo | Add-Member NoteProperty Format $Format
-    $report.SourceInfo | Add-Member NoteProperty Sha256 (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    $report.SourceInfo | Add-Member NoteProperty Sha256 $hash
     $report.ReportMetadata | Add-Member NoteProperty SourceDurationUnit $(if ($lens) {'milliseconds'} else {'ticks'})
     Save-DefenderReport $report $OutputPath 'DefenderPerf_Imported'
 }

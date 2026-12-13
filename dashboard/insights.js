@@ -1,6 +1,7 @@
   // Inlined into dashboard.js at export. Only the watch command can set the
   // refresh interval outside the individual reports, never a dropped JSON file.
   function startPage(r) {
+    if(r.Mdatp) return 'mdatp';
     if(r.FleetErrors) return 'fleet';
     if(r.SupportBundle) return 'support';
     if(r.Exposure) return 'exposure';
@@ -11,6 +12,7 @@
   }
   function visible(key,r) {
     const m=r.ReportMetadata;
+    if(key==='mdatp'||r.Mdatp) return key==='mdatp'&&!!r.Mdatp;
     if(key==='support') return !!r.SupportBundle&&!m.Redacted;
     if(key==='diagnostics' && r.SupportBundle) return !m.Redacted&&m.BundleType!=='EVTX';
     if(['fleet','compare'].includes(key) && r.Exposure) return false;
