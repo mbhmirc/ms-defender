@@ -30,6 +30,10 @@ function Test-Rejected([scriptblock]$Action) {
     return $false
 }
 
+foreach ($command in 'Invoke-MsDefenderPerformanceAudit','Invoke-MsDefenderSingleRun','Test-MsDefenderPerformanceAudit','Invoke-MsDefenderValidationLoop') {
+    $filter = (Get-Command $command).Parameters['MinDurationMs']
+    Add-TestResult "$command exposes the duration filter" ($filter -and $filter.ParameterType -eq [int])
+}
 $future = Resolve-ScheduledStart -TimeOfDay '23:30' -TimeOfDaySpecified $true
 Add-TestResult 'Schedule resolves to a future local time' ($future.StartAt -gt (Get-Date) -and $future.StartAt.Hour -eq 23)
 Add-TestResult 'Schedule rejects multi-day intervals' (Test-Rejected { Resolve-ScheduledStart -TimeOfDay '2.01:00' -TimeOfDaySpecified $true })
@@ -65,6 +69,27 @@ Add-TestResult 'Cleaned-up native helper still recorded as validation only' ($mi
 $raw.TopExtensions[0].Extension = 'ps1'
 $blocked = Get-MsDefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery
 Add-TestResult 'Blocked extension never promoted' ($blocked.Suggestions.Count -eq 0)
+$registryDump = @"
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths
+    D:\Build outputs\*.pdb    REG_DWORD    0x0
+    d:\build outputs\*.pdb    REG_DWORD    0x0
+    (Default)    REG_DWORD    0x0
+    D:\Old    REG_DWORD    0x1
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Other
+    Ignore    REG_DWORD    0x0
+[HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions\Processes]
+"D:\\Build\\Tool.exe"=dword:00000000
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Extensions]
+    .PDB    REG_DWORD    0
+    pdb    REG_DWORD    0x0
+[HKEY_LOCAL_MACHINE\SOFTWARE\Unrelated\Exclusions\Extensions]
+    fake    REG_DWORD    0
+"@
+$cabEntries = Get-DefenderCabExclusions -Content $registryDump
+Add-TestResult 'CAB registry sections stop at unrelated keys' ($cabEntries.Paths.Count -eq 1 -and $cabEntries.Paths[0] -eq 'D:\Build outputs\*.pdb')
+Add-TestResult 'CAB quoted process values are decoded' ($cabEntries.Processes.Count -eq 1 -and $cabEntries.Processes[0] -eq 'D:\Build\Tool.exe')
+Add-TestResult 'CAB extension entries are normalised once' ($cabEntries.Extensions.Count -eq 1 -and $cabEntries.Extensions[0] -eq 'pdb')
+Add-TestResult 'Empty CAB registry produces empty lists' ((Get-DefenderCabExclusions -Content '').Paths.Count -eq 0)
 $cfg = Join-Path $dir.FullName 'MPSupportEffectiveConfig.json'
 '{"DisableRealtimeMonitoring":"false","DisableBehaviorMonitoring":1,"DisableIOAVProtection":false}' | Set-Content -LiteralPath $cfg -Encoding UTF8
 $intel = Get-MsDefenderCabIntelligence -ExtractedDirectory $dir.FullName

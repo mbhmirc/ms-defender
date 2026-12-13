@@ -75,7 +75,7 @@ $paths = foreach ($run in 0..2) {
     $report = [ordered]@{
         ReportMetadata=[ordered]@{
             Demo=$true; ComputerName='BUILD-SRV-04'; GeneratedAt=$time.ToString('yyyy-MM-dd HH:mm:ss')
-            RecordDuration=$seconds[$run]; TopN=25; MinDurationMs=100; SyntheticWorkload=$false
+            RecordDuration=$seconds[$run]; TopN=25; MinDurationMs=0; SyntheticWorkload=$false
             RealTimeProtection=$true; DefenderEngine='4.18.26020.6'; SignatureVersion="1.447.12$run.0"
             CABSnapshot=@{Fresh=$true; LastWriteTime=$time.AddMinutes(-6).ToString('yyyy-MM-dd HH:mm:ss')}
         }

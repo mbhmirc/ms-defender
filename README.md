@@ -2,15 +2,15 @@
 
 Find which processes, files and extensions account for Defender scan time during a slow build, backup or server workload.  Compare recordings, inspect individual scans and review protection settings in one portable HTML file.
 
-**[Download the interactive demo](https://github.com/mbhmirc/ms-defender/raw/refs/heads/main/docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Engineering review and peer comparison](docs/engineering-review.md) · [Parameter reference](#parameter-reference)
+**[Download the redacted demo](https://github.com/mbhmirc/ms-defender/raw/refs/heads/main/docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Engineering review and peer comparison](docs/engineering-review.md) · [Parameter reference](#parameter-reference)
 
 ![Offline dashboard showing a fictional five-minute build with ranked processes, time by extension and attribution coverage](docs/dashboard.png)
 
 ## Try it without administrator rights
 
-Download the demo and open the HTML file locally in a modern browser.  It contains three fictional builds.  Select **Compare runs**, choose two recordings and switch between processes, files and extensions.  The report works offline without a server, CDN or installed dashboard software.
+Download the demo and open the HTML file locally in a modern browser.  The three fictional builds have numbered aliases.  This preview includes Overview, Impact explorer and Compare runs.  Select **Compare runs**, choose two recordings and switch between processes, files and extensions.  The report works offline without a server, CDN or installed dashboard software.
 
-To generate the same example locally, keep the repository together and run this from its root in Windows PowerShell 5.1 or PowerShell 7 on Windows.
+To explore all six views with the full fictional dataset, keep the repository together and run this from its root in Windows PowerShell 5.1 or PowerShell 7 on Windows.
 
 ```powershell
 $page = .\examples\New-SampleDashboard.ps1
@@ -27,7 +27,7 @@ Use an elevated PowerShell session on a Windows machine with Microsoft Defender 
 .\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath C:\DefenderReports
 ```
 
-Start the affected workload when recording starts.  The audit reviews exclusion visibility and Defender settings, collects support diagnostics, records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation.  Use `-NoOpenReport` for unattended runs.
+Start the affected workload when recording starts.  Version 0.2 includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit reviews exclusion visibility and Defender settings, collects support diagnostics, records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation.  Use `-NoOpenReport` for unattended runs.
 
 For an overnight recording, the single-run wrapper can prompt for elevation immediately and wait until the next occurrence of the specified local time.
 
@@ -42,7 +42,7 @@ Use `-StartAt` for one specific future local date and time.  Choose only one sch
 
 ## Reopen or compare saved reports
 
-Open a dashboard and use **Open JSON** or drop full `DefenderPerf_*.json` audit files onto the page.  Imported files stay in the current tab.  Reloading restores the embedded reports.  For a persistent multi-run dashboard, use the module in a regular PowerShell session.
+Open a full dashboard and use **Open JSON** or drop full `DefenderPerf_*.json` audit files onto the page.  Imported files stay in the current tab.  Reloading restores the embedded reports.  For a persistent multi-run dashboard, use the module in a regular PowerShell session.
 
 ```powershell
 Import-Module .\MSDefender\MSDefender.psd1
@@ -67,7 +67,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 | --- | --- |
 | Overview | Switch between scan time and count.  Select a process or extension to investigate the rows behind it. |
 | Impact explorer | Search, sort and filter individual categories.  Export the full filtered selection as CSV, including rows on later pages. |
-| Scan activity | Inspect the returned scans and their context.  The sample can omit short scans and lower-ranked items. |
+| Scan activity | Inspect the returned scans and their context.  The duration filter and the top-N limit can omit scans. |
 | Compare runs | Look for higher scan frequency or a higher mean duration per scan.  Check warnings about workload, host, filter and recording length. |
 | Exclusions | Keep discovered settings, review candidates and withheld evidence separate.  A failed discovery method can hide existing policy. |
 | Diagnostics | Review support CAB freshness, configuration, protection state, scan skips and other available evidence. |
@@ -98,6 +98,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | --- | --- | --- | --- |
 | `-RecordingSeconds` | `int` | `600` | Length of the Defender performance recording in seconds. Valid range: `10` to `900`. |
 | `-TopN` | `int` | `25` | Number of top items to show in each impact category. Valid range: `5` to `100`. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-ReportPath` | `string` | script directory | Directory where JSON, HTML, transcript, and related outputs are written. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for a one-off scheduled start. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next occurrence, such as `23:30`. |
@@ -117,6 +118,7 @@ Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.
 | --- | --- | --- | --- |
 | `-RecordingSeconds` | `int` | `120` | Recording duration passed to `defender.ps1`. |
 | `-TopN` | `int` | `25` | Top item count passed to `defender.ps1`. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-OutputRoot` | `string` | timestamped folder under script directory | Root folder for the run log, summary, and reports. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled run, such as `23:30`. |
@@ -168,6 +170,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | --- | --- | --- | --- |
 | `-RecordingSeconds` | `int` | `20` | Recording duration for the test run. |
 | `-TopN` | `int` | `15` | Top item count for the test run. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-OutputRoot` | `string` | script directory | Root folder for test logs, reports, and validation result JSON. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled validation run. |
@@ -186,6 +189,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | `-Iterations` | `int` | `2` | Number of validation cycles to run. Valid range: `1` to `20`. |
 | `-RecordingSeconds` | `int` | `180` | Recording duration per cycle. |
 | `-TopN` | `int` | `25` | Top item count per cycle. |
+| `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-WaitMinutes` | `int` | `15` | Delay between validation runs. Valid range: `0` to `240`. |
 | `-OutputRoot` | `string` | timestamped loop folder | Folder where cycle subfolders and `loop_summary.json` are written. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for the first validation cycle. |

@@ -13,7 +13,7 @@ The comparison uses published project documentation.  These tools address differ
 | [Defender Vulnerability Reporting Dashboard](https://github.com/nathanmcnulty/defender-reporting) | PowerShell-generated, self-contained HTML and PDF reporting for vulnerability management | Make a direct-open report for a single endpoint investigation.  Support local multi-run analysis, print, CSV and a separate reduced export for sharing. |
 | [Microsoft Defender Antivirus performance analyser](https://learn.microsoft.com/en-us/defender-endpoint/tune-performance-defender-antivirus) | Supported recording and ranked report cmdlets | Keep the Microsoft capture pipeline.  Label the sample boundaries and retain the original ETL for deeper analysis. |
 
-The most useful addition is a repeatable investigation.  Open the [example](demo.html) locally, compare the oldest and newest runs and inspect the recording-length warning.  Change the baseline to the middle run to compare equal windows.  Inspect the largest matched change, then review the diagnostic differences before attributing the result to policy.
+The most useful addition is a repeatable investigation.  Open the [redacted demo](demo.html) locally, compare the oldest and newest runs and inspect the recording-length warning.  Change the baseline to the middle run to compare equal windows.  Inspect the largest matched change.  In a full report, also review the diagnostic differences before attributing the result to policy.
 
 ## Findings and changes
 
@@ -34,7 +34,7 @@ The most useful addition is a repeatable investigation.  Open the [example](demo
 
 For the same item present in both samples, scan time per recorded minute is total duration in milliseconds multiplied by 60 and divided by recording seconds.  For example, 300 scans averaging 20 ms over two minutes give 3,000 ms per minute.  If a second run records 600 scans at the same mean over two minutes, the increase is explained by frequency.  A shift in the files entering the ranked sample can also change the mean.
 
-A gap in the top scans can reflect the 100 ms collection threshold.  Each category is truncated at the configured top-N limit and the capture requests up to three scan details per ranked file, process or extension.  Older reports may lack filter metadata.  Compare CPU and workload completion time independently when checking whether a change helped.
+A gap in the top scans can reflect the collection threshold.  Earlier versions filtered at 100 ms.  Version 0.2 defaults to 0 ms and records the selected `-MinDurationMs` in report metadata.  Each category is truncated at the configured top-N limit and the capture requests up to three scan details per ranked file, process or extension.  Older reports may lack filter metadata.  Compare CPU and workload completion time independently when checking whether a change helped.
 
 ## Verification
 
@@ -57,11 +57,11 @@ python tests/test_dashboard.py --fixtures tests/results/ci
 
 The test disables browser networking and exercises the six views, keyboard dismissal, chart navigation, sorting, search, pagination, CSV, print layout, mobile width, comparison, redaction and missing data.  It checks for script errors and HTTP requests.
 
-## Live validation still required
+## Live validation
 
-The offline suite cannot establish ETW availability, local policy visibility, support CAB freshness or real-world overhead.  Before relying on the results for production changes, use an approved Windows test machine.
+The offline suite cannot establish ETW availability, local policy visibility, support CAB freshness or real-world overhead.  `tests/Test-Capture.ps1 -ProbeOnly` checks for administrator access, a running Defender service and both recording cmdlets.  When available, `tests/Test-Capture.ps1` runs a 20-second synthetic trace without changing protection settings.  It checks the generated files and logs only the outcome.  A skipped capture or empty set of ranked rows does not verify scan attribution.  Before relying on the results for production changes, use an approved Windows test machine.
 
 1. Record a representative workload twice without changing policy.  Preserve the ETLs and independently record workload duration.
 2. Compare several raw scan durations and counts against the [Microsoft report cmdlet](https://learn.microsoft.com/en-us/defender-endpoint/performance-analyzer-reference) with matching filters.  Check actual protection state and CAB timestamps on the host.
 3. Repeat with a different recording length and verify the rate comparison.  Check any sampling and visibility warnings before drawing conclusions.
-4. Only in a lab where a temporary configuration change is approved, exercise exclusion validation and independently confirm cleanup.  The test harness and loop include this operation.
+4. Only in a lab where a temporary configuration change is approved, exercise exclusion validation and independently confirm cleanup.  The test harness and loop include this operation.  `tests/Test-LabValidation.ps1 -ValidateExclusions` runs one strict-CAB lab cycle and checks the visible exclusion list afterwards.

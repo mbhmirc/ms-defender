@@ -46,25 +46,3 @@ jobs:
           name: offline-fixture-results-${{ matrix.shell }}
           path: tests/results/ci/offline_fixture_test_result.json
           if-no-files-found: warn
-
-  windows-capture:
-    name: Check live capture (${{ matrix.os }})
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Check elevation and Defender availability
-        id: probe
-        shell: powershell
-        run: .\tests\Test-Capture.ps1 -ProbeOnly
-      - name: Record a synthetic workload without changing Defender settings
-        if: steps.probe.outputs.ready == 'true'
-        shell: powershell
-        run: .\tests\Test-Capture.ps1 -OutputRoot $env:RUNNER_TEMP

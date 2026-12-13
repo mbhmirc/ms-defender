@@ -18,7 +18,8 @@ param(
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
     [string]$SyntheticWorkloadMode = 'Mixed',
     [switch]$NoAutoClose,
-    [switch]$NoOpenReport
+    [switch]$NoOpenReport,
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
 )
 
 $ErrorActionPreference = 'Continue'
@@ -81,6 +82,7 @@ try {
     $defenderParams = @{
         RecordingSeconds   = $RecordingSeconds
         TopN               = $TopN
+        MinDurationMs      = $MinDurationMs
         ReportPath         = $reportDir
         ValidateLoad       = $true
         SyntheticWorkloadMode = $SyntheticWorkloadMode

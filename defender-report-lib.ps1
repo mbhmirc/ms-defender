@@ -26,6 +26,44 @@ function Format-ExtensionDisplay([string]$Extension) {
     return ".$normalized"
 }
 
+function Get-DefenderCabExclusions {
+    # MpRegistry.txt can contain bracketed .reg headers and reg query output.
+    # A new key always ends the preceding section, even without a blank line.
+    param([AllowEmptyString()][string]$Content)
+    $found = @{
+        Paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Processes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    }
+    $section = $null
+    foreach ($line in ($Content -split '\r?\n')) {
+        $entry = $line.Trim()
+        if ($entry -match '^(?:\[|HKLM[:\\]|HKEY_LOCAL_MACHINE\\)') {
+            $section = $null
+            if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?:Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(Paths|Processes|Extensions)\]?$') {
+                $section = $Matches[1]
+            }
+            continue
+        }
+        if (-not $section) { continue }
+        if ($entry -match '^(.+?)\s+REG_DWORD\s+(?:0x)?0+$') {
+            $value = $Matches[1].Trim()
+        }
+        elseif ($entry -match '^"(.+)"\s*=\s*dword:0+$') {
+            $value = $Matches[1].Replace('\\','\').Replace('\"','"')
+        }
+        else { continue }
+        if (-not $value -or $value -eq '(Default)') { continue }
+        if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
+        if ($value) { [void]$found[$section].Add($value) }
+    }
+    [pscustomobject]@{
+        Paths = @($found.Paths | Sort-Object)
+        Processes = @($found.Processes | Sort-Object)
+        Extensions = @($found.Extensions | Sort-Object)
+    }
+}
+
 function Convert-DisabledFlagToEnabled($Value) {
     if ($null -eq $Value) { return $null }
     if ($Value -is [bool]) { return -not $Value }

@@ -32,7 +32,7 @@ $dir = (New-Item -ItemType Directory -Path $path -ErrorAction Stop).FullName
 $log = Join-Path $dir 'audit.log'
 $LASTEXITCODE = 0
 try {
-    & (Join-Path $root 'defender.ps1') -RecordingSeconds 20 -TopN 15 -ValidateLoad -AIMode -NoOpenReport -ReportPath $dir *> $log
+    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds 20 -TopN 15 -ValidateLoad -AIMode -NoOpenReport -OutputRoot $dir *> $log
 }
 catch {
     $errorType = $_.Exception.GetType().Name
@@ -57,6 +57,21 @@ foreach ($file in $meta.RecordingFile, $meta.TranscriptLog, $meta.AIExportFile, 
         throw 'A required recording or report output is missing or empty.'
     }
 }
+if ($meta.MinDurationMs -ne 0) { throw 'Default collection filtered short scans.' }
 $rows = @($report.PerformanceImpactTable | Where-Object { $null -ne $_ })
 Write-Host "[PASS] ETL, JSON, HTML, transcript and AI outputs present. Ranked rows=$($rows.Count). Fresh CAB=$($meta.CABSnapshot.Fresh)."
 if (-not $rows.Count) { Write-Warning 'No scans met the duration filter. Attribution was not exercised.' }
+
+$summary = Get-Content -LiteralPath (Join-Path $dir 'run_summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($summary.ExitCode -or $summary.JsonReport -ne $reports[0].FullName -or $summary.MinDurationMs -ne 0) {
+    throw 'Single-run summary does not match the capture.'
+}
+$rankedScans = @($rows | Where-Object Category -EQ 'Scan')
+if ($rankedScans.Count) {
+    $raw = Get-MpPerformanceReport -Path $meta.RecordingFile -TopScans 15 -Raw -ErrorAction Stop
+    $expectedMs = [TimeSpan]::FromTicks([long]$raw.TopScans[0].Duration).TotalMilliseconds
+    if ([Math]::Abs($rankedScans[0].DurationMs - $expectedMs) -gt 0.001) {
+        throw 'Reported scan time did not match the independent ETL replay.'
+    }
+    Write-Host "[PASS] ETL replay confirmed the top scan duration. Scan rows=$($rankedScans.Count)."
+}

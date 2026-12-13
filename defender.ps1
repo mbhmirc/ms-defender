@@ -29,6 +29,10 @@
 .PARAMETER TopN
     Number of top items to show in each impact category. Default: 25.
 
+.PARAMETER MinDurationMs
+    Exclude scans shorter than this many milliseconds. Default 0 retains short scans.
+    Specify 100 to reproduce the earlier collection filter.
+
 .PARAMETER ReportPath
     Directory where reports are saved. Defaults to the script directory.
 
@@ -109,7 +113,8 @@ param(
 
     [switch]$NoOpenReport,
 
-    [switch]$AIMode
+    [switch]$AIMode,
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
 )
 
 Set-StrictMode -Version Latest
@@ -693,7 +698,7 @@ if ($ValidateExclusions) {
                             $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
                             if ($mpRegFile) {
                                 $method3Evidence['RegistryFileFound'] = $true
-                                $regContent = Get-Content $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
+                                $regContent = Get-Content -LiteralPath $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
                                 if ($regContent -match [regex]::Escape($testExclPath)) {
                                     $m3Found = $true
                                     $method3Evidence['MatchFound'] = $true
@@ -836,7 +841,7 @@ if ($prefs) {
         Write-OK  "Exclusions visible via Get-MpPreference ($($mpPaths.Count) paths, $($mpProcs.Count) procs, $($mpExts.Count) exts)"
     }
     else {
-        Write-Warn "Get-MpPreference returned empty exclusions (likely hidden by Tamper Protection)"
+        Write-Warn "Get-MpPreference returned no exclusions. The list may be empty or hidden by policy."
     }
 }
 
@@ -925,54 +930,15 @@ if ($exclusionSource -eq 'none') {
 
                 if ($mpRegFile) {
                     Write-OK  "Found MpRegistry.txt -- parsing exclusions..."
-                    $regContent = Get-Content $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
+                    $regContent = Get-Content -LiteralPath $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
 
-                    # Parse exclusion paths from the registry dump
-                    # Format: HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths
-                    #             key = value
-                    $cabPaths = [System.Collections.Generic.List[string]]::new()
-                    $cabProcs = [System.Collections.Generic.List[string]]::new()
-                    $cabExts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-
-                    $sections = @{
-                        'Exclusions\\Paths'      = $cabPaths
-                        'Exclusions\\Processes'  = $cabProcs
-                        'Exclusions\\Extensions' = $cabExts
-                    }
-
-                    foreach ($sectionKey in $sections.Keys) {
-                        $targetList = $sections[$sectionKey]
-                        # Match the registry section and capture entries until next section
-                        $pattern = [regex]::Escape($sectionKey) + '\]?\s*\r?\n([\s\S]*?)(?=\r?\n\s*\[|$)'
-                        if ($regContent -match $pattern) {
-                            $sectionBlock = $Matches[1]
-                            # Each line: "    value_name    REG_DWORD    0x0" or similar
-                            foreach ($line in ($sectionBlock -split '\r?\n')) {
-                                $line = $line.Trim()
-                                if (-not $line -or $line.StartsWith('[')) { break }
-                                # Extract the value name (which is the exclusion path/process/ext)
-                                if ($line -match '^(.+?)\s+REG_') {
-                                    $val = $Matches[1].Trim()
-                                    if ($val -and $val -ne '(Default)') {
-                                        if ($targetList -is [System.Collections.Generic.HashSet[string]]) {
-                                            $normalizedValue = Normalize-Extension $val
-                                            if ($normalizedValue) { [void]$targetList.Add($normalizedValue) }
-                                        }
-                                        else {
-                                            $targetList.Add($val)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (($cabPaths.Count + $cabProcs.Count + $cabExts.Count) -gt 0) {
-                        $discoveredExcl.Paths = @($cabPaths | Where-Object { $_ })
-                        $discoveredExcl.Processes = @($cabProcs | Where-Object { $_ })
-                        $discoveredExcl.Extensions = @($cabExts | Where-Object { $_ } | Sort-Object)
+                    $entries = Get-DefenderCabExclusions -Content $regContent
+                    if (($entries.Paths.Count + $entries.Processes.Count + $entries.Extensions.Count) -gt 0) {
+                        $discoveredExcl.Paths = $entries.Paths
+                        $discoveredExcl.Processes = $entries.Processes
+                        $discoveredExcl.Extensions = $entries.Extensions
                         $exclusionSource = 'CAB-MpRegistry.txt'
-                        Write-OK  "Extracted exclusions from CAB ($($cabPaths.Count) paths, $($cabProcs.Count) procs, $($cabExts.Count) exts)"
+                        Write-OK  "Extracted exclusions from CAB ($($entries.Paths.Count) paths, $($entries.Processes.Count) procs, $($entries.Extensions.Count) exts)"
                     }
                     else {
                         if ($requestedValidateExclusions -and $exclusionValidationDetails.Results['CAB-MpRegistry']) {
@@ -1195,6 +1161,7 @@ finally {
 #  STEP 4 - GENERATE PERFORMANCE REPORT FROM RECORDING
 # ===============================================================================
 Write-Section "4 - Generating Performance Report"
+Write-Info "Minimum scan duration: $MinDurationMs ms. Top items per category: $TopN."
 
 try {
     $perfReport = Get-MpPerformanceReport -Path $etlFile `
@@ -1205,7 +1172,7 @@ try {
         -TopExtensions $TopN `
         -TopScansPerExtension 3 `
         -TopScans $TopN `
-        -MinDuration "100ms" `
+        -MinDuration "${MinDurationMs}ms" `
         -Raw -ErrorAction Stop
     if ($null -eq $perfReport) { throw 'Defender returned no report.' }
     Write-OK "Performance report generated (with -Raw for clean JSON)"
@@ -1234,7 +1201,7 @@ $jsonData = [ordered]@{
         SchemaVersion      = 2
         RawDurationUnit    = 'ticks'
         TopN               = $TopN
-        MinDurationMs      = 100
+        MinDurationMs      = $MinDurationMs
         HighThresholdMs    = $thresholdHigh
         MediumThresholdMs  = $thresholdMedium
         GeneratedAt        = $timestamp
@@ -1587,7 +1554,7 @@ if ($script:impactTableRows.Count -gt 0) {
     Write-Host ""
 }
 else {
-    Write-Warn "No performance impact data to display (recording may have been too short)."
+    Write-Warn "No ranked data. Check the capture window, workload, protection status and duration filter."
 }
 
 # ===============================================================================

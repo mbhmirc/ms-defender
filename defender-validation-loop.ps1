@@ -34,7 +34,8 @@ param(
     [string]$SyntheticWorkloadMode = 'Mixed',
 
     [switch]$AIMode,
-    [switch]$StopOnFailure
+    [switch]$StopOnFailure,
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
 )
 
 Set-StrictMode -Version Latest
@@ -194,6 +195,8 @@ if (-not (Test-IsAdministrator)) {
         $RecordingSeconds
         '-TopN'
         $TopN
+        '-MinDurationMs'
+        $MinDurationMs
         '-WaitMinutes'
         $WaitMinutes
         '-OutputRoot'
@@ -233,6 +236,7 @@ $settings = [ordered]@{
     Iterations       = $Iterations
     RecordingSeconds = $RecordingSeconds
     TopN             = $TopN
+    MinDurationMs      = $MinDurationMs
     WaitMinutes      = $WaitMinutes
     ScheduleMode     = if ($scheduleRequest) { $scheduleRequest.Mode } else { 'Immediate' }
     ScheduleInput    = if ($scheduleRequest) { $scheduleRequest.InputText } else { $null }
@@ -277,6 +281,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
             $RecordingSeconds
             '-TopN'
             $TopN
+            '-MinDurationMs'
+            $MinDurationMs
             '-OutputRoot'
             $cycleDir
             '-SyntheticWorkloadMode'

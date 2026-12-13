@@ -32,7 +32,8 @@ param(
 
     [switch]$AIMode,
 
-    [switch]$NoOpenReport
+    [switch]$NoOpenReport,
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
 )
 
 Set-StrictMode -Version Latest
@@ -135,6 +136,8 @@ if (-not (Test-IsAdministrator)) {
         $RecordingSeconds
         '-TopN'
         $TopN
+        '-MinDurationMs'
+        $MinDurationMs
         '-OutputRoot'
         ('"{0}"' -f $OutputRoot)
     )
@@ -198,6 +201,7 @@ try {
     $defenderParams = @{
         RecordingSeconds = $RecordingSeconds
         TopN             = $TopN
+        MinDurationMs      = $MinDurationMs
         ReportPath       = $OutputRoot
     }
 
@@ -238,6 +242,7 @@ $result = [ordered]@{
     GeneratedAt         = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
     OutputRoot          = $OutputRoot
     RecordingSeconds    = $RecordingSeconds
+    MinDurationMs       = $MinDurationMs
     ScheduleMode        = if ($scheduleRequest) { $scheduleRequest.Mode } else { 'Immediate' }
     ScheduleInput       = if ($scheduleRequest) { $scheduleRequest.InputText } else { $null }
     ScheduledStartAt    = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }

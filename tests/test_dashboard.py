@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -116,6 +117,32 @@ def check_fixtures(page, root):
     expect(page.locator("main")).to_contain_text("NetworkProtection.Mode")
 
 
+def check_public_preview(page):
+    path = Path(__file__).resolve().parents[1] / "docs" / "demo.html"
+    page.goto(path.as_uri())
+    expect(page.locator("nav button")).to_have_count(3)
+    expect(page.locator("#load")).to_be_hidden()
+    model = json.loads(page.locator("#report-data").text_content())
+    assert len(model["Reports"]) == 3 and model["Comparison"] is None
+    for report in model["Reports"]:
+        assert set(report) == {"ReportMetadata", "PerformanceImpactTable", "ExtensionHotspots"}
+        meta = report["ReportMetadata"]
+        assert meta["Demo"] and meta["Redacted"]
+        # The public example should contain no human-readable free text.
+        def check_values(value):
+            if isinstance(value, dict):
+                for v in value.values():
+                    check_values(v)
+            elif isinstance(value, list):
+                for v in value:
+                    check_values(v)
+            elif isinstance(value, str):
+                assert re.fullmatch(r"(Host|Folder|Run) \d+|(Process|Extension|Scan|File)( \d+)?|HIGH|MEDIUM|LOW", value)
+        check_values(report)
+    page.locator("nav").get_by_text("Compare runs").first.click()
+    expect(page.locator(".comparison")).to_contain_text("+31.58%")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--channel", default="chrome")
@@ -136,6 +163,7 @@ def main():
         exercise(page, demo, Path(tmp))
         if args.fixtures:
             check_fixtures(page, args.fixtures.resolve())
+        check_public_preview(page)
         if args.screenshot:
             page.goto(demo.as_uri())
             expect(page.locator("h1")).to_have_text("Scan performance")

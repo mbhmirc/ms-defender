@@ -99,7 +99,8 @@ function Invoke-MsDefenderPerformanceAudit {
         [switch]$ValidateExclusions,
         [switch]$VerboseCAB,
         [switch]$NoOpenReport,
-        [switch]$AIMode
+        [switch]$AIMode,
+        [ValidateRange(0, 900000)][int]$MinDurationMs = 0
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.Defender -Parameters $PSBoundParameters
@@ -123,7 +124,8 @@ function Invoke-MsDefenderSingleRun {
         [string]$SyntheticWorkloadMode = 'Mixed',
         [switch]$ValidateExclusions,
         [switch]$AIMode,
-        [switch]$NoOpenReport
+        [switch]$NoOpenReport,
+        [ValidateRange(0, 900000)][int]$MinDurationMs = 0
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.SingleRun -Parameters $PSBoundParameters
@@ -153,7 +155,8 @@ function Invoke-MsDefenderValidationLoop {
         [switch]$AIMode,
         [switch]$StopOnFailure,
         [switch]$NoOpenReport,
-        [switch]$NoAutoClose
+        [switch]$NoAutoClose,
+        [ValidateRange(0, 900000)][int]$MinDurationMs = 0
     )
 
     # The loop already runs the harness with both switches enabled.
@@ -192,7 +195,8 @@ function Test-MsDefenderPerformanceAudit {
         [string]$SyntheticWorkloadMode = 'Mixed',
         [switch]$AIMode,
         [switch]$NoAutoClose,
-        [switch]$NoOpenReport
+        [switch]$NoOpenReport,
+        [ValidateRange(0, 900000)][int]$MinDurationMs = 0
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.TestHarness -Parameters $PSBoundParameters
