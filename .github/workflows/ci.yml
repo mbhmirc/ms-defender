@@ -70,14 +70,14 @@ jobs:
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
 
   live-validation:
-    name: Verify standard EICAR control and EVTX reimport on Windows 11
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'a5cf63ca8a02055d3182a58d3d16e36c688bdd7a' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/validate-defender-evidence' && github.run_attempt == 1
+    name: Verify read-only Defender EVTX replay on Windows 11
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '81622dcf9e11654ad45988ab70d4272c639f7fd2' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/validate-defender-evidence' && github.run_attempt == 1
     runs-on: windows-11-arm
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Validate standard test file and linked Defender events without changing settings
+      - name: Validate two existing ordinary records and remove temporary files
         shell: powershell
-        run: .\tests\Test-Detection.ps1 -Eicar -ScanIfPresent
+        run: .\tests\Test-EventArchive.ps1

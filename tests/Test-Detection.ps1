@@ -96,39 +96,10 @@ try {
     $first=$result.Detection.Record
     $last=$result.Action.Record
     if ($first -notin $recordIds -or $last -notin $recordIds) { throw 'Independent query did not match both records.' }
-    $pair=$result.Detection.DetectionId
     Write-Host '[PASS] EICAR detection 1116 and protective action 1117 linked by GUID, exact path and fresh records. File absent before cleanup.'
 
-    $stage='endpoint report'
-    $report=Export-MsDefenderDiagnostics -OutputPath $dir -Detailed -Limit 50 -WarningAction SilentlyContinue
-    $live=Get-Content -LiteralPath $report.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
-    $stage='filtered event log export'
-    $file=Join-Path $dir 'WindowsDefenderOperational.evtx'
-    $query="*[System[(EventRecordID=$first or EventRecordID=$last)]]"
-    & (Join-Path ([Environment]::SystemDirectory) 'wevtutil.exe') epl $channel $file "/q:$query" *> $null
-    if ($LASTEXITCODE) { throw 'Event export failed.' }
-    $stage='event ZIP replay'
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive=Join-Path $dir 'events.zip'
-    $zip=[IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
-    try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file,'EventLogs/WindowsDefenderOperational.evtx') }
-    finally { $zip.Dispose() }
-    $report2=Import-MsDefenderSupportBundle -Path $archive -OutputPath $dir -WarningAction SilentlyContinue
-    $offline=Get-Content -LiteralPath $report2.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($offline.SupportBundle.Events.Count -ne 2) { throw 'Expected both exported records.' }
-    foreach ($source in 'Endpoint','SupportBundle') {
-        $stage="$source report verification"
-        if ($source -eq 'Endpoint') { $records=$live.Endpoint.Detections;$page=$report.HtmlReport }
-        else { $records=$offline.SupportBundle.Detections;$page=$report2.HtmlReport }
-        $linked=@($records | Where-Object { $_.DetectionId -eq $pair -and $_.Record -in $first,$last })
-        $html=[IO.File]::ReadAllText($page)
-        if ($linked.Count -ne 2 -or $linked.Id -notcontains 1116 -or $linked.Id -notcontains 1117 -or
-            $linked.Outcome -notcontains 'Protective action recorded' -or -not $html.Contains($pair)) {
-            throw 'Linked detection evidence missing from report.'
-        }
-        Write-Host "[PASS] Detection and response preserved in $source JSON and HTML."
-    }
+    $stage='endpoint and archive verification'
+    & (Join-Path $PSScriptRoot 'Test-EventArchive.ps1') -Detection $result.Detection -Action $result.Action
 } catch {
     $info=$_.Exception.GetBaseException().GetType().Name
     throw "Detection test failed during $stage at line $($_.InvocationInfo.ScriptLineNumber) ($info). Raw evidence kept local."
