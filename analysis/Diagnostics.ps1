@@ -121,12 +121,22 @@ function Export-MsDefenderDiagnostics {
     .SYNOPSIS
         Snapshot the local endpoint without starting ETW or altering settings.
         Optionally include policy metadata from an existing Purview PowerShell session.
+    .PARAMETER IncludeMitigations
+        Save the Windows mitigation XML beside the report and project its
+        system and per-application flags. Treat both as private evidence.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$OutputPath,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,[switch]$IncludePurview)
+    param([Parameter(Mandatory)][string]$OutputPath,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,
+        [switch]$IncludePurview,[switch]$IncludeMitigations)
     $status=Get-MpComputerStatus -ErrorAction Stop
     $prefs=Get-MpPreference -ErrorAction Stop
     $evidence=Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$Detailed -Limit $Limit
+    if ($IncludeMitigations) {
+        $folder=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
+        $file=Join-Path $folder.FullName ('MitigationPolicies-'+[guid]::NewGuid().ToString('N')+'.xml')
+        Get-ProcessMitigation -RegistryConfigFilePath $file -ErrorAction Stop | Out-Null
+        $evidence | Add-Member NoteProperty MitigationPolicy (Read-DefenderMitigationPolicy -Path $file)
+    }
     if ($IncludePurview) {
         $policies=@(Get-DlpCompliancePolicy -ErrorAction Stop | Select-Object Name,Mode,Enabled,Workload,WhenChangedUTC)
         $rules=@(Get-DlpComplianceRule -ErrorAction Stop | Select-Object Name,Policy,Disabled,Mode,Workload,BlockAccess,EndpointDlpRestriction)

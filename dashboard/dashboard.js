@@ -665,11 +665,16 @@
       const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
       setChanges(area,vals(a),vals(b),stored);
     }
-    if(saved) for(const row of arr(saved.CABIntelligenceChanges)) add('CAB',row.Field,row.Baseline,row.Current);
+    compareMitigations(a,b,add);
+    const hasPolicies=!!a.CABIntelligence?.MitigationPolicy&&!!b.CABIntelligence?.MitigationPolicy;
+    const keepField=k=>!hasPolicies||!text(k).startsWith('MitigationPolicy.');
+    if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
+      if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
+    }
     else {
       const map=r=>new Map(flatten(r.CABIntelligence).map(x=>[x.field,x.value]));
       const left=map(a),right=map(b);
-      for(const k of new Set([...left.keys(),...right.keys()])) if(left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
+      for(const k of new Set([...left.keys(),...right.keys()])) if(keepField(k)&&left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
     }
     return grid('Evidence changes',result,[col('Area','area'),col('Change','key'),col('Baseline','before'),col('Current','after')],{filters:[['Areas',r=>r.area]],blank:'No differences in reported configuration or scan context membership.'});
   }
@@ -722,6 +727,7 @@
     }
     for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,ReplayMatches:report.LoadReplay?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       CpuWindows:report.ResourceActivity?.Windows,WorkloadGroups:report.ResourceActivity?.Groups,
+      EndpointMitigations:report.Endpoint?.MitigationPolicy?.Settings,CabMitigations:report.CABIntelligence?.MitigationPolicy?.Settings,
       RuleCoverage:report.Endpoint?.ASRReview?.Rules,RuleExceptions:report.Endpoint?.ASRReview?.RuleExceptions,
       Assignments:report.Endpoint?.ASRReview?.Reported,Checks:report.Endpoint?.Readiness?.Checks,
       ControlledFolders:report.Endpoint?.ControlledFolders,Services:report.Endpoint?.Services,

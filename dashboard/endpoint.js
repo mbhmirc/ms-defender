@@ -49,14 +49,58 @@
     ],{sub:'Reported values are linked only to the identifier in the same position.',filters:[['Rule names',x=>x.Rule]]}));
   }
 
+  function showMitigations(p) {
+    if(!p) return;
+    const records=arr(p.Settings);
+    const scope=x=>x.Scope==='System'?'System':text(x.Application);
+    const value=x=>x===true?'True':x===false?'False':'Unknown';
+    const explain=row=>detail(text(row.Mitigation)+' · '+text(row.Setting),
+      descriptions([['Scope',row.Scope],['Target',scope(row)],['Flag value',value(row.Value)],['Observation',row.Status],
+        ['XML source',row.SourceFile],['Line',row.Line],['SHA-256',row.SourceHash]]),
+      hint('Flags retain their XML names. A true value can describe an audit flag, an override or a restriction. Check the named setting and scope.'));
+    if(p.Conflicts||p.Unparsed) main.append(notice(fmt(p.Conflicts)+' conflicting flags · '+fmt(p.Unparsed)+
+      ' unparsed elements or values. Review the original policy XML before drawing conclusions.'));
+    main.append(grid('Exploit protection settings',records,[
+      col('Target',scope),col('Mitigation','Mitigation'),openCol('Flag','Setting',explain),col('Value',r=>value(r.Value)),
+      col('Observation','Status'),numCol('Line','Line')
+    ],{size:8,sub:fmt(p.Applications)+(p.Applications===1?' application':' applications')+' · '+fmt(p.SystemSections)+
+      (p.SystemSections===1?' system section':' system sections')+' · '+fmt(records.length)+' reported flags. Select a flag to see the XML source. Missing flags have no inferred value.',
+      filters:[['Policy scopes',r=>r.Scope],['Mitigation types',r=>r.Mitigation],['Flag values',r=>value(r.Value)]],
+      blank:'The file contains no reported Boolean mitigation flags.'}));
+  }
+  function compareMitigations(a,b,add) {
+    const policy=r=>r.Endpoint?.MitigationPolicy??r.CABIntelligence?.MitigationPolicy;
+    if(!policy(a)||!policy(b)) return;
+    const flags=p=>{
+      const map=new Map();
+      for(const row of arr(p.Settings)) {
+        const parts=[row.Scope,row.Application,row.Mitigation,row.Setting];
+        const key=JSON.stringify(parts.map(lower));
+        if(!map.has(key)) map.set(key,{label:parts.filter(Boolean).join(' · '),values:new Set()});
+        map.get(key).values.add(row.Value===true?'True':row.Value===false?'False':'Unknown');
+      }
+      return map;
+    };
+    const before=flags(policy(a)),after=flags(policy(b));
+    const state=row=>row?[...row.values].sort().join(' / '):'Not reported';
+    for(const key of new Set([...before.keys(),...after.keys()])) {
+      const x=before.get(key),y=after.get(key);
+      if(state(x)!==state(y)) add('Exploit protection',(x??y).label,state(x),state(y));
+    }
+  }
   function endpoint(r) {
     const e=r.Endpoint,st=e.Status||{},age=number(st.AntivirusSignatureAge);
+    if(e.PolicyOnly===true) {
+      showMitigations(e.MitigationPolicy);
+      return;
+    }
     main.append(el('div','metrics',kpi('Operating mode',text(st.AMRunningMode),'Defender Antivirus','shield'),
       kpi('Signatures',age!=null&&age>=0&&age<65535?fmt(age)+' d':'—',text(st.AntivirusSignatureVersion),'calendar'),
       kpi('ASR rules',arr(e.ASR).length?fmt(e.ASR.length):'—','Preference rows reported','lock'),
       kpi('Events',Array.isArray(e.Events)?fmt(e.Events.length):'—','Collected across channels','diagnostics')));
     if(arr(e.UnavailableOrEmpty).length) main.append(notice('Unavailable or empty · '+e.UnavailableOrEmpty.map(text).join(', ')));
     showReadiness(e.Readiness);
+    showMitigations(e.MitigationPolicy);
     eventJump(e.Activity);
     showDetectionEvents(e.Detections);
     const facts=flatten({Status:st,Preferences:e.Preferences,OperatingSystem:e.OperatingSystem,Management:e.Management,Proxy:e.Proxy});

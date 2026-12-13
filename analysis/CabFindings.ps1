@@ -18,6 +18,7 @@ function Read-BundleDirectory([string]$Directory) {
 function Get-CabReader([string]$Leaf) {
     switch -Regex ($Leaf) {
         '^MPSupportEffectiveConfig\.json$' { return 'EffectiveConfig' }
+        '^MitigationPolic(?:y|ies)(?:-[\w-]{1,120})?\.xml$' { return 'MitigationPolicy' }
         '^MpCmdRun(?:-[\w-]+)?\.log(?:\.bak)?$' { return 'MpCmdRun' }
         '^SecurityHealth(?:Appx|Registry)\.txt$' { return 'SecurityHealth' }
         '^TaskSchedulerInfo-[\w-]+\.(?:log|xml|txt)$' { return 'TaskScheduler' }
@@ -36,6 +37,7 @@ function Get-BundleParser([string]$Name) {
         '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
         '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
         '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
+        '^MitigationPolic(?:y|ies)(?:-[\w-]{1,120})?\.xml$' { return 'Defender state' }
         '^dsregcmd\.txt$' { return 'Device registration' }
         '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
         '^InstalledPackages\.csv$' { return 'App packages' }
@@ -95,7 +97,8 @@ function Set-DefenderSnapshotStatus([object[]]$Inventory) {
     foreach ($entry in $Inventory) {
         if ($entry.Nested -or $entry.Status -notin 'Selected','CAB parser') { continue }
         $key=[IO.Path]::GetFileName($entry.File)
-        if ($key -notin 'MPSupportEffectiveConfig.json','MPStateInfo.txt','NetworkProtectionState.txt','DeviceControlInfo.txt',
+        if ($key -match '^MitigationPolic(?:y|ies)(?:-[\w-]{1,120})?\.xml$') { $key='MitigationPolicy.xml' }
+        if ($key -notin 'MitigationPolicy.xml','MPSupportEffectiveConfig.json','MPStateInfo.txt','NetworkProtectionState.txt','DeviceControlInfo.txt',
             'WSCInfo.txt','FileVersions.txt','MdeAadTenantIdMapping.json','IFEO.txt','FltmcInfo.txt') {continue}
         if (-not $groups.ContainsKey($key)) { $groups[$key]=[Collections.Generic.List[object]]::new() }
         $groups[$key].Add($entry)
@@ -167,6 +170,19 @@ function Add-CabFindings {
         if ($parser -in 'EffectiveConfig','MPStateInfo','NetworkProtectionState','DeviceControlInfo','WSCInfo','FileVersions','MDE','IFEO','FltmcInfo') {
             if ($readers.ContainsKey($parser)) { $item.ParserStatus='Additional snapshot';continue }
             $readers[$parser]=$entry.File
+        }
+        if ($parser -eq 'MitigationPolicy') {
+            try {
+                $Intel.MitigationPolicy=Read-DefenderMitigationPolicy $entry.Location $entry.File $entry.Sha256
+                $policy=$Intel.MitigationPolicy
+                if ($policy.Conflicts) {
+                    Add-Observation 'MitigationPolicy.Conflicts' 'Warning' 'Exploit protection' 'Multiple values were reported for a policy flag.' "Conflicts $($policy.Conflicts)" 'Compare the conflicting lines and collect a new snapshot.' -Count $policy.Conflicts
+                }
+            } catch {
+                $item.ParserStatus='Failed'
+                Add-Observation 'MitigationPolicy.ParseFailed' 'Warning' 'Exploit protection' 'The mitigation policy could not be read.' 'Invalid XML or changed file' 'Check the file and collect a fresh export.'
+            }
+            continue
         }
         if ($parser -eq 'EffectiveConfig') {
             if (-not $Intel['EffectiveConfig']) {

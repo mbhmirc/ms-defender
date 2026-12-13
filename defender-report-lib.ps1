@@ -1060,6 +1060,7 @@ function Get-NormalizedTextLines([string]$Path) {
 . (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
+. (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')
 
 function Get-DefenderCabIntelligenceFromExtractedDirectory {

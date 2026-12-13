@@ -270,6 +270,7 @@ Export-ModuleMember -Function `
     Invoke-MsDefenderFleet, `
     Import-MsDefenderRecording, `
     Import-MsDefenderPerformanceReport, `
+    Import-MsDefenderPolicy, `
     Join-MsDefenderTrace, `
     Import-MsDefenderExposure, `
     Export-MsDefenderWorkbook, `

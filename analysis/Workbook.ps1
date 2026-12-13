@@ -46,6 +46,8 @@ function Export-MsDefenderWorkbook {
         OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream')
         Detections=@('Timestamp','Id','Record','DetectionId','Threat','Outcome','Action','ActionId','ErrorCode','Log','Stream')
         RuntimeChecks=@('Area','State','Observation','Source','NextStep')
+        MitigationPolicy=@('Applications','SystemSections','Flags','Conflicts','Unparsed','SourceFile','SourceHash')
+        MitigationSettings=@('Scope','Application','Mitigation','Setting','Value','Status','SourceFile','Line','SourceHash')
         Services=@('Name','State','StartType')
         RuleCoverage=@('Rule','RuleId','Action','ExceptionRows','Blocked','Audited','Overrides')
         RuleExceptions=@('Rule','RuleId','Value','Index')
@@ -81,6 +83,12 @@ function Export-MsDefenderWorkbook {
         $cab=Get-Prop $Report CABIntelligence
         switch ($Name) {
             Runs { Get-Prop $Report ReportMetadata }
+            MitigationPolicy {
+                foreach ($owner in $endpoint,$cab) { Get-Prop $owner MitigationPolicy }
+            }
+            MitigationSettings {
+                foreach ($owner in $endpoint,$cab) { Get-Prop (Get-Prop $owner MitigationPolicy) Settings }
+            }
             TimedRepetitions {
                 $iteration=0
                 foreach ($time in (Get-Prop (Get-Prop $Report WorkloadMeasurement) ElapsedMs)) {
