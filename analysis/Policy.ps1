@@ -14,7 +14,7 @@ function Get-ExclusionType([string]$Name,[string]$Key,[string]$Csp) {
     if ($Key -match '(^|\\)Exclusions$' -and $Name -in 'Paths','Processes','Extensions','IpAddresses') { return $Name }
 }
 
-function ConvertFrom-SupportSettings($Config) {
+function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffectiveConfig.json',[string]$SourceHash) {
     $rows=[Collections.Generic.List[object]]::new()
     $evidence=[Collections.Generic.List[object]]::new()
     $lists=[Collections.Generic.List[string]]::new()
@@ -51,7 +51,7 @@ function ConvertFrom-SupportSettings($Config) {
                 }
                 if ($v -isnot [string] -or [string]::IsNullOrWhiteSpace($v)) { $unresolved++;continue }
                 $valid++
-                $evidence.Add([pscustomobject]@{Type=$type;Value=$v;ListSource=$source;EntrySource=$entrySource;Setting=$name})
+                $evidence.Add([pscustomobject]@{Type=$type;Value=$v;ListSource=$source;EntrySource=$entrySource;Setting=$name;File=$SourceFile})
             }
             if ($value -is [array] -and -not $unresolved) { $lists.Add($type) }
             $unsupported+=$unresolved
@@ -59,14 +59,18 @@ function ConvertFrom-SupportSettings($Config) {
             if ($null -eq $value) { $display='Unavailable' }
         } elseif ($value -is [array]) {
             $display="$($value.Count) items"
-        } elseif ($value -is [ValueType] -or ($value -is [string] -and $value -match '^(true|false|-?[0-9]{1,14}|0x[0-9A-Fa-f]{1,16})$')) {
+        } elseif ($value -is [bool] -or $value -is [int] -or $value -is [long] -or $value -is [decimal] -or
+            ($value -is [double] -and -not [double]::IsInfinity($value) -and -not [double]::IsNaN($value)) -or
+            ($value -is [string] -and $value -match '^(true|false|-?[0-9]{1,14}|0x[0-9A-Fa-f]{1,16})$')) {
+            # DateTime is also a ValueType. A JSON timestamp must not bypass
+            # the evidence allowlist on editions which convert ISO strings.
             $display=$value
             $values[$name]=$value
         } elseif ($null -ne $value) {
             # Avoid duplicating arbitrary free text, URLs, identifiers or tokens.
             $display='Value omitted'
         }
-        $rows.Add([pscustomobject]@{Setting=$name;Key=$key;CSP=$csp;Source=$source;Value=$display;File='MPSupportEffectiveConfig.json'})
+        $rows.Add([pscustomobject]@{Setting=$name;Key=$key;CSP=$csp;Source=$source;Value=$display;File=$SourceFile;SourceHash=$SourceHash})
     }
     [pscustomobject]@{
         Settings=$rows.ToArray();Values=$values;Evidence=$evidence.ToArray();Lists=$lists.ToArray()
@@ -78,7 +82,7 @@ function ConvertFrom-SupportSettings($Config) {
 }
 
 function Get-SupportPolicyEvidence {
-    param([string]$Root,$Settings,$Lists,$Highlights)
+    param([object[]]$CabFiles,$Settings,$Lists,$Highlights)
     $map=@{}
     $changes=[Collections.Generic.List[object]]::new()
     $events=0
@@ -95,20 +99,20 @@ function Get-SupportPolicyEvidence {
         if ($Location -notin $r.Files) { $r.Files+=$Location }
     }
     foreach ($item in $Settings) {
-        Add-Observation $item.Type $item.Value Lists $item.ListSource 'MPSupportEffectiveConfig.json'
+        Add-Observation $item.Type $item.Value Lists $item.ListSource $item.File
         if ($item.EntrySource -is [string] -and $item.EntrySource.Trim()) {
-            Add-Observation $item.Type $item.Value Entries $item.EntrySource 'MPSupportEffectiveConfig.json'
+            Add-Observation $item.Type $item.Value Entries $item.EntrySource $item.File
         }
     }
-    foreach ($reg in (Get-ChildItem -LiteralPath $Root -File -Recurse -Filter 'MPRegistry.txt')) {
+    foreach ($reg in ($CabFiles | Where-Object Name -eq 'MPRegistry.txt')) {
         $items=Get-DefenderCabExclusions (Read-NormalizedTextFile $reg.FullName)
-        foreach ($item in $items.Evidence) { Add-Observation $item.Type $item.Value Stores $item.Source $reg.Name }
+        foreach ($item in $items.Evidence) { Add-Observation $item.Type $item.Value Stores $item.Source $reg.SourceMember }
     }
     $mentions=Get-Prop $Highlights ExclusionMentions
     foreach ($k in 'Paths','Processes','Extensions') {
         foreach ($item in (Get-Prop $mentions $k)) { Add-Observation $k $item History 'MPLog mention' 'MPLog' }
     }
-    foreach ($log in (Get-ChildItem -LiteralPath $Root -File -Recurse -Filter 'MPOperationalEvents.txt')) {
+    foreach ($log in ($CabFiles | Where-Object Name -eq 'MPOperationalEvents.txt')) {
         $stamp=$null
         $active=$false
         foreach ($raw in [IO.File]::ReadLines($log.FullName)) {
@@ -127,11 +131,11 @@ function Get-SupportPolicyEvidence {
             $source=if ($Matches[2]) { 'Policy registry' } else { 'Local registry' }
             $name=($Matches[3] -split '\s+=\s+',2)[0]
             if ($name -match '^Exclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)$') {
-                Add-Observation $Matches[1] $Matches[2] History "5007 $side value ($source)" $log.Name
+                Add-Observation $Matches[1] $Matches[2] History "5007 $side value ($source)" $log.SourceMember
                 $name='Exclusions\'+$Matches[1]
             }
             if ($changes.Count -lt 1000) {
-                $changes.Add([pscustomobject]@{Timestamp=$stamp;Setting=$name;Source=$source;Field=$side;File=$log.Name})
+                $changes.Add([pscustomobject]@{Timestamp=$stamp;Setting=$name;Source=$source;Field=$side;File=$log.SourceMember})
             }
         }
     }

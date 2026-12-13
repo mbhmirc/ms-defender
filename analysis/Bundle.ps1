@@ -8,34 +8,6 @@ function Test-BundleName([string]$Name) {
     return $true
 }
 
-function Get-BundleParser([string]$Name) {
-    switch -Regex ($Name) {
-        '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
-        '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
-        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
-        '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
-        '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
-        '^dsregcmd\.txt$' { return 'Device registration' }
-        '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
-        '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy)\.json$' { return 'Onboarding' }
-        '^(SecurityManagementConfiguration|policies|report_.*)\.json$' { return 'Policy' }
-        '\.evtx$' { return 'Event log' }
-        '^(MDEClientAnalyzer\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }
-        '^(MDMLogs|ArcLogs)\.zip$' { return 'Nested ZIP' }
-        '^WfpDiag\.cab$' { return 'Network CAB' }
-        '\.(txt|log|reg|ini|out|inf|jsonl|ndjson)$' { return 'Text signals' }
-        '\.xml$' { return 'Structured XML' }
-        '\.json$' { return 'Structured JSON' }
-        '\.csv$' { return 'CSV records' }
-        '\.etl$' { return 'Trace index' }
-        '\.blg$' { return 'Counter log' }
-        '\.(pcapng|pcap|npcap)$' { return 'Network capture' }
-        '\.(dmp|mdmp|pml)$' { return 'Binary metadata' }
-        '\.(htm|html|mht|mhtml|xsl|xslt|js|vbs|cmd|bat|ps1|psm1|psd1|exe|dll|msi|lnk|url|com|zip|cab|jpg|gif|png|bmp|mp4)$' { return 'Inventory only' }
-        default { return 'File metadata' }
-    }
-}
-
 
 function Expand-DefenderCab {
     # Validate the cabinet member table before handing a single local cabinet
@@ -118,10 +90,19 @@ function Import-MsDefenderSupportBundle {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$OutputPath,
         [string]$SourceHost,
+        [string]$RecordingMember,
+        [ValidateRange(1,1000)][int]$TopN=25,
+        [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(1,512)][int]$MaxFileMB=64,
         [ValidateRange(1,2048)][int]$MaxTotalMB=512
     )
     $ErrorActionPreference='Stop'
+    if (-not $ScanLimit) { $ScanLimit=$TopN }
+    if ($ScanLimit -lt $TopN) { throw 'ScanLimit must be at least TopN.' }
+    if ($PSBoundParameters.ContainsKey('RecordingMember') -and
+        (-not (Test-BundleName $RecordingMember) -or [IO.Path]::GetExtension($RecordingMember) -ne '.etl')) {
+        throw 'Specify one exact relative recording member ending in .etl.'
+    }
     $source=Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($source.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not accepted in support bundles.' }
     $folder=Join-Path ([IO.Path]::GetTempPath()) ('DefenderReview_'+[guid]::NewGuid().ToString('N'))
@@ -250,23 +231,24 @@ function Import-MsDefenderSupportBundle {
             } else { $state.Wfp.Status='Requires Windows' }
         }
         if (-not $inventory.Count) { throw 'The support bundle is empty.' }
-        # One ZIP can carry its own settings file as well as a CAB snapshot.
-        # Never choose which conflicting policy was effective by enumeration order.
-        $snapshots=@($inventory | Where-Object {
-            $_.Parser -eq 'Defender state' -and $_.Status -eq 'Selected' -and
-            [IO.Path]::GetFileName($_.Location) -eq 'MPSupportEffectiveConfig.json'
-        })
-        if ($snapshots.Count -gt 1) {
-            $digests=@($snapshots | ForEach-Object { (Get-FileHash -LiteralPath $_.Location -Algorithm SHA256).Hash } | Sort-Object -Unique)
-            if ($digests.Count -gt 1) {
-                foreach ($snap in $snapshots) {
-                    $snap.Status='Conflicting snapshots'
-                    $snap.Signals='Effective settings withheld. Import the different snapshots separately.'
-                    # Only remove the staged copy, never the source.
-                    [IO.File]::Delete($snap.Location)
-                }
-            }
+        # Never pass an archive-provided path to a cmdlet. Only a staged ETL
+        # named explicitly by the reviewer can be opened as a recording.
+        $trace=$null
+        if ($RecordingMember) {
+            $memberName=$RecordingMember.Replace('\','/')
+            $selected=@($inventory | Where-Object {
+                $_.File -eq $memberName -and $_.Parser -eq 'Trace index' -and $_.Status -eq 'Selected' -and -not $_.Nested
+            })
+            if ($selected.Count -ne 1) { throw 'No readable, top-level recording member matched the exact name within the size limits.' }
+            $entry=$selected[0]
+            $file=Get-Item -LiteralPath $entry.Location -ErrorAction Stop
+            $trace=Read-DefenderRecording $file $SourceHost 0 $TopN $ScanLimit 0 3
+            if ($trace.SourceInfo.Sha256 -ne $entry.Sha256) {throw 'The recording member changed during analysis.'}
+            $trace.SourceInfo | Add-Member NoteProperty Member $entry.File
+            $entry.Status='Replayed'
+            $entry.Signals="Ranked rows $($trace.PerformanceImpactTable.Count), scan rows $($trace.ScanProfile.SourceRows)"
         }
+        Set-DefenderSnapshotStatus $inventory.ToArray()
         $issues=@()
         $details=Get-SupportBundleDetails $inventory
         $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -WarningVariable issues -WarningAction SilentlyContinue
@@ -276,6 +258,14 @@ function Import-MsDefenderSupportBundle {
                 GeneratedAt=[datetime]::UtcNow.ToString('u'); BundleType=$kind; SourceSha256=$digest}
             PerformanceImpactTable=@()
             CABIntelligence=$cab; SupportBundle=$details
+        }
+        if ($trace) {
+            foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','ExclusionSuggestions','SourceInfo') {
+                $report | Add-Member NoteProperty $key $trace.$key -Force
+            }
+            foreach ($key in 'TopN','MinDurationMs','RawDurationUnit') {
+                $report.ReportMetadata | Add-Member NoteProperty $key $trace.ReportMetadata.$key
+            }
         }
         Save-DefenderReport $report $OutputPath 'DefenderPerf_Support'
     } finally {

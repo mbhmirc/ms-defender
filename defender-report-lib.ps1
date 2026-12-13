@@ -1019,16 +1019,30 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
     if (-not $PSBoundParameters.ContainsKey('EvidenceInventory')) {
         $EvidenceInventory=@(Get-ExtractedCabInventory $ExtractedDirectory)
+        Set-DefenderSnapshotStatus $EvidenceInventory
     }
+    # Reuse the inspected inventory. A second recursive search can pick a
+    # different snapshot, an unrelated text file or an over-budget member.
+    $base=(Get-Item -LiteralPath $ExtractedDirectory -Force).FullName.TrimEnd('/','\')+[IO.Path]::DirectorySeparatorChar
+    $cabFiles=@(foreach ($entry in $EvidenceInventory) {
+        if ($entry.Status -ne 'CAB parser' -or $entry.Nested -or -not $entry.Location) { continue }
+        $absolute=[IO.Path]::GetFullPath($entry.Location)
+        if (-not $absolute.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)) { throw 'Evidence outside the CAB directory.' }
+        $item=Get-Item -LiteralPath $absolute -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The CAB member was replaced.' }
+        $item | Add-Member NoteProperty SourceMember $entry.File -Force
+        $item | Add-Member NoteProperty MemberHash $entry.Sha256 -Force
+        $item
+    })
     $cabIntel = [ordered]@{}
     $settingsEvidence = @()
     $effectiveLists = @()
 
-    $effConfigFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter "MPSupportEffectiveConfig.json" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $effConfigFile = $cabFiles | Where-Object Name -eq 'MPSupportEffectiveConfig.json' | Select-Object -First 1
     if ($effConfigFile) {
         try {
             $config = ConvertFrom-Json -InputObject (Read-NormalizedTextFile $effConfigFile.FullName) -ErrorAction Stop
-            $projection = ConvertFrom-SupportSettings $config
+            $projection = ConvertFrom-SupportSettings $config $effConfigFile.SourceMember $effConfigFile.MemberHash
             $effConfig = $projection.Values
             $settingsEvidence = $projection.Evidence
             $effectiveLists = $projection.Lists
@@ -1066,7 +1080,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         catch { Write-Warning 'Could not parse effective config JSON.' }
     }
 
-    $fileVersionsFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'FileVersions.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $fileVersionsFile = $cabFiles | Where-Object Name -eq 'FileVersions.txt' | Select-Object -First 1
     if ($fileVersionsFile) {
         $fileVersionsContent = Read-NormalizedTextFile $fileVersionsFile.FullName
         $platformVersions = [ordered]@{}
@@ -1086,7 +1100,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $mpStateFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPStateInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $mpStateFile = $cabFiles | Where-Object Name -eq 'MPStateInfo.txt' | Select-Object -First 1
     if ($mpStateFile) {
         $mpStateContent = Read-NormalizedTextFile $mpStateFile.FullName
         $healthState = [ordered]@{}
@@ -1118,7 +1132,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $networkProtectionFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'NetworkProtectionState.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $networkProtectionFile = $cabFiles | Where-Object Name -eq 'NetworkProtectionState.txt' | Select-Object -First 1
     if ($networkProtectionFile) {
         $networkProtectionContent = Read-NormalizedTextFile $networkProtectionFile.FullName
         $networkProtection = [ordered]@{}
@@ -1149,7 +1163,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $deviceControlFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'DeviceControlInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $deviceControlFile = $cabFiles | Where-Object Name -eq 'DeviceControlInfo.txt' | Select-Object -First 1
     if ($deviceControlFile) {
         $deviceControlContent = Read-NormalizedTextFile $deviceControlFile.FullName
         $deviceControl = [ordered]@{}
@@ -1170,7 +1184,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             $deviceControl['PoliciesLastUpdated'] = $Matches[1].Trim()
         }
 
-        $deviceControlLog = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPDeviceControl-*.log' -Recurse -ErrorAction SilentlyContinue |
+        $deviceControlLog = $cabFiles | Where-Object Name -Like 'MPDeviceControl-*.log' |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
         if ($deviceControlLog) {
@@ -1191,7 +1205,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $operationalEventsFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPOperationalEvents.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $operationalEventsFile = $cabFiles | Where-Object Name -eq 'MPOperationalEvents.txt' | Select-Object -First 1
     if ($operationalEventsFile) {
         $operationalEventsContent = Read-NormalizedTextFile $operationalEventsFile.FullName
         $cloudOperationalEvents = [ordered]@{}
@@ -1252,7 +1266,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $wscInfoFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'WSCInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $wscInfoFile = $cabFiles | Where-Object Name -eq 'WSCInfo.txt' | Select-Object -First 1
     if ($wscInfoFile) {
         $wscLines = Get-NormalizedTextLines $wscInfoFile.FullName
         $rawProducts = [System.Collections.Generic.List[object]]::new()
@@ -1303,37 +1317,23 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $senseSource = Get-ChildItem -LiteralPath $ExtractedDirectory -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -in @('.txt', '.log', '.json') } |
-        Select-String -Pattern 'OnboardedInfo|MdeAadTenantIdMapping' -List -ErrorAction SilentlyContinue |
-        Select-Object -First 1
+    $senseSource=$cabFiles | Where-Object Name -eq 'MdeAadTenantIdMapping.json' | Select-Object -First 1
     if ($senseSource) {
-        $senseContent = Read-NormalizedTextFile $senseSource.Path
-        $mdeOnboarding = [ordered]@{}
-
-        if ($senseContent -match '"orgId":"([^"]+)"') {
-            $mdeOnboarding['OrgId'] = $Matches[1]
-        }
-        if ($senseContent -match '"datacenter":"([^"]+)"') {
-            $mdeOnboarding['Datacenter'] = $Matches[1]
-        }
-        if ($senseContent -match '"vortexGeoLocation":"([^"]+)"') {
-            $mdeOnboarding['VortexGeoLocation'] = $Matches[1]
-        }
-        if ($senseContent -match '"mdeAadTenantId":"([^"]+)"') {
-            $mdeOnboarding['MdeAadTenantId'] = $Matches[1]
-        }
-        if ($senseContent -match '"version":"([^"]+)"') {
-            $mdeOnboarding['Version'] = $Matches[1]
-        }
-
-        if ($mdeOnboarding.Count -gt 0) {
-            $mdeOnboarding['Onboarded'] = $true
-            $cabIntel['MDEOnboarding'] = [PSCustomObject]$mdeOnboarding
-        }
+        try {
+            $mapping=ConvertFrom-Json -InputObject (Read-NormalizedTextFile $senseSource.FullName) -ErrorAction Stop
+            $org=Get-Prop $mapping orgId
+            $tenant=Get-Prop $mapping mdeAadTenantId
+            $cabIntel['MDEOnboarding']=[pscustomobject]@{
+                MappingPresent=$true
+                HasOrganisation=($org -is [string] -and -not [string]::IsNullOrWhiteSpace($org))
+                HasTenant=($tenant -is [string] -and -not [string]::IsNullOrWhiteSpace($tenant))
+                Onboarded=$null
+                SourceFile=$senseSource.SourceMember
+            }
+        } catch { Write-Warning 'The tenant mapping could not be read.' }
     }
 
-    $mpLogFiles = @(Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPLog-*.log' -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+    $mpLogFiles = @($cabFiles | Where-Object Name -Like 'MPLog-*.log' | Sort-Object LastWriteTime -Descending)
     if ($mpLogFiles) {
         $mpLogHighlights = [ordered]@{
             FileCount           = $mpLogFiles.Count
@@ -1463,7 +1463,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $mpSigStubFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MpSigStub.log' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $mpSigStubFile = $cabFiles | Where-Object Name -eq 'MpSigStub.log' | Select-Object -First 1
     if ($mpSigStubFile) {
         $mpSigStubContent = Read-NormalizedTextFile $mpSigStubFile.FullName
         $signatureUpdateStub = [ordered]@{}
@@ -1492,7 +1492,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $scanSkipFiles = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPScanSkip-*.log' -Recurse -ErrorAction SilentlyContinue
+    $scanSkipFiles = $cabFiles | Where-Object Name -Like 'MPScanSkip-*.log'
     if ($scanSkipFiles) {
         $skipReasons = @{}
         $totalSkips = 0
@@ -1515,7 +1515,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $detectionFiles = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'MPDetection-*.log' -Recurse -ErrorAction SilentlyContinue
+    $detectionFiles = $cabFiles | Where-Object Name -Like 'MPDetection-*.log'
     if ($detectionFiles) {
         $detections = [System.Collections.Generic.List[string]]::new()
         foreach ($detectionFile in $detectionFiles) {
@@ -1528,7 +1528,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $cabIntel['RecentDetections'] = @($detections)
     }
 
-    $fltmcFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'FltmcInfo.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $fltmcFile = $cabFiles | Where-Object Name -eq 'FltmcInfo.txt' | Select-Object -First 1
     if ($fltmcFile) {
         $drivers = [System.Collections.Generic.List[object]]::new()
         foreach ($line in (Get-Content -LiteralPath $fltmcFile.FullName -ErrorAction SilentlyContinue)) {
@@ -1547,7 +1547,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $ifeoFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'IFEO.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $ifeoFile = $cabFiles | Where-Object Name -eq 'IFEO.txt' | Select-Object -First 1
     if ($ifeoFile) {
         $ifeoContent = Get-Content -LiteralPath $ifeoFile.FullName -Raw -ErrorAction SilentlyContinue
         $debuggerHijacks = [System.Collections.Generic.List[string]]::new()
@@ -1564,7 +1564,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $origin = Get-SupportPolicyEvidence $ExtractedDirectory $settingsEvidence $effectiveLists (Get-Prop $cabIntel MPLogHighlights)
+    $origin = Get-SupportPolicyEvidence $cabFiles $settingsEvidence $effectiveLists (Get-Prop $cabIntel MPLogHighlights)
     $cabIntel['ExclusionEvidence']=$origin.Evidence
     $cabIntel['ChangeHistory']=$origin.History
     $cabIntel['PolicySummary']=$origin.Summary

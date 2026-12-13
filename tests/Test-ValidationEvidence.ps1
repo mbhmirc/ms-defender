@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 # Synthetic records only. Never downloads a test file or records the endpoint.
 [CmdletBinding()]
-param([string]$OutputRoot=(Join-Path $PSScriptRoot 'results/insights'))
+param([string]$OutputRoot)
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
 $dir=[IO.Directory]::CreateDirectory($OutputRoot)

@@ -70,4 +70,39 @@ Add-Example 'MPStateInfo.txt' 'Realtime monitor disabled'
 $bad=Get-MsDefenderCabIntelligence -ExtractedDirectory $source.FullName -WarningAction SilentlyContinue
 Confirm-Finding ($bad.Manifest.FailedFileCount -eq 1 -and $bad.Findings.FindingId -contains 'EffectiveConfig.ParseFailed') 'parsing failure and coverage'
 Confirm-Finding ($bad.Findings.FindingId -contains 'MPStateInfo.RealtimeDisabled') 'explicit disabled state'
+Add-Example 'MPSupportEffectiveConfig.json' '{"DisableRealtimeMonitoring":false}'
+Add-Example 'Other.evtx' 'not parsed by this directory reader'
+Add-Example 'Blob.bin' 'unknown binary data'
+Add-Example 'Arbitrary.log' 'OnboardedInfo {"orgId":"customer","version":"1"}'
+$bounded=Get-MsDefenderCabIntelligence -ExtractedDirectory $source.FullName
+$member=$bounded.Manifest.Files | Where-Object File -eq 'Other.evtx'
+Confirm-Finding ($member.Sha256 -eq (Get-FileHash -LiteralPath (Join-Path $source.FullName 'Other.evtx')).Hash -and $member.ParserStatus -eq 'Hashed only') 'supplemental evidence hashed, not promoted to analysed'
+Confirm-Finding ($bounded.Manifest.HashedFileCount -eq 15 -and $bounded.Manifest.ParsedFileCount -eq 12) 'separate parsed and hashed totals'
+Confirm-Finding (-not ($bounded.Manifest.Files | Where-Object File -eq 'unknown.exe').Sha256) 'no digest on inventory-only executable'
+Confirm-Finding (-not $bounded.MDEOnboarding) 'an incidental log cannot assert onboarding'
+Add-Example 'MdeAadTenantIdMapping.json' '{"orgId":"private-id","mdeAadTenantId":"private-directory","version":"1"}'
+$mapped=Get-MsDefenderCabIntelligence -ExtractedDirectory $source.FullName
+Confirm-Finding ($mapped.MDEOnboarding.MappingPresent -and $null -eq $mapped.MDEOnboarding.Onboarded -and
+    ($mapped.MDEOnboarding | ConvertTo-Json) -notmatch 'private-|customer') 'mapping presence alone does not establish onboarding or disclose IDs'
+$nested=[IO.Directory]::CreateDirectory((Join-Path $source.FullName 'second'))
+Add-Example 'second/MPStateInfo.txt' 'Realtime monitor enabled'
+Add-Example 'second/MPSupportEffectiveConfig.json' '{"DisableRealtimeMonitoring":true}'
+$conflicted=Get-MsDefenderCabIntelligence -ExtractedDirectory $source.FullName
+Confirm-Finding ($null -eq $conflicted.HealthState -and $null -eq $conflicted.EffectiveConfig) 'conflicting singleton snapshots withheld'
+Confirm-Finding (@($conflicted.Manifest.Files | Where-Object ParserStatus -eq 'Conflict').Count -eq 4) 'all conflicting members marked'
+Confirm-Finding ($conflicted.Findings.FindingId -notcontains 'MPStateInfo.RealtimeDisabled' -and $conflicted.Findings.FindingId -notcontains 'EffectiveConfig.RealTimeProtectionEnabled.Disabled') 'no cross-member attribution'
+$combined=Import-MsDefenderSupportBundle -Path $source.FullName -OutputPath $root
+$s=Get-Content $combined.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+Confirm-Finding ($null -eq $s.CABIntelligence.HealthState -and @($s.SupportBundle.Files | Where-Object Status -eq 'Conflicting snapshots').Count -eq 4) 'directory import and direct reader agree'
+Add-Example 'second/MPStateInfo.txt' 'Realtime monitor disabled'
+$same=Get-MsDefenderCabIntelligence -ExtractedDirectory $source.FullName
+Confirm-Finding (@($same.Manifest.Files | Where-Object ParserStatus -eq 'Additional snapshot').Count -eq 1 -and
+    @($same.Findings | Where-Object FindingId -eq 'MPStateInfo.RealtimeDisabled').Count -eq 1) 'identical duplicates do not multiply findings'
+$clockDir=[IO.Directory]::CreateDirectory((Join-Path $root 'timestamp/child'))
+$file=Join-Path $clockDir.FullName 'MPSupportEffectiveConfig.json'
+[IO.File]::WriteAllText($file,'{"settings":[{"settingName":"ExampleDate","val":"2026-03-05T12:00:00Z"},{"settingName":"ExampleFlag","val":false},{"settingName":"ExampleCounter","val":0}]}')
+$clock=Get-MsDefenderCabIntelligence -ExtractedDirectory $clockDir.Parent.FullName
+Confirm-Finding ($clock.Settings[0].Value -ceq 'Value omitted') 'date coercion never changes the approved value types'
+Confirm-Finding ($clock.Settings[1].Value -is [bool] -and -not $clock.Settings[1].Value -and $clock.Settings[2].Value -eq 0) 'retain false and zero'
+Confirm-Finding ($clock.Settings[0].File -eq 'child/MPSupportEffectiveConfig.json' -and $clock.Settings[0].SourceHash -eq (Get-FileHash -LiteralPath $file).Hash) 'nested source digest on every setting'
 Write-Host "[PASS] $checks CAB source, health, uncertainty and excerpt checks."

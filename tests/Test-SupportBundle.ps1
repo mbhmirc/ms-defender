@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
-param([string]$OutputRoot=(Join-Path $PSScriptRoot 'results/insights'))
+param([string]$OutputRoot)
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
 Add-Type -AssemblyName System.IO.Compression

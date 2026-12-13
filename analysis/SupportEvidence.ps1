@@ -21,8 +21,12 @@ function Read-ClientAnalyzerXml([string]$Path) {
             if (-not $name) { $name=$item.LocalName }
             $value=$item.SelectSingleNode('./*[local-name()="value"]')
             $alert=$item.SelectSingleNode('./*[local-name()="alert"]')
-            [pscustomobject]@{Section=$node.LocalName;Setting=$name
-                Value=if ($value) { $value.InnerText } else { $item.InnerText }
+            # Keep the control and alert. Omit known device, tenant and
+            # connection identifiers from the component summary.
+            $withhold=$item.LocalName -in 'deviceName','domainName','DeviceId','OrgId','MachineAuthId','SenseGroupIds',
+                'CurlProxy','DefenderAVProxy','SenseProxyConfig','SenseCustomPolicy','TenantId','UserName','UserSid'
+            [pscustomobject]@{Section=$node.LocalName;Setting=$name;Field=$item.LocalName;Withheld=$withhold
+                Value=if ($withhold) { 'Withheld' } elseif ($value) { $value.InnerText } else { $item.InnerText }
                 Alert=if ($alert) { $alert.InnerText } else { $null }}
         }
     })
@@ -42,6 +46,9 @@ function Get-SupportBundleDetails {
     $findings=[Collections.Generic.List[object]]::new()
     $facts=[Collections.Generic.List[object]]::new()
     $software=[Collections.Generic.List[object]]::new()
+    $packages=[Collections.Generic.List[object]]::new()
+    $formatted=[Collections.Generic.List[object]]::new()
+    $kb=[Collections.Generic.List[object]]::new()
     $events=[Collections.Generic.List[object]]::new()
     $detections=[Collections.Generic.List[object]]::new()
     $activity=[Collections.Generic.List[object]]::new()
@@ -62,15 +69,55 @@ function Get-SupportBundleDetails {
             switch ($row.Parser) {
                 'Client Analyzer' {
                     $data=Read-ClientAnalyzerXml $file
-                    foreach ($x in $data.Findings) { $findings.Add($x) }
-                    foreach ($x in $data.Components) { $facts.Add($x) }
+                    foreach ($x in $data.Findings) {
+                        if ($findings.Count -ge 5000) { $row.Status='Truncated';break }
+                        $x | Add-Member NoteProperty SourceFile $row.File
+                        $x | Add-Member NoteProperty SourceHash $row.Sha256
+                        $findings.Add($x)
+                    }
+                    foreach ($x in $data.Components) {
+                        if ($facts.Count -ge 5000) { $row.Status='Truncated';break }
+                        $x | Add-Member NoteProperty SourceFile $row.File
+                        $x | Add-Member NoteProperty SourceHash $row.Sha256
+                        $facts.Add($x)
+                    }
                 }
                 'Device registration' {
                     foreach ($line in [IO.File]::ReadLines($file)) {
                         if ($line -match '^\s*(AzureAdJoined|EnterpriseJoined|DomainJoined|WorkplaceJoined|DeviceAuthStatus|AzureAdPrt|WamDefaultSet|NgcSet|TpmProtected)\s*:\s*([A-Za-z0-9_-]+)') {
-                            $facts.Add([pscustomobject]@{Section='Registration';Setting=$Matches[1];Value=$Matches[2];Alert=$null})
+                            $facts.Add([pscustomobject]@{Section='Registration';Setting=$Matches[1];Value=$Matches[2];Alert=$null;SourceFile=$row.File;SourceHash=$row.Sha256;Withheld=$false})
                         }
                     }
+                }
+                'App packages' {
+                    Import-Csv -LiteralPath $file -Encoding UTF8 -ErrorAction Stop | ForEach-Object {
+                        if ($packages.Count -ge 5000) { $row.Status='Truncated' }
+                        elseif (-not (Get-Prop $_ Name) -or -not (Get-Prop $_ Version)) { $row.Status='Unrecognised columns' }
+                        else {
+                            $package=Select-DefenderFields $_ @('Name','Version','Architecture','Status','SignatureKind','IsFramework','IsResourcePackage','IsBundle')
+                            $package | Add-Member NoteProperty SourceFile $row.File
+                            $packages.Add($package)
+                        }
+                    }
+                    $row.Signals="Package records $($packages.Count) across files"
+                }
+                'Update references' {
+                    $refs=@{}
+                    $reader=[IO.File]::OpenText($file)
+                    try {
+                        while ($null -ne ($line=$reader.ReadLine())) {
+                            foreach ($ref in [regex]::Matches($line.Replace([string][char]0,''),'(?i)\bKB\d{6,8}\b')) {
+                                $key=$ref.Value.ToUpperInvariant()
+                                if ($kb.Count+$refs.Count -ge 5000 -and -not $refs.ContainsKey($key)) { $row.Status='Truncated';break }
+                                $refs[$key]+=1
+                            }
+                            if ($row.Status -eq 'Truncated') { break }
+                        }
+                    } finally { $reader.Dispose() }
+                    foreach ($key in ($refs.Keys | Sort-Object)) {
+                        $kb.Add([pscustomobject]@{KB=$key;Mentions=$refs[$key];SourceFile=$row.File})
+                    }
+                    $row.Signals="Distinct KB references $($refs.Count)"
                 }
                 'Software inventory' {
                     foreach ($x in (Import-Csv -LiteralPath $file -Encoding UTF8 -ErrorAction Stop)) {
@@ -108,7 +155,11 @@ function Get-SupportBundleDetails {
                 }
                 'Diagnostics' {
                     if ($name -eq 'MDEClientAnalyzer.txt') {
-                        foreach ($option in (Get-AnalyzerOptions $file)) { $options.Add($option) }
+                        foreach ($option in (Get-AnalyzerOptions $file)) {
+                            if ($options.Count -ge 100) { $row.Status='Truncated';break }
+                            $option | Add-Member NoteProperty SourceFile $row.File
+                            $options.Add($option)
+                        }
                     }
                     $errors=0;$warnings=0;$codes=@{}
                     foreach ($line in [IO.File]::ReadLines($file)) {
@@ -148,6 +199,14 @@ function Get-SupportBundleDetails {
                         break
                     }
                     $row.Signals=Get-FileSignals -Path $file -Parser $row.Parser
+                    if ($row.Parser -eq 'Text signals' -and $name -eq 'PerfReport.txt' -and -not $row.Nested) {
+                        $parts=@(Read-AnalyzerPerformanceText $file $row.File $row.Sha256 (5001-$formatted.Count))
+                        foreach ($part in $parts) {
+                            if ($formatted.Count -ge 5000) { $row.Status='Truncated';break }
+                            $formatted.Add($part)
+                        }
+                        if ($parts.Count) { $row.Signals+=", recognised ranking rows $($parts.Count)" }
+                    }
                     if ($row.Parser -eq 'Binary metadata') { $row.Status='Header only' }
                     elseif ($row.Parser -eq 'File metadata') { $row.Status='Metadata only' }
                     elseif ($row.Parser -in 'Trace index','Counter log') { $row.Status='Sampled' }
@@ -171,34 +230,34 @@ function Get-SupportBundleDetails {
             }
         }
     }
+    # A recorded option is evidence of a request only. Match full member
+    # names, never a lookalike suffix or a nested support archive.
+    $outputs=@{
+        '-h'='FullSenseClient\.etl';'-l'='[^/]+\.blg';'-c'='[^/]+\.pml|Procmon[^/]*\.csv';'-b'='[^/]+\.pml|Procmon[^/]*\.csv'
+        '-n'='NetTrace\.etl|[^/]+\.pcap(ng)?';'-w'='WfpDiag\.cab|wfpstate\.xml'
+        '-i'='NetTraces/.+|NetTrace\.etl|[^/]+\.pcap(ng)?|pfirewall\.log'
+        '-a'='merged\.etl|PerfReport\.txt';'-e'='merged\.etl|MP[^/]*\.etl';'-v'='MP[^/]*\.etl|MpSupportFiles\.cab'
+        '-t'='DLP.*\.(etl|log|txt)';'-q'='DLPDiagnosing\.log|dlppol[^/]*\.txt'
+        '-cfa'='CfaDiags\.txt';'-d'='[^/]+\.m?dmp';'-k'='[^/]+\.m?dmp';'-z'='WerRegBackup\.reg'
+        '-o'='URLCheckLog\.txt|MDEClientAnalyzer\.xml';'-g'='URLCheckLog\.txt|MDEClientAnalyzer\.xml'
+    }
     foreach ($option in $options) {
-        $pattern=switch ($option.Option) {
-            '-h' { 'FullSenseClient\.etl$' }
-            '-l' { '\.blg$' }
-            '-c' { '\.pml$|Procmon.*\.csv$' }
-            '-b' { '\.pml$|Procmon.*\.csv$' }
-            '-n' { 'NetTrace\.etl$|\.pcap(ng)?$' }
-            '-w' { 'WfpDiag\.cab$|wfpstate\.xml$' }
-            '-i' { 'NetTraces/|NetTrace\.etl$|\.pcap(ng)?$|pfirewall\.log$' }
-            '-a' { 'merged\.etl$|PerfReport\.txt$' }
-            '-e' { 'merged\.etl$|MP.*\.etl$' }
-            '-v' { 'MP.*\.etl$|MpSupportFiles\.cab$' }
-            '-t' { 'DLP.*\.(etl|log|txt)$' }
-            '-q' { 'DLPDiagnosing\.log$|dlppol.*\.txt$' }
-            '-cfa' { 'CfaDiags\.txt$' }
-            '-d' { '\.m?dmp$' }
-            '-k' { '\.m?dmp$' }
-            '-z' { 'WerRegBackup\.reg$' }
-            '-o' { 'URLCheckLog\.txt$|MDEClientAnalyzer\.xml$' }
-            '-g' { 'URLCheckLog\.txt$|MDEClientAnalyzer\.xml$' }
-            default { $null }
-        }
-        $option.Evidence=if (-not $pattern) { 'Context only' } else {
-            $related=@($Inventory | Where-Object File -Match $pattern)
-            $parsed=@($related | Where-Object Status -In 'Analysed','Sampled','Expanded','CAB parser')
-            if (-not $related.Count) { 'No corresponding file found' }
+        $pattern=$outputs[$option.Option]
+        $related=@(if ($pattern) {
+            $Inventory | Where-Object { -not $_.Nested -and $_.File -match "(?:^|/)(?:$pattern)$" }
+        })
+        $parsed=@($related | Where-Object Status -In 'Analysed','Sampled','Expanded','CAB parser','Replayed')
+        $full=@($related | Where-Object Status -In 'Analysed','Expanded','CAB parser','Replayed')
+        $partialMembers=@($related | Where-Object Status -In 'Sampled','Metadata only','Header only','Truncated','Partial event data','Line count only','XML text only')
+        $state=if (-not $pattern) { 'Context only' } elseif (-not $related.Count) { 'Missing' }
+            elseif ($full.Count -eq $related.Count) { 'Processed' }
+            elseif ($parsed.Count -or $partialMembers.Count) { 'Partial' } else { 'Unavailable' }
+        $option.Evidence=if (-not $pattern) { 'Context only' }
+            elseif (-not $related.Count) { 'No corresponding file found' }
             else { "$($related.Count) related, $($parsed.Count) processed" }
-        }
+        $option | Add-Member NoteProperty Coverage $state
+        $option | Add-Member NoteProperty Members @($related | Select-Object -First 100 -ExpandProperty File)
+        $option | Add-Member NoteProperty RelatedCount $related.Count
     }
     $match=$null
     if (-not $ambiguous -and $onboard.Count -eq 2) { $match=(@($onboard.Values | Sort-Object -Unique).Count -eq 1) }
@@ -206,6 +265,8 @@ function Get-SupportBundleDetails {
         Options=$options.ToArray()
         Files=@($Inventory | Select-Object File,Bytes,ModifiedUtc,Sha256,Scenario,Parser,Status,Signals)
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
+        Packages=$packages.ToArray();UpdateReferences=$kb.ToArray()
+        PerformanceRows=$formatted.ToArray()
         Detections=$detections.ToArray()
         Activity=if ($hasLogs -and $env:OS -eq 'Windows_NT') {
             Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected

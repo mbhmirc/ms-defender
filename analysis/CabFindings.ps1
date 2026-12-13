@@ -29,22 +29,87 @@ function Get-CabReader([string]$Leaf) {
     }
 }
 
+function Get-BundleParser([string]$Name) {
+    switch -Regex ($Name) {
+        '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
+        '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
+        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
+        '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
+        '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
+        '^dsregcmd\.txt$' { return 'Device registration' }
+        '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
+        '^InstalledPackages\.csv$' { return 'App packages' }
+        '^InstalledUpdates\.txt$' { return 'Update references' }
+        '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy)\.json$' { return 'Onboarding' }
+        '^(SecurityManagementConfiguration|policies|report_.*)\.json$' { return 'Policy' }
+        '\.evtx$' { return 'Event log' }
+        '^(MDEClientAnalyzer\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }
+        '^(MDMLogs|ArcLogs)\.zip$' { return 'Nested ZIP' }
+        '^WfpDiag\.cab$' { return 'Network CAB' }
+        '\.(txt|log|reg|ini|out|inf|jsonl|ndjson)$' { return 'Text signals' }
+        '\.xml$' { return 'Structured XML' }
+        '\.json$' { return 'Structured JSON' }
+        '\.csv$' { return 'CSV records' }
+        '\.etl$' { return 'Trace index' }
+        '\.blg$' { return 'Counter log' }
+        '\.(pcapng|pcap|npcap)$' { return 'Network capture' }
+        '\.(dmp|mdmp|pml)$' { return 'Binary metadata' }
+        '\.(htm|html|mht|mhtml|xsl|xslt|js|vbs|cmd|bat|ps1|psm1|psd1|exe|dll|msi|lnk|url|com|zip|cab|jpg|gif|png|bmp|mp4)$' { return 'Inventory only' }
+        default { return 'File metadata' }
+    }
+}
+
 function Get-ExtractedCabInventory([string]$Path) {
     $base=(Get-Item -LiteralPath $Path -Force -ErrorAction Stop).FullName.TrimEnd('/','\')
+    $budget=512MB
     foreach ($f in (Read-BundleDirectory $base)) {
         $reader=Get-CabReader $f.Name
+        $kind=Get-BundleParser $f.Name
         $status='Inventory only'
         $hash=$null
         if (-not $f.Length) { $status='Empty' }
-        elseif ($reader) {
-            $status='CAB parser'
-            try { $hash=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
-            catch { $status='Unreadable or malformed' }
+        elseif ($reader -or $kind -ne 'Inventory only') {
+            # Supplemental files can be fingerprinted without interpreting
+            # their contents. Executables, scripts and markup stay unopened.
+            if ($f.Length -gt 64MB -or $f.Length -gt $budget) { $status='Over limit' }
+            else {
+                $budget-=$f.Length
+                $status=if ($reader) { 'CAB parser' } else { 'Hashed only' }
+                try { $hash=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
+                catch { $status='Unreadable or malformed' }
+            }
         }
         [pscustomobject]@{
             File=$f.FullName.Substring($base.Length+1).Replace('\','/');Location=$f.FullName
-            Parser=$reader;Status=$status;Sha256=$hash;Bytes=$f.Length;Nested=$false
+            Parser=if ($reader) { $reader } else { $kind }
+            Status=$status;Sha256=$hash;Bytes=$f.Length;Nested=$false;Signals=$null
             ModifiedUtc=$f.LastWriteTimeUtc.ToString('o')
+        }
+    }
+}
+
+# Withhold conflicting point-in-time sources. Multiple MPLog files and
+# historical records are separate observations and remain available.
+function Set-DefenderSnapshotStatus([object[]]$Inventory) {
+    $groups=@{}
+    foreach ($entry in $Inventory) {
+        if ($entry.Nested -or $entry.Status -notin 'Selected','CAB parser') { continue }
+        $key=[IO.Path]::GetFileName($entry.File)
+        if ($key -notin 'MPSupportEffectiveConfig.json','MPStateInfo.txt','NetworkProtectionState.txt','DeviceControlInfo.txt',
+            'WSCInfo.txt','FileVersions.txt','MdeAadTenantIdMapping.json','IFEO.txt','FltmcInfo.txt') {continue}
+        if (-not $groups.ContainsKey($key)) { $groups[$key]=[Collections.Generic.List[object]]::new() }
+        $groups[$key].Add($entry)
+    }
+    foreach ($rows in $groups.Values) {
+        if ($rows.Count -le 1) { continue }
+        $distinct=@($rows | Select-Object -ExpandProperty Sha256 -Unique)
+        if ($distinct.Count -ne 1 -or -not $distinct[0]) {
+            foreach ($entry in $rows) {
+                $entry.Status='Conflicting snapshots'
+                $entry.Signals='Values withheld. Import the different snapshots separately.'
+            }
+        } else {
+            for ($i=1;$i -lt $rows.Count;$i++) { $rows[$i].Status='Additional snapshot';$rows[$i].Signals='Identical digest.' }
         }
     }
 }

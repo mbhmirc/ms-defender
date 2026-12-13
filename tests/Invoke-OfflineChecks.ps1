@@ -17,6 +17,7 @@ try {
     .\tests\Test-WorkloadIsolation.ps1
     .\tests\Test-Insights.ps1
     .\tests\Test-SupportBundle.ps1
+    .\tests\Test-AnalyzerEvidence.ps1
     .\tests\Test-CabFindings.ps1
     .\tests\Test-DashboardReplace.ps1
     .\tests\Test-ScanProfile.ps1

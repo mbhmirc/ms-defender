@@ -60,28 +60,36 @@ function Import-MsDefenderRecording {
         else { throw 'Expected an ETL file or folder.' }
     })
     if (-not $files.Count) { throw 'No ETL recordings found.' }
-    $cmd=Get-Command Get-MpPerformanceReport -ErrorAction Stop
     if (-not $ScanLimit) { $ScanLimit=$TopN }
     if ($ScanLimit -lt $TopN) { throw 'ScanLimit must be at least TopN.' }
     $created=@(foreach ($file in $files) {
-        $params=@{
-            Path=$file.FullName;TopFiles=$TopN;TopProcesses=$TopN;TopExtensions=$TopN;TopScans=$ScanLimit
-            TopScansPerFile=$Nested;TopScansPerProcess=$Nested;TopScansPerExtension=$Nested
-            MinDuration="$($MinDurationMs)ms";Raw=$true;ErrorAction='Stop'
-        }
-        foreach ($k in 'TopPaths','TopFilesPerPath','TopProcessesPerFile') {
-            if ($cmd.Parameters.ContainsKey($k)) { $params[$k]=if ($k -eq 'TopPaths') { $TopN } else { $Nested } }
-        }
-        if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
-        $raw=Get-MpPerformanceReport @params
-        if (-not $raw) { throw 'Defender returned no report for this trace.' }
-        $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit
-        $report.SourceInfo | Add-Member NoteProperty Format 'ETL'
-        $report.SourceInfo | Add-Member NoteProperty Sha256 (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        $report=Read-DefenderRecording $file $SourceHost $RecordingSeconds $TopN $ScanLimit $MinDurationMs $Nested
         Save-DefenderReport $report $OutputPath 'DefenderPerf_Replay'
     })
     $created
     if ($created.Count -gt 1) { Export-MsDefenderDashboard -ReportPath $created.JsonReport }
+}
+
+function Read-DefenderRecording {
+    param([IO.FileInfo]$File,[string]$SourceHost,[int]$RecordingSeconds,[int]$TopN,[int]$ScanLimit,[int]$MinDurationMs,[int]$Nested)
+    $cmd=Get-Command Get-MpPerformanceReport -ErrorAction Stop
+    $digest=(Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+    $params=@{
+        Path=$file.FullName;TopFiles=$TopN;TopProcesses=$TopN;TopExtensions=$TopN;TopScans=$ScanLimit
+        TopScansPerFile=$Nested;TopScansPerProcess=$Nested;TopScansPerExtension=$Nested
+        MinDuration="$($MinDurationMs)ms";Raw=$true;ErrorAction='Stop'
+    }
+    foreach ($k in 'TopPaths','TopFilesPerPath','TopProcessesPerFile') {
+        if ($cmd.Parameters.ContainsKey($k)) { $params[$k]=if ($k -eq 'TopPaths') { $TopN } else { $Nested } }
+    }
+    if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
+    $raw=Get-MpPerformanceReport @params
+    if (-not $raw) { throw 'Defender returned no report for this trace.' }
+    $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit
+    $report.SourceInfo | Add-Member NoteProperty Format 'ETL'
+    $report.SourceInfo | Add-Member NoteProperty Sha256 (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    if ($report.SourceInfo.Sha256 -ne $digest) { throw 'Recording changed during replay.' }
+    $report
 }
 
 function Invoke-MsDefenderFleet {

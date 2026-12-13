@@ -242,6 +242,26 @@ def insights(page, root):
     page.locator("nav").get_by_text("Support bundle", exact=True).click()
     expect(page.locator("main")).not_to_contain_text("Analyzer errors")
     expect(page.get_by_role("button", name="Review events", exact=True)).to_be_visible()
+    page.goto((root / "analyzer-trace.html").as_uri())
+    options = page.get_by_role("table", name="Recorded Analyzer options")
+    expect(options).to_contain_text("Processed")
+    page.get_by_label("Option coverage", exact=True).select_option("Missing")
+    expect(options.locator("tbody tr")).to_have_count(1)
+    expect(options).to_contain_text("Network trace")
+    page.get_by_label("Option coverage", exact=True).select_option("Processed")
+    options.get_by_text("-a", exact=True).click()
+    for token in ("merged.etl", "PerfReport.txt", "Replayed", "MDEClientAnalyzer.txt"):
+        expect(page.locator("dialog")).to_contain_text(token)
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("table", name="App packages")).to_contain_text("NeedsRemediation")
+    archived = page.get_by_role("table", name="Recorded performance rows")
+    expect(archived.locator("tbody tr")).to_have_count(4)
+    expect(archived).to_contain_text("32.6501 ms")
+    expect(page.get_by_role("table", name="Update references")).to_contain_text("KB5061234")
+    expect(page.get_by_role("table", name="Component health")).to_contain_text("Withheld")
+    expect(page.locator("main")).not_to_contain_text("do-not-copy")
+    page.get_by_role("button", name="Open scan timing", exact=True).click()
+    expect(timing).to_contain_text("22 ms")
     for filename, title, evidence in [
         ("exposure", "Exposure", "Update editor"),
         ("review", "Resources", "Case 125"),

@@ -58,6 +58,68 @@ function Get-AnalyzerOptions([string]$Path) {
     } finally { $reader.Dispose() }
 }
 
+# Analyzer -a writes a formatted table, not a raw trace. Only accept complete
+# top-level numeric columns with explicit units. Never reconstruct wrapped paths.
+function Read-AnalyzerPerformanceText {
+    param([string]$Path,[string]$Member,[string]$Digest,[int]$Limit=5000)
+    $reader=[IO.File]::OpenText($Path)
+    try {
+        $section=$null
+        $active=$false
+        $ranks=@{}
+        $total=0
+        $ms='(\d{1,9}(?:[.,]\d{1,4})?)ms'
+        $aggregate='^\s*(\d{1,10})\s+'+(@($ms,$ms,$ms,$ms,$ms) -join '\s+')+'(?:\s|$)'
+        $scan='^(RealTimeScan|OnDemandScan|FileScan|ProcessScan)\s+'+$ms+'(?:\s|$)'
+        $culture=[cultureinfo]::InvariantCulture
+        while ($null -ne ($line=$reader.ReadLine())) {
+            $line=$line.Replace([string][char]0,'').TrimEnd()
+            if (-not $line) { continue }
+            if ($line -match '^Top(Files|Paths|Processes|Extensions|Scans)$') {
+                $active=$false
+                $section=switch ($Matches[1]) {
+                    Files { 'File' } Paths { 'Path' } Processes { 'Process' } Extensions { 'Extension' } Scans { 'Scan' }
+                }
+                continue
+            }
+            if (-not $section) { continue }
+            if ($line -match '^\s*(Count\s+TotalDuration\b|ScanType\s+Duration\b)') {
+                $active=if ($section -eq 'Scan') { $line -match '^ScanType\s+Duration\s+Reason\s+SkipReason\b' }
+                    else { $line -match '^Count\s+TotalDuration\s+MinDuration\s+AverageDuration\s+MaxDuration\s+MedianDuration\s+(Path|ProcessPath|Extension|File)\b' }
+                continue
+            }
+            if (-not $active) { continue }
+            $type=$null
+            $min=$null
+            $max=$null
+            $average=$null
+            $median=$null
+            $count=1
+            if ($section -eq 'Scan') {
+                if ($line -notmatch $scan) { continue }
+                $type=$Matches[1]
+                $duration=[double]::Parse($Matches[2].Replace(',','.'),$culture)
+            } else {
+                if ($line -notmatch $aggregate) { continue }
+                $count=[long]$Matches[1]
+                $duration=[double]::Parse($Matches[2].Replace(',','.'),$culture)
+                $min=[double]::Parse($Matches[3].Replace(',','.'),$culture)
+                $average=[double]::Parse($Matches[4].Replace(',','.'),$culture)
+                $max=[double]::Parse($Matches[5].Replace(',','.'),$culture)
+                $median=[double]::Parse($Matches[6].Replace(',','.'),$culture)
+                if (-not $count -or $min -gt $max -or $max -gt $duration -or $average -lt $min -or
+                    $average -gt $max -or $median -lt $min -or $median -gt $max) { continue }
+            }
+            $ranks[$section]+=1
+            [pscustomobject]@{
+                Category=$section;Rank=$ranks[$section];Count=$count;DurationMs=$duration;MinimumMs=$min
+                AverageMs=$average;MaximumMs=$max;MedianMs=$median;ScanType=$type;SourceFile=$Member;SourceHash=$Digest
+            }
+            if (++$total -ge $Limit) {break}
+        }
+    } finally { $reader.Dispose() }
+}
+
 function Get-NetworkCaptureSummary([string]$Path) {
     $stream=[IO.File]::OpenRead($Path)
     $reader=[IO.BinaryReader]::new($stream)

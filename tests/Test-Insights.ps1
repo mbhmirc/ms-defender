@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 # Exercise real file and pipeline paths. Inject deterministic data at OS boundaries.
 [CmdletBinding()]
-param([string]$OutputRoot=(Join-Path $PSScriptRoot 'results/insights'))
+param([string]$OutputRoot)
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
 $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().ToString('N'))))

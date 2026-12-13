@@ -416,7 +416,7 @@
     const files=arr(s.Files),checks=arr(s.Findings);
     const errors=checks.filter(x=>lower(x.severity)==='error').length;
     const warnings=checks.filter(x=>lower(x.severity)==='warning').length;
-    const limited=x=>!['Analysed','CAB parser','Expanded'].includes(x.Status);
+    const limited=x=>!['Analysed','CAB parser','Expanded','Replayed'].includes(x.Status);
     const missing=files.filter(limited);
     const byScenario=new Map();
     for(const f of files){
@@ -445,31 +445,62 @@
     if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
     if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
     eventJump(s.Activity);
+    if(r.SourceInfo?.Member&&r.ScanProfile) {
+      const p=r.ScanProfile;
+      const action=p.Rows?.length?button('Open scan timing',()=>go('timing'),'primary','timing'):
+        impacts(r).length?button('Open rankings',()=>go('impact'),'','impact'):null;
+      main.append(panel(head('Performance recording',text(r.SourceInfo.Member)+' · '+fmt(p.SourceRows)+' scan records · '+text(p.Coverage),action),
+        body(hint('Recording SHA-256 · '+text(r.SourceInfo.Sha256)),
+          hint('This member was selected for replay. The collection time may differ from other evidence in the bundle.'))));
+    }
     showSupportFindings(cab);
     if(checks.length) main.append(grid('Client Analyzer findings',checks,[
       col('Severity','severity',v=>tag(text(v),lower(v)==='error'?'bad':lower(v)==='warning'?'warn':'info')),
-      col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))))),
+      col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))),
+        group('Source',descriptions([['Member',x.SourceFile],['SHA-256',x.SourceHash]])))),
       col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
     showDetectionEvents(s.Detections);
     if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
+    function showOption(option) {
+      const names=new Set(arr(option.Members));
+      const list=files.filter(f=>names.has(f.File));
+      detail(text(option.Option)+' · '+text(option.Scenario),
+        descriptions([['Recorded in',option.SourceFile],['Coverage',option.Coverage],['Evidence',option.Evidence]]),
+        group('Matching files',...list.map(row=>el('div','event-step',icon('open'),el('div','',
+          button(text(row.File),()=>showMember(row,cab),'link'),hint(text(row.Parser)+' · '+text(row.Status))))),
+          hint(list.length?'Showing '+fmt(list.length)+' of '+fmt(option.RelatedCount)+' matching names. Select a member for its digest and observations.':'No file links in this result.')),
+        hint('Related files are matched by name. Their presence does not establish that the collection succeeded.'));
+    }
     if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
-      col('Option','Option'),col('Purpose','Scenario'),col('Related files','Evidence')],
-      {sub:'From the command-line section of the Analyzer log. File matches are by name. Check individual results below to verify collection.'}));
+      openCol('Option','Option',showOption),col('Purpose','Scenario'),
+      col('Coverage','Coverage',v=>tag(text(v),v==='Processed'?'ok':v==='Context only'?'info':'warn')),col('Related files','Evidence')],
+      {filters:[['Option coverage',r=>r.Coverage]],sub:'Select an option to inspect matching files. The command log records requested collection. Processed means a reader handled the evidence.'}));
     if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
       col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
       {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));
+    if(arr(s.PerformanceRows).length) main.append(grid('Recorded performance rows',s.PerformanceRows,[
+      col('Group','Category'),numCol('Rank','Rank'),numCol('Count','Count'),col('Duration','DurationMs',scanLabel,true,'','Duration (ms)'),
+      col('Scan type','ScanType'),timeCol('Min','MinimumMs'),timeCol('Mean','AverageMs'),timeCol('Max','MaximumMs'),
+      timeCol('Median','MedianMs'),col('File','SourceFile')],
+      {filters:[['Recorded group',r=>r.Category]],sub:'Top-level figures read from PerfReport.txt. Wrapped targets and nested rows are omitted. These figures are separate from ETL replay.'}));
     const signals=files.filter(x=>x.Signals);
     if(signals.length) main.append(grid('File signals',signals,[col('Scenario','Scenario'),col('Member','File'),
       col('Reader','Parser'),col('Result','Status'),col('Observations','Signals')],
       {filters:[['Signal family',r=>r.Scenario],['Readers',r=>r.Parser]],sub:'Text counts are indicators, not verified incidents. Packet and memory contents are omitted.'}));
-    if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
+    if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert'),col('Source','SourceFile')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
     if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Keyword counts. Each line can contain more than one signal.'}));
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
     if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),col('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),col('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
     if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
+    if(arr(s.Packages).length) main.append(grid('App packages',s.Packages,[
+      col('Name','Name'),col('Version','Version'),col('Architecture','Architecture'),col('Status','Status'),col('Signature','SignatureKind'),col('Source','SourceFile')],
+      {filters:[['Package status',r=>r.Status],['Architecture',r=>r.Architecture]],sub:'Package status from the Appx inventory. Install locations and publisher identities are omitted.'}));
+    if(arr(s.UpdateReferences).length) main.append(grid('Update references',s.UpdateReferences,[
+      col('Update','KB'),numCol('Mentions','Mentions'),col('Source','SourceFile')],
+      {sub:'Distinct references per file. A mention alone cannot confirm installation, applicability or patch status.'}));
     main.append(grid('File inventory',files,[openCol('Member','File',x=>showMember(x,cab)),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status'),
       col('SHA-256','Sha256',v=>v?text(v).slice(0,12)+'…':'—')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Select a member for its full digest and findings. Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
-    if(Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
+    if(m.BundleType!=='EVTX'&&Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
   }
   function showOrigins(rows) {
     if(!arr(rows).length) return;
