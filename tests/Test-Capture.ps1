@@ -131,8 +131,10 @@ if ($ScanGeneratedFiles) {
             $data=[xml]$event.ToXml()
             $argsByName=@{}
             foreach ($value in $data.Event.EventData.Data) { $argsByName[$value.GetAttribute('Name').Replace(' ','')]=$value.InnerText }
-            if ($event.Id -eq 1000 -and $argsByName['ScanResources'] -like "*\$($proof.Folder)\project*" -and $argsByName['ScanID']) {
+            $resource=([string]$argsByName['ScanResources']).Trim().TrimEnd('\')
+            if ($event.Id -eq 1000 -and $resource.EndsWith("\$($proof.Folder)\project",[StringComparison]::OrdinalIgnoreCase) -and $argsByName['ScanID']) {
                 $scanId=$argsByName['ScanID']
+                $completed=$false
             }
             if ($scanId -and $event.Id -in 1001,1002 -and $argsByName['ScanID'] -eq $scanId) { $completed=$event.Id -eq 1001 }
         } finally { $event.Dispose() }
@@ -160,8 +162,13 @@ else {
     $targets=@($report.TopScanContexts | Where-Object TargetPath -like "*\$($proof.Folder)\*")
     $files=@($rows | Where-Object { $_.Category -eq 'File' -and $_.Item -like "*\$($proof.Folder)\*" })
     $helper=@($report.TopScanContexts | Where-Object ProcessImage -eq 'defender-workload-helper.exe')
+    $why=$proof.Rejected
+    Write-Host "Rejected scans by reason. Other target=$($why.OtherTarget), untimed=$($why.MissingTime), outside window=$($why.OutsideWindow), skipped=$($why.Skipped)."
     Write-Warning "Inconclusive. Generated folder targets=$($targets.Count), file rows=$($files.Count), helper scans=$($helper.Count), verified matches=0."
 }
 if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count -or -not $verified)) {
     throw 'Attribution requires a timed scan of an inventoried generated file.'
+}
+if ($RequireAttribution -and $ScanGeneratedFiles -and -not $completed) {
+    throw 'The requested custom scan also needs linked start and completion records.'
 }

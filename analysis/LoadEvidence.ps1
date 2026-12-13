@@ -20,17 +20,19 @@ function Get-LoadEvidence {
     }
     if (-not $files.Count) { throw 'Workload produced no data files.' }
     $rank=0
+    $rejected=[ordered]@{OtherTarget=0;MissingTime=0;OutsideWindow=0;Skipped=0}
     $matched=@(foreach ($scan in $Scans) {
         $rank++
         $time=Get-Prop $scan StartUnixMs
         $path=[string](Get-Prop $scan TargetPath)
-        if (-not $path -or $null -eq $time -or $time -lt $start -or $time -ge $stop) { continue }
         $target=$path.Replace('/','\')
         if ($target.StartsWith('\\?\')) { $target=$target.Substring(4) }
-        if (-not $files.Contains($target)) { continue }
+        if (-not $files.Contains($target)) { $rejected.OtherTarget++;continue }
+        if ($null -eq $time) { $rejected.MissingTime++;continue }
+        if ($time -lt $start -or $time -ge $stop) { $rejected.OutsideWindow++;continue }
         $skip=[string](Get-Prop $scan SkipReason)
         $kind=[string](Get-Prop $scan ScanType)
-        if (($skip -and $skip -notin 'None','0','NotSkipped','Not Skipped','N/A') -or $kind -match 'skip') { continue }
+        if (($skip -and $skip -notin 'None','0','NotSkipped','Not Skipped','N/A') -or $kind -match 'skip') { $rejected.Skipped++;continue }
         [pscustomobject]@{
             Rank=$rank; OffsetMs=([long]$time-$TraceStart)
             File=($target -split '\\')[-1]; Process=Get-Prop $scan ProcessImage
@@ -42,7 +44,7 @@ function Get-LoadEvidence {
         OverlapMs=[math]::Max(0L,($stop-$start)); Files=$files.Count; Bytes=$Receipt.Bytes
         CustomScan=[bool](Get-Prop $Receipt CustomScan)
         Children=$Receipt.Children; NativeHelper=$Receipt.NativeHelper; CleanupVerified=$Receipt.CleanupVerified
-        MatchedCount=$matched.Count; Matches=$matched; Examined=$rank
+        MatchedCount=$matched.Count; Matches=$matched; Examined=$rank; Rejected=[pscustomobject]$rejected
         Verdict=if ($matched.Count) { 'Generated files observed' } else { 'Inconclusive' }
     }
 }

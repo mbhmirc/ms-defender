@@ -320,12 +320,13 @@
   function showGenerator(r) {
     const p=r.LoadEvidence;
     if(!p||r.ReportMetadata.Redacted||!r.ReportMetadata.SyntheticWorkload) return;
-    const matched=arr(p.Matches);
+    const matched=arr(p.Matches),why=p.Rejected;
+    const rejected=why?' Other targets '+fmt(why.OtherTarget)+' · untimed '+fmt(why.MissingTime)+' · outside window '+fmt(why.OutsideWindow)+' · skipped '+fmt(why.Skipped)+'.':'';
     main.append(grid('Generated workload',matched,[
       numCol('Rank','Rank'),numCol('Start (ms)','OffsetMs'),col('Generated file','File'),col('Process','Process'),numCol('Scan (ms)','DurationMs')
     ],{sub:[text(p.Mode),p.CustomScan?'Custom scan requested':'Background scanning',fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',
       fmt(matched.length)+' of '+fmt(p.Examined)+' ranked scans matched',p.CleanupVerified===true?'Cleanup verified':'Cleanup unverified'].join(' · '),
-      blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'}));
+      blank:'Inconclusive. No ranked scan matched a generated data file inside both the recording and workload windows.'+rejected}));
   }
   function endpoint(r) {
     const e=r.Endpoint,st=e.Status||{};

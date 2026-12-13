@@ -32,11 +32,20 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
     foreach ($row in $bad) { Check ((Get-LoadEvidence $receipt @($row) 1000 2).Verdict -eq 'Inconclusive') 'unrelated scan' }
     Check ((Get-LoadEvidence $receipt @($scan) 5000 2).MatchedCount -eq 0) 'no overlap'
     Check ((Get-LoadEvidence $receipt @() 1000 2).MatchedCount -eq 0) 'empty trace'
+    $why=$proof.Rejected
+    Check ($why.OtherTarget -eq 2 -and $why.OutsideWindow -eq 3 -and $why.MissingTime -eq 1 -and $why.Skipped -eq 2) 'why rejected'
+    $receipt | Add-Member NoteProperty CustomScan $true
+    $control=Get-LoadEvidence $receipt @($bad[0]) 1000 2
+    Check ($control.CustomScan -and $control.Verdict -eq 'Inconclusive') 'custom scan alone cannot prove attribution'
     $receipt.CleanupVerified=$false
     $blocked=$false
     try { Get-LoadEvidence $receipt @($scan) 1000 2 | Out-Null } catch { $blocked=$true }
     Check $blocked 'cleanup required'
 
+    $guarded=$false
+    try { & (Join-Path $PSScriptRoot 'Test-Detection.ps1') -ScanIfPresent }
+    catch { $guarded=$_.Exception.Message -like '*requires explicit -Eicar*' }
+    Check $guarded 'no live test without opt-in'
     $since=[datetimeoffset]::new(2026,1,1,0,0,0,[timespan]::Zero)
     $id='d73309eb-52d9-4ed1-b915-8599bcc9eb4f'
     $file='C:\Private\demo\eicar.com.txt'
@@ -67,6 +76,13 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
     Check ($null -eq (ConvertFrom-DefenderDetection $a ($file+'.tmp'))) 'exact resource'
     $a.ProviderName='Sample provider'
     Check ($null -eq (ConvertFrom-DefenderDetection $a)) 'unrelated channel'
+    $empty=ConvertFrom-DefenderDetection (Sample 1117 8 '2' '0' ([guid]::Empty.ToString()))
+    Check ((Get-DefenderTestResult @($one,$empty) 5 $since).Verdict -eq 'Detection only') 'empty ID'
+    $badXml=Sample 1117 8
+    $badXml.Xml=$badXml.Xml.Replace('</EventData>',"<Data Name='ActionID'>6</Data></EventData>")
+    $duplicate=$false
+    try { ConvertFrom-DefenderDetection $badXml | Out-Null } catch { $duplicate=$_.Exception.Message -like '*Duplicate detection field*' }
+    Check $duplicate 'ambiguous event fields'
     $other=ConvertFrom-DefenderDetection (Sample 1117 8 '2' '0' ([guid]::NewGuid().ToString()))
     Check ((Get-DefenderTestResult @($one,$other) 5 $since).Verdict -eq 'Detection only') 'different detection'
     $early=ConvertFrom-DefenderDetection (Sample 1117 6)
@@ -100,5 +116,7 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
         LoadEvidence=$proof
     }
     Write-DefenderDashboard -Reports @($report) -OutputPath (Join-Path $dir 'generated.html') -Force | Out-Null
+    $report.LoadEvidence=$control
+    Write-DefenderDashboard -Reports @($report) -OutputPath (Join-Path $dir 'unmatched.html') -Force | Out-Null
     Write-Host "[PASS] $($checks.Count) generator attribution and Defender detection checks."
 } $dir.FullName

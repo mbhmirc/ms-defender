@@ -163,6 +163,7 @@ def insights(page, root):
         ("review", "Resources", "Case 125"),
         ("support", "Support bundle", "Exclusion provenance"),
         ("generated", "Scan performance", "Generated workload"),
+        ("unmatched", "Scan performance", "Generated workload"),
         ("detection", "Endpoint", "Defender detections and responses"),
         ("event-zip", "Support bundle", "Defender detections and responses"),
         ("history", "Resources", "72%"),
@@ -182,6 +183,10 @@ def insights(page, root):
                 page.get_by_label("Outcomes", exact=True).select_option("No remediation")
                 expect(events.locator("tbody tr")).to_have_count(1)
                 expect(events).not_to_contain_text("Protective action recorded")
+        if filename == "unmatched":
+            expect(page.locator("main")).to_contain_text("Custom scan requested")
+            expect(page.locator("main")).to_contain_text("0 of 1 ranked scans matched")
+            expect(page.locator("main")).to_contain_text("outside window 1")
         if filename == "generated":
             expect(page.get_by_role("table", name="Generated workload")).to_contain_text("builder.exe")
             expect(page.locator("main")).to_contain_text("1 of 9 ranked scans matched")
