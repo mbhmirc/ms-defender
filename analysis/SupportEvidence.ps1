@@ -43,6 +43,7 @@ function Get-SupportBundleDetails {
     $facts=[Collections.Generic.List[object]]::new()
     $software=[Collections.Generic.List[object]]::new()
     $events=[Collections.Generic.List[object]]::new()
+    $detections=[Collections.Generic.List[object]]::new()
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
@@ -91,6 +92,15 @@ function Get-SupportBundleDetails {
                             } finally { $event.Dispose() }
                         }
                     } finally { $log.Dispose() }
+                    if ($detections.Count -lt 1000) {
+                        $limit=[math]::Min(500,1000-$detections.Count)
+                        $hits=@(Read-DefenderDetections -FilePath $file -Limit $limit)
+                        foreach ($hit in $hits) {
+                            $hit | Add-Member NoteProperty Log $row.File
+                            $detections.Add($hit)
+                        }
+                        if ($hits.Count -eq $limit) { $row.Status='Truncated' }
+                    } else { $row.Status='Truncated' }
                 }
                 'Diagnostics' {
                     if ($name -eq 'MDEClientAnalyzer.txt') {
@@ -191,6 +201,7 @@ function Get-SupportBundleDetails {
         Options=$options.ToArray()
         Files=@($Inventory | Select-Object File,Bytes,Scenario,Parser,Status,Signals)
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
+        Detections=$detections.ToArray()
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=$match
     }

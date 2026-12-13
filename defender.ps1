@@ -61,6 +61,10 @@
     produce meaningful scan data for testing or baseline analysis. For real
     troubleshooting, prefer running during the actual workload issue instead.
 
+.PARAMETER ScanGeneratedFiles
+    With ValidateLoad, request a custom scan of only the new project tree.
+    Use this as a positive control when normal background activity is inconclusive.
+
 .PARAMETER SyntheticWorkloadMode
     Select the synthetic workload type used with -ValidateLoad:
     Mixed (default), PowerShell, or NativeExe.
@@ -109,6 +113,7 @@ param(
     [switch]$StrictCAB,
 
     [switch]$ValidateLoad,
+    [switch]$ScanGeneratedFiles,
 
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
     [string]$SyntheticWorkloadMode = 'Mixed',
@@ -127,6 +132,7 @@ param(
 )
 
 Set-StrictMode -Version Latest
+if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
@@ -1104,9 +1110,9 @@ try {
         if (Test-Path $workloadScript) {
             Write-Info "Launching workload generator in background (mode: $SyntheticWorkloadMode)..."
             $workloadJob = Start-Job -ScriptBlock {
-                param($script, $seconds, $mode)
-                & $script -DurationSeconds $seconds -Mode $mode
-            } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode
+                param($script, $seconds, $mode, $scan)
+                & $script -DurationSeconds $seconds -Mode $mode -PassThru -ScanGeneratedFiles:$scan
+            } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode, ([bool]$ScanGeneratedFiles)
             Write-OK "Workload job started (Job ID: $($workloadJob.Id))"
         }
         else {
@@ -1167,10 +1173,10 @@ finally {
             Write-Info "Waiting for workload generator to finish..."
             try { $workloadOutput = Stop-BackgroundJob -Job $workloadJob -WaitForCompletion -WaitTimeoutSeconds 30 }
             catch { Close-RunTranscript; throw }
-            if ($workloadOutput) {
-                foreach ($line in $workloadOutput) { Write-Host "  $line" -ForegroundColor DarkMagenta }
+            if (@($workloadOutput).Count -ne 1 -or $workloadOutput.Mode -ne $SyntheticWorkloadMode) {
+                throw 'Expected exactly one completed workload.'
             }
-            Write-OK "Workload generator completed"
+            Write-OK "Workload generator completed and cleaned up"
         }
         else {
             $null = Stop-BackgroundJob -Job $workloadJob -StopIfRunning
@@ -1249,6 +1255,7 @@ $jsonData = [ordered]@{
         DefenderCoreEngine = if ($engineVersion) { $engineVersion } else { 'N/A' }
         SignatureVersion   = if ($status) { $status.AntivirusSignatureVersion } else { 'N/A' }
         RealTimeProtection = if ($status) { $status.RealTimeProtectionEnabled } else { $null }
+        CustomScanRequested = [bool]$ScanGeneratedFiles
         SyntheticWorkload  = [bool]$ValidateLoad
         SyntheticWorkloadMode = if ($ValidateLoad) { $SyntheticWorkloadMode } else { $null }
         ExclusionValidation = $requestedValidateExclusions
@@ -1630,6 +1637,13 @@ $jsonData['SuppressedCandidates'] = @($script:suppressedSuggestions | ForEach-Ob
     })
 $jsonData['ExtensionHotspots'] = @($script:extensionHotspots)
 $jsonData['TopScanContexts'] = @($script:topScanContexts)
+if ($ValidateLoad) {
+    $proof=Get-LoadEvidence -Receipt $workloadOutput -Scans $script:topScanContexts -TraceStart $traceStartMs -Seconds $RecordingSeconds
+    $jsonData['LoadEvidence']=$proof
+    Write-Info "Workload files=$($proof.Files), children=$($proof.Children), matching timed scans=$($proof.MatchedCount)."
+    if (-not $proof.MatchedCount) { Write-Warn 'No ranked scan matched a generated file within the workload window. Attribution is inconclusive.' }
+    $workloadOutput=$null
+}
 $jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object {
         [ordered]@{
             Category = $_.Category; Item = $_.Item; Duration = $_.Duration
@@ -1638,7 +1652,8 @@ $jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object
     })
 
 $jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
-$jsonData.ReportMetadata['AttributionStatus']=if ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
+$jsonData.ReportMetadata['AttributionStatus']=if ($ValidateLoad) { $proof.Verdict }
+    elseif ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
     elseif ($script:impactTableRows.Count) { 'Rankings only' }
     else { 'Inconclusive' }
 $jsonData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop

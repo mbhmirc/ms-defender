@@ -8,15 +8,23 @@
 
 .PARAMETER WorkDir
     Parent directory. The workload creates and removes only a unique child folder.
+.PARAMETER ScanGeneratedFiles
+    Ask Defender to scan this run's generated project files after phase 1.
+    This is an explicit custom scan, separate from background real-time scanning.
+
+.PARAMETER PassThru
+    Return the finished run's activity window and file inventory after cleanup.
 #>
 [CmdletBinding()]
 param(
     [ValidateRange(1, 900)]
     [int]$DurationSeconds = 30,
     [ValidateNotNullOrEmpty()]
-    [string]$WorkDir = $env:TEMP,
+    [string]$WorkDir = [IO.Path]::GetTempPath(),
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
-    [string]$Mode = 'Mixed'
+    [string]$Mode = 'Mixed',
+    [switch]$ScanGeneratedFiles,
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = 'Stop'
@@ -158,6 +166,8 @@ try {
         Write-Host "[workload] PowerShell-only mode selected" -ForegroundColor DarkGray
     }
 
+    $startedMs=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
+    $stopwatch.Restart()
     if ($useNativeOnly) {
         while ($stopwatch.Elapsed.TotalSeconds -lt ($DurationSeconds * 0.35)) {
             $procCount++
@@ -195,6 +205,17 @@ try {
     }
 
     Write-Host "[workload] Phase 1 complete: $fileCount files created" -ForegroundColor DarkGray
+
+    if ($ScanGeneratedFiles) {
+        # Only the fresh project tree for this run, never the caller's folder.
+        $project=Get-Item -LiteralPath (Join-Path $WorkDir 'project') -Force
+        if ($project.Parent.FullName -ne $WorkDir -or
+                ($project.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ((Get-Item -LiteralPath $WorkDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected scan target.'
+        }
+        Start-MpScan -ScanType CustomScan -ScanPath $project.FullName -ErrorAction Stop | Out-Null
+    }
 
     # Phase 2: Re-open and rewrite hot files in the same folders
     Write-Host "[workload] Phase 2: Re-open, append, and mirror hot files" -ForegroundColor Magenta
@@ -269,7 +290,10 @@ try {
         Get-Content -LiteralPath `$jsonPath -TotalCount 1 | Out-Null
     }
 "@
-            & powershell.exe -NoProfile -Command $miniScript | Out-Null
+            $childShell=if ($env:OS -eq 'Windows_NT') {
+                Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+            } else { Join-Path $PSHOME 'pwsh' }
+            & $childShell -NoProfile -NonInteractive -Command $miniScript | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Workload child exited with code $LASTEXITCODE" }
             $fileCount += 12
         }
@@ -308,10 +332,14 @@ try {
     }
 
     $stopwatch.Stop()
+    $endedMs=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
 
     # Summary
-    $totalFiles = @(Get-ChildItem -LiteralPath $WorkDir -Recurse -File).Count
-    $totalSize = [math]::Round(((Get-ChildItem -LiteralPath $WorkDir -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1MB), 2)
+    $generated=@(Get-ChildItem -LiteralPath $WorkDir -Recurse -File | Where-Object FullName -ne $nativeHelperExe)
+    $totalFiles=$generated.Count
+    if (-not $totalFiles) { throw 'Workload produced no data files.' }
+    $totalBytes=[long]($generated | Measure-Object -Property Length -Sum).Sum
+    $totalSize=[math]::Round($totalBytes/1MB,2)
 
     Write-Host "[workload] Complete:" -ForegroundColor Magenta
     Write-Host "[workload]   Files created/modified : $fileCount" -ForegroundColor DarkGray
@@ -342,4 +370,14 @@ finally {
         }
     }
     Write-Host "[workload] Cleanup complete" -ForegroundColor Magenta
+}
+
+if ($PassThru) {
+    if (Test-Path -LiteralPath $WorkDir -ErrorAction Stop) { throw 'Workload cleanup could not be verified.' }
+    [pscustomobject]@{
+        Mode=$Mode; Leaf=$leaf; StartMs=$startedMs; EndMs=$endedMs
+        Files=@($generated | ForEach-Object FullName); Bytes=$totalBytes
+        CustomScan=[bool]$ScanGeneratedFiles
+        Children=$procCount; NativeHelper=[bool]$nativeHelperExe; CleanupVerified=$true
+    }
 }

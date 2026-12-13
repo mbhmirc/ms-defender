@@ -298,6 +298,7 @@
     }
     if(m.Redacted) main.append(notice('Identifiers are aliases. Diagnostics, scan contexts and policy details were omitted.','info'));
     if(m.SyntheticWorkload===true) main.append(notice('Synthetic workload enabled. Use this run for validation only. Repeat with the affected workload before changing policy.'));
+    if(view==='overview'||(view==='resources'&&!impacts(report).length)) showGenerator(report);
     if(m.CABSnapshot?.StaleFallbackUsed) main.append(notice('The support CAB predates this recording. Its settings and events may be out of date.'));
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
@@ -559,7 +560,7 @@
   function runWarnings(a,b) {
     const warnings=[];
     const left=a.ReportMetadata,right=b.ReportMetadata;
-    for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
+    for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['CustomScanRequested','custom scan request'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
       if(lower(left[field])!==lower(right[field])) warnings.push(`Different ${name} (${text(left[field])} vs ${text(right[field])}).`);
     }
     if(![left,right].every(m=>number(m.RecordDuration)>0)) warnings.push('Recording length missing. Rates may be unavailable.');
@@ -691,7 +692,7 @@
     for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
     }
-    for(const [name,collection] of Object.entries({Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+    for(const [name,collection] of Object.entries({Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
       if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }

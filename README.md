@@ -2,7 +2,7 @@
 
 Find which processes, files and extensions account for Defender scan time during a slow build, backup or server workload.  Compare recordings, inspect individual scans and review protection settings in one portable HTML file.
 
-**[Download the redacted demo](https://github.com/mbhmirc/ms-defender/raw/refs/heads/main/docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Field guide](docs/field-guide.md) · [Peer comparison and test evidence](docs/peer-review.md) · [Parameter reference](#parameter-reference)
+**[Download the redacted demo](https://github.com/mbhmirc/ms-defender/raw/refs/heads/main/docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Field guide](docs/field-guide.md) · [Peer comparison and test evidence](docs/peer-review.md) · [Windows validation](docs/windows-validation.md) · [Parameter reference](#parameter-reference)
 
 ![Offline dashboard showing a fictional five-minute build with ranked processes, time by extension and attribution coverage](docs/dashboard.png)
 
@@ -62,6 +62,8 @@ Use `-StartAt` for one specific future local date and time.  Choose only one sch
 
 > [!IMPORTANT]
 > The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically.  Reserve these tests for an approved lab.  If cleanup cannot be verified or a test is interrupted, review the temporary exclusion on the machine.  Hidden exclusions can make discovery inconclusive.
+
+Use the [Windows validation guide](docs/windows-validation.md) to verify generated file scans, test real EVTX imports or opt into an EICAR alert without changing Defender settings.  The **Generated workload** table links ranked scans to files created by that run.  In detailed endpoint and support reports, filter **Defender detections and responses** by detection ID to follow a recorded action.
 
 ## Reopen or compare saved reports
 
@@ -136,6 +138,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next occurrence, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Forces the run to bind itself to one fresh `MpSupportFiles.cab` snapshot and stop if only stale CAB data is available. |
 | `-ValidateLoad` | `switch` | off | Runs the synthetic workload during the recording so the tool has meaningful test data. |
+| `-ScanGeneratedFiles` | `switch` | off | With `-ValidateLoad`, request an on-demand scan of just the generated project tree. |
 | `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Use `NativeExe` to exercise attribution to a compiled process. |
 | `-ValidateExclusions` | `switch` | off | Creates a temporary exclusion, checks discovery methods, and verifies cleanup. |
 | `-VerboseCAB` | `switch` | off | Print more details from the parsed support CAB. |
@@ -159,6 +162,7 @@ Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled run, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to the main script. |
 | `-ValidateLoad` | `switch` | off | Enables synthetic workload during the run. |
+| `-ScanGeneratedFiles` | `switch` | off | With `-ValidateLoad`, request an on-demand scan of just the generated project tree. |
 | `-SyntheticWorkloadMode` | `string` | `Mixed` | Passes the synthetic workload profile through to `defender.ps1`. |
 | `-ValidateExclusions` | `switch` | off | Enables structured exclusion validation during the run. |
 | `-AIMode` | `switch` | off | Enables AI export and AI prompt generation. |
@@ -194,6 +198,8 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-DurationSeconds` | `int` | `30` | Length of the synthetic workload run. |
+| `-PassThru` | `switch` | off | Return the activity window, local inventory, child process count and cleanup result. |
+| `-ScanGeneratedFiles` | `switch` | off | Request a custom Defender scan of this run's generated project tree. |
 | `-WorkDir` | `string` | `%TEMP%` | Parent directory for the unique workload folder. |
 | `-Mode` | `string` | `Mixed` | Chooses the synthetic workload profile: `Mixed`, `PowerShell`, or `NativeExe`. |
 
