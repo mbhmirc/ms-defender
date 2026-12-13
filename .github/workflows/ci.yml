@@ -6,25 +6,52 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   offline-fixture-tests:
-    name: Offline fixture tests
+    name: Offline tests (${{ matrix.shell }})
     runs-on: windows-latest
-
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Run offline fixture tests
-        shell: pwsh -NoProfile -ExecutionPolicy Bypass {0}
+      - name: Check JavaScript syntax
+        run: node --check dashboard/dashboard.js
+
+      - name: Check PowerShell syntax, fixtures and workload isolation
+        shell: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File {0}
         run: |
-          & "${{ github.workspace }}\defender-offline-fixture-tests.ps1" `
-            -OutputRoot "${{ github.workspace }}\tests\results\ci"
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -Recurse -File -Include *.ps1,*.psm1,*.psd1 | ForEach-Object {
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
+            if ($errors) { throw "$($_.Name) $errors" }
+          }
+          $LASTEXITCODE = 0
+          .\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
+          if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
+          .\tests\Test-WorkloadIsolation.ps1
+          .\examples\New-SampleDashboard.ps1
 
-      - name: Upload test results
+      - name: Exercise the offline dashboard in Chrome
+        if: matrix.shell == 'pwsh'
+        run: |
+          python -m pip install playwright==1.66.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/test_dashboard.py --fixtures tests/results/ci
+
+      - name: Upload fixture verdicts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: offline-fixture-results
-          path: tests/results/ci/
+          name: offline-fixture-results-${{ matrix.shell }}
+          path: tests/results/ci/offline_fixture_test_result.json
           if-no-files-found: warn

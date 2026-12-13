@@ -1,0 +1,96 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Make three fictitious saved audits and a portable dashboard. No Defender access.
+#>
+[CmdletBinding()]
+param([string]$OutputRoot)
+
+if (-not $OutputRoot) { $OutputRoot = Join-Path $PSScriptRoot '..\tests\results\demo' }
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '..\MSDefender\MSDefender.psd1') -Force
+$directory = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot))
+$processes = @(
+    'D:\Build\Tools\MSBuild.exe'
+    'C:\Program Files\dotnet\dotnet.exe'
+    'D:\Build\Tools\VBCSCompiler.exe'
+    'C:\Program Files\Git\bin\git.exe'
+    'D:\Build\Tools\node.exe'
+    'D:\Build\Tools\nuget.exe'
+)
+$folders = 'D:\Build\Atlas\obj\Release','D:\Build\Atlas\bin\Release','D:\Build\.nuget\packages','D:\Build\Atlas\src','D:\Build\Atlas\logs','D:\Build\Atlas\web'
+$extensions = '.pdb','.dll','.nupkg','.cs','.log','.json'
+$seconds = 180,300,300
+$paths = foreach ($run in 0..2) {
+    $time = [DateTime]::new(2026,4,(6+$run),14,32,18)
+    $impact = @()
+    $hotspots = @()
+    $contexts = @()
+    for ($i=0; $i -lt 6; $i++) {
+        $factor = @(
+            @(0.38,0.82,0.72,0.34,0.58,0.66),
+            @(0.76,1.12,1.12,0.92,1.12,0.96),
+            @(1,1,1,1,1,1)
+        )[$run][$i]
+        $procMs = [int](@(18640,11290,7240,3430,2450,1750)[$i]*$factor)
+        $extMs = [int](@(17480,12060,6670,3980,2750,1860)[$i]*$factor)
+        $count = [int](@(1648,1240,880,686,372,278)[$i]*$factor)
+        $file = $folders[$i]+'\Atlas.'+@('Core','Services','SDK','Worker','Build','Config')[$i]+$extensions[$i]
+        $fileMs = [int]($extMs * 0.26)
+        $level = if ($extMs -ge 5000) { 'HIGH' } elseif ($extMs -ge 1000) { 'MEDIUM' } else { 'LOW' }
+        $coverage = @(84,73,62,54,46,22)[$i]
+        $hotspots += [ordered]@{
+            Extension=$extensions[$i]; RawExtension=$extensions[$i].TrimStart('.'); Count=$count
+            EstimatedImpact=$level; TotalDurationMs=$extMs; ObservedCoveragePercent=$coverage
+            DominantFolderPath=$folders[$i]; DominantProcessPath=$processes[$i]
+            DominantFolderShare=100; AttributionSource='Extension scans'
+            HotspotFolders=@([ordered]@{
+                FolderPath=$folders[$i]; TotalDurationMs=($extMs*$coverage/100); ShareOfObservedDuration=100
+                TopProcessPath=$processes[$i]; ExamplePaths=@($file)
+            })
+        }
+        foreach ($kind in 'Process','Extension','File') {
+            $ms = switch ($kind) { 'Process' { $procMs } 'Extension' { $extMs } 'File' { $fileMs } }
+            $item = switch ($kind) { 'Process' { $processes[$i] } 'Extension' { $extensions[$i] } 'File' { $file } }
+            $impact += [ordered]@{
+                Category=$kind; Item=$item; DurationMs=$ms
+                Count=if ($kind -eq 'File') { 12+$i } else { $count }
+                Impact=if ($ms -ge 5000) { 'HIGH' } elseif ($ms -ge 1000) { 'MEDIUM' } else { 'LOW' }
+            }
+        }
+        for ($j=0; $j -lt 3; $j++) {
+            $duration = [math]::Max(100,[int](($fileMs/6) * (3-$j)))
+            $scanType = if ($j -eq 1) { 'OnClose' } else { 'OnOpen' }
+            $rating = if ($duration -ge 1000) { 'MEDIUM' } else { 'LOW' }
+            $contexts += [ordered]@{
+                TargetPath=$file; ProcessPath=$processes[$i]; ScanType=$scanType; DurationMs=$duration
+                EstimatedImpact=$rating; Reason='RealTime'
+                StartTimeLocal=$time.AddSeconds(-$seconds[$run]+3+($i*9)+($j*58)).ToString('yyyy-MM-dd HH:mm:ss')
+            }
+            $impact += [ordered]@{ Category='Scan'; Item="$scanType | $file"; DurationMs=$duration; Count=1; Impact=$rating }
+        }
+    }
+    $report = [ordered]@{
+        ReportMetadata=[ordered]@{
+            Demo=$true; ComputerName='BUILD-SRV-04'; GeneratedAt=$time.ToString('yyyy-MM-dd HH:mm:ss')
+            RecordDuration=$seconds[$run]; TopN=25; MinDurationMs=100; SyntheticWorkload=$false
+            RealTimeProtection=$true; DefenderEngine='4.18.26020.6'; SignatureVersion="1.447.12$run.0"
+            CABSnapshot=@{Fresh=$true; LastWriteTime=$time.AddMinutes(-6).ToString('yyyy-MM-dd HH:mm:ss')}
+        }
+        ExtensionHotspots=$hotspots; PerformanceImpactTable=$impact; TopScanContexts=$contexts
+        ExclusionDiscovery=@{ Source='Get-MpPreference'; Paths=@('D:\Legacy\Build\*.cache'); Processes=@(); Extensions=@() }
+        ExclusionSuggestions=@(); SuppressedCandidates=@()
+        CABIntelligence=@{
+            EffectiveConfig=@{ RealTimeProtectionEnabled=$true; BehaviorMonitoringEnabled=$true; ScriptScanningEnabled=$true }
+            NetworkProtection=@{ Mode=if($run -eq 0){'Audit'}else{'Block'} }
+            ScanSkips=@{ TotalSkipped=(8-$run); ByReason=@{Cached=(8-$run)} }
+            RecentDetections=@(); FilterDrivers=@(@{Name='WdFilter'; Altitude=328010; Instances=5})
+        }
+    }
+    $path = Join-Path $directory.FullName "DefenderPerf_Demo_$run.json"
+    $report | ConvertTo-Json -Depth 12 | Out-File -LiteralPath $path -Encoding UTF8
+    $path
+}
+Export-MsDefenderDashboard -ReportPath $paths -OutputPath (Join-Path $directory.FullName 'DefenderDashboard-Demo.html') -Force

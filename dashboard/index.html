@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Defender · Performance advisor</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to report</a>
+<aside id="rail">
+  <div class="brand">
+    <svg viewBox="0 0 42 46" width="38" height="42" aria-hidden="true">
+      <path d="M21 1 40 8v12q0 15-19 25Q2 35 2 20V8Z" fill="#397bff"/>
+      <path d="M21 1 40 8v12q0 15-19 25Z" fill="#55baff"/>
+      <path d="M6 22h8l4-9 5 17 4-8h8" stroke="#fff" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    </svg>
+    <div>Defender<small>Performance advisor</small></div>
+  </div>
+  <nav aria-label="Report sections"></nav>
+  <div class="privacy"><div id="offline">Offline report</div>Files stay in this tab.</div>
+</aside>
+<div id="workspace">
+  <header>
+    <div class="run" id="run"></div>
+    <div class="tools">
+      <input type="file" id="files" accept=".json,application/json" multiple hidden>
+      <button id="load">Open JSON</button>
+      <button id="print" class="square" title="Print visible report" aria-label="Print visible report"></button>
+      <button id="theme" class="square" aria-label="Switch to dark theme"></button>
+    </div>
+  </header>
+  <div id="message" role="alert" hidden></div>
+  <main id="content" tabindex="-1">
+    <noscript><h1>Defender scan performance</h1>
+      Enable JavaScript for charts and filtering. The impact rows below can overlap.
+      @@FALLBACK@@
+    </noscript>
+  </main>
+</div>
+<dialog id="detail" aria-labelledby="detail-title"></dialog>
+<script id="report-data" type="application/json">@@DATA@@</script>
+<script>@@APP@@</script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+#Requires -Version 5.1
+# Shared by live capture, report comparison and the offline module command.
+function Read-DefenderReport {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Report not found at $Path" }
+    $text = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw -ErrorAction Stop
+    if (-not $text -or $text.TrimStart()[0] -ne '{') { throw "Expected a report object in $Path" }
+    $report = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    $fields = $report.PSObject.Properties
+    if (-not $fields['ReportMetadata'] -or -not $report.ReportMetadata -or $fields['HandoffVersion'] -or
+        -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
+        throw "Expected a full DefenderPerf audit JSON file at $Path"
+    }
+    foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ExclusionSuggestions','SuppressedCandidates') {
+        if ($fields[$key] -and $null -ne $report.$key -and $report.$key -isnot [array]) {
+            throw "Expected an array for $key in $Path"
+        }
+    }
+    return $report
+}
+
+function Get-ReportAlias {
+    param([hashtable]$Aliases, [string]$Group, $Value)
+
+    if ([string]::IsNullOrWhiteSpace([string]$Value)) { return $null }
+    if (-not $Aliases.ContainsKey($Group)) { $Aliases[$Group] = @{} }
+    $map = $Aliases[$Group]
+    $key = [string]$Value
+    if (-not $map.ContainsKey($key)) { $map[$key] = '{0} {1:00}' -f $Group, ($map.Count + 1) }
+    return $map[$key]
+}
+
+function Get-ReportNumber($Value) {
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) {
+        if (-not [double]::IsNaN($Value) -and -not [double]::IsInfinity($Value)) { return $Value }
+    }
+}
+
+function ConvertTo-RedactedReport {
+    # Construct a new model from an allowlist. Removing strings by regex from
+    # serialized evidence could leak names in comments, commands or new fields.
+    param($Report, [hashtable]$Aliases, [int]$Index)
+    $source = $Report.ReportMetadata
+    $metadata = [ordered]@{
+        Redacted     = $true
+        ComputerName = Get-ReportAlias $Aliases 'Host' (Get-Prop $source 'ComputerName')
+        GeneratedAt  = "Run $Index"
+    }
+    foreach ($key in 'RecordDuration','TopN','MinDurationMs','HighThresholdMs','MediumThresholdMs') {
+        $metadata[$key] = Get-ReportNumber (Get-Prop $source $key)
+    }
+    foreach ($key in 'Demo','SyntheticWorkload','RealTimeProtection') {
+        $value = Get-Prop $source $key
+        if ($value -is [bool]) { $metadata[$key] = $value }
+    }
+    $impactRows = @(
+        foreach ($row in (Get-Prop $Report 'PerformanceImpactTable')) {
+            $category = Get-Prop $row 'Category'
+            if ($category -isnot [string] -or $category -cnotin 'Process','Extension','File','Scan') { continue }
+            $rating = Get-Prop $row 'Impact'
+            $entry = [ordered]@{
+                Category = $category
+                Item = Get-ReportAlias $Aliases $category (Get-Prop $row 'Item')
+                Count = Get-ReportNumber (Get-Prop $row 'Count')
+                DurationMs = Get-ReportNumber (Get-Prop $row 'DurationMs')
+            }
+            if ($rating -is [string] -and $rating -cin 'HIGH','MEDIUM','LOW') { $entry.Impact = $rating }
+            $entry
+        }
+    )
+    $hotspots = @(
+        foreach ($row in (Get-Prop $Report 'ExtensionHotspots')) {
+            $entry = [ordered]@{
+                Extension = Get-ReportAlias $Aliases 'Extension' (Get-Prop $row 'Extension')
+                DominantFolderPath = Get-ReportAlias $Aliases 'Folder' (Get-Prop $row 'DominantFolderPath')
+                DominantProcessPath = Get-ReportAlias $Aliases 'Process' (Get-Prop $row 'DominantProcessPath')
+            }
+            foreach ($key in 'TotalDurationMs','Count','ObservedCoveragePercent','DominantFolderShare') {
+                $entry[$key] = Get-ReportNumber (Get-Prop $row $key)
+            }
+            $rating = Get-Prop $row 'EstimatedImpact'
+            if ($rating -is [string] -and $rating -cin 'HIGH','MEDIUM','LOW') { $entry.EstimatedImpact = $rating }
+            $entry
+        }
+    )
+    return [PSCustomObject]@{ ReportMetadata=$metadata; PerformanceImpactTable=$impactRows; ExtensionHotspots=$hotspots }
+}
+
+function Write-DefenderDashboard {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Reports,
+        [Parameter(Mandatory)][string]$OutputPath,
+        $Comparison,
+        [switch]$Force
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+    if ([IO.Path]::GetExtension($destination) -ne '.html') { throw 'OutputPath must end in .html' }
+    # Leave raw ETW structures in the original JSON. The dashboard needs only
+    # derived evidence. Do not copy unknown top-level properties to the HTML.
+    $views = @(
+        foreach ($report in $Reports) {
+            $view = [ordered]@{}
+            foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
+                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots',
+                'ExclusionSuggestions','SuppressedCandidates') {
+                if ($report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
+            }
+            $view
+        }
+    )
+    $model = [ordered]@{ Reports = $views; Comparison = $Comparison }
+    $json = ConvertTo-Json -InputObject $model -Depth 30 -Compress -ErrorAction Stop
+    # HTML parses end tags even in a non-executable JSON script element.
+    $json = $json.Replace('<','\u003c').Replace('>','\u003e').Replace('&','\u0026')
+    $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
+    $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
+    $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($code))) }
+    finally { $sha.Dispose() }
+
+    $fallback = foreach ($view in $views) {
+        $hostName = [Net.WebUtility]::HtmlEncode([string](Get-Prop $view.ReportMetadata 'ComputerName'))
+        $date = [Net.WebUtility]::HtmlEncode([string](Get-Prop $view.ReportMetadata 'GeneratedAt'))
+        "<h2>$hostName &middot; $date</h2>"
+        '<table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>'
+        foreach ($row in $view['PerformanceImpactTable']) {
+            $cells = foreach ($key in 'Category','Item','DurationMs','Count') {
+                '<td>' + [Net.WebUtility]::HtmlEncode([string](Get-Prop $row $key)) + '</td>'
+            }
+            '<tr>' + ($cells -join '') + '</tr>'
+        }
+        '</tbody></table>'
+    }
+    $html = $template.Replace('@@HASH@@',$hash).Replace('@@STYLE@@',$style).Replace('@@APP@@',$code)
+    # Insert both untrusted fragments in one pass so markers inside data stay literal.
+    $html = [regex]::Replace($html, '@@(FALLBACK|DATA)@@', [Text.RegularExpressions.MatchEvaluator]{
+        param($match)
+        if ($match.Groups[1].Value -eq 'DATA') { return $json }
+        return $fallback -join "`n"
+    })
+
+    $directory = [IO.Path]::GetDirectoryName($destination)
+    [void][IO.Directory]::CreateDirectory($directory)
+    $temp = Join-Path $directory ([IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::WriteAllText($temp, $html, [Text.UTF8Encoding]::new($false))
+        if ($Force -and [IO.File]::Exists($destination)) {
+            [IO.File]::Replace($temp, $destination, [NullString]::Value)
+        }
+        else { [IO.File]::Move($temp, $destination) }
+    }
+    finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+    Get-Item -LiteralPath $destination
+}
+
+function Export-MsDefenderDashboard {
+    <#
+    .SYNOPSIS
+        Render one or more saved DefenderPerf JSON reports as a portable HTML dashboard.
+    .DESCRIPTION
+        No elevation, trace collection, Defender cmdlets or web server required.
+        The final report is selected initially. Use -Force to replace existing HTML.
+    .PARAMETER Redact
+        Alias identifiers consistently across this export and omit free text,
+        timestamps, scan context, CAB, validation and exclusion details.
+    .EXAMPLE
+        Export-MsDefenderDashboard -ReportPath .\before.json,.\after.json -OutputPath .\review.html
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string[]]$ReportPath,
+        [string]$OutputPath,
+        [switch]$Redact,
+        [switch]$Force
+    )
+    $aliases = @{}
+    $index = 0
+    $reports = @(
+        foreach ($path in $ReportPath) {
+            $index++
+            $data = Read-DefenderReport -Path $path
+            if ($Redact) { ConvertTo-RedactedReport -Report $data -Aliases $aliases -Index $index }
+            else { $data }
+        }
+    )
+    if (-not $OutputPath) {
+        $directory = Split-Path -Parent (Resolve-Path -LiteralPath $ReportPath[-1]).Path
+        $OutputPath = Join-Path $directory ("DefenderDashboard_{0}.html" -f (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+    }
+    Write-DefenderDashboard -Reports $reports -OutputPath $OutputPath -Force:$Force
+}

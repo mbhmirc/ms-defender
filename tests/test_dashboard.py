@@ -1,0 +1,151 @@
+"""Optional browser regression test. Run after examples/New-SampleDashboard.ps1."""
+import argparse
+import csv
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exercise(page, demo, tmp):
+    def open_section(name):
+        page.locator("nav").get_by_text(name).first.click()
+
+    page.goto(demo.as_uri())
+    expect(page.locator("h1")).to_have_text("Scan performance")
+    expect(page.locator(".metrics")).to_contain_text("44.8 s")
+    expect(page.locator(".metrics")).to_contain_text("5,104")
+    page.get_by_role("button", name="Scans", exact=True).first.click()
+    expect(page.locator(".rank").first).to_contain_text("1,648")
+    page.locator(".rank").first.click()
+    expect(page.locator("dialog")).to_contain_text("MSBuild.exe")
+    page.get_by_text("View matching scan contexts").click()
+    expect(page.locator("tbody tr")).to_have_count(3)
+    expect(page.locator(".timeline")).to_be_visible()
+    page.locator("tbody button").first.click()
+    expect(page.locator("dialog")).to_contain_text("RealTime")
+    page.keyboard.press("Escape")
+    open_section("Overview")
+    page.locator(".legend-item").first.click()
+    expect(page.locator("dialog")).to_contain_text("84%")
+    page.keyboard.press("Escape")
+    open_section("Impact explorer")
+    impact = page.locator(".panel").first
+    expect(impact.locator("tbody tr")).to_have_count(12)
+    impact.get_by_text("Next", exact=True).click()
+    expect(impact.locator(".pager")).to_contain_text("13")
+    impact.get_by_label("Categories").select_option("Process")
+    expect(impact.locator("tbody tr")).to_have_count(6)
+    impact.get_by_text("Duration", exact=True).click()
+    expect(impact.locator("tbody tr").first).to_contain_text("nuget.exe")
+    impact.get_by_role("searchbox").fill("msbuild")
+    expect(impact.locator("tbody tr")).to_have_count(1)
+    impact.get_by_role("searchbox").fill("nothing matches")
+    expect(impact.get_by_text("No matching rows", exact=False)).to_be_visible()
+    impact.get_by_text("Reset", exact=True).click()
+    with page.expect_download() as info:
+        impact.get_by_text("CSV", exact=True).click()
+    with info.value.path().open(encoding="utf-8-sig", newline="") as stream:
+        assert len(list(csv.reader(stream))) == 37, "Expected every page in CSV"
+    page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+    expect(impact.locator("tbody tr")).to_have_count(36)
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    expect(impact.locator("tbody tr")).to_have_count(12)
+    open_section("Compare runs")
+    expect(page.locator(".comparison")).to_contain_text("+31.58%")
+    page.get_by_label("Baseline", exact=True).select_option("0")
+    expect(page.locator("main")).to_contain_text("Different recording length")
+    page.get_by_text("Inspect change", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Mean time per scan")
+    page.keyboard.press("Escape")
+    page.get_by_text("Process", exact=True).first.click()
+    expect(page.locator(".comparison")).to_contain_text("MSBuild.exe")
+    open_section("Exclusions")
+    expect(page.locator("main")).to_contain_text("Legacy")
+    open_section("Diagnostics")
+    expect(page.locator("main")).to_contain_text("Network protection")
+    page.click("#theme")
+    expect(page.locator("html")).to_have_class("dark")
+    page.set_viewport_size({"width": 390, "height": 844})
+    for name in ("Overview", "Impact explorer", "Scan activity", "Compare runs", "Exclusions", "Diagnostics"):
+        open_section(name)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    invalid = tmp / "invalid.json"
+    invalid.write_text("{}", encoding="utf-8")
+    page.set_input_files("#files", invalid)
+    expect(page.locator("#message")).to_be_visible()
+    source = json.loads((demo.parent / "DefenderPerf_Demo_2.json").read_text(encoding="utf-8-sig"))
+    value = '=1+2, "text" </script><img src=x onerror=alert(1)>'
+    source["PerformanceImpactTable"][0]["Item"] = value
+    source["ReportMetadata"].update(ComputerName="NEW-HOST", RealTimeProtection=None, SyntheticWorkload=True)
+    imported = tmp / "example.json"
+    imported.write_text(json.dumps(source), encoding="utf-8")
+    page.set_input_files("#files", imported)
+    expect(page.locator("#message")).to_be_hidden()
+    expect(page.locator("main")).to_contain_text("Different host")
+    page.get_by_label("Active report").select_option("3")
+    open_section("Overview")
+    expect(page.locator("main")).to_contain_text("Synthetic workload enabled")
+    expect(page.locator(".metrics")).to_contain_text("Unknown")
+    open_section("Impact explorer")
+    impact.get_by_role("searchbox").fill("onerror")
+    expect(impact.locator("tbody tr")).to_have_count(1)
+    expect(page.locator("img")).to_have_count(0)
+    with page.expect_download() as info:
+        impact.get_by_text("CSV", exact=True).click()
+    with info.value.path().open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.reader(stream))
+        assert len(rows) == 2 and rows[1][0] == "'" + value
+
+
+def check_fixtures(page, root):
+    for name in ("empty.html", "test [1].html", "redacted.html"):
+        page.goto((root / "dashboard" / name).as_uri())
+        expect(page.locator("h1")).to_have_text("Scan performance")
+        if name == "empty.html":
+            expect(page.locator("main")).to_contain_text("No performance rows")
+        if name == "redacted.html":
+            expect(page.locator("#load")).to_be_hidden()
+            expect(page.locator("nav button")).to_have_count(3)
+        expect(page.locator("img")).to_have_count(0)
+    page.goto(next((root / "compare").glob("*.html")).as_uri())
+    expect(page.locator("h1")).to_have_text("Compare runs")
+    expect(page.locator(".comparison")).to_contain_text("Current only")
+    expect(page.locator("main")).to_contain_text("NetworkProtection.Mode")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--channel", default="chrome")
+    parser.add_argument("--demo", type=Path, default=Path("tests/results/demo/DefenderDashboard-Demo.html"))
+    parser.add_argument("--fixtures", type=Path)
+    parser.add_argument("--screenshot", type=Path)
+    args = parser.parse_args()
+    errors, requests = [], []
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, channel=args.channel)
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+        page.on("request", lambda r: requests.append(r.url) if r.url.startswith(("http:", "https:")) else None)
+        page.context.set_offline(True)
+        demo = args.demo.resolve()
+        exercise(page, demo, Path(tmp))
+        if args.fixtures:
+            check_fixtures(page, args.fixtures.resolve())
+        if args.screenshot:
+            page.goto(demo.as_uri())
+            expect(page.locator("h1")).to_have_text("Scan performance")
+            page.set_viewport_size({"width": 1440, "height": 1200})
+            page.screenshot(path=args.screenshot)
+        browser.close()
+    assert not errors, errors
+    assert not requests, requests
+    print("Dashboard browser checks passed offline with no HTTP requests or page errors.")
+
+
+if __name__ == "__main__":
+    main()

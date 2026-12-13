@@ -84,50 +84,7 @@ function Get-SafeElevationWorkingDirectory {
     return (Get-Location).Path
 }
 
-function Resolve-ScheduledStart {
-    param(
-        [Nullable[datetime]]$ExplicitStart,
-        [string]$TimeOfDay,
-        [bool]$ExplicitStartSpecified,
-        [bool]$TimeOfDaySpecified
-    )
-
-    if ($ExplicitStartSpecified -and $TimeOfDaySpecified) {
-        throw "Use either -StartAt or -StartAtTime, not both."
-    }
-
-    if ($TimeOfDaySpecified) {
-        $parsedTime = [TimeSpan]::Zero
-        if (-not [TimeSpan]::TryParse($TimeOfDay, [ref]$parsedTime)) {
-            throw "StartAtTime must be a valid local time such as 23:30 or 23:30:00."
-        }
-
-        $candidate = [datetime]::Today.Add($parsedTime)
-        if ($candidate -le (Get-Date).AddSeconds(5)) {
-            $candidate = $candidate.AddDays(1)
-        }
-
-        return [PSCustomObject]@{
-            StartAt   = $candidate
-            Mode      = 'TimeOfDay'
-            InputText = $TimeOfDay
-        }
-    }
-
-    if ($ExplicitStartSpecified) {
-        if ($ExplicitStart -le (Get-Date).AddSeconds(5)) {
-            throw "StartAt must be in the future. Use -StartAtTime for the next daily occurrence."
-        }
-
-        return [PSCustomObject]@{
-            StartAt   = $ExplicitStart
-            Mode      = 'DateTime'
-            InputText = $ExplicitStart.ToString('yyyy-MM-dd HH:mm:ss')
-        }
-    }
-
-    return $null
-}
+. (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 
 function Get-LatestFilePath {
     param(
@@ -135,7 +92,8 @@ function Get-LatestFilePath {
         [Parameter(Mandatory)][string]$Filter
     )
 
-    $item = Get-ChildItem -Path $Path -Filter $Filter -File -ErrorAction SilentlyContinue |
+    $item = Get-ChildItem -LiteralPath $Path -Filter $Filter -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTimeUtc -ge $startedUtc } |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
 
@@ -151,6 +109,7 @@ if (-not $OutputRoot) {
     $OutputRoot = Join-Path $scriptDir ("single_run_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
 }
 
+$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 $startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
 $startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
 try {
@@ -223,6 +182,7 @@ New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Join-Path $OutputRoot "single_run_$runId.log"
 $summaryFile = Join-Path $OutputRoot 'run_summary.json'
+$startedUtc = [DateTime]::UtcNow
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 Write-Stage -Stage 'START' -Message "Output root: $OutputRoot"
@@ -262,6 +222,7 @@ try {
         $defenderParams['NoOpenReport'] = $true
     }
 
+    $LASTEXITCODE = 0
     & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
     $exitCode = $LASTEXITCODE
 }
@@ -288,8 +249,8 @@ $result = [ordered]@{
     ExitCode            = $exitCode
     ElapsedSeconds      = [math]::Round($stopwatch.Elapsed.TotalSeconds, 1)
     LogFile             = $logFile
-    JsonReport          = (Get-ChildItem -Path $OutputRoot -Filter 'DefenderPerf_*.json' -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notlike '*.ai-export.json' } |
+    JsonReport          = (Get-ChildItem -LiteralPath $OutputRoot -Filter 'DefenderPerf_*.json' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTimeUtc -ge $startedUtc -and $_.Name -notlike '*.ai-export.json' } |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1 -ExpandProperty FullName)
     HtmlReport          = Get-LatestFilePath -Path $OutputRoot -Filter 'DefenderPerf_*.html'

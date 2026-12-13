@@ -33,6 +33,7 @@ param(
     [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
     [string]$SyntheticWorkloadMode = 'Mixed',
 
+    [switch]$AIMode,
     [switch]$StopOnFailure
 )
 
@@ -46,17 +47,6 @@ $testHarness = Join-Path $scriptDir 'defender-test.ps1'
 if (-not $OutputRoot) {
     $OutputRoot = Join-Path $scriptDir ("validation_loop_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
 }
-
-$startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
-$startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
-try {
-    $scheduleRequest = Resolve-ScheduledStart -ExplicitStart $StartAt -TimeOfDay $StartAtTime -ExplicitStartSpecified $startAtSpecified -TimeOfDaySpecified $startAtTimeSpecified
-}
-catch {
-    Write-Stage -Stage 'SCHEDULE' -Message $_.Exception.Message -Color Red
-    exit 1
-}
-$scheduledWaitSeconds = 0
 
 function Write-Stage {
     param(
@@ -100,50 +90,7 @@ function Get-SafeElevationWorkingDirectory {
     return (Get-Location).Path
 }
 
-function Resolve-ScheduledStart {
-    param(
-        [Nullable[datetime]]$ExplicitStart,
-        [string]$TimeOfDay,
-        [bool]$ExplicitStartSpecified,
-        [bool]$TimeOfDaySpecified
-    )
-
-    if ($ExplicitStartSpecified -and $TimeOfDaySpecified) {
-        throw "Use either -StartAt or -StartAtTime, not both."
-    }
-
-    if ($TimeOfDaySpecified) {
-        $parsedTime = [TimeSpan]::Zero
-        if (-not [TimeSpan]::TryParse($TimeOfDay, [ref]$parsedTime)) {
-            throw "StartAtTime must be a valid local time such as 23:30 or 23:30:00."
-        }
-
-        $candidate = [datetime]::Today.Add($parsedTime)
-        if ($candidate -le (Get-Date).AddSeconds(5)) {
-            $candidate = $candidate.AddDays(1)
-        }
-
-        return [PSCustomObject]@{
-            StartAt   = $candidate
-            Mode      = 'TimeOfDay'
-            InputText = $TimeOfDay
-        }
-    }
-
-    if ($ExplicitStartSpecified) {
-        if ($ExplicitStart -le (Get-Date).AddSeconds(5)) {
-            throw "StartAt must be in the future. Use -StartAtTime for the next daily occurrence."
-        }
-
-        return [PSCustomObject]@{
-            StartAt   = $ExplicitStart
-            Mode      = 'DateTime'
-            InputText = $ExplicitStart.ToString('yyyy-MM-dd HH:mm:ss')
-        }
-    }
-
-    return $null
-}
+. (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 
 function Wait-UntilScheduledStart {
     param(
@@ -214,6 +161,18 @@ function Save-LoopSummary {
     $payload | ConvertTo-Json -Depth 8 | Out-File -FilePath $Path -Encoding UTF8 -Force
 }
 
+$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+$startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
+$startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
+try {
+    $scheduleRequest = Resolve-ScheduledStart -ExplicitStart $StartAt -TimeOfDay $StartAtTime -ExplicitStartSpecified $startAtSpecified -TimeOfDaySpecified $startAtTimeSpecified
+}
+catch {
+    Write-Stage -Stage 'SCHEDULE' -Message $_.Exception.Message -Color Red
+    exit 1
+}
+$scheduledWaitSeconds = 0
+
 if (-not (Test-Path $testHarness)) {
     throw "Test harness not found: $testHarness"
 }
@@ -252,6 +211,7 @@ if (-not (Test-IsAdministrator)) {
         $argList += '-StrictCAB'
     }
 
+    if ($AIMode) { $argList += '-AIMode' }
     if ($StopOnFailure) {
         $argList += '-StopOnFailure'
     }
@@ -282,6 +242,7 @@ $settings = [ordered]@{
     SyntheticWorkloadMode = $SyntheticWorkloadMode
     OutputRoot       = $OutputRoot
     StopOnFailure    = [bool]$StopOnFailure
+    AIMode           = [bool]$AIMode
 }
 
 $history = [System.Collections.Generic.List[object]]::new()
@@ -328,6 +289,7 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
             $testArgs += '-StrictCAB'
         }
 
+        if ($AIMode) { $testArgs += '-AIMode' }
         & powershell.exe @testArgs
         $exitCode = $LASTEXITCODE
     }

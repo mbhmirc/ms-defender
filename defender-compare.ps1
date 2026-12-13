@@ -26,17 +26,7 @@ if (-not (Test-Path -LiteralPath $reportLib)) {
 }
 . $reportLib
 
-function HtmlEncode([string]$Value) {
-    if ($null -eq $Value) { return '' }
-    return [System.Net.WebUtility]::HtmlEncode([string]$Value)
-}
-
-function Read-ReportJson([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Report file not found: $Path"
-    }
-    return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-}
+. (Join-Path $scriptDir 'dashboard\Export-Dashboard.ps1')
 
 function Get-StringSetDelta([object[]]$BaselineItems, [object[]]$CurrentItems, [ScriptBlock]$Selector) {
     $baseline = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -58,32 +48,9 @@ function Get-StringSetDelta([object[]]$BaselineItems, [object[]]$CurrentItems, [
 }
 
 function Convert-ComparableArray([object[]]$Items) {
-    if (-not $Items) { return '' }
-    $values = [System.Collections.Generic.List[string]]::new()
-    foreach ($item in @($Items)) {
-        if ($item -is [string] -or $item -is [ValueType]) {
-            $values.Add([string]$item)
-            continue
-        }
-        if (Get-Prop $item 'DisplayName') {
-            $values.Add([string]$item.DisplayName)
-            continue
-        }
-        if (Get-Prop $item 'Name') {
-            $values.Add([string]$item.Name)
-            continue
-        }
-        if (Get-Prop $item 'Path') {
-            $values.Add([string]$item.Path)
-            continue
-        }
-        if (Get-Prop $item 'TargetPath') {
-            $values.Add([string]$item.TargetPath)
-            continue
-        }
-        $values.Add(($item | ConvertTo-Json -Compress -Depth 6))
-    }
-    return (@($values | Sort-Object) -join '; ')
+    # Preserve all fields (including product state) and array boundaries.
+    $values = @(foreach ($item in $Items) { ConvertTo-Json -InputObject $item -Compress -Depth 20 })
+    return '[' + (@($values | Sort-Object) -join ',') + ']'
 }
 
 function Add-CabChangeRows {
@@ -94,17 +61,21 @@ function Add-CabChangeRows {
         $CurrentValue
     )
 
-    $baselineIsObject = $BaselineValue -and ($BaselineValue -isnot [string]) -and ($BaselineValue -isnot [ValueType]) -and ($BaselineValue -isnot [System.Array]) -and $BaselineValue.PSObject
-    $currentIsObject = $CurrentValue -and ($CurrentValue -isnot [string]) -and ($CurrentValue -isnot [ValueType]) -and ($CurrentValue -isnot [System.Array]) -and $CurrentValue.PSObject
-
-    if ($baselineIsObject -or $currentIsObject) {
-        $propertyNames = @(
-            @($BaselineValue.PSObject.Properties.Name)
-            @($CurrentValue.PSObject.Properties.Name)
-        ) | Where-Object { $_ } | Sort-Object -Unique
-
-        foreach ($propertyName in $propertyNames) {
-            Add-CabChangeRows -Rows $Rows -Prefix "$Prefix.$propertyName" -BaselineValue (Get-Prop $BaselineValue $propertyName) -CurrentValue (Get-Prop $CurrentValue $propertyName)
+    if ($BaselineValue -is [PSCustomObject] -or $CurrentValue -is [PSCustomObject]) {
+        $names = @(
+            foreach ($value in $BaselineValue, $CurrentValue) {
+                if ($value -is [PSCustomObject]) {
+                    foreach ($property in $value.PSObject.Properties) { $property.Name }
+                }
+            }
+        )
+        foreach ($name in ($names | Sort-Object -Unique)) {
+            # Avoid pipeline unrolling of empty and one-element arrays.
+            $before = $null
+            $after = $null
+            if ($null -ne $BaselineValue -and $BaselineValue.PSObject.Properties[$name]) { $before = $BaselineValue.$name }
+            if ($null -ne $CurrentValue -and $CurrentValue.PSObject.Properties[$name]) { $after = $CurrentValue.$name }
+            Add-CabChangeRows -Rows $Rows -Prefix "$Prefix.$name" -BaselineValue $before -CurrentValue $after
         }
         return
     }
@@ -134,42 +105,60 @@ function Get-KeyedMap([object[]]$Items, [ScriptBlock]$Selector) {
     return $map
 }
 
-function Get-HotspotChanges([object[]]$BaselineHotspots, [object[]]$CurrentHotspots) {
-    $rows = [System.Collections.Generic.List[object]]::new()
-    $baselineMap = Get-KeyedMap -Items $BaselineHotspots -Selector { param($item) if (Get-Prop $item 'RawExtension') { $item.RawExtension } else { Normalize-Extension (Get-Prop $item 'Extension') } }
-    $currentMap = Get-KeyedMap -Items $CurrentHotspots -Selector { param($item) if (Get-Prop $item 'RawExtension') { $item.RawExtension } else { Normalize-Extension (Get-Prop $item 'Extension') } }
-    $keys = @($baselineMap.Keys + $currentMap.Keys | Sort-Object -Unique)
+function Get-HotspotChanges($BaselineReportData, $CurrentReportData) {
+    $selector = {
+        param($item)
+        $key = Get-Prop $item 'RawExtension'
+        if (-not $key) { $key = Get-Prop $item 'Extension' }
+        Normalize-Extension $key
+    }
+    $left = Get-KeyedMap -Items @(Get-Prop $BaselineReportData 'ExtensionHotspots') -Selector $selector
+    $right = Get-KeyedMap -Items @(Get-Prop $CurrentReportData 'ExtensionHotspots') -Selector $selector
+    $beforeSec = Get-Prop $BaselineReportData.ReportMetadata 'RecordDuration'
+    $afterSec = Get-Prop $CurrentReportData.ReportMetadata 'RecordDuration'
+    $rows = foreach ($key in @($left.Keys + $right.Keys | Sort-Object -Unique)) {
+        $a = $left[$key]
+        $b = $right[$key]
+        $msA = Get-Prop $a 'TotalDurationMs'
+        $msB = Get-Prop $b 'TotalDurationMs'
+        $countA = Get-Prop $a 'Count'
+        $countB = Get-Prop $b 'Count'
+        $folderA = Get-Prop $a 'DominantFolderPath'
+        $folderB = Get-Prop $b 'DominantFolderPath'
+        $procA = Get-Prop $a 'DominantProcessPath'
+        $procB = Get-Prop $b 'DominantProcessPath'
+        $rateA = if ($null -ne $msA -and [double]$beforeSec -gt 0) { [double]$msA * 60 / $beforeSec }
+        $rateB = if ($null -ne $msB -and [double]$afterSec -gt 0) { [double]$msB * 60 / $afterSec }
+        if ($a -and $b -and $msA -eq $msB -and $countA -eq $countB -and $folderA -eq $folderB -and
+            $procA -eq $procB -and $rateA -eq $rateB) { continue }
 
-    foreach ($key in $keys) {
-        $baseline = $baselineMap[$key]
-        $current = $currentMap[$key]
-        $baselineDuration = if ($baseline) { [double](Get-Prop $baseline 'TotalDurationMs') } else { 0 }
-        $currentDuration = if ($current) { [double](Get-Prop $current 'TotalDurationMs') } else { 0 }
-        $baselineCount = if ($baseline) { [int](Get-Prop $baseline 'Count') } else { 0 }
-        $currentCount = if ($current) { [int](Get-Prop $current 'Count') } else { 0 }
-        $baselineFolder = if ($baseline) { [string](Get-Prop $baseline 'DominantFolderPath') } else { '' }
-        $currentFolder = if ($current) { [string](Get-Prop $current 'DominantFolderPath') } else { '' }
-
-        if ($baselineDuration -ne $currentDuration -or $baselineCount -ne $currentCount -or $baselineFolder -ne $currentFolder) {
-            $rows.Add([PSCustomObject]@{
-                    Extension            = Format-ExtensionDisplay $key
-                    BaselineDuration     = Format-Duration $baselineDuration
-                    CurrentDuration      = Format-Duration $currentDuration
-                    DurationDeltaMs      = [math]::Round(($currentDuration - $baselineDuration), 2)
-                    BaselineCount        = $baselineCount
-                    CurrentCount         = $currentCount
-                    BaselineDominantFolder = $baselineFolder
-                    CurrentDominantFolder  = $currentFolder
-                })
+        # Top-N lists are truncated. An absent row is not a measurement of zero.
+        [PSCustomObject]@{
+            Extension              = Format-ExtensionDisplay $key
+            Presence               = if (-not $a) { 'Current only' } elseif (-not $b) { 'Baseline only' } else { 'Both' }
+            BaselineDuration       = if ($null -ne $msA) { Format-Duration $msA } else { $null }
+            CurrentDuration        = if ($null -ne $msB) { Format-Duration $msB } else { $null }
+            BaselineDurationMs     = $msA
+            CurrentDurationMs      = $msB
+            DurationDeltaMs        = if ($null -ne $msA -and $null -ne $msB) { [math]::Round(($msB - $msA), 2) } else { $null }
+            BaselineMsPerMinute    = if ($null -ne $rateA) { [math]::Round($rateA, 2) } else { $null }
+            CurrentMsPerMinute     = if ($null -ne $rateB) { [math]::Round($rateB, 2) } else { $null }
+            DeltaMsPerMinute       = if ($null -ne $rateA -and $null -ne $rateB) { [math]::Round(($rateB - $rateA), 2) } else { $null }
+            BaselineCount          = $countA
+            CurrentCount           = $countB
+            BaselineDominantFolder = $folderA
+            CurrentDominantFolder  = $folderB
+            BaselineProcess        = $procA
+            CurrentProcess         = $procB
         }
     }
-
-    return @($rows | Sort-Object { [math]::Abs([double]$_.DurationDeltaMs) } -Descending)
+    $rows | Sort-Object { [math]::Abs([double]$_.DurationDeltaMs) } -Descending
 }
 
 function Get-ScanContextChanges([object[]]$BaselineContexts, [object[]]$CurrentContexts) {
     $selector = {
         param($item)
+        if (-not $item) { return }
         '{0}|{1}|{2}' -f ([string](Get-Prop $item 'TargetPath')), ([string](Get-Prop $item 'ProcessPath')), ([string](Get-Prop $item 'ScanType'))
     }
     return Get-StringSetDelta -BaselineItems $BaselineContexts -CurrentItems $CurrentContexts -Selector $selector
@@ -183,11 +172,14 @@ function Get-SummaryBlock($Report, [string]$Path) {
         Computer    = Get-Prop $metadata 'ComputerName'
         DurationSec = Get-Prop $metadata 'RecordDuration'
         StrictCAB   = Get-Prop $metadata 'StrictCAB'
+        SyntheticWorkload = Get-Prop $metadata 'SyntheticWorkload'
+        TopN = Get-Prop $metadata 'TopN'
+        MinDurationMs = Get-Prop $metadata 'MinDurationMs'
     }
 }
 
-$baseline = Read-ReportJson $BaselineReport
-$current = Read-ReportJson $CurrentReport
+$baseline = Read-DefenderReport $BaselineReport
+$current = Read-DefenderReport $CurrentReport
 
 if (-not $OutputPath) {
     $OutputPath = Split-Path -Parent (Resolve-Path -LiteralPath $CurrentReport).Path
@@ -196,21 +188,44 @@ if (-not (Test-Path -LiteralPath $OutputPath)) {
     New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
 }
 
-$exclusionDiscovery = [ordered]@{
-    Paths      = Get-StringSetDelta -BaselineItems @($baseline.ExclusionDiscovery.Paths) -CurrentItems @($current.ExclusionDiscovery.Paths) -Selector { param($item) $item }
-    Processes  = Get-StringSetDelta -BaselineItems @($baseline.ExclusionDiscovery.Processes) -CurrentItems @($current.ExclusionDiscovery.Processes) -Selector { param($item) $item }
-    Extensions = Get-StringSetDelta -BaselineItems @($baseline.ExclusionDiscovery.Extensions) -CurrentItems @($current.ExclusionDiscovery.Extensions) -Selector { param($item) (Format-ExtensionDisplay $item) }
+$exclusionDiscovery = [ordered]@{}
+foreach ($key in 'Paths','Processes','Extensions') {
+    $left = @(Get-Prop (Get-Prop $baseline 'ExclusionDiscovery') $key)
+    $right = @(Get-Prop (Get-Prop $current 'ExclusionDiscovery') $key)
+    $exclusionDiscovery[$key] = Get-StringSetDelta -BaselineItems $left -CurrentItems $right -Selector {
+        param($item)
+        if ($key -eq 'Extensions') { Format-ExtensionDisplay $item } else { $item }
+    }
 }
 
-$suggestionChanges = Get-StringSetDelta -BaselineItems @($baseline.ExclusionSuggestions) -CurrentItems @($current.ExclusionSuggestions) -Selector { param($item) '{0}|{1}|{2}' -f ([string]$item.Type), ([string]$item.Value), ([string]$item.Command) }
-$suppressedChanges = Get-StringSetDelta -BaselineItems @($baseline.SuppressedCandidates) -CurrentItems @($current.SuppressedCandidates) -Selector { param($item) '{0}|{1}' -f ([string]$item.Type), ([string]$item.Value) }
-$hotspotChanges = Get-HotspotChanges -BaselineHotspots @($baseline.ExtensionHotspots) -CurrentHotspots @($current.ExtensionHotspots)
-$scanContextChanges = Get-ScanContextChanges -BaselineContexts @($baseline.TopScanContexts) -CurrentContexts @($current.TopScanContexts)
+$suggestionChanges = Get-StringSetDelta -BaselineItems @(Get-Prop $baseline 'ExclusionSuggestions') -CurrentItems @(Get-Prop $current 'ExclusionSuggestions') -Selector {
+    param($item)
+    if ($item) { '{0}|{1}|{2}' -f (Get-Prop $item 'Type'), (Get-Prop $item 'Value'), (Get-Prop $item 'Command') }
+}
+$suppressedChanges = Get-StringSetDelta -BaselineItems @(Get-Prop $baseline 'SuppressedCandidates') -CurrentItems @(Get-Prop $current 'SuppressedCandidates') -Selector {
+    param($item)
+    if ($item) { '{0}|{1}' -f (Get-Prop $item 'Type'), (Get-Prop $item 'Value') }
+}
+$hotspotChanges = @(Get-HotspotChanges $baseline $current)
+$scanContextChanges = Get-ScanContextChanges -BaselineContexts @(Get-Prop $baseline 'TopScanContexts') -CurrentContexts @(Get-Prop $current 'TopScanContexts')
 $cabRows = [System.Collections.Generic.List[object]]::new()
-Add-CabChangeRows -Rows $cabRows -Prefix '' -BaselineValue $baseline.CABIntelligence -CurrentValue $current.CABIntelligence
+Add-CabChangeRows -Rows $cabRows -Prefix '' -BaselineValue (Get-Prop $baseline 'CABIntelligence') -CurrentValue (Get-Prop $current 'CABIntelligence')
 $cabChanges = @($cabRows | Sort-Object Field)
 
+$warnings = @(
+    foreach ($field in 'ComputerName','SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','RecordDuration') {
+        $before = Get-Prop $baseline.ReportMetadata $field
+        $after = Get-Prop $current.ReportMetadata $field
+        if ($before -ne $after) { "Different $field values ($before vs $after)." }
+    }
+    foreach ($report in $baseline, $current) {
+        if ([double](Get-Prop $report.ReportMetadata 'RecordDuration') -le 0) { 'Missing recording length. Rates are unavailable.' }
+        if ((Get-Prop (Get-Prop $report 'ExclusionDiscovery') 'Source') -eq 'none') { 'Exclusion visibility is uncertain.' }
+        if (Get-Prop (Get-Prop $report.ReportMetadata 'CABSnapshot') 'StaleFallbackUsed') { 'A CAB snapshot is stale.' }
+    }
+)
 $summary = [ordered]@{
+    ComparisonWarnings       = @($warnings | Select-Object -Unique)
     ComparedAt               = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
     AddedDiscoveredItems     = @($exclusionDiscovery.Paths.Added + $exclusionDiscovery.Processes.Added + $exclusionDiscovery.Extensions.Added).Count
     RemovedDiscoveredItems   = @($exclusionDiscovery.Paths.Removed + $exclusionDiscovery.Processes.Removed + $exclusionDiscovery.Extensions.Removed).Count
@@ -245,76 +260,12 @@ $compareResult = [ordered]@{
     CABIntelligenceChanges     = @($cabChanges)
 }
 
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss'
+$runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $jsonFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.json"
 $htmlFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.html"
-$compareResult | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $jsonFile -Encoding utf8
+$compareResult | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $jsonFile -Encoding utf8 -NoClobber
 
-$listToHtml = {
-    param([object[]]$Items)
-    if (-not $Items -or @($Items).Count -eq 0) { return '<p style="color:#94a3b8">No changes.</p>' }
-    return (@($Items | ForEach-Object { "<li>$(HtmlEncode ([string]$_))</li>" }) -join '')
-}
-
-$hotspotRows = if ($hotspotChanges.Count -gt 0) {
-    @($hotspotChanges | Select-Object -First 20 | ForEach-Object {
-            "<tr><td>$(HtmlEncode $_.Extension)</td><td>$(HtmlEncode $_.BaselineDuration)</td><td>$(HtmlEncode $_.CurrentDuration)</td><td>$(HtmlEncode ([string]$_.DurationDeltaMs)) ms</td><td>$(HtmlEncode $_.BaselineDominantFolder)</td><td>$(HtmlEncode $_.CurrentDominantFolder)</td></tr>"
-        }) -join ''
-} else { '<tr><td colspan="6" style="color:#94a3b8">No hotspot changes.</td></tr>' }
-
-$cabRowsHtml = if ($cabChanges.Count -gt 0) {
-    @($cabChanges | Select-Object -First 40 | ForEach-Object {
-            "<tr><td>$(HtmlEncode $_.Field)</td><td>$(HtmlEncode $_.Baseline)</td><td>$(HtmlEncode $_.Current)</td></tr>"
-        }) -join ''
-} else { '<tr><td colspan="3" style="color:#94a3b8">No CAB intelligence changes.</td></tr>' }
-
-$html = @"
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>Defender Report Compare</title>
-<style>
-body { font-family: Segoe UI, Arial, sans-serif; margin: 24px; color: #e5e7eb; background: #0f172a; }
-h1,h2 { color: #f8fafc; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 24px; }
-.card { background: #111827; border: 1px solid #334155; border-radius: 12px; padding: 14px; }
-table { border-collapse: collapse; width: 100%; margin-top: 12px; }
-th, td { border: 1px solid #334155; padding: 8px; vertical-align: top; }
-th { background: #1e293b; text-align: left; }
-code { color: #bfdbfe; }
-</style>
-</head>
-<body>
-<h1>Defender Report Compare</h1>
-<p>Baseline: <code>$(HtmlEncode $compareResult.Baseline.Path)</code><br/>Current: <code>$(HtmlEncode $compareResult.Current.Path)</code></p>
-<div class="grid">
-  <div class="card"><strong>Suggestions</strong><br/>Added: $($summary.AddedSuggestions)<br/>Removed: $($summary.RemovedSuggestions)</div>
-  <div class="card"><strong>Suppressed</strong><br/>Added: $($summary.AddedSuppressedCandidates)<br/>Removed: $($summary.RemovedSuppressedCandidates)</div>
-  <div class="card"><strong>Hotspots</strong><br/>Changed: $($summary.HotspotChanges)</div>
-  <div class="card"><strong>CAB Fields</strong><br/>Changed: $($summary.CABFieldChanges)</div>
-</div>
-<h2>Discovered Exclusions</h2>
-<p><strong>Added</strong></p><ul>$(& $listToHtml ($exclusionDiscovery.Paths.Added + $exclusionDiscovery.Processes.Added + $exclusionDiscovery.Extensions.Added))</ul>
-<p><strong>Removed</strong></p><ul>$(& $listToHtml ($exclusionDiscovery.Paths.Removed + $exclusionDiscovery.Processes.Removed + $exclusionDiscovery.Extensions.Removed))</ul>
-<h2>Recommendation Output</h2>
-<p><strong>Added</strong></p><ul>$(& $listToHtml $suggestionChanges.Added)</ul>
-<p><strong>Removed</strong></p><ul>$(& $listToHtml $suggestionChanges.Removed)</ul>
-<h2>Suppressed Validation-Only Candidates</h2>
-<p><strong>Added</strong></p><ul>$(& $listToHtml $suppressedChanges.Added)</ul>
-<p><strong>Removed</strong></p><ul>$(& $listToHtml $suppressedChanges.Removed)</ul>
-<h2>Extension Hotspots</h2>
-<table><tr><th>Extension</th><th>Baseline</th><th>Current</th><th>Delta</th><th>Baseline Folder</th><th>Current Folder</th></tr>$hotspotRows</table>
-<h2>Scan Contexts</h2>
-<p><strong>Added</strong></p><ul>$(& $listToHtml $scanContextChanges.Added)</ul>
-<p><strong>Removed</strong></p><ul>$(& $listToHtml $scanContextChanges.Removed)</ul>
-<h2>CAB Intelligence</h2>
-<table><tr><th>Field</th><th>Baseline</th><th>Current</th></tr>$cabRowsHtml</table>
-</body>
-</html>
-"@
-
-$html | Out-File -LiteralPath $htmlFile -Encoding utf8
+Write-DefenderDashboard -Reports @($baseline, $current) -Comparison $compareResult -OutputPath $htmlFile | Out-Null
 Write-Host "JSON compare report: $jsonFile" -ForegroundColor Green
 Write-Host "HTML compare report: $htmlFile" -ForegroundColor Green
 

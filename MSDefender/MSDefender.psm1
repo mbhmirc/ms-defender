@@ -7,6 +7,7 @@ $script:EntryScripts = @{
     TestHarness     = Join-Path $script:RepositoryRoot 'defender-test.ps1'
     Compare         = Join-Path $script:RepositoryRoot 'defender-compare.ps1'
     OfflineFixtures = Join-Path $script:RepositoryRoot 'defender-offline-fixture-tests.ps1'
+    Dashboard       = Join-Path $script:RepositoryRoot 'dashboard\Export-Dashboard.ps1'
     ReportLib       = Join-Path $script:RepositoryRoot 'defender-report-lib.ps1'
 }
 
@@ -17,6 +18,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 }
 
 . $script:EntryScripts.ReportLib
+. $script:EntryScripts.Dashboard
 
 function Get-MsDefenderHostExecutable {
     if ($PSVersionTable.PSEdition -eq 'Desktop') {
@@ -68,7 +70,7 @@ function Invoke-MsDefenderScript {
     )
 
     $hostExecutable = Get-MsDefenderHostExecutable
-    $scriptArguments = ConvertTo-MsDefenderScriptArguments -Parameters $Parameters
+    $scriptArguments = @(ConvertTo-MsDefenderScriptArguments -Parameters $Parameters)
 
     & $hostExecutable '-NoProfile' '-ExecutionPolicy' 'Bypass' '-File' $ScriptPath @scriptArguments
     $exitCode = $LASTEXITCODE
@@ -130,17 +132,17 @@ function Invoke-MsDefenderSingleRun {
 function Invoke-MsDefenderValidationLoop {
     [CmdletBinding()]
     param(
-        [ValidateRange(1, 100)]
-        [int]$Iterations = 3,
+        [ValidateRange(1, 20)]
+        [int]$Iterations = 2,
 
         [ValidateRange(10, 900)]
-        [int]$RecordingSeconds = 120,
+        [int]$RecordingSeconds = 180,
 
         [ValidateRange(5, 100)]
         [int]$TopN = 25,
 
-        [ValidateRange(0, 1440)]
-        [int]$WaitMinutes = 3,
+        [ValidateRange(0, 240)]
+        [int]$WaitMinutes = 15,
 
         [string]$OutputRoot,
         [datetime]$StartAt,
@@ -149,16 +151,21 @@ function Invoke-MsDefenderValidationLoop {
         [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
         [string]$SyntheticWorkloadMode = 'Mixed',
         [switch]$AIMode,
+        [switch]$StopOnFailure,
         [switch]$NoOpenReport,
         [switch]$NoAutoClose
     )
 
+    # The loop already runs the harness with both switches enabled.
+    [void]$PSBoundParameters.Remove('NoOpenReport')
+    [void]$PSBoundParameters.Remove('NoAutoClose')
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.ValidationLoop -Parameters $PSBoundParameters
 }
 
 function Invoke-MsDefenderSyntheticWorkload {
     [CmdletBinding()]
     param(
+        [ValidateRange(1, 900)]
         [int]$DurationSeconds = 30,
         [string]$WorkDir,
         [ValidateSet('Mixed', 'PowerShell', 'NativeExe')]
@@ -221,7 +228,8 @@ function Get-MsDefenderRecommendationResult {
         [bool]$ValidateLoad,
         [double]$HighThresholdMs = 5000,
         [double]$MediumThresholdMs = 1000,
-        [switch]$RequireExistingProcessPath
+        [switch]$RequireExistingProcessPath,
+        [switch]$RawTicks
     )
 
     Get-DefenderRecommendationResult @PSBoundParameters
@@ -242,6 +250,7 @@ Export-ModuleMember -Function `
     Invoke-MsDefenderValidationLoop, `
     Invoke-MsDefenderSyntheticWorkload, `
     Test-MsDefenderPerformanceAudit, `
+    Export-MsDefenderDashboard, `
     Compare-MsDefenderPerformanceReport, `
     Test-MsDefenderOfflineFixtures, `
     Get-MsDefenderRecommendationResult, `
