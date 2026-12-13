@@ -68,3 +68,16 @@ jobs:
           $page = Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddMinutes(-1))
           if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
+
+  live-validation:
+    name: Attribute generated workload on Windows 11
+    if: github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/validate-defender-evidence' && github.run_attempt == 1
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Confirm generator files against the recording and independent replay
+        shell: powershell
+        run: .\tests\Test-Capture.ps1 -Mode Mixed -RequireAttribution -RecordingSeconds 30 -OutputRoot $env:RUNNER_TEMP

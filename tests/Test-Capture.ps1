@@ -7,7 +7,7 @@
     results directory and never publish it as a CI artifact.
 #>
 [CmdletBinding()]
-param([string]$OutputRoot, [switch]$ProbeOnly, [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20)
+param([string]$OutputRoot, [switch]$ProbeOnly, [ValidateSet('Mixed','PowerShell','NativeExe')][string]$Mode='Mixed', [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -44,7 +44,7 @@ $probe=Get-MsDefenderResourceSample -Detail
 Write-Host "[PASS] Preflight. CPU counter present=$($null -ne $probe.DefenderCpu)."
 $global:LASTEXITCODE = 0
 try {
-    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds $RecordingSeconds -TopN 15 -ValidateLoad -AIMode -NoOpenReport -OutputRoot $dir *> $log
+    & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds $RecordingSeconds -TopN 100 -ValidateLoad -SyntheticWorkloadMode $Mode -AIMode -NoOpenReport -OutputRoot $dir *> $log
 }
 catch {
     $errorType = $_.Exception.GetType().Name
@@ -84,7 +84,7 @@ if ($summary.ExitCode -or $summary.JsonReport -ne $reports[0].FullName -or $summ
 }
 $rankedScans = @($rows | Where-Object Category -EQ 'Scan')
 if ($rankedScans.Count) {
-    $raw = Get-MpPerformanceReport -Path $meta.RecordingFile -TopScans 15 -Raw -ErrorAction Stop
+    $raw = Get-MpPerformanceReport -Path $meta.RecordingFile -TopScans 100 -Raw -ErrorAction Stop
     $expectedMs = [TimeSpan]::FromTicks([long]$raw.TopScans[0].Duration).TotalMilliseconds
     if ([Math]::Abs($rankedScans[0].DurationMs - $expectedMs) -gt 0.001) {
         throw 'Reported scan time did not match the independent ETL replay.'
@@ -103,7 +103,7 @@ if (@($report.ResourceSamples | Where-Object { $_.AtMs -lt $meta.RecordingStartU
 Write-Host "[PASS] Defender and host counters verified in the recording window. Samples=$($report.ResourceSummary.DefenderCpuSamples)."
 Import-Module (Join-Path $root 'MSDefender\MSDefender.psd1') -Force
 try {
-    $replay=Import-MsDefenderRecording -Path $meta.RecordingFile -OutputPath (Join-Path $dir replay) -TopN 15 -RecordingSeconds $RecordingSeconds -WarningAction SilentlyContinue
+    $replay=Import-MsDefenderRecording -Path $meta.RecordingFile -OutputPath (Join-Path $dir replay) -TopN 100 -RecordingSeconds $RecordingSeconds -WarningAction SilentlyContinue
     $saved=Get-Content -LiteralPath $replay.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
     $scans=@($saved.PerformanceImpactTable | Where-Object Category -EQ 'Scan')
     if ($scans.Count -ne $rankedScans.Count -or -not (Test-Path -LiteralPath $replay.HtmlReport)) { throw 'Replay mismatch' }
@@ -115,6 +115,31 @@ try {
     throw "Offline replay failed at line $line ($type). Raw evidence kept local."
 }
 
-if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count)) {
-    throw 'Attribution requires non-empty ranked scans with timestamps inside the window.'
+$proof=$report.LoadEvidence
+if ($proof.Mode -ne $Mode -or -not $proof.CleanupVerified -or $proof.OverlapMs -lt 1000 -or
+    $proof.Children -lt 1 -or $proof.Files -lt 1 -or $proof.Bytes -lt 1 -or
+    $proof.NativeHelper -ne ($Mode -ne 'PowerShell')) { throw 'Insufficient generator activity or a missing helper.' }
+Write-Host "[PASS] Generator mode=$Mode files=$($proof.Files) children=$($proof.Children) bytes=$($proof.Bytes) overlapMs=$($proof.OverlapMs) cleaned=$($proof.CleanupVerified)"
+$verified=0
+foreach ($hit in $proof.Matches) {
+    $original=$report.TopScanContexts[$hit.Rank-1]
+    $again=@($saved.TopScanContexts | Where-Object {
+        $_.TargetPath -eq $original.TargetPath -and $_.StartUnixMs -eq $original.StartUnixMs -and $_.DurationMs -eq $original.DurationMs
+    })
+    if (-not $again.Count -or $original.TargetPath -notlike "*\$($proof.Folder)\*" -or
+        [IO.Path]::GetFileName($original.TargetPath) -ne $hit.File -or
+        $original.StartUnixMs -lt $proof.StartMs -or $original.StartUnixMs -ge $proof.EndMs -or
+        $original.StartUnixMs -lt $meta.RecordingStartUnixMs -or $original.StartUnixMs -ge ($meta.RecordingStartUnixMs+1000*$RecordingSeconds)) {
+        throw 'Generated file did not match independent replay.'
+    }
+    $verified++
+}
+if ($verified -ne $proof.MatchedCount) { throw 'Generated file evidence count mismatch.' }
+if ($verified) { Write-Host "[PASS] Matched $verified timed scans of generated data files in the original trace and offline replay." }
+else {
+    $targets=@($report.TopScanContexts | Where-Object TargetPath -like "*\$($proof.Folder)\*")
+    Write-Warning "Inconclusive. Generated folder targets=$($targets.Count), verified matches=0."
+}
+if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count -or -not $verified)) {
+    throw 'Attribution requires a timed scan of an inventoried generated file.'
 }

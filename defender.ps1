@@ -1105,7 +1105,7 @@ try {
             Write-Info "Launching workload generator in background (mode: $SyntheticWorkloadMode)..."
             $workloadJob = Start-Job -ScriptBlock {
                 param($script, $seconds, $mode)
-                & $script -DurationSeconds $seconds -Mode $mode
+                & $script -DurationSeconds $seconds -Mode $mode -PassThru
             } -ArgumentList $workloadScript, $RecordingSeconds, $SyntheticWorkloadMode
             Write-OK "Workload job started (Job ID: $($workloadJob.Id))"
         }
@@ -1167,10 +1167,10 @@ finally {
             Write-Info "Waiting for workload generator to finish..."
             try { $workloadOutput = Stop-BackgroundJob -Job $workloadJob -WaitForCompletion -WaitTimeoutSeconds 30 }
             catch { Close-RunTranscript; throw }
-            if ($workloadOutput) {
-                foreach ($line in $workloadOutput) { Write-Host "  $line" -ForegroundColor DarkMagenta }
+            if (@($workloadOutput).Count -ne 1 -or $workloadOutput.Mode -ne $SyntheticWorkloadMode) {
+                throw 'Expected exactly one completed workload.'
             }
-            Write-OK "Workload generator completed"
+            Write-OK "Workload generator completed and cleaned up"
         }
         else {
             $null = Stop-BackgroundJob -Job $workloadJob -StopIfRunning
@@ -1630,6 +1630,13 @@ $jsonData['SuppressedCandidates'] = @($script:suppressedSuggestions | ForEach-Ob
     })
 $jsonData['ExtensionHotspots'] = @($script:extensionHotspots)
 $jsonData['TopScanContexts'] = @($script:topScanContexts)
+if ($ValidateLoad) {
+    $proof=Get-LoadEvidence -Receipt $workloadOutput -Scans $script:topScanContexts -TraceStart $traceStartMs -Seconds $RecordingSeconds
+    $jsonData['LoadEvidence']=$proof
+    Write-Info "Workload files=$($proof.Files), children=$($proof.Children), matching timed scans=$($proof.MatchedCount)."
+    if (-not $proof.MatchedCount) { Write-Warn 'No ranked scan matched a generated file within the workload window. Attribution is inconclusive.' }
+    $workloadOutput=$null
+}
 $jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object {
         [ordered]@{
             Category = $_.Category; Item = $_.Item; Duration = $_.Duration
@@ -1638,7 +1645,8 @@ $jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object
     })
 
 $jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
-$jsonData.ReportMetadata['AttributionStatus']=if ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
+$jsonData.ReportMetadata['AttributionStatus']=if ($ValidateLoad) { $proof.Verdict }
+    elseif ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
     elseif ($script:impactTableRows.Count) { 'Rankings only' }
     else { 'Inconclusive' }
 $jsonData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
