@@ -183,7 +183,21 @@ function Write-DefenderDashboard {
     try {
         [IO.File]::WriteAllText($temp, $html, [Text.UTF8Encoding]::new($false))
         if ($Force -and [IO.File]::Exists($destination)) {
-            [IO.File]::Replace($temp, $destination, [NullString]::Value)
+            # A browser or an indexer can hold the live view during refresh.
+            # Keep the old page in place and retry the same atomic replacement.
+            $attempt=0
+            while ($true) {
+                try {
+                    [IO.File]::Replace($temp, $destination, [NullString]::Value)
+                    break
+                } catch [IO.IOException] {
+                    $code=$_.Exception.GetBaseException().HResult -band 65535
+                    if ($env:OS -ne 'Windows_NT' -or $code -notin 32,33,1175 -or
+                        ++$attempt -gt 6 -or -not [IO.File]::Exists($temp) -or
+                        -not [IO.File]::Exists($destination)) { throw }
+                    Start-Sleep -Milliseconds (50*$attempt)
+                }
+            }
         }
         else { [IO.File]::Move($temp, $destination) }
     }
