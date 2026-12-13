@@ -138,7 +138,18 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         Confirm-Benchmark ($names -contains 'TimedRepetitions') 'individual measurements in the workbook'
         $n=[array]::IndexOf($names,'TimedRepetitions')+1
         $rows=(Read-Part "xl/worksheets/sheet$n.xml").worksheet.sheetData.row
-        Confirm-Benchmark ($rows.Count -eq 7 -and [double]$rows[1].c[-1].v -eq $inputReport.WorkloadMeasurement.ElapsedMs[0]) 'all six timings as numbers'
+        Confirm-Benchmark ($rows.Count -eq 7) 'one row per timed operation'
+        $times=@($inputReport.WorkloadMeasurement.ElapsedMs)+@($other.WorkloadMeasurement.ElapsedMs)
+        # Windows PowerShell can read a non-integral JSON number as Decimal.
+        # A Double conversion can discard digits present in both files.
+        for ($i=0;$i -lt $times.Count;$i++) {
+            $cell=$rows[$i+1].c[-1]
+            $expected=$times[$i]
+            $actual=if ($expected -is [decimal]) {
+                [decimal]::Parse($cell.v,[Globalization.NumberStyles]::Float,[cultureinfo]::InvariantCulture)
+            } else { [double]::Parse($cell.v,[cultureinfo]::InvariantCulture) }
+            Confirm-Benchmark (-not $cell.HasAttribute('t') -and $actual -eq $expected) "numeric repetition $i"
+        }
     } finally { $archive.Dispose() }
     $review=@{Ticket='Measure-1';Owner='Reviewer';Reason='Confirm linked evidence';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1);OutputPath=$dir}
     $note=New-MsDefenderReview @review -ReportPath $two.JsonReport -BaselineReport $one.JsonReport -Decision Investigate
