@@ -78,7 +78,14 @@ function Expand-DefenderCab {
         if ($env:OS -ne 'Windows_NT') { throw 'Native cabinet extraction requires Windows.' }
         $expand=Join-Path ([Environment]::SystemDirectory) 'expand.exe'
         [void][IO.Directory]::CreateDirectory($Destination)
-        & $expand $Path '-F:*' $Destination *> $null
+        if ($count -eq 1 -and $key -notmatch '/') {
+            # For a single compressed member expand.exe can derive the output
+            # name from the archive itself. Supply the verified leaf explicitly.
+            $single=Join-Path $Destination $key
+            & $expand $Path $single *> $null
+        } else {
+            & $expand $Path '-F:*' $Destination *> $null
+        }
         if ($LASTEXITCODE) { throw 'Windows could not expand the cabinet.' }
         $out=@(Read-BundleDirectory $Destination)
         if ($out.Count -ne $count) { throw 'Incomplete cabinet expansion.' }

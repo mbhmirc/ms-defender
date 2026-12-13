@@ -1353,13 +1353,14 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
                 }
 
                 $trimmedLine = $line.Trim()
-                if ($currentImpactRecord -and ($trimmedLine -match '^\d{4}-\d{2}-\d{2}T' -or
-                    ($currentImpactRecord.Contains('EstimatedImpact') -and $trimmedLine -match '^(ProcessImageName|ProcessPath|ProcessName|ImageName)\s*[:=]'))) {
-                    $impactRecords.Add([PSCustomObject]$currentImpactRecord)
-                    $currentImpactRecord=$null
-                }
                 if ($trimmedLine -match '^(?<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)') {
                     $currentTimestamp = $Matches['timestamp']
+                    $trimmedLine=$trimmedLine.Substring($currentTimestamp.Length).TrimStart()
+                }
+                if ($currentImpactRecord -and $currentImpactRecord.Contains('EstimatedImpact') -and
+                    $trimmedLine -match '^(ProcessImageName|ProcessPath|ProcessName|ImageName)\s*[:=]') {
+                    $impactRecords.Add([PSCustomObject]$currentImpactRecord)
+                    $currentImpactRecord=$null
                 }
 
                 if ($trimmedLine -match '^PathExclusion:\s*(.+)$') {

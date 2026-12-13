@@ -23,14 +23,34 @@ try {
     Write-Host "Evidence=$($c.ExclusionEvidence.Count) changes=$($c.PolicySummary.ChangeEvents) change-fields=$($c.ChangeHistory.Count) MPLogs=$($c.MPLogHighlights.FileCount) estimates=$($c.MPLogHighlights.ImpactRecordCount)"
     $stage='independent extraction'
     $expand=Join-Path ([Environment]::SystemDirectory) expand.exe
-    & $expand $cab.FullName '-F:MPSupportEffectiveConfig.json' $owned.FullName *> $null
+    $independent=Join-Path $owned.FullName 'reference'
+    [void][IO.Directory]::CreateDirectory($independent)
+    & $expand $cab.FullName '-F:*' $independent *> $null
     if ($LASTEXITCODE) { throw 'Missing effective settings file.' }
-    $source=Get-Content -LiteralPath (Join-Path $owned.FullName 'MPSupportEffectiveConfig.json') -Raw | ConvertFrom-Json
+    $spec=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter MPSupportEffectiveConfig.json | Select-Object -First 1
+    $source=Get-Content -LiteralPath $spec.FullName -Raw | ConvertFrom-Json
     $stage='projection'
+    $rawLog=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter 'MPLog-*.log' | Select-Object -First 1
+    if ($rawLog) {
+        $str=([IO.File]::ReadAllText($rawLog.FullName)).Replace("`0",'')
+        $stats=[ordered]@{
+            Images='(?i)ProcessImageName'; Impacts='(?i)Estimated\s*Impact'; Header='(?im)^\s*ProcessImageName\s*[:=]'
+            Timestamped='(?im)^\d{4}-\d\d-\d\dT[0-9:.]+Z?\s+ProcessImageName'; ImpactColon='(?i)Estimated\s*Impact\s*:'
+            ImageBracket='(?i)ProcessImageName\s*\['; ImpactBracket='(?i)Estimated\s*Impact\s*\['
+            ImpactEq='(?i)Estimated\s*Impact\s*='; ImageColon='(?i)ProcessImageName\s*:'
+            Protection='(?i)\bReal(time|-time) protection\b'
+        }
+        foreach ($k in $stats.Keys) { $stats[$k]=[regex]::Matches($str,$stats[$k]).Count }
+        Write-Host ('Log schema '+($stats | ConvertTo-Json -Compress))
+    }
     $lists=@($source.settings | Where-Object { $_.mdmName -in 'ExcludedPaths','ExcludedExtensions','ExcludedProcesses' })
     foreach ($item in $lists) {
         $types=@(foreach ($v in $item.val) {
-            if ($v -is [string]) { 'text' } elseif ($v -is [pscustomobject]) {
+            if ($v -is [string]) {
+                if ($v -match '^[A-Za-z]:\\') { 'WindowsPath' }
+                elseif ($v -match '^\s*[\[\{]') { 'Structured' }
+                else { 'text' }
+            } elseif ($v -is [pscustomobject]) {
                 @($v.PSObject.Properties.Name | Where-Object { $_ -match '^(key|value|name|data|val|type|source|origin|org|configuredBy|settingName|path|tr)$' }) -join '+'
             } else { 'other' }
         })
