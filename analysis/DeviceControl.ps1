@@ -32,7 +32,7 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
         $hash=(Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash
         if ($SourceHash -and $SourceHash -ne $hash) { throw 'Device policy source digest mismatch.' }
         $stream.Position=0
-        $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
+        $reader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true)
         $raw=$reader.ReadToEnd()
     } finally { if ($reader) { $reader.Dispose() };$stream.Dispose() }
     $parts=[Collections.Generic.List[object]]::new()

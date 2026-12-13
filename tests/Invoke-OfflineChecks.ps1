@@ -27,6 +27,7 @@ try {
     .\tests\Test-WorkloadReplay.ps1
     .\tests\Test-EventAnalysis.ps1
     .\tests\Test-UpdateHistory.ps1
+    .\tests\Test-OperationalHistory.ps1
     .\tests\Test-EndpointReview.ps1
     .\tests\Test-ProtectionPolicy.ps1
     .\tests\Test-Configuration.ps1

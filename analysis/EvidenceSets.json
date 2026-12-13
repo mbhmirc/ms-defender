@@ -1,4 +1,5 @@
 [
+  {"Path":"OperationalHistory.Rows","Title":"CAB event details","Fields":["Timestamp","Id","ScanId","ThreatId","TestLabel","Version","ErrorCode"]},
   {"Path":"ChangeHistory","Title":"Configuration events","Fields":["Timestamp","Setting","Field","Source"]},
   {"Path":"Findings","Title":"CAB observations","Fields":["FindingId","Severity","Category","Count"]},
   {"Path":"MPLogHighlights.ImpactRecords","Title":"Process impact estimates","Fields":["Timestamp","ProcessImageName","ProcessPath","ProcessName","ImageName","Pid","Count","TotalTimeMs","MaxTimeMs","MaxTimeFile","EstimatedImpact"]},

@@ -8,26 +8,8 @@ function ConvertFrom-DefenderActivity {
     if ($Event.ProviderName -ne 'Microsoft-Windows-Windows Defender' -or
         $Event.LogName -notin 'Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC') { return }
     $id=[int]$Event.Id
-    $label=switch ($id) {
-        1000 {'Scan|Started'} 1001 {'Scan|Completed'} 1002 {'Scan|Stopped'}
-        1116 {'Detection|Detected'} 1117 {'Detection|Response'} 1118 {'Detection|Action error'} 1119 {'Detection|Critical action error'}
-        1121 {'ASR|Blocked'} 1122 {'ASR|Audited'} 1129 {'ASR|Warning overridden'}
-        1123 {'Controlled folder access|Blocked'} 1124 {'Controlled folder access|Audited'}
-        1127 {'Controlled folder access|Disk write blocked'} 1128 {'Controlled folder access|Disk write audited'}
-        1125 {'Network protection|Audited'} 1126 {'Network protection|Blocked'}
-        2000 {'Intelligence|Updated'} 2001 {'Intelligence|Update failed'} 2004 {'Intelligence|Fallback attempted'}
-        2002 {'Engine|Updated'} 2003 {'Engine|Update failed'}
-        2005 {'Engine|Platform too old'} 2006 {'Platform|Update failed'} 2007 {'Platform|Approaching end of support'}
-        2008 {'Platform|Paused'} 2009 {'Platform|Resumed'}
-        2010 {'Cloud intelligence|Updated'} 2011 {'Cloud intelligence|Expired data removed'}
-        2012 {'Cloud intelligence|Update failed'} 2013 {'Cloud intelligence|Dynamic data cleared'}
-        2014 {'Platform|Updated'}
-        5000 {'Real-time protection|Enabled'} 5001 {'Real-time protection|Disabled'}
-        5004 {'Real-time protection|Feature configuration'}
-        5007 {'Configuration|Changed'} 5008 {'Engine|Failure'}
-        5013 {'Configuration|Change blocked'}
-        default { return }
-    }
+    $label=Get-DefenderEventLabel $id
+    if (-not $label) {return}
     $area,$state=$label -split '\|'
     $machine=[string]$Event.MachineName
     $stream=$null

@@ -84,11 +84,14 @@ function Get-SupportBundleDetails {
                     }
                 }
                 'Device registration' {
-                    foreach ($line in [IO.File]::ReadLines($file)) {
-                        if ($line -match '^\s*(AzureAdJoined|EnterpriseJoined|DomainJoined|WorkplaceJoined|DeviceAuthStatus|AzureAdPrt|WamDefaultSet|NgcSet|TpmProtected)\s*:\s*([A-Za-z0-9_-]+)') {
-                            $facts.Add([pscustomobject]@{Section='Registration';Setting=$Matches[1];Value=$Matches[2];Alert=$null;SourceFile=$row.File;SourceHash=$row.Sha256;Withheld=$false})
+                    $logReader=Open-DefenderText $file
+                    try {
+                        while ($null -ne ($line=$logReader.ReadLine())) {
+                            if ($line -match '^\s*(AzureAdJoined|EnterpriseJoined|DomainJoined|WorkplaceJoined|DeviceAuthStatus|AzureAdPrt|WamDefaultSet|NgcSet|TpmProtected)\s*:\s*([A-Za-z0-9_-]+)') {
+                                $facts.Add([pscustomobject]@{Section='Registration';Setting=$Matches[1];Value=$Matches[2];Alert=$null;SourceFile=$row.File;SourceHash=$row.Sha256;Withheld=$false})
+                            }
                         }
-                    }
+                    } finally { $logReader.Dispose() }
                 }
                 'App packages' {
                     Import-Csv -LiteralPath $file -Encoding UTF8 -ErrorAction Stop | ForEach-Object {
@@ -104,7 +107,7 @@ function Get-SupportBundleDetails {
                 }
                 'Update references' {
                     $refs=@{}
-                    $reader=[IO.File]::OpenText($file)
+                    $reader=Open-DefenderText $file
                     try {
                         while ($null -ne ($line=$reader.ReadLine())) {
                             foreach ($ref in [regex]::Matches($line.Replace([string][char]0,''),'(?i)\bKB\d{6,8}\b')) {
@@ -164,11 +167,14 @@ function Get-SupportBundleDetails {
                         }
                     }
                     $errors=0;$warnings=0;$codes=@{}
-                    foreach ($line in [IO.File]::ReadLines($file)) {
-                        if ($line -match '(?i)\b(error|failed|failure)\b') { $errors++ }
-                        if ($line -match '(?i)\bwarn(ing)?\b') { $warnings++ }
-                        if ($line -match '\b0x[89a-fA-F][a-fA-F0-9]{7}\b' -and $codes.Count -lt 100) { $codes[$Matches[0]]+=1 }
-                    }
+                    $logReader=Open-DefenderText $file
+                    try {
+                        while ($null -ne ($line=$logReader.ReadLine())) {
+                            if ($line -match '(?i)\b(error|failed|failure)\b') { $errors++ }
+                            if ($line -match '(?i)\bwarn(ing)?\b') { $warnings++ }
+                            if ($line -match '\b0x[89a-fA-F][a-fA-F0-9]{7}\b' -and $codes.Count -lt 100) { $codes[$Matches[0]]+=1 }
+                        }
+                    } finally { $logReader.Dispose() }
                     $diagnostics.Add([pscustomobject]@{File=$name;ErrorLines=$errors;WarningLines=$warnings;Codes=($codes.Keys -join ', ')})
                 }
                 'Onboarding' {

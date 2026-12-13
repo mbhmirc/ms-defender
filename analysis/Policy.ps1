@@ -115,29 +115,32 @@ function Get-SupportPolicyEvidence {
     foreach ($log in ($CabFiles | Where-Object Name -eq 'MPOperationalEvents.txt')) {
         $stamp=$null
         $active=$false
-        foreach ($raw in [IO.File]::ReadLines($log.FullName)) {
-            $line=$raw.Replace("`0",'').Trim()
-            if ($line -match '^\*{12,}') { $stamp=$null;$active=$false;continue }
-            if ($line -match '^(\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T]\d{1,2}:\d\d:\d\d(?:\.\d+)?(?: [AP]M|Z)?)') {
-                $stamp=$Matches[1];$active=$false
+        $logReader=Open-DefenderText $log.FullName
+        try {
+            while ($null -ne ($raw=$logReader.ReadLine())) {
+                $line=$raw.Replace("`0",'').Trim()
+                if ($line -match '^\*{12,}') { $stamp=$null;$active=$false;continue }
+                if ($line -match '^(\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T]\d{1,2}:\d\d:\d\d(?:\.\d+)?(?: [AP]M|Z)?)') {
+                    $stamp=$Matches[1];$active=$false
+                }
+                # IDs can appear in paths, versions or explanatory text. Accept only
+                # an event field or the timestamped header used by MpSupportFiles.
+                if ($line -match '^(?:Event\s*ID\s*[:=]\s*5007\b|5007$|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T].{0,100}\b5007\b)') {
+                    $active=$true;$events++
+                }
+                if (-not $active -or $line -notmatch '^(Old|New) Value:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)$') { continue }
+                $side=$Matches[1]
+                $source=if ($Matches[2]) { 'Policy registry' } else { 'Local registry' }
+                $name=($Matches[3] -split '\s+=\s+',2)[0]
+                if ($name -match '^Exclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)$') {
+                    Add-Observation $Matches[1] $Matches[2] History "5007 $side value ($source)" $log.SourceMember
+                    $name='Exclusions\'+$Matches[1]
+                }
+                if ($changes.Count -lt 1000) {
+                    $changes.Add([pscustomobject]@{Timestamp=$stamp;Setting=$name;Source=$source;Field=$side;File=$log.SourceMember})
+                }
             }
-            # IDs can appear in paths, versions or explanatory text. Accept only
-            # an event field or the timestamped header used by MpSupportFiles.
-            if ($line -match '^(?:Event\s*ID\s*[:=]\s*5007\b|5007$|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T].{0,100}\b5007\b)') {
-                $active=$true;$events++
-            }
-            if (-not $active -or $line -notmatch '^(Old|New) Value:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)$') { continue }
-            $side=$Matches[1]
-            $source=if ($Matches[2]) { 'Policy registry' } else { 'Local registry' }
-            $name=($Matches[3] -split '\s+=\s+',2)[0]
-            if ($name -match '^Exclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)$') {
-                Add-Observation $Matches[1] $Matches[2] History "5007 $side value ($source)" $log.SourceMember
-                $name='Exclusions\'+$Matches[1]
-            }
-            if ($changes.Count -lt 1000) {
-                $changes.Add([pscustomobject]@{Timestamp=$stamp;Setting=$name;Source=$source;Field=$side;File=$log.SourceMember})
-            }
-        }
+        } finally { $logReader.Dispose() }
     }
     $evidence=@(foreach ($r in $map.Values) {
         $effective=if ($r.Lists.Count) { 'Listed' } elseif ($r.Type -in $Lists) { 'Not observed' } else { 'Unknown' }

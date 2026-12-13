@@ -25,6 +25,7 @@ function Get-CabReader([string]$Leaf) {
         '^(MPDetection|MPScanSkip|MPDeviceControl|MPLog)-.+\.log$' { return $Matches[1] }
         '^(MPRegistry|WindowsProxyInfo|WdatpInfo|MPStateInfo|MPOperationalEvents|FileVersions|FltmcInfo|IFEO|WSCInfo|NetworkProtectionState|DeviceControlInfo)\.txt$' { return $Matches[1] }
         '^MdeAadTenantIdMapping\.json$' { return 'MDE' }
+        '^MPOperationalEvents\.txt\.bak$' { return 'OperationalHistory' }
         '^MpSigStub\.log$' { return 'MpSigStub' }
         default { return $null }
     }
@@ -35,6 +36,7 @@ function Get-BundleParser([string]$Name) {
         '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
         '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
         '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
+        '^MPOperationalEvents\.txt\.bak$' { return 'Defender state' }
         '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
         '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
         '^MitigationPolic(?:y|ies)(?:-[\w-]{1,120})?\.xml$' { return 'Defender state' }
@@ -239,7 +241,7 @@ function Add-CabFindings {
         $lastTask=$false
         $read=$null
         try {
-            $read=[IO.File]::OpenText($entry.Location)
+            $read=Open-DefenderText $entry.Location
             while ($null -ne ($raw=$read.ReadLine())) {
                 if (++$lineNo -gt 100000) { $truncated++; $item.ParserStatus='Sampled';break }
                 $line=$raw.Replace("`0",'').Trim()

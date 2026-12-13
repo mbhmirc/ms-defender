@@ -1050,24 +1050,11 @@ function Get-DefenderRecommendationResult {
     }
 }
 
-function Read-NormalizedTextFile([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) { return $null }
-
-    $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue
-    if ($null -eq $raw) { return $null }
-
-    return ($raw -replace "`0", '')
-}
-
-function Get-NormalizedTextLines([string]$Path) {
-    $content = Read-NormalizedTextFile $Path
-    if ($null -eq $content) { return @() }
-    return @($content -split '\r?\n')
-}
-
+. (Join-Path $PSScriptRoot 'analysis/TextInput.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ImpactLog.ps1')
+. (Join-Path $PSScriptRoot 'analysis/OperationalHistory.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
@@ -1272,6 +1259,8 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
+    $logs=@($cabFiles | Where-Object Name -Match '^MPOperationalEvents\.txt(?:\.bak)?$' | Sort-Object Name,SourceMember)
+    if ($logs.Count) { $cabIntel['OperationalHistory']=Get-DefenderOperationalHistory $logs }
     $operationalEventsFile = $cabFiles | Where-Object Name -eq 'MPOperationalEvents.txt' | Select-Object -First 1
     if ($operationalEventsFile) {
         $operationalEventsContent = Read-NormalizedTextFile $operationalEventsFile.FullName

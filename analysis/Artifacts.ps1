@@ -38,7 +38,7 @@ function Get-AnalyzerOptions([string]$Path) {
     $lines=0
     $seen=@{}
     # Windows PowerShell can leave the ReadLines handle open on early exit.
-    $reader=[IO.File]::OpenText($Path)
+    $reader=Open-DefenderText $Path
     try {
         while ($null -ne ($raw=$reader.ReadLine())) {
             $line=$raw.Replace("`0",'').Trim()
@@ -62,7 +62,7 @@ function Get-AnalyzerOptions([string]$Path) {
 # top-level numeric columns with explicit units. Never reconstruct wrapped paths.
 function Read-AnalyzerPerformanceText {
     param([string]$Path,[string]$Member,[string]$Digest,[int]$Limit=5000)
-    $reader=[IO.File]::OpenText($Path)
+    $reader=Open-DefenderText $Path
     try {
         $section=$null
         $active=$false
@@ -175,7 +175,7 @@ function Get-PartialXmlSignals([string]$Path) {
     $counts=@{}
     $lines=0
     # Windows PowerShell can leave the ReadLines handle open on early exit.
-    $reader=[IO.File]::OpenText($Path)
+    $reader=Open-DefenderText $Path
     try {
         while ($null -ne ($raw=$reader.ReadLine())) {
             $line=$raw.Replace("`0",'')
@@ -328,67 +328,70 @@ function Get-FileSignals {
             $isDlp=$leaf -match 'dlp'
             $isPerf=$leaf -eq 'PerfReport.txt'
             $isUsn=$leaf -eq 'FsutilUsnJournalInfo.txt'
-            foreach ($raw in [IO.File]::ReadLines($Path)) {
-                $n++
-                $line=$raw.Replace("`0",'').Trim()
-                if ($line -match '^\[?(?:HKLM\\|HKEY_LOCAL_MACHINE\\|HKEY_USERS\\)') { $counts['Registry keys']+=1 }
-                if ($line -match '^"[^"]{1,512}"=(dword|hex|"|qword)') { $counts['Registry values']+=1 }
-                if ($line -match '\sREG_(DWORD|QWORD|SZ|MULTI_SZ|EXPAND_SZ|BINARY)\s') { $counts['Registry values']+=1 }
-                if ($line -match '^"?(OnboardingState|DisableLocalAdminMerge|HideExclusionsFromLocalAdmins|TPExclusions|ForceUseProxyOnly|ProxyEnable|EnableControlledFolderAccess|PUAProtection|DisableRealtimeMonitoring|EnableNetworkProtection)"?=dword:([a-f0-9]{1,8})$') {
-                    $counts[$Matches[1]]='0x'+$Matches[2]
-                }
-                if ($line -match '^(?:Return code|Exit code|Result code|Error code)\s*[:=]\s*(0x[a-f0-9]{1,8}|[0-9]{1,10})\b') { $counts['Last result code']=$Matches[1] }
-                if ($line -match '^(?:Results Summary:|No infection found|No threats found|Infection found|Successfully Submitted|Scan started|Scan completed)\b') { $counts['Scan markers']+=1 }
-                if ($line -match '^(?:ServiceName|SERVICE_NAME)\s*:\s*(sense|windefend|wdnissvc|securityhealthservice)$') { $counts["Service $($Matches[1])"]='present' }
-                if ($line -match '^(?:STATE\s*:\s*\d+\s+|Status\s*:\s*)(RUNNING|STOPPED|START_PENDING|STOP_PENDING)\b') { $counts[$Matches[1]]+=1 }
-                if ($leaf -eq 'SecurityHealthAppx.txt' -and $line -match '^(Version|Architecture|Status|SignatureKind|IsFramework|IsResourcePackage|IsPartiallyStaged)\s*:\s*(\d{1,8}(?:\.\d{1,8}){1,4}|x64|x86|arm64|neutral|store|system|true|false|ok|error)\s*$') {
-                    $counts[$Matches[1]]=$Matches[2]
-                }
-                if ($leaf -eq 'ACPIInfo.txt' -and $line -match '\b(S[0-5]|Hibernate|Fast Startup|Hybrid Sleep|Modern Standby)\b') {
-                    $counts["$($Matches[1]) references"]+=1
-                }
-                if ($leaf -eq 'SnapshotInfo.txt' -and $line -match '\b(Shadow Copy ID|Snapshot ID|Creation Time|Snapshots|shadow copies|shadow copy set|VSS)\b') {
-                    $counts["$($Matches[1]) references"]+=1
-                }
-                if ($isTls) {
-                    if ($line -match '^(?:HKEY_|HKLM|Registry::|\[HKEY_)') {
-                        $protocol=$null
-                        if ($line -match '\\Protocols\\((?:SSL|TLS) [0-9]\.[0-9])\\(Client|Server)\]?$') {
-                            $protocol="$($Matches[1]) $($Matches[2])"
-                        }
-                    } elseif ($protocol -and $line -match '^"?(Enabled|DisabledByDefault)"?\s*(?:=dword:|REG_DWORD\s+|:\s*)(0x[0-9a-f]{1,8}|[0-9a-f]{1,8})$') {
-                        $counts["$protocol $($Matches[1])"]=$Matches[2]
+            $logReader=Open-DefenderText $Path
+            try {
+                while ($null -ne ($raw=$logReader.ReadLine())) {
+                    $n++
+                    $line=$raw.Replace("`0",'').Trim()
+                    if ($line -match '^\[?(?:HKLM\\|HKEY_LOCAL_MACHINE\\|HKEY_USERS\\)') { $counts['Registry keys']+=1 }
+                    if ($line -match '^"[^"]{1,512}"=(dword|hex|"|qword)') { $counts['Registry values']+=1 }
+                    if ($line -match '\sREG_(DWORD|QWORD|SZ|MULTI_SZ|EXPAND_SZ|BINARY)\s') { $counts['Registry values']+=1 }
+                    if ($line -match '^"?(OnboardingState|DisableLocalAdminMerge|HideExclusionsFromLocalAdmins|TPExclusions|ForceUseProxyOnly|ProxyEnable|EnableControlledFolderAccess|PUAProtection|DisableRealtimeMonitoring|EnableNetworkProtection)"?=dword:([a-f0-9]{1,8})$') {
+                        $counts[$Matches[1]]='0x'+$Matches[2]
                     }
+                    if ($line -match '^(?:Return code|Exit code|Result code|Error code)\s*[:=]\s*(0x[a-f0-9]{1,8}|[0-9]{1,10})\b') { $counts['Last result code']=$Matches[1] }
+                    if ($line -match '^(?:Results Summary:|No infection found|No threats found|Infection found|Successfully Submitted|Scan started|Scan completed)\b') { $counts['Scan markers']+=1 }
+                    if ($line -match '^(?:ServiceName|SERVICE_NAME)\s*:\s*(sense|windefend|wdnissvc|securityhealthservice)$') { $counts["Service $($Matches[1])"]='present' }
+                    if ($line -match '^(?:STATE\s*:\s*\d+\s+|Status\s*:\s*)(RUNNING|STOPPED|START_PENDING|STOP_PENDING)\b') { $counts[$Matches[1]]+=1 }
+                    if ($leaf -eq 'SecurityHealthAppx.txt' -and $line -match '^(Version|Architecture|Status|SignatureKind|IsFramework|IsResourcePackage|IsPartiallyStaged)\s*:\s*(\d{1,8}(?:\.\d{1,8}){1,4}|x64|x86|arm64|neutral|store|system|true|false|ok|error)\s*$') {
+                        $counts[$Matches[1]]=$Matches[2]
+                    }
+                    if ($leaf -eq 'ACPIInfo.txt' -and $line -match '\b(S[0-5]|Hibernate|Fast Startup|Hybrid Sleep|Modern Standby)\b') {
+                        $counts["$($Matches[1]) references"]+=1
+                    }
+                    if ($leaf -eq 'SnapshotInfo.txt' -and $line -match '\b(Shadow Copy ID|Snapshot ID|Creation Time|Snapshots|shadow copies|shadow copy set|VSS)\b') {
+                        $counts["$($Matches[1]) references"]+=1
+                    }
+                    if ($isTls) {
+                        if ($line -match '^(?:HKEY_|HKLM|Registry::|\[HKEY_)') {
+                            $protocol=$null
+                            if ($line -match '\\Protocols\\((?:SSL|TLS) [0-9]\.[0-9])\\(Client|Server)\]?$') {
+                                $protocol="$($Matches[1]) $($Matches[2])"
+                            }
+                        } elseif ($protocol -and $line -match '^"?(Enabled|DisabledByDefault)"?\s*(?:=dword:|REG_DWORD\s+|:\s*)(0x[0-9a-f]{1,8}|[0-9a-f]{1,8})$') {
+                            $counts["$protocol $($Matches[1])"]=$Matches[2]
+                        }
+                    }
+                    if ($isUsn -and $line -match '^(Maximum Size|Allocation Delta|Max Size|Bytes in Use)\s*:\s*(0x[0-9a-f]{1,16}|\d{1,20})\b') { $counts[$Matches[1]]=$Matches[2] }
+                    if ($isDlp -and $line -match '\b(policy not found|prerequisites|minimum requisites|skipping|not generated|not configured|looks good)\b') { $counts[$Matches[1]]+=1 }
+                    if ($leaf -eq 'CfaDiags.txt' -and $line -match '^(?:[a-z]:\\|\\\\|%[^%]+%\\)') { $counts['Folder references']+=1 }
+                    if ($isPerf -and $line -match '^(TopPaths|TopProcesses|TopFiles|TopExtensions|TopScans|TotalScans|TotalDuration|Count)\s*:\s*(.*)$') {
+                        $key=$Matches[1];$v=$Matches[2]
+                        if ($v -match '^\d{1,12}([:.]\d{1,12}){0,4}$') { $counts[$key]=$v }
+                        elseif ($key -like 'Top*') { $counts[$key]='present' }
+                    }
+                    if ($line -match '^((?:OS Name|OS Version|System Type|Total Physical Memory|Available Physical Memory|Hyper-V Requirements|BIOS Version|System Boot Time)):\s+\S') {
+                        $counts[$Matches[1]]='present'
+                        if ($line -match '^OS Version:\s+(\d{1,3}\.\d{1,3}\.\d{1,7})\b') { $counts['OS Version']=$Matches[1] }
+                        if ($line -match '^System Type:\s+(x64|x86|ARM64)\b') { $counts['System Type']=$Matches[1] }
+                    }
+                    if ($line -match '^(TCP|UDP)\s+') {
+                        $counts[$Matches[1]]+=1
+                        if ($line -match '\b(ESTABLISHED|LISTENING|TIME_WAIT|SYN_SENT|CLOSE_WAIT)\b') { $counts[$Matches[1]]+=1 }
+                    }
+                    if ($line -match '^\d{4}-\d\d-\d\d\s+\S+\s+(DROP|ALLOW|OPEN|CLOSE)\s') { $counts[$Matches[1]]+=1 }
+                    if ($line -match '(?i)\b(error|failed|failure|timeout|warn(?:ing)?|denied)\b') { $counts[$Matches[1]]+=1 }
+                    if ($line -match '(?i)\b0x[89a-f][0-9a-f]{7}\b' -and $counts.Count -lt 60) { $counts[$Matches[0]]+=1 }
+                    if ($line -match '^(?:.{0,512}\\)?(OnboardingState|DisableLocalAdminMerge|HideExclusionsFromLocalAdmins|TPExclusions|ForceUseProxyOnly|ProxyEnable|EnableControlledFolderAccess|PUAProtection|DisableRealtimeMonitoring|EnableNetworkProtection)\s+(?:REG_DWORD\s+|:\s*)(0x[0-9a-f]+|\d+)\b') {
+                        $counts[$Matches[1]]=$Matches[2]
+                    }
+                    if ($counts.Count -lt 80 -and $line -match '^(Type|Priority|Enforce|Mode|Enabled|Status|Result)\s*:\s*(\d{1,8}|true|false|success|fail|error|audit|disabled|enabled)$') { $counts[$Matches[1]+' '+$Matches[2]]+=1 }
+                    if ($line -match '\bKB(\d{6,8})\b') { $counts['KB references']+=1 }
+                    if ($line -match '^\s*(TLS_[A-Z0-9_]+)\s*$') { $counts['TLS suites']+=1 }
+                    if ($line -match '^(?:ProxyServer|AutoConfigURL|Proxy Server\(s\)|ProxyPacUrl)\s*(:|REG_SZ)\s*\S+') { $counts['Proxy fields present']+=1 }
+                    if ($line -match 'Direct access \(no proxy server\)') { $counts['Direct access reported']+=1 }
                 }
-                if ($isUsn -and $line -match '^(Maximum Size|Allocation Delta|Max Size|Bytes in Use)\s*:\s*(0x[0-9a-f]{1,16}|\d{1,20})\b') { $counts[$Matches[1]]=$Matches[2] }
-                if ($isDlp -and $line -match '\b(policy not found|prerequisites|minimum requisites|skipping|not generated|not configured|looks good)\b') { $counts[$Matches[1]]+=1 }
-                if ($leaf -eq 'CfaDiags.txt' -and $line -match '^(?:[a-z]:\\|\\\\|%[^%]+%\\)') { $counts['Folder references']+=1 }
-                if ($isPerf -and $line -match '^(TopPaths|TopProcesses|TopFiles|TopExtensions|TopScans|TotalScans|TotalDuration|Count)\s*:\s*(.*)$') {
-                    $key=$Matches[1];$v=$Matches[2]
-                    if ($v -match '^\d{1,12}([:.]\d{1,12}){0,4}$') { $counts[$key]=$v }
-                    elseif ($key -like 'Top*') { $counts[$key]='present' }
-                }
-                if ($line -match '^((?:OS Name|OS Version|System Type|Total Physical Memory|Available Physical Memory|Hyper-V Requirements|BIOS Version|System Boot Time)):\s+\S') {
-                    $counts[$Matches[1]]='present'
-                    if ($line -match '^OS Version:\s+(\d{1,3}\.\d{1,3}\.\d{1,7})\b') { $counts['OS Version']=$Matches[1] }
-                    if ($line -match '^System Type:\s+(x64|x86|ARM64)\b') { $counts['System Type']=$Matches[1] }
-                }
-                if ($line -match '^(TCP|UDP)\s+') {
-                    $counts[$Matches[1]]+=1
-                    if ($line -match '\b(ESTABLISHED|LISTENING|TIME_WAIT|SYN_SENT|CLOSE_WAIT)\b') { $counts[$Matches[1]]+=1 }
-                }
-                if ($line -match '^\d{4}-\d\d-\d\d\s+\S+\s+(DROP|ALLOW|OPEN|CLOSE)\s') { $counts[$Matches[1]]+=1 }
-                if ($line -match '(?i)\b(error|failed|failure|timeout|warn(?:ing)?|denied)\b') { $counts[$Matches[1]]+=1 }
-                if ($line -match '(?i)\b0x[89a-f][0-9a-f]{7}\b' -and $counts.Count -lt 60) { $counts[$Matches[0]]+=1 }
-                if ($line -match '^(?:.{0,512}\\)?(OnboardingState|DisableLocalAdminMerge|HideExclusionsFromLocalAdmins|TPExclusions|ForceUseProxyOnly|ProxyEnable|EnableControlledFolderAccess|PUAProtection|DisableRealtimeMonitoring|EnableNetworkProtection)\s+(?:REG_DWORD\s+|:\s*)(0x[0-9a-f]+|\d+)\b') {
-                    $counts[$Matches[1]]=$Matches[2]
-                }
-                if ($counts.Count -lt 80 -and $line -match '^(Type|Priority|Enforce|Mode|Enabled|Status|Result)\s*:\s*(\d{1,8}|true|false|success|fail|error|audit|disabled|enabled)$') { $counts[$Matches[1]+' '+$Matches[2]]+=1 }
-                if ($line -match '\bKB(\d{6,8})\b') { $counts['KB references']+=1 }
-                if ($line -match '^\s*(TLS_[A-Z0-9_]+)\s*$') { $counts['TLS suites']+=1 }
-                if ($line -match '^(?:ProxyServer|AutoConfigURL|Proxy Server\(s\)|ProxyPacUrl)\s*(:|REG_SZ)\s*\S+') { $counts['Proxy fields present']+=1 }
-                if ($line -match 'Direct access \(no proxy server\)') { $counts['Direct access reported']+=1 }
-            }
+            } finally { $logReader.Dispose() }
             $counts['Lines']=$n
         }
     }

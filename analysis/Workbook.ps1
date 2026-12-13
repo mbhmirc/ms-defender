@@ -39,6 +39,10 @@ function Export-MsDefenderWorkbook {
         References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs','StartRemainderTicks')
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
+        CabLogSources=@('File','Copy','Headers','Selected','Limited','SourceHash')
+        CabEventCounts=@('File','Copy','Area','Id','Outcome','Headers','Selected','Limited')
+        CabEvents=@('File','Copy','Line','Timestamp','Area','Id','Outcome','ScanId','ThreatId','TestLabel','Version','ErrorCode','Conflicts')
+        CabScanIds=@('File','ScanId','State','StartLine','EndLine','EndId')
         ProcessEstimates=@('Timestamp','ProcessImageName','ProcessPath','ProcessName','ImageName','Pid','ImpactPercent','EstimatedImpact','TotalTimeMs','Count','MaxTimeMs','MaxTimeFile','Format','SourceLog','Line')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
@@ -118,6 +122,10 @@ function Export-MsDefenderWorkbook {
             ImportSources { Get-Prop (Get-Prop $Report Exposure) Inputs }
             References { Get-Prop (Get-Prop $Report Exposure) Reference }
             ScanRecords { Get-Prop (Get-Prop $Report ScanProfile) Rows }
+            CabLogSources { Get-Prop (Get-Prop $cab OperationalHistory) Sources }
+            CabEventCounts { Get-Prop (Get-Prop $cab OperationalHistory) Summary }
+            CabEvents { Get-Prop (Get-Prop $cab OperationalHistory) Rows }
+            CabScanIds { Get-Prop (Get-Prop $cab OperationalHistory) Scans }
             ProcessEstimates { Get-Prop (Get-Prop $cab MPLogHighlights) ImpactRecords }
             SupportFindings { Get-Prop $cab Findings }
             SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }

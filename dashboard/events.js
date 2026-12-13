@@ -34,8 +34,64 @@
     ],{sub:'Intervals use recorded successes in one event stream. Missing events can widen gaps. Version and timing describe this sample only.',
       filters:[['Update families',x=>x.Area]]}));
   }
+  function showTextEvents(r) {
+    const data=r.CABIntelligence?.OperationalHistory;
+    if(!data) return;
+    const rows=arr(data.Rows),sources=arr(data.Sources);
+    const total=el('div','run-times',tag(fmt(data.Headers)+' headers'),tag(fmt(data.Selected)+' selected'),
+      tag(fmt(sources.length)+(sources.length===1?' file':' files')),
+      tag(fmt(data.Conflicts)+(data.Conflicts===1?' conflicting field':' conflicting fields'),data.Conflicts?'warn':'info'));
+    const card=panel(head('CAB operational log','Text and backup files may overlap. The original clock and file order are preserved.'),
+      body(total,hint('These records stay separate from the event log totals. A text response or a matching test label cannot verify remediation.')));
+    card.setAttribute('aria-label','CAB event coverage');
+    main.append(card);
+    if(!data.Headers) main.append(notice('No recognised Defender event headers. This export may use a different text format.'));
+    if(data.Limited) main.append(notice('Some detail groups reached the limit of '+fmt(data.Limit)+' records. Header counts include all recognised events.'));
+    const source=x=>sources.find(f=>f.File===x.File);
+    const printInfo=x=>group('Original member',descriptions([['File',x.File],['Copy',x.Copy],['Line',x.Line],['SHA-256',source(x)?.SourceHash]]));
+    const show=x=>detail('Event '+text(x.Id),group(x.Area,descriptions([['Recorded',x.Timestamp],['Result',x.Outcome],
+      ['Test label',x.TestLabel],['Threat ID',x.ThreatId],['Scan ID',x.ScanId],['Error code',x.ErrorCode],['Version',x.Version],['Conflicts',x.Conflicts]])),
+      printInfo(x),hint('Only selected fields are retained. The timestamp can be local to the source computer. Confirm time zone, detection identifier and response in the native event log.'));
+    if(rows.length) main.append(grid('CAB event details',rows,[
+      openCol('Event ID','Id',show),col('Recorded','Timestamp'),col('Area','Area'),col('Result','Outcome'),
+      col('Test label','TestLabel'),col('Error','ErrorCode'),col('Version','Version'),col('Copy','Copy'),numCol('Line','Line'),col('Member','File'),
+      col('Scan ID','ScanId'),col('Threat ID','ThreatId')
+    ],{filters:[['Text event categories',x=>x.Area],['Text event copies',x=>x.Copy],['Text event IDs',x=>x.Id]],
+      sub:'Scan, response, security control and update events. Check version and result fields in the original language if the matching label was unavailable.'}));
+    const scans=arr(data.Scans);
+    if(scans.length) {
+      const confirmed=new Map();
+      for(const row of arr(eventSelection(r)?.Incidents)) {
+        if(row.Kind!=='Scan'||!row.Link||row.StartId!==1000||![1001,1002].includes(row.EndId)||
+          !['Completed','Stopped'].includes(row.Outcome)) continue;
+        const key=lower(row.Link);
+        confirmed.set(key,confirmed.has(key)?null:row);
+      }
+      const native=x=>x.State==='Both records'?confirmed.get(lower(x.ScanId)):null;
+      const verified=x=>native(x)?.EndId===x.EndId&&native(x)?'Matching ID':'Unconfirmed';
+      const open=x=>{
+        const other=verified(x)==='Matching ID'?native(x):null;
+        const events=rows.filter(v=>v.ScanId===x.ScanId&&v.File===x.File);
+        detail(text(x.State),group('Scan ID',descriptions([['Identifier',x.ScanId],['Member',x.File],
+          ...events.slice(0,20).map(v=>['Event '+text(v.Id),text(v.Timestamp)+' · Line '+text(v.Line)])])),
+          other?group('Native event records',descriptions([['Source',other.Log],['Start',other.StartRecord],['End',other.EndRecord],
+            ['Outcome',other.Outcome],['Elapsed',duration(other.ElapsedMs)]])):hint('No unique native scan with the same ID and end event was found.'));
+      };
+      main.append(grid('CAB scan IDs',scans,[
+        openCol('Records','State',open),col('Identifier','ScanId'),col('Native evidence',verified),
+        numCol('Start line','StartLine'),numCol('End line','EndLine'),col('End event','EndId'),col('Member','File')
+      ],{filters:[['Text scan states',x=>x.State],['Native ID match',verified]],size:6,
+        sub:'Grouped within one text file. Matching ID requires the same start and end event IDs and a unique native scan ID. Duration comes only from native records.'}));
+    }
+    main.append(grid('CAB header counts',arr(data.Summary),[
+      col('Area','Area'),col('ID','Id'),col('Result','Outcome'),numCol('Headers','Headers'),numCol('Details','Selected'),
+      col('Selection',x=>x.Limited?'Limited':x.Selected?'Selected':'Header only'),col('Copy','Copy'),col('Member','File')
+    ],{sort:3,size:8,sub:'Configuration events, routine cloud records and unclassified IDs are counted by header.'}));
+  }
   function eventReview(r) {
-    const data=eventSelection(r),incidents=arr(data.Incidents),ops=arr(data.Events);
+    const data=eventSelection(r);
+    if(!data) {showTextEvents(r);return;}
+    const incidents=arr(data.Incidents),ops=arr(data.Events);
     const detections=arr((r.SupportBundle||r.Endpoint)?.Detections);
     const tone=key=>['Completed','Protective action recorded','Updated'].includes(key)?'ok':
       ['Action error','No remediation','Update failed','Failure','Disabled'].includes(key)?'bad':'warn';
@@ -89,5 +145,6 @@
       col('Record','Record'),col('Log','Log')],{filters:[['Event area',r=>r.Area],['Operational result',r=>r.Outcome],['Operational log',r=>r.Log]],
       sub:'Selected scan, security control, update and configuration events. A past event may no longer describe the active state.'}));
     showDetectionEvents(detections);
+    showTextEvents(r);
     main.append(hint('Analysis covers selected Microsoft Defender events only. Samples from separate files stay separate. Totals can include duplicate exports of the same event.'));
   }
