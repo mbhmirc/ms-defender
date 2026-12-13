@@ -8,6 +8,14 @@ function Get-Prop($Object, [string]$Name) {
     return $null
 }
 
+function Get-DefenderMedian([double[]]$Values) {
+    $sorted=@($Values | Sort-Object)
+    if (-not $sorted.Count) { return $null }
+    $i=[int][math]::Floor($sorted.Count/2)
+    if ($sorted.Count % 2) { return $sorted[$i] }
+    return $sorted[$i-1]+($sorted[$i]-$sorted[$i-1])/2.0
+}
+
 function Format-Duration([double]$Milliseconds) {
     if ($Milliseconds -lt 1) { return ("{0:N3} ms" -f $Milliseconds) }
     if ($Milliseconds -lt 1000) { return ("{0:N1} ms" -f $Milliseconds) }

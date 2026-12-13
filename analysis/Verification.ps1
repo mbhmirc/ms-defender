@@ -1,11 +1,3 @@
-function Get-DefenderMedian([double[]]$Values) {
-    $sorted=@($Values | Sort-Object)
-    if (-not $sorted.Count) { return $null }
-    $i=[int][math]::Floor($sorted.Count/2)
-    if ($sorted.Count % 2) { return $sorted[$i] }
-    return $sorted[$i-1]+($sorted[$i]-$sorted[$i-1])/2.0
-}
-
 # Preserve scalar types and reject arrays with a single item in scalar fields.
 # PowerShell normally unwraps the latter when returning pipeline output.
 function Get-MeasurementField($Object,[string]$Name) {

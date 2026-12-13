@@ -43,7 +43,10 @@ function Export-MsDefenderWorkbook {
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
         TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
         LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
-        OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream')
+        OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream','IntelligenceIndex','UpdateTypeIndex','SourceIndex','StateIndex')
+        EventCollection=@('Log','Category','Limit','Returned','Rejected','Limited')
+        UpdateHistory=@('Area','IntelligenceIndex','Records','Successes','Failures','LastVersion','LastSuccessUtc','MedianGapHours','LongestGapHours','OrderVerified','Log','Stream')
+        UpdateFailures=@('Timestamp','Area','IntelligenceIndex','Id','Record','Outcome','ErrorCode','Status','NextRecord','NextUtc','NextVersion','GapHours','SourceIndex','StateIndex','UpdateTypeIndex','Log','Stream')
         Detections=@('Timestamp','Id','Record','DetectionId','Threat','Outcome','Action','ActionId','ErrorCode','Log','Stream')
         RuntimeChecks=@('Area','State','Observation','Source','NextStep')
         MitigationPolicy=@('Applications','SystemSections','Flags','Conflicts','Unparsed','SourceFile','SourceHash')
@@ -118,6 +121,9 @@ function Export-MsDefenderWorkbook {
             SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }
             LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }
             OperationalEvents { Get-Prop (Get-Prop $source Activity) Events }
+            EventCollection { Get-Prop (Get-Prop $source Activity) Selections }
+            UpdateHistory { Get-Prop (Get-Prop (Get-Prop $source Activity) Updates) Families }
+            UpdateFailures { Get-Prop (Get-Prop (Get-Prop $source Activity) Updates) Failures }
             Detections { Get-Prop $source Detections }
             RuntimeChecks { Get-Prop (Get-Prop $endpoint Readiness) Checks }
             Services { Get-Prop $endpoint Services }

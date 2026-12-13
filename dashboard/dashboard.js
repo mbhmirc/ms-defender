@@ -736,6 +736,7 @@
     for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,ReplayMatches:report.LoadReplay?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
       CpuWindows:report.ResourceActivity?.Windows,WorkloadGroups:report.ResourceActivity?.Groups,
       EndpointMitigations:report.Endpoint?.MitigationPolicy?.Settings,CabMitigations:report.CABIntelligence?.MitigationPolicy?.Settings,
+      UpdateHistory:eventSelection(report)?.Updates?.Families,UpdateFailures:eventSelection(report)?.Updates?.Failures,EventCollection:eventSelection(report)?.Selections,
       RuleCoverage:report.Endpoint?.ASRReview?.Rules,RuleExceptions:report.Endpoint?.ASRReview?.RuleExceptions,
       Assignments:report.Endpoint?.ASRReview?.Reported,Checks:report.Endpoint?.Readiness?.Checks,
       ControlledFolders:report.Endpoint?.ControlledFolders,Services:report.Endpoint?.Services,

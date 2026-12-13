@@ -52,6 +52,7 @@ function Get-SupportBundleDetails {
     $events=[Collections.Generic.List[object]]::new()
     $detections=[Collections.Generic.List[object]]::new()
     $activity=[Collections.Generic.List[object]]::new()
+    $selections=[Collections.Generic.List[object]]::new()
     $rejected=0
     $limited=$false
     $hasLogs=$false
@@ -145,8 +146,9 @@ function Get-SupportBundleDetails {
                         }
                     } finally { $log.Dispose() }
                     $threatLimit=[math]::Min(500,1000-$detections.Count)
-                    $opLimit=[math]::Min(500,3000-($activity.Count-$detections.Count))
-                    $selection=Read-DefenderActivity -FilePath $file -Log $row.File -ThreatLimit $threatLimit -EventLimit $opLimit
+                    $opLimit=3000-($activity.Count-$detections.Count)
+                    $selection=Read-DefenderActivity -FilePath $file -Log $row.File -ThreatLimit $threatLimit -EventLimit 500 -OperationalBudget $opLimit
+                    foreach ($slice in $selection.Selections) { $selections.Add($slice) }
                     foreach ($hit in $selection.Detections) { $detections.Add($hit) }
                     foreach ($v in $selection.Rows) { $activity.Add($v) }
                     $rejected+=$selection.Rejected
@@ -269,7 +271,7 @@ function Get-SupportBundleDetails {
         PerformanceRows=$formatted.ToArray()
         Detections=$detections.ToArray()
         Activity=if ($hasLogs -and $env:OS -eq 'Windows_NT') {
-            Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected
+            Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected -Selections $selections.ToArray()
         } else { $null }
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=$match

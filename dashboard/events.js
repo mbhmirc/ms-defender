@@ -4,8 +4,35 @@
   function eventJump(review) {
     if(!review) return;
     main.append(panel(head('Event review',fmt(review.Detections)+' detections · '+fmt(review.CompletedScans)+
-      ' completed scans · '+fmt(review.Unpaired)+' unpaired or ambiguous groups'+(review.Limited?' · Limited sample':''),
+      ' completed scans · '+fmt(review.Unpaired)+' unpaired or ambiguous groups'+
+      (review.UpdateErrors?' · '+fmt(review.UpdateErrors)+' update errors':'')+(review.Limited?' · Limited sample':''),
       button('Review events',()=>go('events'),'','next'))));
+  }
+  function showUpdateHistory(data,display) {
+    const updates=data.Updates;
+    if(!updates?.Observed) return;
+    const type=x=>text(x.Area)+(number(x.IntelligenceIndex)!=null?' · '+x.IntelligenceIndex:'');
+    const hours=v=>number(v)==null?'—':fmt(v,4)+' h';
+    const reference=x=>text(x.Stream)+' · '+text(x.Log);
+    const inspect=x=>detail(text(x.Outcome)+' · '+text(x.Id),
+      group(type(x),descriptions([
+        ['Error time (UTC)',display(x.Timestamp)],['Event record',x.Record],['Error code',x.ErrorCode],
+        ['Source index',x.SourceIndex],['State index',x.StateIndex],['Update type index',x.UpdateTypeIndex],['Event source',reference(x)]])),
+      group(text(x.Status),descriptions([
+        ['Next success (UTC)',display(x.NextUtc)],['Event record',x.NextRecord],['Version',x.NextVersion],['Observed interval',hours(x.GapHours)]])),
+      hint('The next success must share the source, log, update family and reported intelligence type. A later event cannot confirm the same transaction was retried.'));
+    if(arr(updates.Failures).length) main.append(grid('Update failures',arr(updates.Failures),[
+      openCol('Follow-up','Status',inspect),col('Family',type),col('Time (UTC)','Timestamp',display),
+      col('Event','Id'),col('Code','ErrorCode'),col('Gap','GapHours',hours,true,'','Gap (hours)'),col('Next version','NextVersion')
+    ],{sub:'Select a follow-up for the source indexes and later evidence. A fallback event records an attempt only.',
+        filters:[['Follow-up status',x=>x.Status],['Failed family',type]]}));
+    main.append(grid('Update history',arr(updates.Families),[
+      col('Family',type),numCol('Events','Records'),numCol('Successes','Successes'),numCol('Errors','Failures'),
+      col('Last success (UTC)','LastSuccessUtc',display),col('Last version','LastVersion'),
+      col('Median gap','MedianGapHours',hours,true,'','Median gap (hours)'),col('Longest gap','LongestGapHours',hours,true,'','Longest gap (hours)'),
+      col('Source',reference)
+    ],{sub:'Intervals use recorded successes in one event stream. Missing events can widen gaps. Version and timing describe this sample only.',
+      filters:[['Update families',x=>x.Area]]}));
   }
   function eventReview(r) {
     const data=eventSelection(r),incidents=arr(data.Incidents),ops=arr(data.Events);
@@ -50,6 +77,11 @@
     ],{filters:[['Event family',r=>r.Kind],['Linked outcome',r=>r.Outcome],['Source log',r=>r.Log]],
       sub:'Select an outcome for the event sequence. Elapsed time uses the first and last event timestamps, including any intervening responses.',
       blank:'No detection or scan sequences in the selected evidence.'}));
+    showUpdateHistory(data,display);
+    if(arr(data.Selections).length) main.append(grid('Event collection',arr(data.Selections),[
+      col('Category','Category'),numCol('Returned','Returned'),numCol('Limit','Limit'),numCol('Rejected','Rejected'),
+      col('Coverage',x=>x.Limited?'Limited':x.Rejected?'Partial':'Within limit'),col('Log','Log')
+    ],{sub:'Each category is sampled separately, newest first. Archives also share a total record limit. The event log may have rotated before collection.'}));
     if(ops.length) main.append(grid('Operational history',ops,[
       col('Time (UTC)','Timestamp',display),col('ID','Id'),col('Area','Area'),
       col('Result','Outcome',v=>['Update failed','Failure','Disabled','Stopped'].includes(v)?tag(text(v),tone(v)):text(v)),

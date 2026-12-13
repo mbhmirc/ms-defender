@@ -132,11 +132,11 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
         }
         $names=@((Read-EventSheet 'xl/workbook.xml').workbook.sheets.sheet.name)
-        foreach ($name in 'LinkedEvents','OperationalEvents','Detections') {
+        foreach ($name in 'LinkedEvents','OperationalEvents','Detections','UpdateHistory','UpdateFailures') {
             $sheetNo=[array]::IndexOf($names,$name)+1
             Confirm-Event ($sheetNo -gt 0) "include $name in workbook"
             $sheet=Read-EventSheet "xl/worksheets/sheet$sheetNo.xml"
-            $n=switch ($name) {LinkedEvents {3} OperationalEvents {7} Detections {2}}
+            $n=switch ($name) {LinkedEvents {3} OperationalEvents {7} Detections {2} UpdateHistory {1} UpdateFailures {1}}
             Confirm-Event ($sheet.worksheet.sheetData.row.Count -eq 1+$n) "all $name rows"
         }
     } finally { $archive.Dispose() }

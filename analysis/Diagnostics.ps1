@@ -68,7 +68,7 @@ function Get-DefenderEndpointEvidence {
     try {
         $selected=Read-DefenderActivity -ThreatLimit $Limit -EventLimit $Limit
         $result.Detections=$selected.Detections
-        $result.Activity=Get-DefenderEventAnalysis -Rows $selected.Rows -Truncated:$selected.Limited -Rejected $selected.Rejected
+        $result.Activity=Get-DefenderEventAnalysis -Rows $selected.Rows -Truncated:$selected.Limited -Rejected $selected.Rejected -Selections $selected.Selections
         $result.ASRReview=Get-DefenderAsrEvidence -Preferences $Preferences -Events $result.Activity.Events -Limited:$result.Activity.Limited -IncludeEntries
     } catch { $missing.Add('Defender detection and activity events') }
     $channels=[ordered]@{

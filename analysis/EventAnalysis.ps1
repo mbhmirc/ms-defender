@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'UpdateHistory.ps1')
+
 # Project selected Defender records to bounded, language-independent fields.
 # Stream aliases are allocated in memory. Machine names, account names, paths,
 # raw configuration changes and original XML are excluded from this projection.
@@ -13,8 +15,13 @@ function ConvertFrom-DefenderActivity {
         1123 {'Controlled folder access|Blocked'} 1124 {'Controlled folder access|Audited'}
         1127 {'Controlled folder access|Disk write blocked'} 1128 {'Controlled folder access|Disk write audited'}
         1125 {'Network protection|Audited'} 1126 {'Network protection|Blocked'}
-        2000 {'Intelligence|Updated'} 2001 {'Intelligence|Update failed'} 2004 {'Intelligence|Reverted'}
+        2000 {'Intelligence|Updated'} 2001 {'Intelligence|Update failed'} 2004 {'Intelligence|Fallback attempted'}
         2002 {'Engine|Updated'} 2003 {'Engine|Update failed'}
+        2005 {'Engine|Platform too old'} 2006 {'Platform|Update failed'} 2007 {'Platform|Approaching end of support'}
+        2008 {'Platform|Paused'} 2009 {'Platform|Resumed'}
+        2010 {'Cloud intelligence|Updated'} 2011 {'Cloud intelligence|Expired data removed'}
+        2012 {'Cloud intelligence|Update failed'} 2013 {'Cloud intelligence|Dynamic data cleared'}
+        2014 {'Platform|Updated'}
         5000 {'Real-time protection|Enabled'} 5001 {'Real-time protection|Disabled'}
         5004 {'Real-time protection|Feature configuration'}
         5007 {'Configuration|Changed'} 5008 {'Engine|Failure'}
@@ -38,7 +45,9 @@ function ConvertFrom-DefenderActivity {
         return $eventRow
     }
     $data=Read-DefenderEventFields $Event @('ScanID','ID','RuleID','CurrentSecurityIntelligenceVersion',
-        'PreviousSecurityIntelligenceVersion','CurrentEngineVersion','PreviousEngineVersion','ErrorCode')
+        'PreviousSecurityIntelligenceVersion','CurrentEngineVersion','PreviousEngineVersion','ErrorCode',
+        'LoadingSecurityIntelligenceVersion','CloudProtectionIntelligenceVersion','NewPlatformVersion','ProductVersion',
+        'SecurityIntelligenceTypeIndex','CloudProtectionIntelligenceTypeIndex','UpdateSourceIndex','UpdateStateIndex','UpdateTypeIndex')
     $link=$null
     $rule=$null
     $code=$null
@@ -52,23 +61,36 @@ function ConvertFrom-DefenderActivity {
     }
     $version=$null
     $previous=$null
-    if ($area -in 'Engine','Intelligence') {
-        $kind=if ($area -eq 'Engine') { 'EngineVersion' } else { 'SecurityIntelligenceVersion' }
-        if ($data["Current$kind"] -match '^\d{1,8}(\.\d{1,8}){1,4}$') { $version=$data["Current$kind"] }
-        if ($data["Previous$kind"] -match '^\d{1,8}(\.\d{1,8}){1,4}$') { $previous=$data["Previous$kind"] }
-        if ($data['ErrorCode'] -match '^(0x[a-f0-9]{1,8}|\d{1,10})$') { $code=$data['ErrorCode'] }
+    $values=@{}
+    if ($id -ge 2000 -and $id -le 2014) {
+        $kind=switch ($area) {
+            'Intelligence' { if ($id -eq 2004) { 'LoadingSecurityIntelligenceVersion' } else { 'CurrentSecurityIntelligenceVersion' } }
+            'Engine' { 'CurrentEngineVersion' }
+            'Platform' { if ($id -in 2008,2009) { 'NewPlatformVersion' } else { 'ProductVersion' } }
+            'Cloud intelligence' { 'CloudProtectionIntelligenceVersion' }
+        }
+        if ($data[$kind] -match '^\d{1,8}(\.\d{1,8}){1,4}$') { $version=$data[$kind] }
+        $prior=$kind.Replace('Current','Previous')
+        if ($prior -ne $kind -and $data[$prior] -match '^\d{1,8}(\.\d{1,8}){1,4}$') { $previous=$data[$prior] }
+        if ($id -in 2001,2003,2004,2006,2012 -and $data['ErrorCode'] -match '^(0x[a-f0-9]{1,8}|\d{1,10})$') { $code=$data['ErrorCode'] }
+        foreach ($field in 'UpdateSourceIndex','UpdateStateIndex','UpdateTypeIndex','SecurityIntelligenceTypeIndex','CloudProtectionIntelligenceTypeIndex') {
+            if ($data[$field] -match '^\d{1,5}$') { $values[$field]=[int]$data[$field] }
+        }
     }
     [pscustomobject]@{
         Id=$id;Record=[long]$Event.RecordId;Timestamp=$Event.TimeCreated.ToUniversalTime().ToString('o')
         Area=$area;Outcome=$state;ScanId=$link;RuleId=$rule;ErrorCode=$code;Version=$version;PreviousVersion=$previous
         Log=$Log;Stream=$stream
+        IntelligenceIndex=if ($area -eq 'Intelligence') { $values['SecurityIntelligenceTypeIndex'] }
+            elseif ($area -eq 'Cloud intelligence') { $values['CloudProtectionIntelligenceTypeIndex'] } else { $null }
+        SourceIndex=$values['UpdateSourceIndex'];StateIndex=$values['UpdateStateIndex'];UpdateTypeIndex=$values['UpdateTypeIndex']
     }
 }
 
 # Link only within a single source file, machine, channel, record family and
 # nonempty GUID. Sorting by record number does not waive the timestamp check.
 function Get-DefenderEventAnalysis {
-    param([object[]]$Rows,[switch]$Truncated,[int]$Rejected=0)
+    param([object[]]$Rows,[switch]$Truncated,[int]$Rejected=0,[object[]]$Selections=@())
     $sets=@{}
     $operational=[Collections.Generic.List[object]]::new()
     $incidents=[Collections.Generic.List[object]]::new()
@@ -77,14 +99,12 @@ function Get-DefenderEventAnalysis {
     $protective=0
     $scans=0
     $detections=0
-    $updates=0
     $i=0
     foreach ($row in $Rows) {
         if (-not $row) { continue }
         ++$i
         if ($row.Area -ne 'Detection') {
             $operational.Add($row)
-            if ($row.Id -in 2001,2003) { $updates++ }
         }
         if ($row.Area -notin 'Detection','Scan') { continue }
         if ($row.Id -eq 1116) { $detections++ }
@@ -137,21 +157,24 @@ function Get-DefenderEventAnalysis {
         })
     }
     $latencies.Sort()
+    $updates=Get-DefenderUpdateReview $operational.ToArray()
     [pscustomobject]@{
         Incidents=@($incidents | Sort-Object FirstUtc -Descending)
         Events=@($operational | Sort-Object Timestamp -Descending)
         Detections=$detections;ProtectiveResponses=$protective;LinkedResponses=$latencies.Count
-        CompletedScans=$scans;Unpaired=$unpaired;UpdateErrors=$updates
+        CompletedScans=$scans;Unpaired=$unpaired;UpdateErrors=$updates.Failures.Count
+        Selections=$Selections;Updates=$updates
         P95ResponseMs=if ($latencies.Count) { $latencies[[int][math]::Ceiling($latencies.Count*0.95)-1] } else { $null }
         Limited=([bool]$Truncated -or $Rejected -gt 0);Rejected=$Rejected
     }
 }
 
-# Threat events are queried independently of operational events so a burst
-# of policy changes cannot hide them. Read one extra record to flag truncation.
+# Keep rare failures independent of frequent configuration and cloud events.
+# The archive importer also imposes a shared operational budget across files.
 function Read-DefenderActivity {
     param([string]$FilePath,[string]$Log='Operational',
-        [ValidateRange(0,500)][int]$ThreatLimit=100,[ValidateRange(0,500)][int]$EventLimit=100)
+        [ValidateRange(0,500)][int]$ThreatLimit=100,[ValidateRange(0,500)][int]$EventLimit=100,
+        [ValidateRange(0,5000)][int]$OperationalBudget=5000)
     $name='Microsoft-Windows-Windows Defender/Operational'
     $kind=[Diagnostics.Eventing.Reader.PathType]::LogName
     if ($FilePath) {
@@ -161,32 +184,44 @@ function Read-DefenderActivity {
     $streams=@{}
     $rows=[Collections.Generic.List[object]]::new()
     $threats=[Collections.Generic.List[object]]::new()
+    $coverage=[Collections.Generic.List[object]]::new()
     $limited=$false
     $rejected=0
     $groups=@(
-        @{Max=$ThreatLimit;Where='(EventID>=1116 and EventID<=1119)'}
-        @{Max=$EventLimit;Where='((EventID>=1000 and EventID<=1002) or (EventID>=1121 and EventID<=1129) or (EventID>=2000 and EventID<=2004) or EventID=5000 or EventID=5001 or EventID=5004 or EventID=5007 or EventID=5008 or EventID=5013)'}
+        @{Name='Detections';Where='(EventID>=1116 and EventID<=1119)'}
+        @{Name='Scans';Where='(EventID>=1000 and EventID<=1002)'}
+        @{Name='Protection';Where='((EventID>=1121 and EventID<=1129) or EventID=5000 or EventID=5001 or EventID=5008 or EventID=5013)'}
+        @{Name='Update errors';Where='(EventID=2001 or EventID=2003 or EventID=2004 or EventID=2005 or EventID=2006 or EventID=2012)'}
+        @{Name='Platform and engine';Where='(EventID=2002 or (EventID>=2007 and EventID<=2009) or EventID=2014)'}
+        @{Name='Intelligence updates';Where='EventID=2000'}
+        @{Name='Configuration';Where='(EventID=5004 or EventID=5007)'}
+        @{Name='Cloud intelligence';Where='(EventID=2010 or EventID=2011 or EventID=2013)'}
     )
     foreach ($group in $groups) {
-        if (-not $group.Max) { $limited=$true;continue }
+        $max=if ($group.Name -eq 'Detections') { $ThreatLimit } else { [math]::Min($EventLimit,$OperationalBudget) }
+        $slice=[pscustomobject]@{Log=$Log;Category=$group.Name;Limit=$max;Returned=0;Rejected=0;Limited=$false}
+        $coverage.Add($slice)
+        if (-not $max) { $limited=$true;$slice.Limited=$true;continue }
         $filter="*[System[Provider[@Name='Microsoft-Windows-Windows Defender'] and $($group.Where)]]"
         $query=[Diagnostics.Eventing.Reader.EventLogQuery]::new($name,$kind,$filter)
         $query.ReverseDirection=$true
         $reader=[Diagnostics.Eventing.Reader.EventLogReader]::new($query)
         try {
-            for ($n=0;$n -le $group.Max;$n++) {
+            for ($n=0;$n -le $max;$n++) {
                 $event=$reader.ReadEvent()
                 if (-not $event) { break }
                 try {
-                    if ($n -eq $group.Max) { $limited=$true; break }
+                    if ($n -eq $max) { $limited=$true;$slice.Limited=$true;break }
                     $item=ConvertFrom-DefenderActivity $event $streams $Log
-                    if (-not $item) { $rejected++; continue }
+                    if (-not $item) { $rejected++;$slice.Rejected++;continue }
                     $rows.Add($item)
+                    $slice.Returned++
                     if ($item.Area -eq 'Detection') { $threats.Add($item) }
-                } catch { $rejected++ }
+                } catch { $rejected++;$slice.Rejected++ }
                 finally { $event.Dispose() }
             }
         } finally { $reader.Dispose() }
+        if ($group.Name -ne 'Detections') { $OperationalBudget-=$slice.Returned }
     }
-    [pscustomobject]@{Rows=$rows.ToArray();Detections=$threats.ToArray();Limited=$limited;Rejected=$rejected}
+    [pscustomobject]@{Rows=$rows.ToArray();Detections=$threats.ToArray();Limited=$limited;Rejected=$rejected;Selections=$coverage.ToArray()}
 }
