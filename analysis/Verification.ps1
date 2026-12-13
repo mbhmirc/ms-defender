@@ -3,7 +3,75 @@ function Get-DefenderMedian([double[]]$Values) {
     if (-not $sorted.Count) { return $null }
     $i=[int][math]::Floor($sorted.Count/2)
     if ($sorted.Count % 2) { return $sorted[$i] }
-    return ($sorted[$i-1]+$sorted[$i])/2.0
+    return $sorted[$i-1]+($sorted[$i]-$sorted[$i-1])/2.0
+}
+
+# Preserve scalar types and reject arrays with a single item in scalar fields.
+# PowerShell normally unwraps the latter when returning pipeline output.
+function Get-MeasurementField($Object,[string]$Name) {
+    if ($Object -is [Collections.IDictionary]) { return ,$Object[$Name] }
+    if ($Object -and $Object.PSObject.Properties[$Name]) { return ,$Object.$Name }
+}
+
+function Test-MeasurementInteger($Value,[long]$Minimum,[long]$Maximum=9007199254740991L) {
+    $n=Get-ReportNumber $Value
+    return $null -ne $n -and $n -ge $Minimum -and $n -le $Maximum -and $n -eq [math]::Floor([double]$n)
+}
+
+function Get-DefenderTimingSummary($Values) {
+    if ($Values -isnot [array] -or $Values.Length -lt 3 -or $Values.Length -gt 100) { return }
+    foreach ($v in $Values) {
+        if ((Get-ReportNumber $v) -le 0) { return }
+    }
+    $sorted=[double[]]$Values.Clone()
+    [array]::Sort($sorted)
+    $middle=Get-DefenderMedian $sorted
+    $deviation=@(foreach ($n in $sorted) { [math]::Abs($n-$middle) })
+    [pscustomobject]@{
+        Count=$sorted.Length;MinimumMs=$sorted[0];MedianMs=$middle;MaximumMs=$sorted[-1]
+        MadMs=Get-DefenderMedian $deviation
+        P95Ms=$sorted[[int][math]::Ceiling($sorted.Length*0.95)-1]
+    }
+}
+
+# Bind the comparison to exactly the files the caller named. Hashing is
+# outside the timed interval. Names, file contents and per-file hashes stay
+# out of the report. An unchanged pair of snapshots is not continuous proof.
+function Get-DefenderInputFingerprint([string[]]$InputPath) {
+    if (-not $InputPath) { return }
+    $windows=$env:OS -eq 'Windows_NT'
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $records=[Collections.Generic.List[string]]::new()
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($path in $InputPath) {
+            if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                throw 'Expected an existing input file.'
+            }
+            $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            if ($item -isnot [IO.FileInfo]) { throw 'Expected a filesystem input file.' }
+            $full=$item.FullName
+            if ($windows) { $full=$full.ToUpperInvariant() }
+            if (-not $seen.Add($full)) { throw 'Duplicate workload input file.' }
+            $nameHash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($full))).Replace('-','')
+            $stream=$item.OpenRead()
+            try { $hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+            finally { $stream.Dispose() }
+            $records.Add($nameHash+$hash)
+        }
+        $records.Sort([StringComparer]::Ordinal)
+        $data=[Text.Encoding]::UTF8.GetBytes('DefenderBenchmarkInputs/1|'+($records -join '|'))
+        [pscustomobject]@{Files=$records.Count;Sha256=[BitConverter]::ToString($sha.ComputeHash($data)).Replace('-','')}
+    } finally { $sha.Dispose() }
+}
+
+function Read-DefenderEvidenceInput([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Report not found.' }
+    $file=(Get-Item -LiteralPath $Path -Force -ErrorAction Stop).FullName
+    $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+    $report=Read-DefenderReport $file
+    if (-not $hash -or (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { throw 'Input changed while reading.' }
+    [pscustomobject]@{Report=$report;Sha256=$hash;Path=$file}
 }
 
 function Get-DefenderVerification {
@@ -13,58 +81,96 @@ function Get-DefenderVerification {
     $issues=[Collections.Generic.List[string]]::new()
     $left=Get-Prop $Baseline 'WorkloadMeasurement'
     $right=Get-Prop $Current 'WorkloadMeasurement'
-    foreach ($field in 'ComputerName','WorkloadId','WorkloadHash') {
-        $x=Get-Prop $a $field
-        $y=Get-Prop $b $field
-        if (-not $x -or -not $y -or $x -ne $y) { $issues.Add("Missing or different $field.") }
+    foreach ($field in 'ComputerName','WorkloadId','WorkloadHash','Platform') {
+        $x=Get-MeasurementField $a $field
+        $y=Get-MeasurementField $b $field
+        if ($x -isnot [string] -or $y -isnot [string] -or -not $x.Trim() -or -not $y.Trim() -or
+            -not [string]::Equals($x,$y,[StringComparison]::OrdinalIgnoreCase)) { $issues.Add("Missing or different $field.") }
     }
-    foreach ($field in 'SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','Platform','LogicalProcessors') {
-        if ((Get-Prop $a $field) -ne (Get-Prop $b $field)) { $issues.Add("Different $field.") }
-    }
-    if ((Get-Prop $a 'SyntheticWorkload') -or (Get-Prop $b 'SyntheticWorkload')) { $issues.Add('Synthetic workload.') }
-    if ((Get-Prop $a 'Redacted') -or (Get-Prop $b 'Redacted')) { $issues.Add('Redacted report.') }
-    if ($true -ne (Get-Prop $a 'RealTimeProtection') -or $true -ne (Get-Prop $b 'RealTimeProtection') -or
-        (Get-Prop $a 'RealTimeProtection') -isnot [bool] -or (Get-Prop $b 'RealTimeProtection') -isnot [bool]) {
-        $issues.Add('Protection state unknown or disabled.')
+    foreach ($field in 'SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','LogicalProcessors','PowerShellVersion') {
+        $x=Get-MeasurementField $a $field
+        $y=Get-MeasurementField $b $field
+        if ($x -ne $y -or $y -ne $x) { $issues.Add("Different $field.") }
     }
     foreach ($m in $a,$b) {
-        if ((Get-Prop $m WorkloadHash) -notmatch '^[a-fA-F0-9]{64}$' -or
-            -not (Get-Prop $m Platform) -or -not (Get-Prop $m LogicalProcessors) -or
-            (Get-Prop $m SyntheticWorkload) -isnot [bool]) { $issues.Add('Incomplete workload identity or environment.') }
-    }
-    $samples=@()
-    foreach ($measure in $left,$right) {
-        if (-not $measure -or -not (Get-Prop $measure ElapsedMs) -or $measure.ElapsedMs -isnot [array] -or $measure.ElapsedMs.Count -gt 100 -or
-            $measure.ElapsedMs -contains $null -or $null -eq (Get-Prop $measure Warmup)) { $issues.Add('Invalid repetition data.') }
-        $times=@(Get-Prop $measure 'ElapsedMs' | Where-Object { $_ -is [ValueType] -and $_ -isnot [bool] -and $_ -gt 0 -and $_ -lt [double]::PositiveInfinity })
-        if ($times.Count -lt 3 -or $times.Count -ne @(Get-Prop $measure 'ElapsedMs').Count -or (Get-Prop $measure 'Succeeded') -isnot [bool] -or -not (Get-Prop $measure 'Succeeded')) {
-            $issues.Add('Need at least three successful timed repetitions per run.')
+        $synthetic=Get-MeasurementField $m SyntheticWorkload
+        $redacted=Get-MeasurementField $m Redacted
+        $demo=Get-MeasurementField $m Demo
+        $rtp=Get-MeasurementField $m RealTimeProtection
+        $hasEnd=if ($m -is [Collections.IDictionary]) { $m.Contains('RealTimeProtectionEnd') } else { [bool]$m.PSObject.Properties['RealTimeProtectionEnd'] }
+        if ($hasEnd) {
+            $rtpEnd=Get-MeasurementField $m RealTimeProtectionEnd
+            if ($rtpEnd -isnot [bool] -or -not $rtpEnd) { $issues.Add('Protection state unknown or disabled at completion.') }
         }
-        $samples+=,([double[]]$times)
+        foreach ($k in 'TopN','MinDurationMs') {
+            $value=Get-MeasurementField $m $k
+            if ($null -ne $value -and -not (Test-MeasurementInteger $value 0)) { $issues.Add("Invalid $k.") }
+        }
+        $version=Get-MeasurementField $m PowerShellVersion
+        if ($synthetic -isnot [bool] -or $synthetic) { $issues.Add('Synthetic or unknown workload.') }
+        if ($null -ne $redacted -and ($redacted -isnot [bool] -or $redacted)) { $issues.Add('Redacted or unknown report.') }
+        if ($rtp -isnot [bool] -or -not $rtp) { $issues.Add('Protection state unknown or disabled.') }
+        if ((Get-MeasurementField $m WorkloadHash) -notmatch '^[a-fA-F0-9]{64}$' -or
+            -not (Test-MeasurementInteger (Get-MeasurementField $m LogicalProcessors) 1) -or
+            ($null -ne $version -and ($version -isnot [string] -or -not $version.Trim())) -or
+            ($null -ne $demo -and $demo -isnot [bool])) { $issues.Add('Incomplete workload identity or environment.') }
     }
-    if ($samples[0].Length -ne $samples[1].Length -or (Get-Prop $left Warmup) -ne (Get-Prop $right Warmup)) {
+    $firstHash=Get-MeasurementField $a InputSha256
+    $lastHash=Get-MeasurementField $b InputSha256
+    $firstCount=Get-MeasurementField $a InputCount
+    $lastCount=Get-MeasurementField $b InputCount
+    $inputState='Not recorded'
+    if ($null -ne $firstHash -or $null -ne $lastHash -or $null -ne $firstCount -or $null -ne $lastCount) {
+        if ($firstHash -is [string] -and $lastHash -is [string] -and $firstHash -match '^[a-f0-9]{64}$' -and
+            $firstHash -eq $lastHash -and (Test-MeasurementInteger $firstCount 1) -and
+            (Test-MeasurementInteger $lastCount 1) -and $firstCount -eq $lastCount) { $inputState='Matched' }
+        else { $inputState='Mismatch';$issues.Add('Different or incomplete workload inputs.') }
+    }
+    $before=Get-DefenderTimingSummary (Get-MeasurementField $left ElapsedMs)
+    $after=Get-DefenderTimingSummary (Get-MeasurementField $right ElapsedMs)
+    if (-not $before -or -not $after) { $issues.Add('Need 3 to 100 positive, finite elapsed times per run.') }
+    foreach ($measure in $left,$right) {
+        $success=Get-MeasurementField $measure Succeeded
+        if ($success -isnot [bool] -or -not $success -or -not (Test-MeasurementInteger (Get-MeasurementField $measure Warmup) 0 10)) {
+            $issues.Add('Invalid warm-up count or unsuccessful operation.')
+        }
+    }
+    if ((Get-Prop $before Count) -ne (Get-Prop $after Count) -or (Get-Prop $left Warmup) -ne (Get-Prop $right Warmup)) {
         $issues.Add('Different repetition or warm-up counts.')
     }
-    $before=Get-DefenderMedian $samples[0]
-    $after=Get-DefenderMedian $samples[1]
-    $gain=if ($before -and $after -and -not $issues.Count) { 100*($before-$after)/$before }
+    $gain=$null
     $status='Inconclusive'
-    if ($null -ne $gain) {
-        $l=$samples[0] | Measure-Object -Minimum -Maximum
-        $r=$samples[1] | Measure-Object -Minimum -Maximum
-        if ($gain -ge 5 -and $r.Maximum -lt $l.Minimum) { $status='Faster' }
-        elseif ($gain -le -5 -and $r.Minimum -gt $l.Maximum) { $status='Slower' }
+    if (-not $issues.Count) {
+        $gain=100*(($before.MedianMs-$after.MedianMs)/$before.MedianMs)
+        if ([double]::IsInfinity($gain) -or [double]::IsNaN($gain)) { $gain=$null;$issues.Add('Invalid elapsed time range.') }
+        elseif ($gain -ge 5 -and $after.MaximumMs -lt $before.MinimumMs) { $status='Faster' }
+        elseif ($gain -le -5 -and $after.MinimumMs -gt $before.MaximumMs) { $status='Slower' }
         else { $issues.Add('Overlapping observations or median shift below 5%.') }
     }
     $resources=@(foreach ($key in 'DefenderCpu','EngineCpu','HostCpu','DefenderMiB','HostRam','DefenderIoMiBs') {
-        $old=Get-Prop (Get-Prop $Baseline 'ResourceSummary') ($key+'Mean')
-        $new=Get-Prop (Get-Prop $Current 'ResourceSummary') ($key+'Mean')
+        $old=Get-ReportNumber (Get-MeasurementField (Get-Prop $Baseline 'ResourceSummary') ($key+'Mean'))
+        $new=Get-ReportNumber (Get-MeasurementField (Get-Prop $Current 'ResourceSummary') ($key+'Mean'))
         [pscustomobject]@{Metric=$key;Before=$old;After=$new;Delta=if ($null -ne $old -and $null -ne $new) { [math]::Round([double]$new-[double]$old,3) } else { $null }}
     })
     [pscustomobject]@{
         Verdict=$status; Reasons=@($issues | Select-Object -Unique)
-        BeforeMedianMs=$before; AfterMedianMs=$after; ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) } else { $null }
+        Before=$before;After=$after;InputStatus=$inputState
+        BeforeMedianMs=Get-Prop $before MedianMs; AfterMedianMs=Get-Prop $after MedianMs
+        ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) } else { $null }
         Resources=$resources; LowerMedianIsBetter=$true; CausationEstablished=$false
+    }
+}
+
+function Get-MeasurementProtection([bool]$Windows,[bool]$Mac) {
+    if ($Windows) {
+        try {
+            $value=(Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled
+            if ($value -is [bool]) { return $value }
+        } catch { Write-Verbose $_ }
+    }
+    if ($Mac -and (Test-Path -LiteralPath '/usr/local/bin/mdatp' -PathType Leaf)) {
+        $mode=& /usr/local/bin/mdatp health --field real_time_protection_enabled 2>$null
+        if ($LASTEXITCODE -eq 0 -and $mode -in 'true','false') { return [bool]::Parse($mode) }
     }
 }
 
@@ -73,6 +179,11 @@ function Measure-MsDefenderWorkload {
     .SYNOPSIS
         Time a caller-supplied, repeatable local operation. A failed operation
         stops the run. The script text and its output never enter the report.
+    .PARAMETER InputPath
+        Explicit files used by the task. Hashes their absolute names and bytes
+        before warm-up and after measurement, outside the timed interval. A
+        changed set stops the comparison. Reports store one hash and a count.
+        Only include inputs that the task is expected to leave unchanged.
     #>
     [CmdletBinding()]
     param(
@@ -81,10 +192,13 @@ function Measure-MsDefenderWorkload {
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateRange(3,100)][int]$Iterations=5,
         [ValidateRange(0,10)][int]$Warmup=1,
-        [string]$BaselineReport
+        [string]$BaselineReport,
+        [ValidateNotNullOrEmpty()][string[]]$InputPath
     )
     $ErrorActionPreference='Stop'
-    $baseline=if ($BaselineReport) { Read-DefenderReport $BaselineReport }
+    if (-not $WorkloadId.Trim()) { throw 'WorkloadId cannot be blank.' }
+    $source=if ($BaselineReport) { Read-DefenderEvidenceInput $BaselineReport }
+    $inputs=Get-DefenderInputFingerprint $InputPath
     $hash=[Security.Cryptography.SHA256]::Create()
     try {
         $bytes=[Text.Encoding]::UTF8.GetBytes($Workload.ToString())
@@ -92,14 +206,7 @@ function Measure-MsDefenderWorkload {
     } finally { $hash.Dispose() }
     $windows=$env:OS -eq 'Windows_NT'
     $mac=$PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS
-    $rtp=$null
-    if ($windows) {
-        try { $rtp=(Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { Write-Verbose $_ }
-    }
-    if ($mac -and (Test-Path -LiteralPath '/usr/local/bin/mdatp' -PathType Leaf)) {
-        $mode=& /usr/local/bin/mdatp health --field real_time_protection_enabled 2>$null
-        if ($LASTEXITCODE -eq 0 -and $mode -in 'true','false') { $rtp=[bool]::Parse($mode) }
-    }
+    $rtp=Get-MeasurementProtection $windows $mac
     $job=$null
     $samples=@()
     $durations=[Collections.Generic.List[double]]::new()
@@ -122,6 +229,18 @@ function Measure-MsDefenderWorkload {
         $end=[datetimeoffset]::UtcNow
         if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
     }
+    $rtpEnd=Get-MeasurementProtection $windows $mac
+    if ($inputs) {
+        $current=try { Get-DefenderInputFingerprint $InputPath } catch { $null }
+        if (-not $current -or $current.Sha256 -ne $inputs.Sha256) { throw 'Workload inputs changed during measurement.' }
+    }
+    if ($source -and $source.Sha256 -ne (Get-FileHash -LiteralPath $source.Path -Algorithm SHA256).Hash) {
+        throw 'Baseline changed during measurement.'
+    }
+    $measurement=Get-DefenderTimingSummary $durations.ToArray()
+    $measurement | Add-Member NoteProperty ElapsedMs $durations.ToArray()
+    $measurement | Add-Member NoteProperty Warmup $Warmup
+    $measurement | Add-Member NoteProperty Succeeded $true
     $resourceReview=Get-DefenderResourceReview -Samples $samples -IntervalSeconds 1
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
@@ -130,14 +249,22 @@ function Measure-MsDefenderWorkload {
             RecordDuration=($end-$start).TotalSeconds; SampleIntervalSeconds=1
             WorkloadId=$WorkloadId; WorkloadHash=$digest; RealTimeProtection=$rtp; SyntheticWorkload=$false
             Platform=[Environment]::OSVersion.VersionString; LogicalProcessors=[Environment]::ProcessorCount
+            PowerShellVersion=$PSVersionTable.PSVersion.ToString();RealTimeProtectionEnd=$rtpEnd
         }
-        WorkloadMeasurement=[pscustomobject]@{ElapsedMs=$durations.ToArray(); Succeeded=$true; Warmup=$Warmup; MedianMs=Get-DefenderMedian $durations.ToArray()}
+        WorkloadMeasurement=$measurement
         PerformanceImpactTable=@(); ResourceSamples=$samples; ResourceSummary=$resourceReview.Summary
         ResourceActivity=$resourceReview.Activity
     }
+    if ($inputs) {
+        $report.ReportMetadata | Add-Member NoteProperty InputCount $inputs.Files
+        $report.ReportMetadata | Add-Member NoteProperty InputSha256 $inputs.Sha256
+    }
     $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_Benchmark'
-    if ($baseline) {
+    if ($source) {
+        $baseline=$source.Report
         $check=Get-DefenderVerification $baseline $report
+        $check | Add-Member NoteProperty BaselineSha256 $source.Sha256
+        $check | Add-Member NoteProperty CurrentSha256 (Get-FileHash -LiteralPath $saved.JsonReport -Algorithm SHA256).Hash
         $file=[IO.Path]::ChangeExtension($saved.JsonReport,'.verification.json')
         $check | ConvertTo-Json -Depth 6 | Out-File -LiteralPath $file -Encoding utf8 -NoClobber
         Write-DefenderDashboard -Reports @($baseline,$report) -Comparison ([pscustomobject]@{Verification=$check}) -OutputPath $saved.HtmlReport -Force | Out-Null

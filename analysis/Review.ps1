@@ -22,8 +22,10 @@ function New-MsDefenderReview {
     }
     $now=[datetimeoffset]::UtcNow
     if ($ReviewBy -le $now) { throw 'ReviewBy must be in the future.' }
-    $report=Read-DefenderReport $ReportPath
-    $baseline=if ($BaselineReport) { Read-DefenderReport $BaselineReport }
+    $inputFile=Read-DefenderEvidenceInput $ReportPath
+    $report=$inputFile.Report
+    $reference=if ($BaselineReport) { Read-DefenderEvidenceInput $BaselineReport }
+    $baseline=if ($reference) { $reference.Report }
     $verification=if ($baseline) { Get-DefenderVerification $baseline $report }
     if ($Decision -eq 'Keep') {
         if ([string]::IsNullOrWhiteSpace($RollbackPlan)) { throw 'Document the rollback plan before keeping a change.' }
@@ -36,8 +38,8 @@ function New-MsDefenderReview {
     $entry=[ordered]@{
         AtUtc=$now.ToString('u'); ReviewByUtc=$ReviewBy.UtcDateTime.ToString('u')
         Ticket=$Ticket; Owner=$Owner; Decision=$Decision; Reason=$Reason; RollbackPlan=$RollbackPlan
-        ReportSha256=(Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256).Hash
-        BaselineSha256=if ($BaselineReport) { (Get-FileHash -LiteralPath $BaselineReport -Algorithm SHA256).Hash } else { $null }
+        ReportSha256=$inputFile.Sha256
+        BaselineSha256=if ($reference) { $reference.Sha256 } else { $null }
         Verification=$verification
     }
     $report | Add-Member NoteProperty Reviews ($prior+@($entry)) -Force

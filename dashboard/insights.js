@@ -38,45 +38,78 @@
   const pctCol=(title,key)=>col(title,key,percent,true,'',title+' (%)');
   const median=values=>{
     const v=values.filter(x=>number(x)!=null).sort((a,b)=>a-b),i=Math.floor(v.length/2);
-    return !v.length?null:v.length%2?v[i]:(v[i-1]+v[i])/2;
+    return !v.length?null:v.length%2?v[i]:v[i-1]+(v[i]-v[i-1])/2;
   };
 
+  function elapsedStats(times) {
+    if(!Array.isArray(times)||times.length<3||times.length>100||times.some(v=>!(number(v)>0))) return null;
+    const sorted=times.slice().sort((a,b)=>a-b),mid=median(sorted);
+    return {count:times.length,min:sorted[0],max:sorted.at(-1),median:mid,
+      mad:median(times.map(v=>Math.abs(v-mid))),p95:sorted[Math.ceil(times.length*.95)-1]};
+  }
   function verification(a,b) {
     const x=a.ReportMetadata,y=b.ReportMetadata,issues=[];
-    for(const k of ['ComputerName','WorkloadId','WorkloadHash'])
-      if(!x[k]||!y[k]||lower(x[k])!==lower(y[k])) issues.push('Missing or different '+k+'.');
-    for(const k of ['SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','Platform','LogicalProcessors'])
-      if(lower(x[k])!==lower(y[k])) issues.push('Different '+k+'.');
-    if([x,y].some(m=>!/^[a-f0-9]{64}$/i.test(m.WorkloadHash)||!m.Platform||!m.LogicalProcessors||typeof m.SyntheticWorkload!=='boolean')) issues.push('Incomplete workload identity or environment.');
-    if(x.SyntheticWorkload||y.SyntheticWorkload) issues.push('Synthetic workload.');
-    if(x.Redacted||y.Redacted) issues.push('Redacted report.');
-    if(x.RealTimeProtection!==true||y.RealTimeProtection!==true) issues.push('Protection state unknown or disabled.');
+    const string=v=>typeof v==='string'&&v.trim().length>0;
+    const positive=v=>Number.isSafeInteger(v)&&v>0;
+    const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/i.test(v);
+    for(const k of ['ComputerName','WorkloadId','WorkloadHash','Platform'])
+      if(!string(x[k])||!string(y[k])||lower(x[k])!==lower(y[k])) issues.push('Missing or different '+k+'.');
+    for(const k of ['SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','LogicalProcessors','PowerShellVersion'])
+      if((x[k]??null)!==(y[k]??null)) issues.push('Different '+k+'.');
+    for(const m of [x,y]) {
+      if(!digest(m.WorkloadHash)||!positive(m.LogicalProcessors)||(m.PowerShellVersion!=null&&!string(m.PowerShellVersion))||
+        (m.Demo!=null&&typeof m.Demo!=='boolean')) issues.push('Incomplete workload identity or environment.');
+      if(m.SyntheticWorkload!==false) issues.push('Synthetic or unknown workload.');
+      if(m.Redacted!=null&&m.Redacted!==false) issues.push('Redacted or unknown report.');
+      if(m.RealTimeProtection!==true) issues.push('Protection state unknown or disabled.');
+      if('RealTimeProtectionEnd' in m&&m.RealTimeProtectionEnd!==true) issues.push('Protection state unknown or disabled at completion.');
+      for(const k of ['TopN','MinDurationMs']) if(m[k]!=null&&(!Number.isSafeInteger(m[k])||m[k]<0)) issues.push('Invalid '+k+'.');
+    }
+    let inputs='Input identity was not recorded. Check that the task used the same files.';
+    if([x,y].some(m=>m.InputSha256!=null||m.InputCount!=null)) {
+      if(digest(x.InputSha256)&&digest(y.InputSha256)&&lower(x.InputSha256)===lower(y.InputSha256)&&
+          positive(x.InputCount)&&x.InputCount===y.InputCount) inputs=fmt(x.InputCount)+(x.InputCount===1?' input file matched.':' input files matched.');
+      else { inputs='';issues.push('Different or incomplete workload inputs.'); }
+    }
     const [left,right]=[a,b].map(r=>{
-      const w=r.WorkloadMeasurement, times=arr(w?.ElapsedMs);
-      if(w?.Succeeded!==true||w.Warmup==null||times.length<3||times.length!==w?.ElapsedMs?.length||!times.every(v=>number(v)>0))
-        issues.push('Need at least three successful timed repetitions per run.');
-      return times;
+      const w=r.WorkloadMeasurement;
+      if(w?.Succeeded!==true||!Number.isInteger(w.Warmup)||w.Warmup<0||w.Warmup>10) issues.push('Invalid warm-up count or unsuccessful operation.');
+      return elapsedStats(w?.ElapsedMs);
     });
-    if(left.length!==right.length||a.WorkloadMeasurement?.Warmup!==b.WorkloadMeasurement?.Warmup)
+    if(!left||!right) issues.push('Need 3 to 100 positive, finite elapsed times per run.');
+    if(left?.count!==right?.count||a.WorkloadMeasurement?.Warmup!==b.WorkloadMeasurement?.Warmup)
       issues.push('Different repetition or warm-up counts.');
-    const before=median(left),after=median(right);
     let status='Inconclusive',gain=null;
-    if(left.length>100||right.length>100) issues.push('Maximum of 100 timed repetitions exceeded.');
     if(!issues.length) {
-      gain=100*(before-after)/before;
-      if(gain>=5 && Math.max(...right)<Math.min(...left)) status='Faster';
-      else if(gain<=-5 && Math.min(...right)>Math.max(...left)) status='Slower';
+      gain=100*((left.median-right.median)/left.median);
+      if(!Number.isFinite(gain)) { gain=null;issues.push('Invalid elapsed time range.'); }
+      else if(gain>=5 && right.max<left.min) status='Faster';
+      else if(gain<=-5 && right.min>left.max) status='Slower';
       else issues.push('Overlapping observations or median shift below 5%.');
     }
-    return {status,before,after,gain,issues:[...new Set(issues)]};
+    return {status,left,right,gain,inputs,issues:[...new Set(issues)]};
   }
   function verifyRuns(a,b) {
     if(a.WorkloadMeasurement||b.WorkloadMeasurement) {
       const v=verification(a,b);
       main.append(panel(head('Workload verification · '+v.status,
-        'Baseline median '+duration(v.before)+'  →  current '+duration(v.after),tag('Time saved '+percent(v.gain),v.status==='Faster'?'ok':v.status==='Slower'?'bad':'warn')),
+        'Baseline median '+duration(v.left?.median)+'  →  current '+duration(v.right?.median),
+        tag(v.gain==null?'No comparable change':'Elapsed reduction '+percent(v.gain),v.status==='Faster'?'ok':v.status==='Slower'?'bad':'warn')),
         body(hint(v.issues.join(' ') || 'At least 5% median shift with no overlap in observed times.'),
-          hint('This compares elapsed time. It cannot establish that Defender caused the difference.'))));
+          hint([v.inputs,'Elapsed time alone cannot establish that Defender caused the difference.'].filter(Boolean).join(' ')))));
+      if(v.left&&v.right) {
+        const rows=[{run:'Baseline',...v.left},{run:'Current',...v.right}];
+        main.append(grid('Elapsed time distribution',rows,[
+          col('Run','run'),numCol('Timed','count'),timeCol('Minimum','min'),timeCol('Median','median'),timeCol('P95','p95'),
+          timeCol('Maximum','max'),timeCol('Median absolute deviation','mad')
+        ],{compact:true,sub:'Warm-ups excluded. P95 uses nearest rank. Median absolute deviation measures spread around the median.'}));
+        const runs=Array.from({length:Math.max(v.left.count,v.right.count)},(_,i)=>({
+          trial:i+1,first:a.WorkloadMeasurement.ElapsedMs[i],second:b.WorkloadMeasurement.ElapsedMs[i]
+        }));
+        main.append(grid('Timed repetitions',runs,[
+          numCol('Iteration','trial'),timeCol('Baseline','first'),timeCol('Current','second')
+        ],{size:6,sub:'Elapsed times in collection order. The comparison uses the full set from each run.'}));
+      }
     }
     if(!a.ResourceSummary&&!b.ResourceSummary) return;
     main.append(grid('Resource changes',metrics.map(([key,label,u])=>{
@@ -227,7 +260,7 @@
     const rejected=why=>why?' Other targets '+fmt(why.OtherTarget)+' · untimed '+fmt(why.MissingTime)+' · outside window '+fmt(why.OutsideWindow)+
       ' · skipped '+fmt(why.Skipped)+(why.Unconfirmed?' · unconfirmed '+fmt(why.Unconfirmed):'')+'.':'';
     const helperText=helper?' Helper paths in ranked processes · '+fmt(helper.ThisRun)+' from this run · '+fmt(helper.Other)+' from other paths · '+
-      fmt(helper.Unresolved)+' unresolved · '+fmt(helper.MatchedScans)+' matching file scans. '+text(helper.Method)+'.':'';
+      fmt(helper.Unresolved)+' unresolved · '+fmt(helper.MatchedScans)+(helper.MatchedScans===1?' matching file scan. ':' matching file scans. ')+text(helper.Method)+'.':'';
     main.append(grid('Generated workload',matched,[
       numCol('Rank','Rank'),numCol('Start (ms)','OffsetMs'),col('Generated file','File'),col('Process','Process'),numCol('Scan (ms)','DurationMs')
     ],{size:5,sub:[text(p.Mode),p.CustomScan?'Custom scan requested':'Background scanning',fmt(p.Files)+' files',fmt(p.Children)+' child processes',fmt(p.OverlapMs)+' ms overlap',

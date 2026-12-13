@@ -19,7 +19,7 @@ function Export-MsDefenderWorkbook {
         if ($Redact) { ConvertTo-RedactedReport $report $aliases $index } else { $report }
     })
     $sheets=[ordered]@{
-        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted')
+        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact')
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs')
@@ -68,7 +68,8 @@ function Export-MsDefenderWorkbook {
         Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
         UpdateReferences=@('KB','Mentions','SourceFile')
         Reviews=@('Ticket','Owner','Decision','Reason','AtUtc','ReviewByUtc','RollbackPlan','ReportSha256','BaselineSha256')
-        WorkloadMeasurement=@('Warmup','Succeeded','MedianMs','ElapsedMs')
+        WorkloadMeasurement=@('Warmup','Succeeded','Count','MinimumMs','MedianMs','MaximumMs','P95Ms','MadMs')
+        TimedRepetitions=@('Iteration','ElapsedMs')
         ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
     }
     # Bind only trusted, fixed columns. No report string is ever a sheet name,
@@ -80,6 +81,13 @@ function Export-MsDefenderWorkbook {
         $cab=Get-Prop $Report CABIntelligence
         switch ($Name) {
             Runs { Get-Prop $Report ReportMetadata }
+            TimedRepetitions {
+                $iteration=0
+                foreach ($time in (Get-Prop (Get-Prop $Report WorkloadMeasurement) ElapsedMs)) {
+                    $iteration++
+                    [pscustomobject]@{Iteration=$iteration;ElapsedMs=Get-ReportNumber $time}
+                }
+            }
             CpuWindows { Get-Prop (Get-Prop $Report ResourceActivity) Windows }
             WorkloadGroups { Get-Prop (Get-Prop $Report ResourceActivity) Groups }
             ASR { Get-Prop $endpoint ASR }

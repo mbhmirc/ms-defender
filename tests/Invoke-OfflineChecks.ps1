@@ -16,6 +16,7 @@ try {
     if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
     .\tests\Test-WorkloadIsolation.ps1
     .\tests\Test-Insights.ps1
+    .\tests\Test-Measurement.ps1
     .\tests\Test-SupportBundle.ps1
     .\tests\Test-AnalyzerEvidence.ps1
     .\tests\Test-CabFindings.ps1

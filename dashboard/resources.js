@@ -62,9 +62,17 @@
       main.append(panel(head(fresh?'Live · updating every '+rate+' s':'Updates stopped','Last reading · '+stamp(all.at(-1).AtMs),toggle)));
     }
     const work=r.WorkloadMeasurement;
-    if(work) main.append(panel(head(text(m.WorkloadId)+' · '+duration(median(arr(work.ElapsedMs)))+' median',
-      fmt(work.Warmup)+' warm-up runs excluded. Open a baseline in Compare runs for verification.'),
-      body(el('div','run-times',...arr(work.ElapsedMs).slice(0,100).map((v,i)=>tag((i+1)+' · '+duration(v)))))));
+    if(work) {
+      const stats=elapsedStats(work.ElapsedMs);
+      const identity=Number.isSafeInteger(m.InputCount)&&m.InputCount>0?fmt(m.InputCount)+(m.InputCount===1?' declared input file':' declared input files'):'Inputs not recorded';
+      const warmup=fmt(work.Warmup)+(work.Warmup===1?' warm-up run excluded':' warm-up runs excluded');
+      const info=[warmup,identity,m.PowerShellVersion?'PowerShell '+text(m.PowerShellVersion):null].filter(Boolean).join(' · ');
+      if(stats) main.append(panel(head(text(m.WorkloadId)+' · '+duration(stats.median)+' median',info),
+        body(el('div','run-times',...work.ElapsedMs.map((v,i)=>tag((i+1)+' · '+duration(v)))),
+          hint('Range '+duration(stats.min)+' to '+duration(stats.max)+' · P95 '+duration(stats.p95)+' · Median absolute deviation '+duration(stats.mad)),
+          hint('Open a baseline in Compare runs for verification.'))));
+      else main.append(notice('Invalid elapsed times. A workload report requires 3 to 100 positive, finite measurements.','bad'));
+    }
     if(!all.length){main.append(empty('No readings fell inside this recording. Short workloads can finish between samples.'));return;}
     const peak=all.reduce((a,p)=>Math.max(a,number(p.DefenderCpuPeak)??number(p.DefenderCpu)??-1),-1);
     main.append(el('div','metrics',
