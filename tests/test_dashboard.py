@@ -113,6 +113,28 @@ def exercise(page, demo, tmp):
     broken.write_text('{"ReportMetadata":{},"PerformanceImpactTable":[],"ResourceSamples":[null]}', encoding="utf-8")
     page.set_input_files("#files", broken)
     expect(page.locator("#message")).to_contain_text("Invalid ResourceSamples")
+    # A rejected batch must leave the report selector, page and baseline intact.
+    previous = page.get_by_label("Active report").input_value()
+    title = page.title()
+    small = {"ReportMetadata": {"Kind": "Diagnostics"}, "PerformanceImpactTable": []}
+    batch = tmp / "first.json"
+    batch.write_text(json.dumps({**small, "Endpoint": {}}), encoding="utf-8")
+    for content, label in [
+        ({"SupportBundle": {"Files": [None]}}, "SupportBundle.Files"),
+        ({"Endpoint": {"Activity": {"Events": [[]]}}}, "Activity.Events"),
+        ({"CABIntelligence": {"Settings": ["unexpected"]}}, "CABIntelligence.Settings"),
+        ({"ResourceSamples": [{"AtMs": 0, "Top": [5]}]}, "ResourceSamples.Top"),
+        ({"ResourceActivity": {"PeakAtMs": 9e15}}, "ResourceActivity.PeakAtMs"),
+        ({"ReportMetadata": []}, "full DefenderPerf"),
+        ({"SupportBundle": {"Files": [{"Bytes": {"toString": None}}]}}, "No files were added"),
+    ]:
+        broken.write_text(json.dumps({**small, **content}), encoding="utf-8")
+        page.set_input_files("#files", [batch, broken])
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text(label)
+        expect(page.get_by_label("Active report").locator("option")).to_have_count(3)
+        expect(page.get_by_label("Active report")).to_have_value(previous)
+        assert page.title() == title
     source = json.loads((demo.parent / "DefenderPerf_Demo_2.json").read_text(encoding="utf-8-sig"))
     value = '=1+2, "text" </script><img src=x onerror=alert(1)>'
     source["PerformanceImpactTable"][0]["Item"] = value

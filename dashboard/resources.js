@@ -47,19 +47,20 @@
     ],{sort:2,sub:'Means use only readings where a group and its counter were present. Process groups are based on names.'}));
   }
 
-  function resources(r) {
+  function resources(r,opts={}) {
     const m=r.ReportMetadata,s=r.ResourceSummary||{},pressure=r.ResourcePressure;
     const all=arr(r.ResourceSamples).filter(p=>number(p.AtMs)!=null && Math.abs(p.AtMs)<=8640000000000000).sort((a,b)=>a.AtMs-b.AtMs);
-    const stamp=t=>m.Redacted?'+'+duration(t):new Date(t).toISOString().replace('T',' ').slice(0,19)+' UTC';
-    if(payload.LiveRefreshSeconds && all.length) {
+    const stamp=t=>number(t)==null||Math.abs(t)>8640000000000000?'—':
+      m.Redacted?'+'+duration(t):new Date(t).toISOString().replace('T',' ').slice(0,19)+' UTC';
+    if(payload.LiveRefreshSeconds && reports.length===1 && all.length) {
       const rate=payload.LiveRefreshSeconds;
       const toggle=button('Pause live updates',()=>{
         if(refreshTimer){stopRefresh();toggle.textContent='Resume live updates';} else location.reload();
       });
       const fresh=Math.abs(Date.now()-all.at(-1).AtMs)<Math.max(30000,rate*3000);
-      if(fresh) refreshTimer=setTimeout(()=>location.reload(),rate*1000);
-      else toggle.textContent='Reload';
-      main.append(panel(head(fresh?'Live · updating every '+rate+' s':'Updates stopped','Last reading · '+stamp(all.at(-1).AtMs),toggle)));
+      if(fresh&&!opts.paused) refreshTimer=setTimeout(()=>location.reload(),rate*1000);
+      else toggle.textContent=fresh?'Resume live updates':'Reload';
+      main.append(panel(head(refreshTimer?'Live · updating every '+rate+' s':'Updates stopped','Last reading · '+stamp(all.at(-1).AtMs),toggle)));
     }
     const work=r.WorkloadMeasurement;
     if(work) {

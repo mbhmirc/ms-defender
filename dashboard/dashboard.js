@@ -721,30 +721,49 @@
     if(!a.ReportMetadata.Redacted) main.append(changes(a,b));
   }
   function validate(report) {
+    const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    if(!report?.ReportMetadata || typeof report.ReportMetadata!=='object' || report.ReportMetadata.Redacted || report.HandoffVersion ||
+    if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
-    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']) {
-      if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
-    }
-    for(const dc of [report.Endpoint?.DeviceControlPolicy,report.CABIntelligence?.DeviceControlPolicy]) {
-      if(!dc) continue;
-      for(const field of ['Sources','Rules','Groups','Entries','Descriptors']) {
-        if(!Array.isArray(dc[field])||dc[field].some(row=>!row||Array.isArray(row)||typeof row!=='object')) throw Error('Invalid device control '+field+'.');
+    const check=(parent,name,fields,required=false)=>{
+      if(parent==null) return;
+      if(!record(parent)) throw Error('Invalid '+name+' section.');
+      for(const field of fields) {
+        const rows=parent[field];
+        if(rows==null&&!required) continue;
+        if(!Array.isArray(rows)||rows.some(row=>!record(row))) {
+          throw Error('Invalid '+(name?name+'.':'')+field+' records.');
+        }
       }
+    };
+    check(report,'',[...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']);
+    for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top']);
+    for(const part of ['Endpoint','SupportBundle']) {
+      const obj=report[part];
+      check(obj,part,['Detections','Events']);
+      check(obj?.Activity,part+'.Activity',['Events','Incidents','Selections']);
+      check(obj?.Activity?.Updates,part+'.Activity.Updates',['Families','Failures']);
     }
-    for(const [name,collection] of Object.entries({LinkedEvents:eventSelection(report)?.Incidents,OperationalEvents:eventSelection(report)?.Events,ScanRows:report.ScanProfile?.Rows,FindingRows:report.CABIntelligence?.Findings,Detections:report.Endpoint?.Detections,ArchivedDetections:report.SupportBundle?.Detections,Matches:report.LoadEvidence?.Matches,ReplayMatches:report.LoadReplay?.Matches,Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
-      CpuWindows:report.ResourceActivity?.Windows,WorkloadGroups:report.ResourceActivity?.Groups,
-      EndpointMitigations:report.Endpoint?.MitigationPolicy?.Settings,CabMitigations:report.CABIntelligence?.MitigationPolicy?.Settings,
-      UpdateHistory:eventSelection(report)?.Updates?.Families,UpdateFailures:eventSelection(report)?.Updates?.Failures,EventCollection:eventSelection(report)?.Selections,
-      RuleCoverage:report.Endpoint?.ASRReview?.Rules,RuleExceptions:report.Endpoint?.ASRReview?.RuleExceptions,
-      Assignments:report.Endpoint?.ASRReview?.Reported,Checks:report.Endpoint?.Readiness?.Checks,
-      ControlledFolders:report.Endpoint?.ControlledFolders,Services:report.Endpoint?.Services,
-      Records:report.Exposure?.Records,Remediations:report.Exposure?.Remediations,
-      Sources:report.Exposure?.Inputs,SnapshotChanges:report.Exposure?.Comparison?.Changes,
-      Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
-      if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
+    for(const part of ['Endpoint','CABIntelligence']) {
+      const obj=report[part];
+      check(obj?.DeviceControlPolicy,part+'.DeviceControlPolicy',['Sources','Rules','Groups','Entries','Descriptors'],true);
+      check(obj?.MitigationPolicy,part+'.MitigationPolicy',['Settings']);
     }
+    check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory']);
+    check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
+    check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','PerformanceRows','Components','Diagnostics','Policies',
+      'Software','Packages','UpdateReferences']);
+    check(report.ScanProfile,'ScanProfile',['Rows']);
+    check(report.LoadEvidence,'LoadEvidence',['Matches']);
+    check(report.LoadReplay,'LoadReplay',['Matches']);
+    check(report.ResourceActivity,'ResourceActivity',['Windows','Groups']);
+    const peak=report.ResourceActivity?.PeakAtMs;
+    if(peak!=null&&(number(peak)==null||Math.abs(peak)>8640000000000000)) throw Error('Invalid ResourceActivity.PeakAtMs timestamp.');
+    check(report.Endpoint,'Endpoint',['ASR','ControlledFolders','Services','Firewall','FirewallRules','FirewallLog']);
+    check(report.Endpoint?.ASRReview,'Endpoint.ASRReview',['Rules','RuleExceptions','Reported']);
+    check(report.Endpoint?.Readiness,'Endpoint.Readiness',['Checks']);
+    check(report.Exposure,'Exposure',['Records','Remediations','Inputs']);
+    check(report.Exposure?.Comparison,'Exposure.Comparison',['Changes']);
     return report;
   }
   async function load(files) {
@@ -758,15 +777,25 @@
         if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
         added.push(validate(JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
       }
-      stopRefresh();
-      baseline=reports.length;
-      reports.push(...added);
-      if(added[0].SupportBundle||added[0].Exposure||added[0].ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
-        const previous=current;
-        current=reports.length-1;
-        baseline=previous;
-        go(startPage(reports[current]));
-      } else go('compare');
+      const previous={size:reports.length,current,baseline,view,paused:!refreshTimer};
+      try {
+        stopRefresh();
+        baseline=reports.length;
+        reports.push(...added);
+        const last=added.at(-1);
+        if(last.SupportBundle||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+          current=reports.length-1;
+          baseline=previous.current;
+          go(startPage(last));
+        } else go('compare');
+      } catch {
+        // A late formatting error must not leave a partial batch in the selector.
+        stopRefresh();
+        reports.length=previous.size;
+        ({current,baseline,view}=previous);
+        render({paused:previous.paused});
+        throw Error('A report could not be displayed. No files were added.');
+      }
     } catch (e) {
       message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
       message.hidden=false;
