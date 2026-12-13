@@ -15,6 +15,11 @@
     return node;
   }
   const paths = {
+    map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    resources:'M2 12h5l3-9 4 18 3-9h5',
+    fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
+    endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
+    exposure:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M12 7v5m0 4v.2',
     overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
     impact:'M3 3v18h18 M8 16v-6 M13 16V4 M18 16v-4',
     activity:'M2 12h5l3-9 4 18 3-9h5',
@@ -123,7 +128,7 @@
   function csv(rows,cols,name) {
     const quote = value => {
       let v=value==null?'':text(value);
-      if (typeof value!=='number' && /^(?:[\t\r\n]|\s*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
+      if (typeof value!=='number' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
       return '"'+v.replace(/"/g,'""')+'"';
     };
     const lines=[cols.map(c=>quote(c.csv||c.title)).join(',')];
@@ -230,7 +235,7 @@
       }
     }
     search.oninput=reset;
-    if(!compact) printable.add(printing=>{if(root.isConnected) printing?draw(active):update();});
+    if(!compact) {const updatePrint=printing=>{if(root.isConnected) printing?draw(active):update();};printable.add(updatePrint);root.dispose=()=>printable.delete(updatePrint);}
     update();
     return root;
   }
@@ -239,13 +244,14 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',activity:'Scan activity',compare:'Compare runs',exclusions:'Exclusions',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',diagnostics:'Diagnostics',exposure:'Exposure'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
-  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':'overview';
+  let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
   const label=i=>`${text(reports[i].ReportMetadata.ComputerName)} · ${dateLabel(reports[i].ReportMetadata.GeneratedAt)}`;
   function go(page,opts={}) {
     if (dialog.open) dialog.close();
+    if(page!=='resources') stopRefresh();
     view=page;
     render(opts);
     main.focus({preventScroll:true});
@@ -258,11 +264,12 @@
   }
   function render(opts={}) {
     const report=reports[current], m=report.ReportMetadata;
+    if(!visible(view,report)) view=startPage(report);
     printable.clear();
     nav.replaceChildren();
     for(const [key,value] of Object.entries(pages)) {
-      if (m.Redacted && (['exclusions','activity','diagnostics'].includes(key)||(key==='compare'&&reports.length===1))) continue;
-      if(key==='overview'||key==='exclusions') nav.append(el('h2','',key==='overview'?'Analysis':'Security'));
+      if(!visible(key,report)) continue;
+      if(!nav.children.length || key==='exclusions') nav.append(el('h2','',['exclusions','exposure','endpoint'].includes(key)?'Security':'Analysis'));
       const b=button(value,()=>go(key),'',key);
       if(key===view) b.setAttribute('aria-current','page');
       if(key==='compare' && reports.length>1) b.append(el('span','count',reports.length));
@@ -286,8 +293,10 @@
     if(report.ExclusionValidationDetails?.Executed && report.ExclusionValidationDetails.CleanupVerified!==true)
       main.append(notice('Temporary exclusion removal was not verified. Check the validation details in Diagnostics.', 'bad'));
     if(!m.Redacted && m.RealTimeProtection===false) main.append(notice('Real-time protection was reported disabled. Check the operating mode and policy in Diagnostics.', 'bad'));
-    ({overview,impact:explorer,activity,compare,exclusions,diagnostics})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,resources,compare,fleet,exclusions,endpoint,diagnostics,exposure})[view](report,opts);
   }
+
+  /*@@INSIGHTS@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -312,6 +321,12 @@
       kpi('Reported scans',fmt(scans),avg==null?'Count unavailable':duration(avg)+' per scan on average','scan','purple'),
       kpi('High impact',known?fmt(high):'—',known?`Of ${fmt(known)} rated rows · ≥ ${duration(m.HighThresholdMs??5000)}`:'No rated rows','alert','warn'),
       kpi('Real-time protection',real===true?'Enabled':real===false?'Disabled':'Unknown',m.DefenderEngine && m.DefenderEngine!=='N/A'?'Platform '+text(m.DefenderEngine):'Platform unavailable','shield',real===true?'ok':real===false?'bad':'')));
+    if(report.ResourceSummary?.Count) {
+      const s=report.ResourceSummary;
+      main.append(panel(head('Defender CPU · '+percent(s.DefenderCpuMean)+' mean · '+percent(s.DefenderCpuPeak)+' peak',
+        fmt(s.DefenderCpuSamples)+' usable readings · '+(report.ResourcePressure?.Status||'Open the timeline to inspect activity'),
+        button('View resources',()=>go('resources'),'link','next'))));
+    }
     if (!rows.length) main.append(notice('No performance rows were returned. Confirm that the workload ran during capture and check the minimum scan duration.'));
     if (rows.length) {
       const area=el('div','bars');
@@ -456,7 +471,7 @@
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
     const suppressed=arr(report.SuppressedCandidates);
-    const found=['Paths','Processes','Extensions'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
+    const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
     const validation=report.ReportMetadata.SyntheticWorkload===true;
     main.append(notice('These are review candidates. Exclusions reduce coverage. Confirm the workload, file permissions and policy owner before any change. This dashboard cannot change Defender settings.','info'));
     if(!d.Source || d.Source==='none'||d.Source==='CAB-MPLog') main.append(notice('Current exclusions could not be verified. Log mentions can be historical and policy may hide entries.'));
@@ -474,6 +489,8 @@
     main.append(candidateGrid('Review candidates',validation?[]:pending,false),
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
       grid('Discovered exclusions',found,[col('Category','category'),col('Value','value')],{filters:[['Categories',r=>r.category]],sub:'Source · '+text(d.Source),blank:'No entries visible to this report.'}));
+    if(arr(report.WithheldEvidence).length) main.append(grid('Insufficient performance evidence',report.WithheldEvidence,[
+      col('Item','Item'),timeCol('Time','DurationMs'),numCol('Share %','SharePct'),col('Reason','Reason')]));
     if (Object.keys(guidance).length) main.append(panel(head('Review guidance'),body(
       descriptions([['Contextual support',guidance.ContextualExclusionsSupported],['Local admin merge disabled',guidance.LocalAdminMergeDisabled]]),
       el('ul','',...arr(guidance.Principles).map(x=>el('li','',text(x)))),
@@ -571,8 +588,8 @@
       for(const x of added) add(area,'Added',null,x);
       for(const x of removed) add(area,'Removed',x,null);
     }
-    const saved=baseline===0&&current===1?delta:null;
-    for(const key of ['Paths','Processes','Extensions']) {
+    const saved=baseline===0&&current===1&&delta?.CABIntelligenceChanges?delta:null;
+    for(const key of ['Paths','Processes','Extensions','IpAddresses']) {
       const vals=r=>arr(r.ExclusionDiscovery?.[key]).map(x=>key==='Extensions'?'.'+text(x).replace(/^\.+/,''):x);
       setChanges('Exclusions · '+key,vals(a),vals(b),saved?.ExclusionDiscoveryChanges?.[key]);
     }
@@ -604,6 +621,7 @@
       pick('Current',current,choose)));
     const warnings=runWarnings(a,b);
     if(warnings.length) main.append(notice(warnings.join(' ')));
+    verifyRuns(a,b);
     const tabs=el('div'),target=el('div'),history=el('div','trend');
     function switchCategory(category) {
       target.replaceChildren(changeGrid(a,b,category));
@@ -634,8 +652,12 @@
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
     if(!report?.ReportMetadata || typeof report.ReportMetadata!=='object' || report.ReportMetadata.Redacted || report.HandoffVersion ||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
-    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates']) {
+    for(const key of [...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','FleetErrors']) {
       if(report[key]!=null && (!Array.isArray(report[key])||report[key].some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+key+' records.');
+    }
+    for(const [name,collection] of Object.entries({Events:report.Endpoint?.Events,ASR:report.Endpoint?.ASR,
+      Records:report.Exposure?.Records,Firewall:report.Endpoint?.Firewall,FirewallRules:report.Endpoint?.FirewallRules,FirewallLog:report.Endpoint?.FirewallLog})) {
+      if(collection!=null && (!Array.isArray(collection)||collection.some(r=>!r||typeof r!=='object'))) throw Error('Invalid '+name+' records.');
     }
     return report;
   }
@@ -650,9 +672,10 @@
         if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
         added.push(validate(JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
       }
+      stopRefresh();
       baseline=reports.length;
       reports.push(...added);
-      go('compare');
+      if(added[0].Exposure){current=baseline;baseline=0;go('exposure');} else go('compare');
     } catch (e) {
       message.textContent='Could not load reports. '+(e instanceof SyntaxError?'Invalid JSON.':e.message);
       message.hidden=false;

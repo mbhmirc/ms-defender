@@ -33,7 +33,10 @@ param(
     [switch]$AIMode,
 
     [switch]$NoOpenReport,
-    [ValidateRange(0, 900000)][int]$MinDurationMs = 0
+    [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
+    [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
+    [switch]$NoResourceSampling,
+    [switch]$IncludeDiagnostics
 )
 
 Set-StrictMode -Version Latest
@@ -136,6 +139,8 @@ if (-not (Test-IsAdministrator)) {
         $RecordingSeconds
         '-TopN'
         $TopN
+        '-SampleIntervalSeconds'
+        $SampleIntervalSeconds
         '-MinDurationMs'
         $MinDurationMs
         '-OutputRoot'
@@ -148,6 +153,8 @@ if (-not (Test-IsAdministrator)) {
         $argList += ('"{0}"' -f $scheduleRequest.StartAt.ToString('o'))
     }
 
+    if ($IncludeDiagnostics) { $argList += '-IncludeDiagnostics' }
+    if ($NoResourceSampling) { $argList += '-NoResourceSampling' }
     if ($ValidateLoad) {
         $argList += '-ValidateLoad'
         $argList += '-SyntheticWorkloadMode'
@@ -203,6 +210,9 @@ try {
         TopN             = $TopN
         MinDurationMs      = $MinDurationMs
         ReportPath       = $OutputRoot
+        SampleIntervalSeconds = $SampleIntervalSeconds
+        IncludeDiagnostics = $IncludeDiagnostics
+        NoResourceSampling = $NoResourceSampling
     }
 
     if ($scheduleRequest) {

@@ -24,7 +24,10 @@ jobs:
           persist-credentials: false
 
       - name: Check JavaScript syntax
-        run: node --check dashboard/dashboard.js
+        run: |
+          node --check dashboard/dashboard.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check dashboard/insights.js
 
       - name: Check PowerShell syntax, fixtures and workload isolation
         shell: pwsh
@@ -46,3 +49,20 @@ jobs:
           name: offline-fixture-results-${{ matrix.shell }}
           path: tests/results/ci/offline_fixture_test_result.json
           if-no-files-found: warn
+
+  windows-capture:
+    if: github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
+    name: One-off read-only capture (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record once and verify outputs without changing Defender settings
+        shell: powershell
+        run: .\tests\Test-Capture.ps1 -OutputRoot $env:RUNNER_TEMP

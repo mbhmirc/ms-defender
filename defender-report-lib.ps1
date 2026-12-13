@@ -76,9 +76,17 @@ function Convert-DisabledFlagToEnabled($Value) {
     }
 }
 
+# A saved Windows report may be reviewed on a host with a different separator.
+function Get-ReportLeaf([string]$Path) {
+    return ($Path -split '[\\/]')[-1]
+}
+
 function Get-PathDirectory([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
     try {
+        if ([IO.Path]::DirectorySeparatorChar -eq '/' -and $Path.Contains('\')) {
+            return [IO.Path]::GetDirectoryName($Path.Replace('\','/')).Replace('/','\')
+        }
         return [System.IO.Path]::GetDirectoryName($Path)
     }
     catch {
@@ -208,7 +216,7 @@ function Convert-FolderAggregateMapToRows {
         $topProcessEntry = @($entry.ProcessDurations.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1)
         $topProcessKey = if ($topProcessEntry.Count -gt 0) { [string]$topProcessEntry[0].Key } else { $null }
         $topProcessPath = if ($topProcessKey -and -not $topProcessKey.StartsWith('Image:', [System.StringComparison]::OrdinalIgnoreCase)) { $topProcessKey } else { $null }
-        $topProcessImage = if ($topProcessPath) { [IO.Path]::GetFileName($topProcessPath) } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
+        $topProcessImage = if ($topProcessPath) { (Get-ReportLeaf $topProcessPath) } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
         $shareOfObserved = if ($ObservedDurationMs -gt 0) { [math]::Round(($entry.TotalDurationMs / $ObservedDurationMs) * 100, 1) } else { 0 }
 
         [PSCustomObject]@{
@@ -411,7 +419,7 @@ function Get-DefenderTopScanContexts {
             $durationMs = Get-DurationMs -RawTicks:$RawTicks $scan
             $scanPath = if (Get-Prop $scan 'Path') { $scan.Path } elseif (Get-Prop $scan 'File') { $scan.File } elseif (Get-Prop $scan 'Process') { $scan.Process } else { '<unresolved scan target>' }
             $processPath = if (Get-Prop $scan 'ProcessPath') { $scan.ProcessPath } elseif (Get-Prop $scan 'Process') { $scan.Process } else { $null }
-            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { [IO.Path]::GetFileName($processPath) } else { $null }
+            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { (Get-ReportLeaf $processPath) } else { $null }
             $relatedFolderMap = @{}
             $commentSamples = [System.Collections.Generic.List[string]]::new()
             $scanComments = @()
@@ -450,6 +458,10 @@ function Get-DefenderTopScanContexts {
                 EstimatedImpact  = Get-ImpactLevel -DurationMs $durationMs -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
                 DurationMs       = [math]::Round($durationMs, 2)
                 Duration         = Format-Duration $durationMs
+                StartUnixMs      = $(try {
+                    $rawStart=Get-Prop $scan 'StartTime'
+                    if ($rawStart) { [datetimeoffset]::FromFileTime([long]$rawStart).ToUnixTimeMilliseconds() }
+                } catch { $null })
                 StartTimeLocal   = Convert-FileTimeValueToLocalText (Get-Prop $scan 'StartTime')
                 ScanType         = if (Get-Prop $scan 'ScanType') { $scan.ScanType } else { 'n/a' }
                 Reason           = Get-Prop $scan 'Reason'
@@ -610,7 +622,7 @@ function Get-DefenderRecommendationResult {
             $procPath = if ((Get-Prop $scan 'ProcessPath') -and $scan.ProcessPath) { $scan.ProcessPath } elseif ((Get-Prop $scan 'Process') -and $scan.Process) { $scan.Process } else { $null }
             if (-not $scanPath -or -not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:$RequireExistingProcessPath)) { continue }
 
-            $procName = [IO.Path]::GetFileName($procPath)
+            $procName = (Get-ReportLeaf $procPath)
             if (-not $procName) { $procName = $procPath }
             if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
             if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
@@ -634,6 +646,7 @@ function Get-DefenderRecommendationResult {
             $processFallback = New-RankedFallback -TierOrder 4 -Label 'Exact process fallback' -Command (Format-ExclusionProcessCommand -ProcessPath $procPath)
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopScanMs
             $suggestions.Add([PSCustomObject]@{
+                    EvidenceMs = $ms
                     Type     = 'ContextualPath'
                     Value    = "$target <= $procName"
                     Reason   = "On-access scans in this folder by $procName consumed $(Format-Duration $ms)"
@@ -661,10 +674,10 @@ function Get-DefenderRecommendationResult {
             if ($ms -lt $MediumThresholdMs) { continue }
             $procPath = if ((Get-Prop $processEntry 'Process') -and $processEntry.Process) { $processEntry.Process } elseif ((Get-Prop $processEntry 'ProcessPath') -and $processEntry.ProcessPath) { $processEntry.ProcessPath } else { continue }
             # The temporary native helper is normally gone by analysis time.
-            $isHelper = [IO.Path]::GetFileName($procPath) -in $riskCatalog.ValidationOnlyProcesses
+            $isHelper = (Get-ReportLeaf $procPath) -in $riskCatalog.ValidationOnlyProcesses
             if (-not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:($RequireExistingProcessPath -and -not $isHelper))) { continue }
 
-            $procName = [IO.Path]::GetFileName($procPath)
+            $procName = (Get-ReportLeaf $procPath)
             if (-not $procName) { $procName = $procPath }
             if ($riskCatalog.ValidationOnlyProcesses -contains $procName) {
                 $relSharePct = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
@@ -695,6 +708,7 @@ function Get-DefenderRecommendationResult {
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
 
             $suggestions.Add([PSCustomObject]@{
+                    EvidenceMs = $ms
                     Type     = 'Process'
                     Value    = $procPath
                     Reason   = "Process consumed $(Format-Duration $ms) of scan time"
@@ -782,7 +796,7 @@ function Get-DefenderRecommendationResult {
                     (Test-EligibleProcessPath -Path $recommendedFolder.TopProcessPath -RequireExistingPath:$RequireExistingProcessPath) -and
                     -not (Test-PathStartsWithAnyPrefix -Path $recommendedFolder.TopProcessPath -Prefixes $riskCatalog.DangerousPathPrefixes) -and
                     (Test-SafeSuggestedProcessPath -Path $recommendedFolder.TopProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
-                    $topProcessName = [IO.Path]::GetFileName($recommendedFolder.TopProcessPath)
+                    $topProcessName = (Get-ReportLeaf $recommendedFolder.TopProcessPath)
                     if ($topProcessName -and ($riskCatalog.DangerousProcesses -notcontains $topProcessName.ToLowerInvariant())) {
                         $contextualProcessPath = $recommendedFolder.TopProcessPath
                     }
@@ -853,7 +867,7 @@ function Get-DefenderRecommendationResult {
 
                 if ($ContextualExclusionsSupported -and
                     $hotspot[0].DominantProcessPath -and
-                    ($riskCatalog.DangerousProcesses -notcontains [IO.Path]::GetFileName($hotspot[0].DominantProcessPath)) -and
+                    ($riskCatalog.DangerousProcesses -notcontains (Get-ReportLeaf $hotspot[0].DominantProcessPath)) -and
                     (Test-EligibleProcessPath -Path $hotspot[0].DominantProcessPath) -and
                     (Test-SafeSuggestedProcessPath -Path $hotspot[0].DominantProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
                     $suppressedCommands = @(
@@ -895,6 +909,7 @@ function Get-DefenderRecommendationResult {
             if ([string]::IsNullOrWhiteSpace($command)) { continue }
 
             $suggestions.Add([PSCustomObject]@{
+                    EvidenceMs = $ms
                     Type     = $suggestionType
                     Value    = $suggestionValue
                     Reason   = $reason

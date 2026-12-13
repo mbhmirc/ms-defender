@@ -25,3 +25,6 @@ CSC*.TMP
 cab_contents.log
 DefenderDashboard*.html
 defender-workload-helper.exe
+DefenderHistory/
+DefenderDashboard_*.json
+__pycache__/

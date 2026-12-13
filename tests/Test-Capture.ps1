@@ -75,3 +75,26 @@ if ($rankedScans.Count) {
     }
     Write-Host "[PASS] ETL replay confirmed the top scan duration. Scan rows=$($rankedScans.Count)."
 }
+
+if ($report.ResourceSummary.DefenderCpuSamples -lt 3 -or $report.ResourceSummary.HostCpuSamples -lt 3 -or
+    $report.ResourceSummary.DefenderMiBSamples -lt 3 -or $report.ResourceSummary.DefenderIoMiBsSamples -lt 3) {
+    throw 'Insufficient CPU, RAM or I/O readings in the trace window.'
+}
+if (@($report.ResourceSamples | Where-Object { $_.AtMs -lt $meta.RecordingStartUnixMs -or
+    $_.AtMs -gt $meta.RecordingStartUnixMs + 1000*$meta.RecordDuration }).Count) {
+    throw 'Unexpected reading outside the recording.'
+}
+Write-Host "[PASS] Defender and host counters verified in the recording window. Samples=$($report.ResourceSummary.DefenderCpuSamples)."
+Import-Module (Join-Path $root 'MSDefender\MSDefender.psd1') -Force
+try {
+    $replay=Import-MsDefenderRecording -Path $meta.RecordingFile -OutputPath (Join-Path $dir replay) -TopN 15 -RecordingSeconds 20 -WarningAction SilentlyContinue
+    $saved=Get-Content -LiteralPath $replay.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    $scans=@($saved.PerformanceImpactTable | Where-Object Category -EQ 'Scan')
+    if ($scans.Count -ne $rankedScans.Count -or -not (Test-Path -LiteralPath $replay.HtmlReport)) { throw 'Replay mismatch' }
+    $aligned=@($saved.TopScanContexts | Where-Object { $_.StartUnixMs -ge $meta.RecordingStartUnixMs -and $_.StartUnixMs -le $meta.RecordingStartUnixMs + 22000 })
+    Write-Host "[PASS] Existing trace replayed offline. Timed scan starts in window=$($aligned.Count)."
+} catch {
+    $type=$_.Exception.GetType().Name
+    $line=$_.InvocationInfo.ScriptLineNumber
+    throw "Offline replay failed at line $line ($type). Raw evidence kept local."
+}

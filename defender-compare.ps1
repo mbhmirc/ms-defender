@@ -25,6 +25,7 @@ if (-not (Test-Path -LiteralPath $reportLib)) {
     throw "Shared report library not found: $reportLib"
 }
 . $reportLib
+. (Join-Path $scriptDir 'analysis/Verification.ps1')
 
 . (Join-Path $scriptDir 'dashboard\Export-Dashboard.ps1')
 
@@ -189,7 +190,7 @@ if (-not (Test-Path -LiteralPath $OutputPath)) {
 }
 
 $exclusionDiscovery = [ordered]@{}
-foreach ($key in 'Paths','Processes','Extensions') {
+foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
     $left = @(Get-Prop (Get-Prop $baseline 'ExclusionDiscovery') $key)
     $right = @(Get-Prop (Get-Prop $current 'ExclusionDiscovery') $key)
     $exclusionDiscovery[$key] = Get-StringSetDelta -BaselineItems $left -CurrentItems $right -Selector {
@@ -227,8 +228,8 @@ $warnings = @(
 $summary = [ordered]@{
     ComparisonWarnings       = @($warnings | Select-Object -Unique)
     ComparedAt               = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-    AddedDiscoveredItems     = @($exclusionDiscovery.Paths.Added + $exclusionDiscovery.Processes.Added + $exclusionDiscovery.Extensions.Added).Count
-    RemovedDiscoveredItems   = @($exclusionDiscovery.Paths.Removed + $exclusionDiscovery.Processes.Removed + $exclusionDiscovery.Extensions.Removed).Count
+    AddedDiscoveredItems     = @($exclusionDiscovery.Paths.Added + $exclusionDiscovery.Processes.Added + $exclusionDiscovery.Extensions.Added + $exclusionDiscovery.IpAddresses.Added).Count
+    RemovedDiscoveredItems   = @($exclusionDiscovery.Paths.Removed + $exclusionDiscovery.Processes.Removed + $exclusionDiscovery.Extensions.Removed + $exclusionDiscovery.IpAddresses.Removed).Count
     AddedSuggestions         = @($suggestionChanges.Added).Count
     RemovedSuggestions       = @($suggestionChanges.Removed).Count
     AddedSuppressedCandidates = @($suppressedChanges.Added).Count
@@ -240,6 +241,7 @@ $summary = [ordered]@{
 }
 
 $compareResult = [ordered]@{
+    Verification               = Get-DefenderVerification $baseline $current
     Summary                    = $summary
     Baseline                   = Get-SummaryBlock -Report $baseline -Path $BaselineReport
     Current                    = Get-SummaryBlock -Report $current -Path $CurrentReport

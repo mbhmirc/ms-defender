@@ -12,7 +12,7 @@ function Read-DefenderReport {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
-    foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ExclusionSuggestions','SuppressedCandidates') {
+    foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','FleetErrors') {
         if ($fields[$key] -and $null -ne $report.$key -and $report.$key -isnot [array]) {
             throw "Expected an array for $key in $Path"
         }
@@ -84,7 +84,35 @@ function ConvertTo-RedactedReport {
             $entry
         }
     )
-    return [PSCustomObject]@{ ReportMetadata=$metadata; PerformanceImpactTable=$impactRows; ExtensionHotspots=$hotspots }
+    $view = [ordered]@{ ReportMetadata=$metadata; PerformanceImpactTable=$impactRows; ExtensionHotspots=$hotspots }
+    $origin=$null
+    $samples=@(foreach ($row in (Get-Prop $Report ResourceSamples)) {
+        $at=Get-ReportNumber (Get-Prop $row AtMs)
+        if ($null -eq $at) { continue }
+        if ($null -eq $origin) { $origin=$at }
+        $point=[ordered]@{AtMs=([double]$at-$origin)}
+        foreach ($k in 'DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam','Readings','DefenderCpuPeak') {
+            $point[$k]=Get-ReportNumber (Get-Prop $row $k)
+        }
+        [pscustomobject]$point
+    })
+    if ($samples.Count) {
+        $metadata.SampleIntervalSeconds=Get-ReportNumber (Get-Prop $source SampleIntervalSeconds)
+        $view.ResourceSamples=$samples
+        $view.ResourceSummary=Get-DefenderResourceSummary $samples
+    }
+    $measurement=Get-Prop $Report WorkloadMeasurement
+    if ($measurement) {
+        $metadata.WorkloadId=Get-ReportAlias $Aliases Workload (Get-Prop $source WorkloadId)
+        $view.WorkloadMeasurement=@{
+            ElapsedMs=@(foreach ($time in (Get-Prop $measurement ElapsedMs)) { Get-ReportNumber $time })
+            Warmup=Get-ReportNumber (Get-Prop $measurement Warmup)
+        }
+    }
+    if ((Get-Prop $Report Exposure) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
+        throw 'Endpoint-only and exposure reports contain restricted data with no redacted performance view.'
+    }
+    return [PSCustomObject]$view
 }
 
 function Write-DefenderDashboard {
@@ -93,6 +121,7 @@ function Write-DefenderDashboard {
         [Parameter(Mandatory)][object[]]$Reports,
         [Parameter(Mandatory)][string]$OutputPath,
         $Comparison,
+        [int]$LiveRefreshSeconds=0,
         [switch]$Force
     )
 
@@ -106,19 +135,23 @@ function Write-DefenderDashboard {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots',
-                'ExclusionSuggestions','SuppressedCandidates') {
-                if ($report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
+                'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure',
+                'Endpoint','WorkloadMeasurement','WithheldEvidence','Exposure','FleetErrors','SourceInfo') {
+                if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
         }
     )
     $model = [ordered]@{ Reports = $views; Comparison = $Comparison }
+    if ($LiveRefreshSeconds -ge 5 -and $LiveRefreshSeconds -le 300) { $model.LiveRefreshSeconds=$LiveRefreshSeconds }
     $json = ConvertTo-Json -InputObject $model -Depth 30 -Compress -ErrorAction Stop
     # HTML parses end tags even in a non-executable JSON script element.
     $json = $json.Replace('<','\u003c').Replace('>','\u003e').Replace('&','\u0026')
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
+    $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'insights.js')).Replace("`r`n","`n")
+    $code = $code.Replace('/*@@INSIGHTS@@*/', $extra)
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($code))) }
     finally { $sha.Dispose() }
