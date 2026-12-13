@@ -1,0 +1,296 @@
+# Member provenance is shared by the direct directory reader and the archive
+# importer. Only the original archive-relative name leaves the staging layer.
+function Read-BundleDirectory([string]$Directory) {
+    $base=Get-Item -LiteralPath $Directory -Force -ErrorAction Stop
+    if ($base.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not accepted in support bundles.' }
+    $stack=[Collections.Generic.Stack[string]]::new()
+    $stack.Push($base.FullName)
+    $count=0
+    while ($stack.Count) {
+        foreach ($f in (Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop)) {
+            if (++$count -gt 4096) { throw 'Too many items in bundle.' }
+            if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not accepted in support bundles.' }
+            if ($f.PSIsContainer) { $stack.Push($f.FullName) } else { $f }
+        }
+    }
+}
+
+function Get-CabReader([string]$Leaf) {
+    switch -Regex ($Leaf) {
+        '^MPSupportEffectiveConfig\.json$' { return 'EffectiveConfig' }
+        '^MpCmdRun(?:-[\w-]+)?\.log(?:\.bak)?$' { return 'MpCmdRun' }
+        '^SecurityHealth(?:Appx|Registry)\.txt$' { return 'SecurityHealth' }
+        '^TaskSchedulerInfo-[\w-]+\.(?:log|xml|txt)$' { return 'TaskScheduler' }
+        '^(MPDetection|MPScanSkip|MPDeviceControl|MPLog)-.+\.log$' { return $Matches[1] }
+        '^(MPRegistry|WindowsProxyInfo|WdatpInfo|MPStateInfo|MPOperationalEvents|FileVersions|FltmcInfo|IFEO|WSCInfo|NetworkProtectionState|DeviceControlInfo)\.txt$' { return $Matches[1] }
+        '^MdeAadTenantIdMapping\.json$' { return 'MDE' }
+        '^MpSigStub\.log$' { return 'MpSigStub' }
+        default { return $null }
+    }
+}
+
+function Get-ExtractedCabInventory([string]$Path) {
+    $base=(Get-Item -LiteralPath $Path -Force -ErrorAction Stop).FullName.TrimEnd('/','\')
+    foreach ($f in (Read-BundleDirectory $base)) {
+        $reader=Get-CabReader $f.Name
+        $status='Inventory only'
+        $hash=$null
+        if (-not $f.Length) { $status='Empty' }
+        elseif ($reader) {
+            $status='CAB parser'
+            try { $hash=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
+            catch { $status='Unreadable or malformed' }
+        }
+        [pscustomobject]@{
+            File=$f.FullName.Substring($base.Length+1).Replace('\','/');Location=$f.FullName
+            Parser=$reader;Status=$status;Sha256=$hash;Bytes=$f.Length;Nested=$false
+            ModifiedUtc=$f.LastWriteTimeUtc.ToString('o')
+        }
+    }
+}
+
+# Standard excerpts are built from controlled labels and bounded numeric
+# observations. Attempting to remove every possible secret from a raw string
+# with regular expressions can expose unrecognised values.
+function Add-CabFindings {
+    param([Collections.IDictionary]$Intel,[object[]]$Inventory,[string]$RedactionLevel)
+    $observations=[Collections.Generic.List[object]]::new()
+    $files=[Collections.Generic.List[object]]::new()
+    $health=[Collections.Generic.List[string]]::new()
+    $sensor=[Collections.Generic.List[string]]::new()
+    $proxy=[Collections.Generic.List[string]]::new()
+    $hints=[ordered]@{}
+    $failures=0
+    $disabled=0
+    $truncated=0
+    $standard=$RedactionLevel -eq 'Standard'
+    function Add-Observation {
+        param([string]$Key,[string]$Severity,[string]$Category,[string]$Summary,
+            [string]$Label,[string]$Next,[int]$Line=0,[string]$Text='',[int]$Count=1)
+        if ($observations.Count -ge 500) { $limits.Omitted++;return }
+        $excerpt=if ($standard -or -not $Text) { $Label } else { $Text.Substring(0,[Math]::Min(300,$Text.Length)) }
+        $observations.Add([pscustomobject][ordered]@{
+            SchemaVersion=1;FindingId=$Key;Severity=$Severity;Category=$Category;Summary=$Summary
+            SourceFile=$entry.File;SourceHash=$entry.Sha256;Parser=$parser
+            EvidenceType='Recorded evidence';Line=if ($Line -gt 0) { $Line } else { $null }
+            RawExcerpt=$excerpt;Count=$Count;NextStep=$Next
+        })
+    }
+    $limits=@{Omitted=0}
+    $readers=@{}
+    foreach ($entry in $Inventory) {
+        $leaf=($entry.File -split '/')[-1]
+        $parser=if (-not $entry.Nested) { Get-CabReader $leaf }
+        $state=switch ($entry.Status) {
+            'CAB parser' { 'Parsed' }
+            'Analysed' { 'Parsed' }
+            'Expanded' { 'Parsed' }
+            'Unreadable or malformed' { 'Failed' }
+            'Conflicting snapshots' { 'Conflict' }
+            'Inventory only' { 'Unsupported' }
+            default { $entry.Status }
+        }
+        $item=[pscustomobject]@{
+            File=$entry.File;Bytes=$entry.Bytes;ModifiedUtc=$entry.ModifiedUtc;Sha256=$entry.Sha256
+            Parser=if ($parser) { $parser } elseif ($entry.Parser) { $entry.Parser } else { 'Inventory' }
+            ParserStatus=$state
+        }
+        $files.Add($item)
+        if (-not $parser -or $state -notin 'Parsed','Line count only' -or -not $entry.Location) {continue}
+        # Only the shared parser's chosen singleton may explain a projected
+        # state. Duplicate sources do not inherit another member's finding.
+        if ($parser -in 'EffectiveConfig','MPStateInfo','NetworkProtectionState','DeviceControlInfo','WSCInfo','FileVersions','MDE','IFEO','FltmcInfo') {
+            if ($readers.ContainsKey($parser)) { $item.ParserStatus='Additional snapshot';continue }
+            $readers[$parser]=$entry.File
+        }
+        if ($parser -eq 'EffectiveConfig') {
+            if (-not $Intel['EffectiveConfig']) {
+                $item.ParserStatus='Failed'
+                Add-Observation 'EffectiveConfig.ParseFailed' 'Warning' 'Configuration' 'The effective settings file could not be read.' 'Invalid settings' 'Check the file format and collect a fresh support package.'
+                continue
+            }
+            foreach ($flag in 'RealTimeProtectionEnabled','BehaviorMonitoringEnabled','IOAVProtectionEnabled','ScriptScanningEnabled') {
+                $v=Get-Prop $Intel['EffectiveConfig'] $flag
+                if ($v -is [bool] -and -not $v) {
+                    Add-Observation "EffectiveConfig.$flag.Disabled" 'High' 'Protection' "$flag was false at collection." "$flag = false" 'Verify the current state and the management source before acting.'
+                }
+            }
+            continue
+        }
+        if ($parser -eq 'MPStateInfo') {
+            $stateInfo=$Intel['HealthState']
+            $threatCount=Get-Prop $stateInfo ThreatCount
+            if ($threatCount -gt 0) {
+                Add-Observation 'MPStateInfo.ThreatsPresent' 'Warning' 'Antivirus' 'Threats were counted in the saved state.' "Threats $threatCount" 'Check linked detection and action records for the outcome.' -Count $threatCount
+            }
+            $rt=Get-Prop $stateInfo RealtimeMonitorEnabled
+            if ($rt -is [bool] -and -not $rt) {
+                Add-Observation 'MPStateInfo.RealtimeDisabled' 'High' 'Protection' 'The saved state explicitly lists real-time monitoring as disabled.' 'Realtime monitor disabled' 'Check the current antivirus mode and effective management policy.'
+            }
+            continue
+        }
+        if ($parser -eq 'NetworkProtectionState') {
+            $mode=Get-Prop $Intel['NetworkProtection'] Mode
+            $toggles=Get-Prop $Intel['NetworkProtection'] DisabledFeatureCount
+            if ($mode -in 'Audit','Off','Disabled') {
+                Add-Observation 'NetworkProtection.NonBlockingMode' 'Info' 'Network' 'The saved network protection mode was non-blocking.' "Mode $mode" 'Compare the setting with the intended deployment stage.'
+            }
+            if ($toggles -gt 0) {
+                Add-Observation 'NetworkProtection.DisabledFeatureToggles' 'Info' 'Network' 'Network feature flags included disable markers.' "Markers $toggles" 'Review the platform version and feature state before interpreting internal switches.' -Count $toggles
+            }
+            continue
+        }
+        if ($parser -eq 'WSCInfo' -and @($Intel['SecurityCenterProducts']).Count -gt 1) {
+            Add-Observation 'SecurityCenter.MultipleProductsRegistered' 'Info' 'Registration' 'Security Center lists multiple products.' 'Multiple registrations' 'Check which provider is active and look for stale registrations.'
+        }
+        if ($parser -eq 'IFEO' -and $Intel['IFEODebuggerHijacks']) {
+            Add-Observation 'IFEO.DebuggerEntriesPresent' 'Warning' 'Diagnostics' 'The snapshot contains debugger registrations.' 'Debugger entries' 'Confirm their ownership and purpose with the endpoint team.'
+        }
+        if ($parser -eq 'MDE' -and $Intel['MDEOnboarding']) {
+            Add-Observation 'MDE.OnboardingMetadataPresent' 'Info' 'Sensor' 'Onboarding metadata was found.' 'Tenant mapping present' 'Check current sensor status separately.'
+        }
+        if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPScanSkip','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents','MpSigStub') { continue }
+        $lineNo=0
+        $counts=@{}
+        $first=@{}
+        $lastTask=$false
+        $read=$null
+        try {
+            $read=[IO.File]::OpenText($entry.Location)
+            while ($null -ne ($raw=$read.ReadLine())) {
+                if (++$lineNo -gt 100000) { $truncated++; $item.ParserStatus='Sampled';break }
+                $line=$raw.Replace("`0",'').Trim()
+                if (-not $line) { continue }
+                if ($line.Length -gt 8192) { $line=$line.Substring(0,8192) }
+                $key=$null
+                $label=$null
+                switch ($parser) {
+                    'MpCmdRun' {
+                        if ($line -match '\b(?:failed|failure|error)\b|\b(?:hr|hresult|errorcode)\s*[:=]\s*0x[8-9a-f][0-9a-f]{7}\b') {
+                            $code=if ($line -match '\b0x[8-9a-f][a-f0-9]{7}\b') { $Matches[0] }
+                            if ($code -or $line -notmatch '\b(?:no (?:error|failure)|(?:error|failure|failed)(?: code)?\s*[:=]\s*(?:0x)?0+\b|(?:hr|hresult)\s*[:=]\s*(?:0x)?0+\b)') {
+                                $key='MpCmdRun.FailuresPresent'
+                                $label="Command failure marker $code".Trim()
+                                $failures++
+                            }
+                        }
+                    }
+                    'SecurityHealth' {
+                        if ($line -match '^(?:Status|LastHealthCheck|Version|OnboardingState|PackageFullName|ServiceName)\s*[:=]') {
+                            if ($health.Count -lt 50) { $health.Add(($line -split '\s*[:=]',2)[0]) }
+                            $key='SecurityHealth.SignalsPresent';$label='Registration field present'
+                        }
+                    }
+                    'WdatpInfo' {
+                        if ($line -match '^(MDE onboarding state|Sense service running|Connectivity health|OnboardingState|Status|ServiceName)\b') {
+                            if ($sensor.Count -lt 50) { $sensor.Add($Matches[1]) }
+                        }
+                        if ($line -match '\b(?:failed|warning|unhealthy|stopped|denied)\b') {
+                            $key='MDE.HealthWarningSignals';$label='Sensor warning marker'
+                        }
+                    }
+                    'WindowsProxyInfo' {
+                        if ($line -match '^(WinHTTP proxy|Proxy bypass|Auto config URL|ProxyServer|AutoConfigURL|Proxy Server\(s\)|ProxyPacUrl)\s*(?::|REG_SZ)\s*\S+') {
+                            if ($proxy.Count -lt 50) { $proxy.Add($Matches[1]) }
+                            $key='Connectivity.ProxyConfigurationPresent';$label='Proxy field present'
+                        }
+                    }
+                    'TaskScheduler' {
+                        if ($line -match '(?:TaskName\s*:|<(?:Name|URI)>)') { $lastTask=$line -match 'Windows Defender|Microsoft Defender' }
+                        if ($lastTask -and $line -match '(?:^State\s*:\s*Disabled\b|<State>\s*Disabled\s*</State>|<Enabled>\s*false\s*</Enabled>)') {
+                            $disabled++
+                            $key='TaskScheduler.DefenderTaskWarnings';$label='Disabled task marker'
+                        }
+                    }
+                    'MPRegistry' {
+                        if ($line -match '^"?(DisableLocalAdminMerge|MAPSReporting|CloudBlockLevel|PUAProtection|DisableRealtimeMonitoring|DisableBehaviorMonitoring|DisableScriptScanning|DisableIOAVProtection|HideExclusionsFromLocalAdmins)"?\s*(?:REG_DWORD\s+|=dword:)(0x[0-9a-f]{1,8}|[a-f0-9]{1,8})$') {
+                            $name=$Matches[1];$value=$Matches[2]
+                            if ($hints.Contains($name) -and $hints[$name] -ne $value) { $hints[$name]='Conflicting values' }
+                            else { $hints[$name]=$value }
+                            if ($name -match '^Disable(?!Local)' -and $value -match '^(?:0x)?0*1$') {
+                                $key='MPRegistry.DisableFlag';$label="$name recorded as 1"
+                            }
+                        }
+                    }
+                    'MPScanSkip' {
+                        if ($line -match 'Reason\[') { $key='ScanSkips.Present';$label='Skip reason recorded' }
+                    }
+                    'MPDetection' {
+                        if ($line -match '\b(?:threat|detection|quarantine)\b' -and $line -notmatch '\b(?:no threats?|no detection)\b') {
+                            $key='Detections.Present';$label='Detection log reference'
+                        }
+                    }
+                    'MPDeviceControl' {
+                        if ($line -match 'fDeviceControlPolicyPresent\[0\]') { $key='DeviceControl.PolicyMissing';$label='Policy present = 0' }
+                    }
+                    'MPLog' {
+                        if ($line -match 'Dynamic signature dropped') { $key='MPLog.DynamicSignatureDrops';$label='Dynamic signature drop' }
+                        elseif ($line -match 'EstimatedImpact:') { $key='MPLog.ImpactRecordsPresent';$label='Estimated impact' }
+                    }
+                    'MPOperationalEvents' {
+                        if ($line -match 'used cloud protection to get additional security intelligence') { $key='MPOperationalEvents.CloudProtectionUsed';$label='Cloud intelligence event' }
+                    }
+                    'MpSigStub' {
+                        if ($line -match '\b(?:warning|failed|failure)\b|\b0x[89a-f][0-9a-f]{7}\b') {
+                            $key='MpSigStub.WarningSignals';$label='Update warning'
+                        }
+                    }
+                }
+                if ($key) {
+                    if (-not $first.ContainsKey($key)) { $first[$key]=@{Line=$lineNo;Text=$line;Label=$label} }
+                    $counts[$key]+=1
+                }
+            }
+        } catch { $item.ParserStatus='Failed' }
+        finally { if ($read) { $read.Dispose() } }
+        foreach ($key in ($counts.Keys | Sort-Object)) {
+            $definition=$script:CabObservations[$key]
+            $argsForFinding=$first[$key]
+            Add-Observation $key $definition[0] $definition[1] $definition[2] -Next $definition[3] -Count $counts[$key] @argsForFinding
+        }
+    }
+    $Intel['SchemaVersion']=2
+    $Intel['Redaction']=[pscustomobject]@{Level=$RedactionLevel;Applied=$standard;Scope='Finding excerpts only'}
+    $Intel['Findings']=@($observations | Sort-Object @{Expression={@('High','Warning','Info').IndexOf($_.Severity)}},FindingId,SourceFile)
+    if ($health.Count) { $Intel['SecurityHealth']=[pscustomobject]@{Signals=$health.ToArray()} }
+    if ($sensor.Count) { $Intel['MDEHealth']=[pscustomobject]@{Signals=$sensor.ToArray()} }
+    if ($proxy.Count) { $Intel['WindowsProxy']=[pscustomobject]@{Signals=$proxy.ToArray()} }
+    if ($hints.Count) { $Intel['RegistryPolicyHints']=[pscustomobject]$hints }
+    if (@($files | Where-Object Parser -eq 'MpCmdRun').Count) { $Intel['MpCmdRunLogs']=[pscustomobject]@{FailureEventCount=$failures} }
+    if (@($files | Where-Object Parser -eq 'TaskScheduler').Count) { $Intel['ScheduledTasks']=[pscustomobject]@{DisabledSignalCount=$disabled} }
+    $coverage=@(foreach ($group in ($files | Group-Object Parser | Sort-Object Name)) {
+        [pscustomobject]@{
+            Parser=$group.Name;MatchedFileCount=$group.Count
+            ParsedFileCount=@($group.Group | Where-Object ParserStatus -eq 'Parsed').Count
+            FailedFileCount=@($group.Group | Where-Object ParserStatus -eq 'Failed').Count
+            HashedFileCount=@($group.Group | Where-Object Sha256).Count
+        }
+    })
+    $parsed=@($files | Where-Object ParserStatus -eq 'Parsed').Count
+    $failed=@($files | Where-Object ParserStatus -eq 'Failed').Count
+    $unsupported=@($files | Where-Object ParserStatus -eq 'Unsupported').Count
+    $Intel['Manifest']=[pscustomobject]@{
+        FileCount=$files.Count;Files=$files.ToArray();ParserCoverage=$coverage
+        FailedFileCount=$failed;ParsedFileCount=$parsed;UnsupportedFileCount=$unsupported
+        SkippedFileCount=$files.Count-$failed-$parsed-$unsupported
+        HashedFileCount=@($files | Where-Object Sha256).Count
+        OmittedFindings=$limits.Omitted;LineLimitedFiles=$truncated
+    }
+}
+
+# Text signals record what was printed. They do not establish current status.
+$script:CabObservations=@{
+    'MpCmdRun.FailuresPresent'=@('Warning','Commands','Defender command logs contain failure markers.','Check the error code, operation and any later success in the same log.')
+    'SecurityHealth.SignalsPresent'=@('Info','Registration','Windows Security reported registration fields.','Check the app and service status if the Windows Security view is stale.')
+    'MDE.HealthWarningSignals'=@('Warning','Sensor','A sensor diagnostic contains warning markers.','Compare the sensor service and Client Analyzer connectivity results.')
+    'Connectivity.ProxyConfigurationPresent'=@('Info','Network','The package contains proxy fields.','Check the machine and service proxy contexts separately.')
+    'TaskScheduler.DefenderTaskWarnings'=@('Warning','Maintenance','A Defender scheduled task was marked disabled.','Check the assigned scan schedule and last successful run.')
+    'MPRegistry.DisableFlag'=@('Info','Configuration','A registry export includes a disable flag.','Compare this historical hint with the effective setting and its source.')
+    'ScanSkips.Present'=@('Info','Performance','The scan log contains skip reasons.','Check reason counts and exclusions before interpreting a gap in scan data.')
+    'Detections.Present'=@('Info','Antivirus','A detection log mentions a threat or response.','Use linked Operational events to verify the result.')
+    'DeviceControl.PolicyMissing'=@('Info','Device control','A device control record reported no policy.','Compare the snapshot with the intended device scope.')
+    'MPLog.DynamicSignatureDrops'=@('Info','Intelligence','The engine recorded dynamic signature drops.','Review nearby cloud intelligence events and the update timeline.')
+    'MPLog.ImpactRecordsPresent'=@('Info','Performance','Engine logs contain estimated impact records.','Use a comparable recording to measure actual scan durations.')
+    'MPOperationalEvents.CloudProtectionUsed'=@('Info','Intelligence','The log records a cloud intelligence request.','Check its time against the investigation window.')
+    'MpSigStub.WarningSignals'=@('Warning','Intelligence','The signature update log contains warning markers.','Look for a later successful update and verify intelligence age.')
+}

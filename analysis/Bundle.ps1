@@ -36,18 +36,6 @@ function Get-BundleParser([string]$Name) {
     }
 }
 
-function Read-BundleDirectory([string]$Directory) {
-    $stack=[Collections.Generic.Stack[string]]::new()
-    $stack.Push($Directory)
-    $count=0
-    while ($stack.Count) {
-        foreach ($f in (Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop)) {
-            if (++$count -gt 4096) { throw 'Too many items in bundle.' }
-            if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not accepted in support bundles.' }
-            if ($f.PSIsContainer) { $stack.Push($f.FullName) } else { $f }
-        }
-    }
-}
 
 function Expand-DefenderCab {
     # Validate the cabinet member table before handing a single local cabinet
@@ -183,6 +171,7 @@ function Import-MsDefenderSupportBundle {
             }
         }
         $row=[pscustomobject]@{File=$name;Bytes=$Entry.Length;Scenario=Get-AnalyzerScenario $name
+            Sha256=$null;Nested=$Nested;ModifiedUtc=if ($Zip) { $Entry.LastWriteTime.UtcDateTime.ToString('o') } else { $Entry.LastWriteTimeUtc.ToString('o') }
             Parser=$parser;Status='Inventory only';Signals=$null;Location=$null}
         $inventory.Add($row)
         if ($parser -eq 'Inventory only') { return }
@@ -202,6 +191,7 @@ function Import-MsDefenderSupportBundle {
         if ($Zip) { [IO.File]::SetLastWriteTimeUtc($target,$Entry.LastWriteTime.UtcDateTime) }
         else { [IO.File]::SetLastWriteTimeUtc($target,$Entry.LastWriteTimeUtc) }
         $row.Location=$target
+        $row.Sha256=(Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash
         $row.Status='Selected'
         if ($parser -eq 'Embedded CAB') {
             if ($state.Cab) { throw 'Separate multiple support cabinets before analysing them.' }
@@ -274,8 +264,8 @@ function Import-MsDefenderSupportBundle {
             }
         }
         $issues=@()
-        $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -WarningVariable issues -WarningAction SilentlyContinue
         $details=Get-SupportBundleDetails $inventory
+        $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -WarningVariable issues -WarningAction SilentlyContinue
         $details | Add-Member NoteProperty ParseWarnings (@($issues).Count)
         $report=[pscustomobject]@{
             ReportMetadata=[pscustomobject]@{Kind='Support'; SchemaVersion=3; ComputerName=$SourceHost

@@ -371,6 +371,40 @@
         {sort:11,filters:[['Severity',r=>r.Severity],['Operating systems',r=>r.OS],['Vendors',r=>r.Vendor]]}));
   }
 
+  function showMember(row,cab) {
+    const related=arr(cab.Findings).filter(x=>x.SourceFile===row.File);
+    detail(text(row.File),
+      descriptions([['Reader',row.Parser],['Result',row.Status??row.ParserStatus],['Bytes',row.Bytes],
+        ['Member time (UTC)',row.ModifiedUtc],['SHA-256',row.Sha256??'No digest available'],['Observed',row.Signals]]),
+      related.length&&group('Findings from this member',...related.map(x=>
+        button(text(x.FindingId),()=>showFinding(x,cab),'link'))));
+  }
+  function showFinding(x,cab) {
+    const source=arr(cab.Manifest?.Files).find(f=>f.File===x.SourceFile);
+    detail(text(x.Summary),descriptions([['Priority',x.Severity],['Finding',x.FindingId],['Reader',x.Parser],
+      ['Evidence',x.RawExcerpt],['Occurrences',x.Count],['Member',x.SourceFile],['Source line',x.Line],['SHA-256',x.SourceHash]]),
+      x.NextStep&&group('Next check',el('p','',text(x.NextStep))),
+      source&&button('Inspect source member',()=>showMember(source,cab),'link','open'));
+  }
+  function showSupportFindings(cab,includeInventory=false) {
+    const rows=arr(cab.Findings),manifest=cab.Manifest||{},coverage=arr(manifest.ParserCoverage);
+    if(rows.length) main.append(grid('Support findings',rows,[
+      col('Priority','Severity',v=>tag(text(v),v==='High'?'bad':v==='Warning'?'warn':'info')),
+      openCol('Observation','Summary',x=>showFinding(x,cab)),col('Area','Category'),
+      numCol('Count','Count'),col('Source','SourceFile'),col('Evidence','RawExcerpt')],
+      {size:6,sub:'Select an observation for its source, recorded evidence and next check. Historical signals may have changed.',
+        filters:[['Finding priority',x=>x.Severity],['Finding area',x=>x.Category]]}));
+    if(manifest.OmittedFindings||manifest.LineLimitedFiles) main.append(notice(
+      fmt(manifest.OmittedFindings)+' findings omitted. '+fmt(manifest.LineLimitedFiles)+' logs reached the reading limit.'));
+    if(coverage.length) main.append(grid('Reader coverage',coverage,[
+      col('Reader','Parser'),numCol('Members','MatchedFileCount'),numCol('Parsed','ParsedFileCount'),
+      numCol('Failed','FailedFileCount'),numCol('Hashed','HashedFileCount')],
+      {size:6,sub:fmt(manifest.HashedFileCount)+' of '+fmt(manifest.FileCount)+' members have SHA-256 digests. A digest identifies file content. Partial reads and metadata have separate inventory results.'}));
+    if(includeInventory&&arr(manifest.Files).length) main.append(grid('File inventory',arr(manifest.Files),[
+      openCol('Member','File',x=>showMember(x,cab)),col('Reader','Parser'),col('Result','ParserStatus'),
+      numCol('Bytes','Bytes'),col('SHA-256','Sha256',v=>v?text(v).slice(0,12)+'…':'—')],
+      {filters:[['Inventory results',x=>x.ParserStatus]],sub:'Select a member to inspect its complete digest and linked observations.'}));
+  }
   function support(r) {
     const s=r.SupportBundle||{},m=r.ReportMetadata,cab=r.CABIntelligence||{};
     const files=arr(s.Files),checks=arr(s.Findings);
@@ -393,6 +427,7 @@
       kpi('Onboarding IDs',s.OnboardingOrgMatches==null?'Unknown':s.OnboardingOrgMatches?'Match':'Mismatch','Current vs policy organisation','shield',s.OnboardingOrgMatches===false?'bad':'')));
     if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
     if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
+    showSupportFindings(cab);
     if(checks.length) main.append(grid('Client Analyzer findings',checks,[
       col('Severity','severity',v=>tag(text(v),lower(v)==='error'?'bad':lower(v)==='warning'?'warn':'info')),
       col('Category','category'),col('ID','Id'),openCol('Check','check',x=>detail(text(x.check),group('Result',el('pre','',text(x.checkresult))),group('Guidance from archive',el('pre','',text(x.guidance))))),
@@ -414,7 +449,8 @@
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
     if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),col('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),col('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
     if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
-    main.append(grid('File inventory',files,[col('Member','File'),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
+    main.append(grid('File inventory',files,[openCol('Member','File',x=>showMember(x,cab)),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status'),
+      col('SHA-256','Sha256',v=>v?text(v).slice(0,12)+'…':'—')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Select a member for its full digest and findings. Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
     if(Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
   }
   function showOrigins(rows) {

@@ -199,7 +199,7 @@ function Get-SupportBundleDetails {
     if (-not $ambiguous -and $onboard.Count -eq 2) { $match=(@($onboard.Values | Sort-Object -Unique).Count -eq 1) }
     [pscustomobject]@{
         Options=$options.ToArray()
-        Files=@($Inventory | Select-Object File,Bytes,Scenario,Parser,Status,Signals)
+        Files=@($Inventory | Select-Object File,Bytes,ModifiedUtc,Sha256,Scenario,Parser,Status,Signals)
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
         Detections=$detections.ToArray()
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()

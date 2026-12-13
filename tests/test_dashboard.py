@@ -162,6 +162,7 @@ def insights(page, root):
         ("exposure", "Exposure", "Update editor"),
         ("review", "Resources", "Case 125"),
         ("support", "Support bundle", "Exclusion provenance"),
+        ("cab-findings", "Support bundle", "Support findings"),
         ("generated", "Scan performance", "Generated workload"),
         ("unmatched", "Scan performance", "Generated workload"),
         ("detection", "Endpoint", "Defender detections and responses"),
@@ -174,6 +175,25 @@ def insights(page, root):
         page.goto((root / (filename + ".html")).as_uri())
         expect(page.locator("h1")).to_have_text(title)
         expect(page.locator("main")).to_contain_text(evidence)
+        if filename == "cab-findings":
+            findings = page.get_by_role("table", name="Support findings", exact=True)
+            page.get_by_label("Finding priority", exact=True).select_option("Warning")
+            expect(findings).not_to_contain_text("BehaviorMonitoringEnabled")
+            findings.get_by_text("Defender command logs contain failure markers.", exact=True).click()
+            dialog = page.locator("dialog")
+            for value in ("0x80070643", "MpCmdRun.log", "Source line", "SHA-256", "later success"):
+                expect(dialog).to_contain_text(value)
+            expect(dialog).not_to_contain_text("customer.zip")
+            page.keyboard.press("Escape")
+            page.get_by_label("Search file inventory").fill("MpCmdRun.log")
+            inventory = page.get_by_role("table", name="File inventory")
+            expect(inventory.locator("tbody tr")).to_have_count(1)
+            inventory.get_by_text("MpCmdRun.log", exact=True).click()
+            expect(dialog).to_contain_text("SHA-256")
+            expect(dialog).to_contain_text("MpCmdRun.FailuresPresent")
+            page.keyboard.press("Escape")
+            expect(page.get_by_role("table", name="Reader coverage")).to_contain_text("MpCmdRun")
+            expect(page.locator("img")).to_have_count(0)
         if filename in ("detection", "event-zip"):
             events = page.get_by_role("table", name="Defender detections and responses")
             expect(events).to_contain_text("EICAR_Test_File")

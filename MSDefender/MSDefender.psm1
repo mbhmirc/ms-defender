@@ -254,10 +254,11 @@ function Get-MsDefenderRecommendationResult {
 function Get-MsDefenderCabIntelligence {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$ExtractedDirectory
+        [Parameter(Mandatory)][string]$ExtractedDirectory,
+        [ValidateSet('Standard','None')][string]$RedactionLevel='Standard'
     )
 
-    Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $ExtractedDirectory
+    Get-DefenderCabIntelligenceFromExtractedDirectory @PSBoundParameters
 }
 
 Export-ModuleMember -Function `

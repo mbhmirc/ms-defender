@@ -1004,16 +1004,22 @@ function Get-NormalizedTextLines([string]$Path) {
 
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
+. (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')
 
 function Get-DefenderCabIntelligenceFromExtractedDirectory {
     param(
-        [Parameter(Mandatory)][string]$ExtractedDirectory
+        [Parameter(Mandatory)][string]$ExtractedDirectory,
+        [ValidateSet('Standard','None')][string]$RedactionLevel='Standard',
+        [object[]]$EvidenceInventory
     )
 
     if (-not (Test-Path -LiteralPath $ExtractedDirectory -PathType Container)) {
         throw "Extracted CAB directory not found: $ExtractedDirectory"
     }
 
+    if (-not $PSBoundParameters.ContainsKey('EvidenceInventory')) {
+        $EvidenceInventory=@(Get-ExtractedCabInventory $ExtractedDirectory)
+    }
     $cabIntel = [ordered]@{}
     $settingsEvidence = @()
     $effectiveLists = @()
@@ -1057,7 +1063,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
                 DisableScriptScanning         = $disableScriptScanning
             }
         }
-        catch { Write-Warning "Could not parse effective config JSON: $_" }
+        catch { Write-Warning 'Could not parse effective config JSON.' }
     }
 
     $fileVersionsFile = Get-ChildItem -LiteralPath $ExtractedDirectory -Filter 'FileVersions.txt' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1102,7 +1108,9 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
 
         foreach ($statusEntry in $statusPhrases.GetEnumerator()) {
-            $healthState[$statusEntry.Key] = $mpStateContent -match [regex]::Escape($statusEntry.Value)
+            $on=$mpStateContent -match [regex]::Escape($statusEntry.Value)
+            $off=$mpStateContent -match [regex]::Escape(($statusEntry.Value -replace ' enabled$',' disabled'))
+            $healthState[$statusEntry.Key] = if ($on -ne $off) { $on } else { $null }
         }
 
         if ($healthState.Count -gt 0) {
@@ -1284,7 +1292,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $uniqueProducts = [System.Collections.Generic.List[object]]::new()
         $seenProducts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($product in $rawProducts) {
-            $productKey = '{0}|{1}|{2}' -f $product.DisplayName, $product.ProductPath, $product.ProductState
+            $productKey = '{0}|{1}|{2}' -f $product.DisplayName, (Get-Prop $product ProductPath), (Get-Prop $product ProductState)
             if ($seenProducts.Add($productKey)) {
                 $uniqueProducts.Add($product)
             }
@@ -1560,5 +1568,6 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     $cabIntel['ExclusionEvidence']=$origin.Evidence
     $cabIntel['ChangeHistory']=$origin.History
     $cabIntel['PolicySummary']=$origin.Summary
+    Add-CabFindings -Intel $cabIntel -Inventory $EvidenceInventory -RedactionLevel $RedactionLevel
     return [PSCustomObject]$cabIntel
 }

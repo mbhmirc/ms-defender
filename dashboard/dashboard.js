@@ -541,6 +541,7 @@
       kpi('Network protection',text(cab.NetworkProtection?.Mode),'Reported mode','shield'),
       kpi('Skipped scans',fmt(cab.ScanSkips?.TotalSkipped),'In available CAB logs','scan','purple'),
       kpi('Detection records',Array.isArray(cab.RecentDetections)?fmt(cab.RecentDetections.length):'—','Log matches, not a threat count','alert','warn')));
+    if(!report.SupportBundle) showSupportFindings(cab,true);
     if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
       col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
     if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(grid('Estimated process impact',cab.MPLogHighlights.ImpactRecords,[
@@ -549,7 +550,7 @@
     if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const {Settings,ExclusionEvidence,ChangeHistory,...other}=cab;
+    const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,...other}=cab;
     const rows=[...flatten(other),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
