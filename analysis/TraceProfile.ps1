@@ -39,9 +39,10 @@ function Get-DefenderScanProfile {
         $type=[string](Get-Prop $scan ScanType)
         $reason=[string](Get-Prop $scan SkipReason)
         $valid=$null -ne $ticks -and [string]$ticks -match '^\d{1,18}$'
-        $state=if ($type -in 'Skipped','SkippedScan','ScanSkipped' -or $reason -in 'Optimization','Excluded','Exclusion','Skipped') {
+        $disposition=Get-DefenderScanState $type $reason
+        $state=if ($disposition -eq 'Skipped') {
             $skipped++;'Skipped'
-        } elseif (-not $valid -or $reason -notin '0','None','Not skipped','NotSkipped') {
+        } elseif (-not $valid -or $disposition -ne 'Measured') {
             $unknown++;'Unknown'
         } else { 'Measured' }
         $duration=if ($valid) { [long]$ticks / 10000.0 } else { $null }

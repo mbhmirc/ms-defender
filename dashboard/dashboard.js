@@ -462,14 +462,14 @@
   function showScan(r) {
     detail(text(r.TargetPath),group('Scan context',descriptions([
       ['Process',r.ProcessPath||r.ProcessImage],['Start (host time)',r.StartTimeLocal],['Duration',duration(r.DurationMs)],
-      ['Scan type',r.ScanType],['Reason',r.Reason],['Skip reason',r.SkipReason],['Related files',r.RelatedFileCount]])),
+      ['Scan type',r.ScanType],['Measurement',r.ScanState],['Origin',r.EvidenceSource],['Reason',r.Reason],['Skip reason',r.SkipReason],['Related files',r.RelatedFileCount]])),
       ...arr(r.RelatedFolders).map(f=>group(text(f.FolderPath),descriptions([['Duration',duration(f.TotalDurationMs)],['Examples',arr(f.ExamplePaths).join('\n')]]))),
       ...arr(r.CommentSamples).map(c=>el('pre','',text(c))));
   }
   function activity(report,opts) {
     const scans=arr(report.TopScanContexts);
     // Calendar arithmetic without converting the endpoint's wall time to browser time.
-    const dated=scans.map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
+    const dated=scans.filter(r=>!r.ScanState||r.ScanState==='Measured').map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
     if(dated.length>1) {
       const volumes=new Map();
       const by=r=>text(r.ProcessPath||r.ProcessImage||'Unattributed');
@@ -513,8 +513,8 @@
     }
     main.append(grid('Scan contexts',scans,[
       openCol('Target','TargetPath',showScan,'path'),col('Process',r=>r.ProcessPath||r.ProcessImage),timeCol('Duration','DurationMs'),
-      col('Started','StartTimeLocal'),col('Type','ScanType'),col('Reason','Reason'),impactCol('EstimatedImpact')
-    ],{sort:2,filters:[['Scan types',r=>r.ScanType],['Impact levels',r=>r.EstimatedImpact]],query:opts.query,sub:'Select a target for related folders, skip reasons and trace comments.'}));
+      col('Started','StartTimeLocal'),col('Type','ScanType'),col('Reason','Reason'),impactCol('EstimatedImpact'),col('Measurement','ScanState'),col('Origin','EvidenceSource')
+    ],{sort:2,filters:[['Scan types',r=>r.ScanType],['Impact levels',r=>r.EstimatedImpact],['Evidence origins',r=>r.EvidenceSource]],query:opts.query,sub:'Select a target for related folders, skip reasons and trace comments.'}));
   }
 
   function exclusions(report) {
@@ -530,9 +530,10 @@
       detail(text(c.Value),notice(held?'Validation evidence only. Do not apply these examples.':'A performance finding alone does not justify an exclusion.'),
         group('Why this appears',descriptions([['Type',c.Type],['Priority',c.Preference],['Reason',c.Reason],['Scope',c.Scope],['Advisory',c.Advisory],
           ['Observed share',percent(c.RelativeSharePercent)+' '+(c.RelativeShareBasis||'')],['Concentration',percent(c.ConcentrationPercent)+' '+(c.ConcentrationBasis||'')],
-          ['Evidence',c.Evidence],['Withheld because',c.SuppressedBecause]])),
-        ...[c.Command,...arr(c.Commands)].filter(Boolean).map(cmd=>group('Recorded command',el('pre','',text(cmd)))),
-        ...arr(c.Fallbacks).map(x=>el('pre','',text(x))));
+          ['Evidence',c.Evidence],['Origin',c.EvidenceSource],['Scope measured',c.EvidenceBasis],['Scoped time',duration(c.EvidenceMs)],
+          ['Category time',duration(c.CategoryMs)],['Withheld because',c.SuppressedBecause]])),
+        ...(held?[]:[c.Command,...arr(c.Commands)]).filter(Boolean).map(cmd=>group('Recorded command',el('pre','',text(cmd)))),
+        ...(held?[]:arr(c.Fallbacks)).map(x=>el('pre','',text(x))));
     }
     const candidateGrid=(name,data,held)=>grid(name,data,[
       openCol('Candidate','Value',c=>showCandidate(c,held),'path'),col('Type','Type'),impactCol(),col(held?'Withheld because':'Reason',c=>held?c.SuppressedBecause||c.Reason:c.Reason)
@@ -541,7 +542,11 @@
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
       grid('Discovered exclusions',found,[col('Category','category'),col('Value','value')],{filters:[['Categories',r=>r.category]],sub:'Source · '+text(d.Source),blank:'No entries visible to this report.'}));
     if(arr(report.WithheldEvidence).length) main.append(grid('Insufficient performance evidence',report.WithheldEvidence,[
-      col('Item','Item'),timeCol('Time','DurationMs'),numCol('Share %','SharePct'),col('Reason','Reason')]));
+      openCol('Item','Item',x=>detail(text(x.Item),group('Evidence for this scope',descriptions([
+        ['Origin',x.EvidenceSource],['Measurement',x.EvidenceBasis],['Scoped time',duration(x.DurationMs)],['Category total',duration(x.CategoryMs)],
+        ['Ranked total',duration(x.TotalRankedMs)],['Share',unit(x.SharePct,'%')],['Withheld because',x.Reason]])))),
+      timeCol('Scoped','DurationMs'),timeCol('Category','CategoryMs'),numCol('Share %','SharePct'),col('Origin','EvidenceSource'),col('Reason','Reason')],
+      {sub:'Thresholds use the measured scope and the unrounded share. Select an item to inspect its basis.'}));
     if (Object.keys(guidance).length) main.append(panel(head('Review guidance'),body(
       descriptions([['Contextual support',guidance.ContextualExclusionsSupported],['Local admin merge disabled',guidance.LocalAdminMergeDisabled]]),
       el('ul','',...arr(guidance.Principles).map(x=>el('li','',text(x)))),

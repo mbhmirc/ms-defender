@@ -162,10 +162,25 @@ function Select-DefenderReviewCandidates {
     $keep=[Collections.Generic.List[object]]::new()
     $held=[Collections.Generic.List[object]]::new()
     foreach ($item in $Analysis.Suggestions) {
-        $reason = if ($Pressure.Status -ne 'Elevated') { "Defender CPU evidence is $($Pressure.Status)." }
-            elseif ($item.EvidenceMs -lt $Pressure.MinimumTargetMs) { 'Less than two seconds of scan evidence.' }
-            elseif ($item.RelativeSharePercent -lt $Pressure.MinimumTargetShare) { 'Less than 20% of this ranked category.' }
-        if ($reason) { $held.Add([pscustomobject]@{Item=$item.Value;Reason=$reason;DurationMs=$item.EvidenceMs;SharePct=$item.RelativeSharePercent}) }
+        $basis=Get-Prop $item EvidenceBasis
+        $source=Get-Prop $item EvidenceSource
+        $ms=Get-ValidCounter (Get-Prop $item EvidenceMs)
+        $category=Get-ValidCounter (Get-Prop $item CategoryMs)
+        $total=Get-ValidCounter (Get-Prop $item TotalRankedMs)
+        $share=Get-ValidCounter (Get-Prop $item RelativeSharePercent) -Percent
+        if ($total -gt 0 -and $null -ne $ms) { $share=100.0*$ms/$total }
+        $reason = if ($source -and $source -ne 'Observed') { 'The observation is outside the workload scope.' }
+            elseif ($null -eq $ms -or $ms -le 0 -or $null -eq $share -or $share -gt 100 -or
+                ($null -ne $category -and $ms -gt $category)) { 'No verified measurement for this scope.' }
+            elseif ($Pressure.Status -ne 'Elevated') { "Defender CPU evidence is $($Pressure.Status)." }
+            elseif ($ms -lt $Pressure.MinimumTargetMs) { "Below $($Pressure.MinimumTargetMs) ms for this scope." }
+            elseif ($share -lt $Pressure.MinimumTargetShare) { "Below $($Pressure.MinimumTargetShare)% of this ranked category." }
+        if ($reason) {
+            $held.Add([pscustomobject]@{
+                Item=$item.Value;Reason=$reason;DurationMs=$ms;SharePct=$share;CategoryMs=$category
+                TotalRankedMs=$total;EvidenceSource=$source;EvidenceBasis=$basis
+            })
+        }
         else { $keep.Add($item) }
     }
     [pscustomobject]@{Candidates=$keep.ToArray();Held=$held.ToArray()}

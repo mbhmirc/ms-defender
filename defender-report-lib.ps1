@@ -178,10 +178,13 @@ function Add-FolderAggregateObservation {
         [double]$DurationMs,
         [string]$ProcessPath,
         [string]$Image,
-        [string]$ExamplePath
+        [string]$ExamplePath,
+        [string]$ScanState='Unspecified',
+        [string]$ScanType
     )
 
-    if ([string]::IsNullOrWhiteSpace($FolderPath)) { return }
+    if ([string]::IsNullOrWhiteSpace($FolderPath) -or $ScanState -in 'Skipped','Unknown' -or
+        $DurationMs -le 0 -or [double]::IsNaN($DurationMs) -or [double]::IsInfinity($DurationMs)) { return }
 
     if (-not $Map.ContainsKey($FolderPath)) {
         $Map[$FolderPath] = [ordered]@{
@@ -189,6 +192,9 @@ function Add-FolderAggregateObservation {
             TotalDurationMs  = [double]0
             Count            = 0
             ProcessDurations = @{}
+            OnAccessDurations = @{}
+            VerifiedMs       = 0.0
+            ObserverRows     = 0
             ExamplePaths     = [System.Collections.Generic.List[string]]::new()
             SyntheticOnly    = $true
         }
@@ -197,6 +203,14 @@ function Add-FolderAggregateObservation {
     $entry = $Map[$FolderPath]
     $entry.TotalDurationMs += $DurationMs
     $entry.Count++
+    $source=Get-RecommendationEvidenceSource -Path $ExamplePath -ProcessPath $ProcessPath
+    if ($source -ne 'Observed') { $entry.ObserverRows++ }
+    if ($source -eq 'Observed' -and $ScanState -eq 'Measured') {
+        $entry.VerifiedMs+=$DurationMs
+        if ($ProcessPath -and $ScanType -in 'RealTimeScan','OnOpen','OnAccess','RealTime') {
+            $entry.OnAccessDurations[$ProcessPath]+=$DurationMs
+        }
+    }
 
     $processKey = if (-not [string]::IsNullOrWhiteSpace($ProcessPath)) { $ProcessPath } elseif (-not [string]::IsNullOrWhiteSpace($Image)) { "Image:$Image" } else { $null }
     if ($processKey) {
@@ -235,6 +249,10 @@ function Convert-FolderAggregateMapToRows {
             Count                   = $entry.Count
             ShareOfObservedDuration = $shareOfObserved
             TopProcessPath          = $topProcessPath
+            TopProcessDurationMs    = if ($topProcessKey) { [math]::Round([double]$topProcessEntry[0].Value,4) } else { $null }
+            TopProcessOnAccessMs    = if ($topProcessPath) { [math]::Round([double]$entry.OnAccessDurations[$topProcessPath],4) } else { 0 }
+            VerifiedDurationMs      = [math]::Round($entry.VerifiedMs,4)
+            ObserverRows            = $entry.ObserverRows
             TopProcessImage         = $topProcessImage
             ExamplePaths            = @($entry.ExamplePaths)
             SyntheticOnly           = [bool]$entry.SyntheticOnly
@@ -472,6 +490,8 @@ function Get-DefenderTopScanContexts {
                     if ($rawStart) { [datetimeoffset]::FromFileTime([long]$rawStart).ToUnixTimeMilliseconds() }
                 } catch { $null })
                 StartTimeLocal   = Convert-FileTimeValueToLocalText (Get-Prop $scan 'StartTime')
+                ScanState        = Get-DefenderScanState (Get-Prop $scan ScanType) (Get-Prop $scan SkipReason)
+                EvidenceSource   = Get-RecommendationEvidenceSource -Path $scanPath -ProcessPath $processPath
                 ScanType         = if (Get-Prop $scan 'ScanType') { $scan.ScanType } else { 'n/a' }
                 Reason           = Get-Prop $scan 'Reason'
                 SkipReason       = Get-Prop $scan 'SkipReason'
@@ -509,13 +529,16 @@ function Get-DefenderExtensionHotspots {
 
             foreach ($scan in @(Get-Prop $extensionEntry 'Scans')) {
                 $scanPath = Get-Prop $scan 'Path'
+                if ((Normalize-Extension (Get-SafePathExtension $scanPath)) -ne $rawExtension) { continue }
+                $scanType=Get-Prop $scan ScanType
+                $state=Get-DefenderScanState $scanType (Get-Prop $scan SkipReason)
                 $folderPath = Get-PathDirectory $scanPath
                 Add-FolderAggregateObservation -Map $folderMap `
                     -FolderPath $folderPath `
                     -DurationMs (Get-DurationMs -RawTicks:$RawTicks $scan) `
                     -ProcessPath (Get-Prop $scan 'ProcessPath') `
                     -Image (Get-Prop $scan 'Image') `
-                    -ExamplePath $scanPath
+                    -ExamplePath $scanPath -ScanType $scanType -ScanState $state
             }
 
             # The same scan can appear in both top lists. Use a single source
@@ -523,6 +546,8 @@ function Get-DefenderExtensionHotspots {
             $attribution = if ($folderMap.Count) { 'Extension scans' } else { 'Scan contexts' }
             foreach ($scanContext in $TopScanContexts) {
                 if ($attribution -eq 'Extension scans') { break }
+                $state=Get-Prop $scanContext ScanState
+                if ($state -in 'Skipped','Unknown') { continue }
                 $hasExtensionComment = $false
                 foreach ($comment in @($scanContext.CommentSamples)) {
                     $parsedComment = Parse-ScanComment $comment
@@ -539,14 +564,14 @@ function Get-DefenderExtensionHotspots {
                 }
 
                 if (-not $hasExtensionComment -and $scanContext.TargetPath) {
-                    $scanContextExtension = Normalize-Extension ([System.IO.Path]::GetExtension([string]$scanContext.TargetPath))
+                    $scanContextExtension = Normalize-Extension (Get-SafePathExtension ([string]$scanContext.TargetPath))
                     if ($scanContextExtension -eq $rawExtension) {
                         Add-FolderAggregateObservation -Map $folderMap `
                             -FolderPath (Get-PathDirectory ([string]$scanContext.TargetPath)) `
                             -DurationMs ([double]$scanContext.DurationMs) `
                             -ProcessPath $scanContext.ProcessPath `
                             -Image $scanContext.ProcessImage `
-                            -ExamplePath ([string]$scanContext.TargetPath)
+                            -ExamplePath ([string]$scanContext.TargetPath) -ScanType $scanContext.ScanType -ScanState $state
                     }
                 }
             }
@@ -631,6 +656,10 @@ function Get-DefenderRecommendationResult {
             $procPath = if ((Get-Prop $scan 'ProcessPath') -and $scan.ProcessPath) { $scan.ProcessPath } elseif ((Get-Prop $scan 'Process') -and $scan.Process) { $scan.Process } else { $null }
             if (-not $scanPath -or -not (Test-EligibleProcessPath -Path $procPath -RequireExistingPath:$RequireExistingProcessPath)) { continue }
 
+            $kind=Get-Prop $scan ScanType
+            $state=Get-DefenderScanState $kind (Get-Prop $scan SkipReason)
+            if ($state -ne 'Measured' -or $kind -notin 'RealTimeScan','OnOpen','OnAccess','RealTime' -or
+                (Get-RecommendationEvidenceSource $scanPath $procPath) -ne 'Observed') { continue }
             $procName = (Get-ReportLeaf $procPath)
             if (-not $procName) { $procName = $procPath }
             if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
@@ -641,7 +670,7 @@ function Get-DefenderRecommendationResult {
             if (-not (Test-SafeSuggestedFolderPath -Path $target -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
             if ($riskCatalog.ValidationOnlyProcesses -contains $procName) { continue }
             if (Test-PathStartsWithAnyPrefix -Path $procPath -Prefixes $riskCatalog.DangerousPathPrefixes) { continue }
-            $targetExtension = Normalize-Extension ([IO.Path]::GetExtension($scanPath))
+            $targetExtension = Normalize-Extension (Get-SafePathExtension $scanPath)
             if (-not $targetExtension -or $riskCatalog.BlockedExtensions -contains $targetExtension) { continue }
             if ($existingExtsLower -contains $targetExtension -or $existingPathsLower -contains $scanPath) { continue }
             if ($existingPathsLower -contains $target.ToLowerInvariant()) { continue }
@@ -656,6 +685,10 @@ function Get-DefenderRecommendationResult {
             $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopScanMs
             $suggestions.Add([PSCustomObject]@{
                     EvidenceMs = $ms
+                    CategoryMs = $ms
+                    TotalRankedMs = $totalTopScanMs
+                    EvidenceSource = 'Observed'
+                    EvidenceBasis = 'One measured on-access scan for this folder and process'
                     Type     = 'ContextualPath'
                     Value    = "$target <= $procName"
                     Reason   = "On-access scans in this folder by $procName consumed $(Format-Duration $ms)"
@@ -691,6 +724,10 @@ function Get-DefenderRecommendationResult {
             if ($riskCatalog.ValidationOnlyProcesses -contains $procName) {
                 $relSharePct = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
                 $suppressedCandidates.Add([PSCustomObject]@{
+                    EvidenceSource    = 'Synthetic'
+                    EvidenceBasis     = 'Native helper process total during validation'
+                    EvidenceMs        = $ms
+                    CategoryMs        = $ms
                     Type              = 'ValidationOnlyProcess'
                     Value             = $procPath
                     Impact            = Get-ImpactLevel -DurationMs $ms -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
@@ -710,18 +747,24 @@ function Get-DefenderRecommendationResult {
             }
             if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
             if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
-            if ($ValidateLoad -or $procPath -match 'DefenderWorkload_') { continue }
+            if ($ValidateLoad -or (Get-RecommendationEvidenceSource -ProcessPath $procPath) -ne 'Observed') { continue }
             if (-not (Test-SafeSuggestedFolderPath -Path (Get-PathDirectory $procPath) -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
             if ($existingProcsLower -contains $procPath.ToLowerInvariant()) { continue }
             if (-not $suggestedProcesses.Add($procPath)) { continue }
-            $relativeShare = Get-RelativeSharePercent -DurationMs $ms -TotalMs $totalTopProcessMs
+            $onAccess=Get-ProcessScanEvidence $processEntry $procPath -RawTicks:$RawTicks
+            if ($onAccess -gt $ms) { $onAccess=0 }
+            $relativeShare = Get-RelativeSharePercent -DurationMs $onAccess -TotalMs $totalTopProcessMs
 
             $suggestions.Add([PSCustomObject]@{
-                    EvidenceMs = $ms
+                    EvidenceMs = $onAccess
+                    CategoryMs = $ms
+                    TotalRankedMs = $totalTopProcessMs
+                    EvidenceSource = 'Observed'
+                    EvidenceBasis = 'Measured on-access rows for the exact process'
                     Type     = 'Process'
                     Value    = $procPath
-                    Reason   = "Process consumed $(Format-Duration $ms) of scan time"
-                    Impact   = Get-ImpactLevel -DurationMs $ms -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
+                    Reason   = "Measured on-access scans for this process account for $(Format-Duration $onAccess) of the $(Format-Duration $ms) process total."
+                    Impact   = Get-ImpactLevel -DurationMs $onAccess -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
                     Command  = Format-ExclusionProcessCommand -ProcessPath $procPath
                     Risk     = 'CAUTION'
                     Advisory = 'Fallback only after narrower contextual or file-pattern options have been ruled out. The process image itself is still scanned and scheduled or on-demand scans can still inspect those files.'
@@ -768,7 +811,7 @@ function Get-DefenderRecommendationResult {
                     $allObservedFolders |
                     Where-Object {
                         (Test-SafeSuggestedFolderPath -Path $_.FolderPath -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes) -and
-                        -not $_.SyntheticOnly -and -not $ValidateLoad
+                        -not $_.SyntheticOnly -and -not $_.ObserverRows -and -not $ValidateLoad
                     } |
                     Select-Object -First 3
                 )
@@ -897,6 +940,10 @@ function Get-DefenderRecommendationResult {
                 }
 
                 $suppressedCandidates.Add([PSCustomObject]@{
+                        EvidenceSource    = 'Synthetic'
+                        EvidenceBasis     = 'Folder observations from the validation workload'
+                        EvidenceMs        = $hotspot[0].ObservedDurationMs
+                        CategoryMs        = $ms
                         Type              = $suppressedType
                         Value             = "$extensionDisplay @ synthetic workload folders"
                         Impact            = Get-ImpactLevel -DurationMs $ms -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
@@ -917,12 +964,20 @@ function Get-DefenderRecommendationResult {
 
             if ([string]::IsNullOrWhiteSpace($command)) { continue }
 
+            # Compare the same scope on both sides of the review gates.
+            # A broad extension total cannot stand in for one folder or process.
+            $observed=if ($tierOrder -eq 1) { $recommendedFolder.TopProcessOnAccessMs } else { $recommendedFolder.VerifiedDurationMs }
+            $relativeShare=Get-RelativeSharePercent -DurationMs $observed -TotalMs $totalTopExtensionMs
             $suggestions.Add([PSCustomObject]@{
-                    EvidenceMs = $ms
+                    EvidenceMs = $observed
+                    CategoryMs = $ms
+                    TotalRankedMs = $totalTopExtensionMs
+                    EvidenceSource = 'Observed'
+                    EvidenceBasis = if ($tierOrder -eq 1) { 'Measured on-access scans for this extension, folder and process' } else { 'Measured scans for this extension and folder' }
                     Type     = $suggestionType
                     Value    = $suggestionValue
                     Reason   = $reason
-                    Impact   = Get-ImpactLevel -DurationMs $ms -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
+                    Impact   = Get-ImpactLevel -DurationMs $observed -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
                     Command  = $command
                     Risk     = $risk
                     Advisory = $advisory
@@ -1002,6 +1057,7 @@ function Get-NormalizedTextLines([string]$Path) {
     return @($content -split '\r?\n')
 }
 
+. (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')

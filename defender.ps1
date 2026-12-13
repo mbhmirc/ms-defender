@@ -1562,16 +1562,7 @@ if ($script:suppressedSuggestions.Count -gt 0) {
             }
         }
 
-        $commands = @($s.Commands)
-        if ($commands.Count -gt 0) {
-            Write-Host "     Candidate : $($commands[0])" -ForegroundColor DarkCyan
-            foreach ($extraCommand in ($commands | Select-Object -Skip 1)) {
-                Write-Host "                 $extraCommand" -ForegroundColor DarkCyan
-            }
-        }
-        else {
-            Write-Host "     Candidate : <none recorded>" -ForegroundColor DarkGray
-        }
+        Write-Host "     Observed  : $(Format-Duration $s.EvidenceMs) - $($s.EvidenceBasis)" -ForegroundColor DarkGray
 
         Write-Host ""
     }
@@ -1620,6 +1611,8 @@ $jsonData['ExclusionSuggestions'] = @($script:suggestions | ForEach-Object {
             Impact = $_.Impact; Command = $_.Command
             Risk = $_.Risk; Advisory = $_.Advisory; Scope = $_.Scope; Preference = $_.Preference
             EvidenceMs = $_.EvidenceMs; TierOrder = $_.TierOrder; Fallbacks = @($_.Fallbacks)
+            EvidenceSource = $_.EvidenceSource; EvidenceBasis = $_.EvidenceBasis
+            CategoryMs = $_.CategoryMs; TotalRankedMs = $_.TotalRankedMs
             RelativeSharePercent = $_.RelativeSharePercent; RelativeShareBasis = $_.RelativeShareBasis
             ConcentrationPercent = $_.ConcentrationPercent; ConcentrationBasis = $_.ConcentrationBasis
         }
@@ -1631,6 +1624,10 @@ $jsonData['SuppressedCandidates'] = @($script:suppressedSuggestions | ForEach-Ob
             Impact            = $_.Impact
             Reason            = $_.Reason
             SuppressedBecause = $_.SuppressedBecause
+            EvidenceSource    = $_.EvidenceSource
+            EvidenceBasis     = $_.EvidenceBasis
+            EvidenceMs        = $_.EvidenceMs
+            CategoryMs        = $_.CategoryMs
             Commands          = @($_.Commands)
             Scope             = $_.Scope
             Evidence          = $_.Evidence
