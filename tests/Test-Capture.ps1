@@ -30,7 +30,16 @@ if (-not $OutputRoot) { $OutputRoot = Join-Path $PSScriptRoot 'results' }
 $path = Join-Path $OutputRoot ('capture_' + [guid]::NewGuid().ToString('N'))
 $dir = (New-Item -ItemType Directory -Path $path -ErrorAction Stop).FullName
 $log = Join-Path $dir 'audit.log'
-$LASTEXITCODE = 0
+# Catch parse errors before any trace. Include only the stage and line in logs.
+Get-ChildItem -LiteralPath $root -Recurse -File -Include *.ps1,*.psm1,*.psd1 | ForEach-Object {
+    $errors=$null
+    $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
+    if ($errors) { throw "Preflight syntax failure in $($_.Name) at line $($errors[0].Extent.StartLineNumber)" }
+}
+Import-Module (Join-Path $root 'MSDefender\MSDefender.psd1') -Force
+$probe=Get-MsDefenderResourceSample -Detail
+Write-Host "[PASS] Preflight. CPU counter present=$($null -ne $probe.DefenderCpu)."
+$global:LASTEXITCODE = 0
 try {
     & (Join-Path $root 'defender-single-run.ps1') -RecordingSeconds 20 -TopN 15 -ValidateLoad -AIMode -NoOpenReport -OutputRoot $dir *> $log
 }
@@ -39,10 +48,14 @@ catch {
     $line = $_.InvocationInfo.ScriptLineNumber
     throw "Audit threw $errorType at line $line. Raw evidence kept local."
 }
-if ($LASTEXITCODE) {
+$summaryFile=Join-Path $dir 'run_summary.json'
+$summary=if (Test-Path -LiteralPath $summaryFile) { [IO.File]::ReadAllText($summaryFile) | ConvertFrom-Json }
+if ($global:LASTEXITCODE -or ($summary -and $summary.ExitCode)) {
     $phase = Get-Content -LiteralPath $log | Select-String '^\|\s+(\d+\w?) - ' | Select-Object -Last 1
     $name = if ($phase) { $phase.Matches[0].Groups[1].Value } else { 'unknown' }
-    throw "Audit failed in phase $name with exit code $LASTEXITCODE. Raw evidence kept local."
+    $outcome=if (Get-ChildItem -LiteralPath $dir -Filter '*.etl' -File) { 'ETL present' } else { 'no ETL' }
+    $code=if ($summary) { $summary.ExitCode } else { $global:LASTEXITCODE }
+    throw "Audit failed in phase $name with exit code $code ($outcome). Raw evidence kept local."
 }
 
 $reports = @(Get-ChildItem -LiteralPath $dir -Filter 'DefenderPerf_*.json' | Where-Object Name -NotLike '*.ai-export.json')

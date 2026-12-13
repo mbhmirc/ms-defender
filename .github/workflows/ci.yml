@@ -51,7 +51,7 @@ jobs:
           if-no-files-found: warn
 
   windows-capture:
-    if: github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '68863b98d712286c480d5da0a7cb3e827534323e' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/defender-evidence'
     name: One-off read-only capture (${{ matrix.os }})
     strategy:
       fail-fast: false

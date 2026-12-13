@@ -59,11 +59,11 @@ function Get-DefenderVerification {
     $resources=@(foreach ($key in 'DefenderCpu','EngineCpu','HostCpu','DefenderMiB','HostRam','DefenderIoMiBs') {
         $old=Get-Prop (Get-Prop $Baseline 'ResourceSummary') ($key+'Mean')
         $new=Get-Prop (Get-Prop $Current 'ResourceSummary') ($key+'Mean')
-        [pscustomobject]@{Metric=$key;Before=$old;After=$new;Delta=if ($null -ne $old -and $null -ne $new) { [math]::Round([double]$new-[double]$old,3) }}
+        [pscustomobject]@{Metric=$key;Before=$old;After=$new;Delta=if ($null -ne $old -and $null -ne $new) { [math]::Round([double]$new-[double]$old,3) } else { $null }}
     })
     [pscustomobject]@{
         Verdict=$status; Reasons=@($issues | Select-Object -Unique)
-        BeforeMedianMs=$before; AfterMedianMs=$after; ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) }
+        BeforeMedianMs=$before; AfterMedianMs=$after; ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) } else { $null }
         Resources=$resources; LowerMedianIsBetter=$true; CausationEstablished=$false
     }
 }

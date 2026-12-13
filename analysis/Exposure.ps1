@@ -70,7 +70,7 @@ function Import-MsDefenderExposure {
             [pscustomobject]@{
                 Device=$device; DeviceId=$id; CVE=$cve; Severity=$severity
                 Vendor=$vendor; Software=$name; Version=$version; OS=Get-Prop $item 'OSPlatform'
-                Score=if ($valid -and $number -ge 0 -and $number -le 10) { $number }
+                Score=if ($valid -and $number -ge 0 -and $number -le 10) { $number } else { $null }
                 Update=Get-Prop $item 'RecommendedSecurityUpdate'
                 FirstSeen=Get-Prop $item 'FirstSeenTimestamp'; LastSeen=Get-Prop $item 'LastSeenTimestamp'
             }

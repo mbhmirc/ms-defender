@@ -49,15 +49,15 @@ function ConvertTo-DefenderSample {
     $sample = [ordered]@{
         AtMs = $AtMs
         Cores = $Cores
-        HostCpu = if ($null -ne $Cpu -and $Cpu -ge 0 -and $Cpu -le 100) { [double]$Cpu }
+        HostCpu = if ($null -ne $Cpu -and $Cpu -ge 0 -and $Cpu -le 100) { [double]$Cpu } else { $null }
         HostRam = if ($Memory -and $Memory.TotalVisibleMemorySize -gt 0 -and $null -ne $Memory.FreePhysicalMemory -and
                       $Memory.FreePhysicalMemory -le $Memory.TotalVisibleMemorySize) {
             [Math]::Round(100.0 * (1 - [double]$Memory.FreePhysicalMemory / $Memory.TotalVisibleMemorySize),2)
-        }
-        EngineCpu = if ($null -ne $engine -and $engine -le 100) { [Math]::Round($engine,3) }
-        DefenderCpu = if ($av -and $null -ne $engine) { $av.Cpu }
-        DefenderMiB = if ($av -and $null -ne $engine) { $av.MiB }
-        DefenderIoMiBs = if ($av -and $null -ne $engine) { $av.IoMiBs }
+        } else { $null }
+        EngineCpu = if ($null -ne $engine -and $engine -le 100) { [Math]::Round($engine,3) } else { $null }
+        DefenderCpu = if ($av -and $null -ne $engine) { $av.Cpu } else { $null }
+        DefenderMiB = if ($av -and $null -ne $engine) { $av.MiB } else { $null }
+        DefenderIoMiBs = if ($av -and $null -ne $engine) { $av.IoMiBs } else { $null }
     }
     if ($Detail) {
         $sample.Groups = @($groups.Values | ForEach-Object { [pscustomobject]$_ } | Sort-Object Group)
