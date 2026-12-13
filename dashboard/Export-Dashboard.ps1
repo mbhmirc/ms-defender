@@ -134,7 +134,7 @@ function Write-DefenderDashboard {
         foreach ($report in $Reports) {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
-                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile',
+                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure',
                 'Endpoint','WorkloadMeasurement','LoadEvidence','WithheldEvidence','Reviews','Exposure','SupportBundle','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }

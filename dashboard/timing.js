@@ -83,12 +83,69 @@
       const stats=full?recorded:intervalStats(current);
       showMetrics(stats,full);
       drawChart(stats,lo,hi);
+      drawCounters(lo,hi);
       drawGroups();
     }
     const windowForm=el('div','window-controls',
       el('label','',el('span','','Start (ms)'),a),el('label','',el('span','','End (ms)'),b),
       button('Apply interval',()=>apply(scanTicks(a.valueAsNumber),scanTicks(b.valueAsNumber)),'primary'),reset);
     windowForm.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT') windowForm.querySelector('button').click();};
+    const m=report.ReportMetadata,link=report.TraceLink;
+    const origin=number(p.StartUnixMs),traceClock=p.Clock==='Trace start'&&origin!=null;
+    const aligned=el('section','aligned');
+    aligned.setAttribute('aria-label','Aligned counters');
+    aligned.setAttribute('aria-live','polite');
+    const onClock=traceClock?arr(report.ResourceSamples)
+      .filter(s=>number(s.AtMs)!=null)
+      .map(s=>({at:scanTicks(s.AtMs-origin),sample:s}))
+      .filter(v=>v.at>=start&&v.at<end):[];
+    const outside=traceClock?arr(report.ResourceSamples).length-onClock.length:0;
+    function windowButton(label,first,last) {
+      if(!traceClock||number(first)==null||number(last)==null) return;
+      const lo=Math.max(start,scanTicks(first-origin)),hi=Math.min(end,scanTicks(last-origin));
+      if(lo>=hi) return;
+      const control=button(label,()=>apply(lo,hi));
+      control.title='Limit to the captured part of '+fmt(first-origin,4)+' to '+fmt(last-origin,4)+' ms';
+      windowForm.append(control);
+    }
+    const requested=number(m.RecordingStartUnixMs);
+    if(requested!=null&&number(m.RecordDuration)>0) windowButton('Requested interval',requested,requested+1000*m.RecordDuration);
+    windowButton('Workload interval',report.LoadEvidence?.StartMs,report.LoadEvidence?.EndMs);
+    function showLink() {
+      detail('Evidence link',group('Recording identity',descriptions([
+        ['Method',link.Method],['Recording SHA-256',link.RecordingSha256],['Matched ranks',link.MatchedRanks],
+        ['Audit SHA-256',link.AuditSha256],['Replay SHA-256',link.ReplaySha256],
+        ['Replay scan limit',fmt(link.ReplayScanLimit)],['Minimum duration',scanLabel(link.ReplayMinDurationMs)]])),
+        group('Offsets from the trace start',descriptions([
+          ['Trace span',scanLabel(link.TraceSpanMs)],['Requested start',scanLabel(link.RequestedStartMs)],['Requested end',scanLabel(link.RequestedEndMs)],
+          ['Workload start',scanLabel(link.WorkloadStartMs)],['Workload end',scanLabel(link.WorkloadEndMs)],
+          ['Readings in trace',fmt(link.SamplesInTrace)],['Outside',fmt(link.SamplesOutside)]])),
+        hint('Hashes identify the input files. They cannot establish who created them. The original audit supplies the ranked tables, counters and workload. Scan timing uses the replay.'));
+    }
+    function drawCounters(lo,hi) {
+      aligned.replaceChildren();
+      if(!traceClock||!arr(report.ResourceSamples).length) return;
+      const rows=onClock.filter(v=>v.at>=lo&&v.at<hi);
+      if(!rows.length) {
+        aligned.append(hint('No counter readings in this selection.'));
+        return;
+      }
+      const series=[['DefenderCpu','Defender','var(--c5)'],['HostCpu','Host','var(--c6)']];
+      const captions=el('div','time-legend');
+      const graph=svg('svg',{viewBox:'0 0 1008 65',role:'img','aria-label':'CPU samples on the scan clock, from zero to one hundred percent',preserveAspectRatio:'none'});
+      for(const y of [5,32.5,60]) graph.append(svg('path',{d:'M0 '+y+'H1008',stroke:'var(--border)','stroke-dasharray':'3 4'}));
+      for(const [key,name,colour] of series) {
+        const points=rows.filter(v=>number(v.sample[key])!=null&&v.sample[key]>=0&&v.sample[key]<=100);
+        const mean=points.length?points.reduce((s,v)=>s+v.sample[key],0)/points.length:null;
+        const dot=el('i','swatch');dot.style.background=colour;
+        captions.append(el('span','label',dot,name+' CPU '+percent(mean)+' mean ('+fmt(points.length)+')'));
+        // A path of separate marks preserves gaps, with no interpolation.
+        if(points.length) graph.append(svg('path',{d:points.map(v=>'M'+(1008*(v.at-lo)/(hi-lo)).toFixed(2)+' '+(60-.55*v.sample[key]).toFixed(2)+'h.1').join(' '),
+          stroke:colour,'stroke-linecap':'round','stroke-width':6,'vector-effect':'non-scaling-stroke'}));
+      }
+      captions.append(el('span','time-tip',fmt(rows.length)+' readings'+(outside?' · '+fmt(outside)+' outside trace':'')));
+      aligned.append(captions,graph,hint('CPU samples use the same time axis, from 0 to 100% of host capacity. Gaps are unmeasured. Coincidence alone cannot establish cause.'));
+    }
     function showMetrics(stats,full) {
       const label=full?fmt(skipped)+' skipped · '+fmt(excluded.length-skipped)+' unknown':'Intervals clipped to selection';
       const nontimed=stats.count-stats.timed;
@@ -212,9 +269,11 @@
           sub:(clipped?'Durations clipped to the selected interval. ':'')+'Select a group to inspect the scans. Groups may overlap in time.'}));
     }
     main.append(summary);
+    if(link?.Method==='Ranked scan match') main.append(notice('Legacy recording linked by '+fmt(link.MatchedRanks)+' matching ranked scans. The original audit has no recording digest.','info'));
     if(recorded.timed&&end>start) {
-      main.append(panel(head('Concurrent scans','Active time counts each moment once. Overlap counts time with at least two active scans.'),
-        body(plot,guide,windowForm,error)));
+      main.append(panel(head('Concurrent scans','Active time counts each moment once. Overlap counts time with at least two active scans.',
+        link?button('Evidence link',showLink,'','lock'):null),
+        body(plot,aligned,guide,windowForm,error)));
       apply(start,end);
     } else {
       showMetrics(recorded,true);

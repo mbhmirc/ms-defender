@@ -1,0 +1,102 @@
+# Join only explicit local JSON inputs. Never open a path embedded in either report.
+function Join-MsDefenderTrace {
+    <#
+    .SYNOPSIS
+        Add a deeper ETL scan profile to the original audit, preserving its ranked
+        tables, settings, counter samples and workload evidence.
+    .DESCRIPTION
+        Checks the recording digest in both reports and records the SHA-256 of
+        each input. A digest links evidence but does not authenticate the author.
+        Older audits require an explicit opt-in and agreement at every ranked scan.
+        No settings change and no path from the reports is opened.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$AuditPath,
+        [Parameter(Mandatory)][string]$ReplayPath,
+        [Parameter(Mandatory)][string]$OutputPath,
+        [switch]$MatchLegacyScans
+    )
+    $ErrorActionPreference='Stop'
+    $auditHash=(Get-FileHash -LiteralPath $AuditPath -Algorithm SHA256).Hash
+    $replayHash=(Get-FileHash -LiteralPath $ReplayPath -Algorithm SHA256).Hash
+    $audit=Read-DefenderReport $AuditPath
+    $replay=Read-DefenderReport $ReplayPath
+    if ((Get-FileHash -LiteralPath $AuditPath -Algorithm SHA256).Hash -ne $auditHash -or
+        (Get-FileHash -LiteralPath $ReplayPath -Algorithm SHA256).Hash -ne $replayHash) { throw 'Input changed while reading.' }
+    $a=$audit.ReportMetadata
+    $b=$replay.ReportMetadata
+    $p=Get-Prop $replay ScanProfile
+    $source=Get-Prop $replay SourceInfo
+    $traceHash=Get-Prop $source Sha256
+    if ((Get-Prop $a Redacted) -or (Get-Prop $b Redacted) -or (Get-Prop $a Kind) -ne 'Audit' -or (Get-Prop $b Kind) -ne 'Replay' -or
+        (Get-Prop $source Format) -ne 'ETL' -or $traceHash -isnot [string] -or $traceHash -notmatch '^[0-9a-f]{64}$') {
+        throw 'Expected an original audit and a full ETL replay with a recording digest.'
+    }
+    if ($b.ComputerName -and $a.ComputerName -and $b.ComputerName -ne $a.ComputerName) { throw 'Different source hosts.' }
+    if (-not $p -or $p.Rows -isnot [array] -or $p.Rows.Count -ne $p.SourceRows -or
+        $p.Measured+$p.Skipped+$p.Unknown -ne $p.SourceRows -or $p.SourceRows -gt 100000) {
+        throw 'Replay profile row count mismatch.'
+    }
+    if ($p.Clock -ne 'Trace start' -or (Get-ReportNumber $p.StartUnixMs) -le 0 -or (Get-ReportNumber $p.SpanMs) -le 0 -or
+        (Get-ReportNumber $a.RecordingStartUnixMs) -le 0 -or (Get-ReportNumber $a.RecordDuration) -le 0) {
+        throw 'Trace and audit both need recorded start and end times.'
+    }
+    $traceStart=[long]$p.StartUnixMs
+    $left=[long]$a.RecordingStartUnixMs-$traceStart
+    $right=$left+1000.0*$a.RecordDuration
+    if ($left -ge $p.SpanMs -or $right -le 0) {throw 'Audit does not overlap this recording.'}
+
+    $method='Recording SHA-256'
+    $matches=$null
+    if ($null -ne (Get-Prop $a RecordingSha256)) {
+        if ($a.RecordingSha256 -isnot [string] -or $a.RecordingSha256 -ne $traceHash) {
+            throw 'The audit and replay have different recording digests.'
+        }
+    } else {
+        if (-not $MatchLegacyScans) { throw 'Audit lacks a recording digest. Use -MatchLegacyScans only for an older audit.' }
+        $name=[IO.Path]::GetFileName([string]$a.RecordingFile)
+        if (-not $name -or $name -ne $b.RecordingFile -or $name -ne $replay.SourceInfo.Name) { throw 'Recording file name mismatch.' }
+        if ($a.MinDurationMs -ne $b.MinDurationMs) { throw 'Scan duration filters differ.' }
+        $old=$audit.TopScanContexts
+        $new=$replay.TopScanContexts
+        if ($old.Count -lt 3) { throw 'At least three distinct timed file scans are required.' }
+        if ($old.Count -gt $new.Count) { throw 'Replay has fewer ranked scans than the audit.' }
+        $starts=[Collections.Generic.HashSet[long]]::new()
+        for ($i=0;$i -lt $old.Count;$i++) {
+            $l=$old[$i]
+            $r=$new[$i]
+            foreach ($key in 'StartUnixMs','DurationMs','TargetPath','ProcessPath','ScanType','SkipReason') {
+                if ($l.$key -cne $r.$key) { throw "Ranked scan mismatch at rank $($i+1)." }
+            }
+            if ($l.TargetPath -and (Get-ReportNumber $l.StartUnixMs) -gt 0 -and
+                (Get-ReportNumber $l.DurationMs) -gt 0 -and $l.StartUnixMs -ge $traceStart -and
+                $l.StartUnixMs -lt $traceStart+$p.SpanMs) { [void]$starts.Add([long]$l.StartUnixMs) }
+        }
+        if ($starts.Count -lt 3) { throw 'At least three distinct timed file scans are required.' }
+        $matches=$old.Count
+        $method='Ranked scan match'
+    }
+    $inWindow=0
+    $outside=0
+    foreach ($s in (Get-Prop $audit ResourceSamples)) {
+        $at=Get-ReportNumber $s.AtMs
+        if ($null -ne $at -and $at -ge $traceStart -and $at -lt $traceStart+$p.SpanMs) { $inWindow++ }
+        else { $outside++ }
+    }
+    $load=Get-Prop $audit LoadEvidence
+    $loadFrom=Get-ReportNumber (Get-Prop $load StartMs)
+    $loadTo=Get-ReportNumber (Get-Prop $load EndMs)
+    $hasLoad=$null -ne $loadFrom -and $null -ne $loadTo -and $loadTo -gt $loadFrom
+    $link=[pscustomobject][ordered]@{
+        Method=$method;RecordingSha256=$traceHash;AuditSha256=$auditHash;ReplaySha256=$replayHash;MatchedRanks=$matches
+        RequestedStartMs=$left;RequestedEndMs=$right;TraceSpanMs=$p.SpanMs;SamplesInTrace=$inWindow;SamplesOutside=$outside
+        WorkloadStartMs=if ($hasLoad) { $loadFrom-$traceStart } else { $null }
+        WorkloadEndMs=if ($hasLoad) { $loadTo-$traceStart } else { $null }
+        ReplayMinDurationMs=$b.MinDurationMs;ReplayScanLimit=$p.RequestedLimit
+    }
+    $a.Kind='Investigation'
+    $audit | Add-Member NoteProperty TraceLink $link -Force
+    $audit | Add-Member NoteProperty ScanProfile $p -Force
+    Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation'
+}

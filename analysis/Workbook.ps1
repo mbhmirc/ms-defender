@@ -30,6 +30,7 @@ function Export-MsDefenderWorkbook {
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
+        TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
     }
     function Write-Part([string]$Name,[string]$Data) {
         $writer=[IO.StreamWriter]::new($zip.CreateEntry($Name).Open(),[Text.UTF8Encoding]::new($false))
