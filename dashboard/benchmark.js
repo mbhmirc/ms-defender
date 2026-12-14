@@ -30,6 +30,9 @@
       previous=at;
       if(point.Readings!=null&&point.Readings!==1||point.LastAtMs!=null&&point.LastAtMs!==at||
           point.DefenderCpuSamples!=null&&!int(point.DefenderCpuSamples,0,1)){aggregated=true;continue;}
+      if(point.DefenderCpuSamples!=null&&(point.DefenderCpuSamples===1)!==(point.DefenderCpu!=null)){
+        invalid=true;continue;
+      }
       const values={};
       for(const key of hostCounters){
         if(key==='OtherCpu')continue;

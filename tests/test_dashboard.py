@@ -723,6 +723,11 @@ def insights(page, root):
     expect(main).to_contain_text("Aggregated readings")
     page.get_by_label("Current",exact=True).select_option("13")
     expect(main).to_contain_text("Host impact · Better")
+    for index in ("14","16"):
+        page.get_by_label("Current",exact=True).select_option(index)
+        expect(main).to_contain_text("Host impact · Inconclusive")
+    page.get_by_label("Current",exact=True).select_option("15")
+    expect(main).to_contain_text("Host impact · Better")
     page.goto((root / "host-criteria.html").as_uri())
     expect(main).to_contain_text("Host impact · No clear change")
     expect(main).to_contain_text("CPU drop of 9 points")

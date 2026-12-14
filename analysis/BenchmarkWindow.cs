@@ -148,6 +148,11 @@ namespace DefenderEvidence
                     run.Aggregated=true;
                     continue;
                 }
+                if (cpuCount!=null && (Convert.ToInt32(cpuCount)==1)!=(point.Read("DefenderCpu")!=null))
+                {
+                    run.Invalid=true;
+                    continue;
+                }
                 Array.Clear(data,0,data.Length);
                 for (int k=0;k<Names.Length;k++)
                 {

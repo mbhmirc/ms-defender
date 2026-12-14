@@ -219,6 +219,21 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $counter=New-CounterTrial 1 32 61 8
     $counter.ResourceSamples[1].DefenderMiB=9007199254740992L
     Confirm-HostResult ((Compare-CounterTrial $a $counter).Outcome -eq 'Inconclusive') 'reject value beyond interoperable numeric range'
+    $contradiction=New-CounterTrial 1 32 61 8
+    foreach ($row in $contradiction.ResourceSamples) { $row|Add-Member NoteProperty DefenderCpuSamples 0 }
+    $m=Compare-CounterTrial $a $contradiction
+    Confirm-HostResult ($m.Outcome -eq 'Inconclusive' -and $null -eq $m.Metrics[2].Delta -and $m.Metrics[3].AfterCount -eq 0) 'declared missing process counter cannot drive residuals'
+    $empty=New-CounterTrial 1 32 61 8
+    foreach ($row in $empty.ResourceSamples) {
+        $row|Add-Member NoteProperty DefenderCpuSamples 0
+        $row.DefenderCpu=$null
+    }
+    $m=Compare-CounterTrial $a $empty
+    Confirm-HostResult ($m.Outcome -eq 'Better' -and $m.Metrics[2].AfterCount -eq 0 -and $m.Metrics[3].AfterCount -eq 0) 'explicit missing optional process counter'
+    $falsePositive=New-CounterTrial 1 32 61 8
+    $falsePositive.ResourceSamples[0].DefenderCpu=$null
+    $falsePositive.ResourceSamples[0]|Add-Member NoteProperty DefenderCpuSamples 1
+    Confirm-HostResult ((Compare-CounterTrial $a $falsePositive).Outcome -eq 'Inconclusive') 'stated observation requires a reading'
     $untracked=New-CounterTrial 0 40 60
     $second=New-CounterTrial 2 32 60 8
     foreach($d in $untracked,$second){$d.ReportMetadata.Remove('InputCount');$d.ReportMetadata.Remove('InputSha256')}
@@ -244,7 +259,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $bad=New-CounterTrial 5 24 60
     $bad.ResourceSamples=$bad.ResourceSamples[0..1]
     $bad.ResourceSummary=(Get-DefenderResourceReview -Samples $bad.ResourceSamples -IntervalSeconds 1).Summary
-    $trials=@($a,$b,(New-CounterTrial 3 28 65 8 3),$x,$bad,$zero,$burst,$uneven,$jitter,$slack,$inconsistent,$limited,$summary,$marked)
+    $trials=@($a,$b,(New-CounterTrial 3 28 65 8 3),$x,$bad,$zero,$burst,$uneven,$jitter,$slack,$inconsistent,$limited,$summary,$marked,$contradiction,$empty,$falsePositive)
     $reports=@(foreach($trial in $trials){
         $run=Save-DefenderReport $trial $folder 'HostTrial'
         $run.JsonReport
