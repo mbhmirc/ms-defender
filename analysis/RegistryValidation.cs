@@ -157,6 +157,7 @@ namespace DefenderEvidence
                 lines+=s.Lines;prefix+=used[i];
                 Check(s.Attempts==used[i] && clipped[i]<=s.LongLines && s.Malformed<=s.Ignored &&
                     s.Lines>=used[i]+s.Ignored+markers[i] && s.ContextOmitted==0 &&
+                    s.LongLines+s.Malformed+used[i]-clipped[i]<=s.Lines &&
                     s.WarningLines==warnings[i] && s.FirstWarning==first[i],"counts");
                 Check(s.Status!="Sampled"?s.Limit==null:
                     (s.Limit=="Member line limit" && s.Lines==PerFile ||

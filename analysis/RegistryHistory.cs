@@ -112,6 +112,11 @@ namespace DefenderEvidence
             {
                 End();source.Ignored++;return;
             }
+            // A damaged or indented heading must never let a sensitive
+            // value inherit a previous, less restrictive scope.
+            if (Indented && (text.StartsWith("Current configuration",StringComparison.OrdinalIgnoreCase) ||
+                text.StartsWith("Windows Setup keys from ",StringComparison.OrdinalIgnoreCase)))
+            { End();source.Ignored++;return; }
             if (!Indented && text.StartsWith("Current configuration",StringComparison.OrdinalIgnoreCase))
             {
                 End();
@@ -143,7 +148,16 @@ namespace DefenderEvidence
             }
             if (keyLine==0 || (!inline && !Indented)) {keyLine=0;source.Ignored++;return;}
             var field=value.Match(text);
-            if (!field.Success) {source.Ignored++;return;}
+            bool bracket=Indented && text.StartsWith("[",StringComparison.Ordinal);
+            if (!field.Success || (bracket && key!=null))
+            {
+                if (inline || bracket)
+                {
+                    key=null;keyLine=0;
+                    if (storeLine==Line) End();
+                }
+                source.Ignored++;return;
+            }
             var name=field.Groups[1].Value.Trim();
             var row=new RegistryEntry { SourceId=source.Id,Line=Line,Store=store,Key=key,StoreLine=storeLine,KeyLine=keyLine,
                 Name=key!=null && NameAllowed(name,key)?name:null,Type=field.Groups[2].Value.ToUpperInvariant() };

@@ -96,6 +96,7 @@
       lines+=f.Lines;prefix+=u.n;
       return f.Attempts===u.n&&f.WarningLines===u.warnings&&f.FirstWarning===u.first&&
         f.LongLines>=u.clipped&&f.Malformed<=f.Ignored&&f.Lines>=u.n+f.Ignored+u.markers&&!f.ContextOmitted&&
+        f.LongLines+f.Malformed+u.n-u.clipped<=f.Lines&&
         (f.Status!=='Sampled'?f.Limit===null:(f.Limit==='Member line limit'&&f.Lines===125000||
           f.Limit==='Combined line limit'&&lines===250000||f.Limit==='Index size limit'&&prefix===50000));
     });

@@ -112,7 +112,7 @@ foreach ($saved in $deep,$direct) {
 }
 $null=Export-MsDefenderWorkbook -ReportPath $one.JsonReport,$deep.JsonReport -OutputPath (Join-Path $dir 'registry.xlsx')
 $raw=[IO.File]::ReadAllText($deep.JsonReport)
-foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','order','negative','forged','state','count','hidden','overlong','index','source','fold','keyLine','context','coverage','origin','malformed','occupied','limited','budget') {
+foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','order','negative','forged','state','count','hidden','overlong','index','source','fold','keyLine','context','coverage','origin','malformed','occupied','limited','budget','long') {
     $old=ConvertFrom-Json -InputObject $raw
     $model=$old.SupportBundle.Registry
     $v=$model.Values
@@ -138,6 +138,7 @@ foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','or
         context { $v[10].Key='Absent' }
         coverage { $model.Values=$v[0..5] }
         origin { $old.CABIntelligence.Settings[1].SourceHash='F'*64 }
+        long { $model.Sources[0].LongLines=$model.Sources[0].Lines }
         malformed { $model.Sources[0].Malformed=$model.Sources[0].Lines-$model.Sources[0].LongLines }
         occupied { $model.Sources[0].Ignored=$model.Sources[0].Lines-$model.Sources[0].Attempts }
         limited { $model.Sources[0].Limit='Index size limit' }
@@ -147,6 +148,22 @@ foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','or
     try { $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved registry' } ($old|ConvertTo-Json -Depth 24) }
     catch { $rejected=$_.Exception.Message -like 'Invalid registry index*' }
     Check-Registry $rejected "reject altered $bad"
+}
+$damaged=[IO.Directory]::CreateDirectory((Join-Path $dir 'damaged')).FullName
+$testlog=Join-Path $damaged 'MPRegistry.txt'
+foreach ($case in 'inline','hive','indented','bracket','newstore') {
+    $text=switch($case) {
+        inline { $lines[1]; '[Scan] truncated';$lines[19] }
+        hive { '[HKEY_CURRENT_USER\Software\Test] truncated';'[HKEY_CURRENT_USER\Software\Demo]';$lines[19] }
+        indented { $lines[1];$lines[2];'    [Exclusions\Processes]';'    Payroll.exe [REG_DWORD] : 0' }
+        bracket { $lines[1];$lines[2];'    [Exclusions\Processes';'    Payroll.exe [REG_DWORD] : 0' }
+        newstore { $lines[1];$lines[2];'    Current configuration options for location "OTHER"';'    Payroll.exe [REG_DWORD] : 0' }
+    }
+    [IO.File]::WriteAllLines($testlog,[string[]]$text)
+    $edge=Read-RegistryTest (Import-MsDefenderSupportBundle $testlog (Join-Path $dir "bad-$case"))
+    $rows=$edge.SupportBundle.Registry.Values
+    $expected=if($case -eq 'hive') {1} else {0}
+    Check-Registry ($rows.Count -eq $expected) "no context carried across $case"
 }
 $absolute=[IO.Directory]::CreateDirectory((Join-Path $dir 'absolute')).FullName
 [IO.File]::WriteAllLines((Join-Path $absolute 'MPRegistry.txt'),@(
@@ -189,7 +206,7 @@ $bracketFile=Join-Path $bracketRoot 'MPRegistry.txt'
 [IO.File]::Copy($config,(Join-Path $bracketRoot 'MPSupportEffectiveConfig.json'))
 $brackets=Read-RegistryTest (Import-MsDefenderSupportBundle $bracketRoot (Join-Path $dir 'bracket-report') -IncludeRegistryIndex)
 $guard=$brackets.SupportBundle.Registry.Values
-Check-Registry ($guard.Count -eq 6 -and @($guard|Where-Object {$_.KeyLine -ne 2 -or $_.Comparison -ne 'Hidden' -or $_.Name -or $_.SettingIndex}).Count -eq 0) 'indented brackets do not replace the active key or store'
+Check-Registry ($guard.Count -eq 4 -and @($guard|Where-Object {$_.KeyLine -ne 2 -or $_.Comparison -ne 'Hidden' -or $_.Name -or $_.SettingIndex}).Count -eq 0) 'indented brackets do not replace the active key or store'
 $otherSource=[IO.Directory]::CreateDirectory((Join-Path $dir 'scopes')).FullName
 [IO.File]::WriteAllLines((Join-Path $otherSource 'MPRegistry.txt'),@(
     $lines[1],$lines[2],

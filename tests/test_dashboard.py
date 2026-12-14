@@ -1079,7 +1079,7 @@ def insights(page, root):
         page.reload()
         page.locator("#files").set_input_files(str(root / ("registry-"+version+".json")))
         expect(page.get_by_label("Active report",exact=True)).to_be_visible()
-    for item in ("source","issues","hash","path","removed","limit","broken","markers","hive","budget"):
+    for item in ("source","issues","hash","path","removed","limit","broken","markers","hive","budget","long"):
         page.reload()
         old=json.loads((root / "registry.json").read_text(encoding="utf-8-sig"))
         new=old["SupportBundle"]["Registry"]
@@ -1089,6 +1089,7 @@ def insights(page, root):
         if item=="path": old["CABIntelligence"]["Settings"][0]["File"]="other"
         if item=="removed": new["Values"].pop()
         if item=="limit": new["Sources"][0]["LongLines"]=0
+        if item=="long": new["Sources"][0]["LongLines"]=new["Sources"][0]["Lines"]
         if item=="broken": new["Sources"][0]["Malformed"]=new["Sources"][0]["Lines"]-1
         if item=="markers": new["Sources"][0]["Ignored"]=new["Sources"][0]["Lines"]-new["Sources"][0]["Attempts"]
         if item=="hive": new["Values"][-2]["Key"]=r"Software\Demo"
