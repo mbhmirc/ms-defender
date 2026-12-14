@@ -78,6 +78,8 @@ Import-Module .\MSDefender\MSDefender.psd1 -Force
 Watch-MsDefenderPerformance -HistoryDirectory C:\DefenderReports -LiveDashboard -Detail
 ```
 
+Use `-IncludeProcesses` to retain application names and counters. [Compare recorded workers](docs/field-guide.md#compare-recorded-workers) for CPU and memory shares, I/O, coverage, outliers, application rankings and a local workbook. Use `-Redact` on fleet exports to omit process names.
+
 For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` and stop collection with Ctrl+C.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
 
 For saved [Defender Watch history](docs/field-guide.md#reopen-defender-watch-history), use `Import-MsDefenderWatchHistory -DataDirectory C:\DefenderWatchHistory -OutputPath $out`. Review the CPU timeline and the recording windows together, then select an item to see which windows contributed its scan time.
@@ -134,7 +136,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 | Impact explorer | Compare [category ranks, relative costs and duration distributions](docs/field-guide.md#read-ranked-costs). Search across tables and export all filtered scans as CSV. |
 | Treemap | Explore scan time or counts by process, file, extension or folder.  Select a tile for its supporting records. |
 | Resources | Compare CPU, memory and I/O in the recording window.  Select a point to inspect process groups and nearby scans. |
-| Fleet | Check outliers, failed inputs and configuration differences across the last loaded report for each host. |
+| Fleet | Compare CPU shares, workload groups, process rankings and coverage. Review host outliers, failed inputs and configuration differences. |
 | Endpoint | Review available settings, ASR policies, event samples, proxy and firewall evidence. |
 | Command logs | [Inspect command history](docs/field-guide.md#review-recorded-commands), errors, timing and local source records. |
 | Intelligence updates | [Trace an update](docs/field-guide.md#trace-a-security-intelligence-update) through inventory, package discovery, patching and validation. |

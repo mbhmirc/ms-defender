@@ -401,9 +401,44 @@ Invoke-MsDefenderFleet -Session $sessions -RemoteRoot 'C:\Tools\ms-defender' -Th
 Export-MsDefenderDiagnostics -OutputPath $out -Detailed -Limit 100
 ```
 
-The fleet collector uses existing authenticated sessions and leaves them open.  Remote captures need administrative access and local free space.  Budget for traces, reports and support files on the workers.  The dashboard uses the last loaded report for each named machine, displays collection failures and compares selected endpoint settings.  Investigate differences in workload, hardware and time period before attributing an outlier to Defender.  A host is flagged at ten percentage points above the median with three or more measured hosts.  The reference is observational, not a compliance baseline.
+The fleet collector uses existing authenticated sessions and leaves them open.  Remote captures need administrative access and local free space.  Budget for traces, reports and support files on the workers.  The dashboard uses the last loaded report for each named machine, displays collection failures and compares selected endpoint settings.  Investigate differences in workload, hardware and time period before attributing an outlier to Defender.  A host is flagged at ten percentage points above the median with three or more measured hosts.  The selected reference provides a comparison point. Establish compliance separately against an approved baseline.
 
 Detailed snapshots include recent event messages, firewall policy and proxy information.  Optional `-IncludePurview` reads metadata via an existing authorised Purview session.
+
+### Compare recorded workers
+
+Use one full JSON report per measurement. Put the files in the order you want to review. If a host appears several times, the last input represents it in the fleet statistics. Host names are trimmed and compared case-insensitively, including the domain. Unnamed inputs keep their own rows and stay out of cross-host statistics.
+
+```powershell
+$reports = @('.\week1\workerA.json', '.\week2\workerA.json', '.\week2\workerB.json')
+$fleet = Invoke-MsDefenderFleet -ReportPath $reports -OutputPath $out -ShareWarningPct 15 -IncludeWorkbook -Compact
+$fleet | Select-Object Received, Failed, Measured, Eligible, Review
+Invoke-Item -LiteralPath $fleet.HtmlReport
+```
+
+Open **Worker capacity** for the measured window, gaps, conflict counts and host comparisons. Select **All inputs** to inspect earlier runs. **Worker matrix** shows the share of busy CPU for each workload group. **Fleet statistics** and **Defender families** each use one contribution per named host when the metric is available. The process view uses exact family labels. **Worker readings** shows the observations and their eligibility. Change the warning threshold in the dashboard to review a different decision without changing the saved evidence or any endpoint settings.
+
+| Question | How the report answers it |
+| --- | --- |
+| How much of the machine did Defender use? | Defender CPU is a percentage of all logical processors. Equivalent cores multiply that percentage by the logical processor count and divide by 100. |
+| How much of the busy CPU did Defender use? | The time-weighted Defender CPU divided by the paired busy CPU. A warning needs a positive denominator and a share at or above the selected limit. A host can be measured but idle. |
+| How complete is the measurement? | At least three compatible observations must cover 70% of the declared window, with no gap over three periods. A reading represents at most one period and at most the time since the preceding reading. Windows raw intervals also use their measured duration. An interval crossing the start of a recording is excluded. Empty, inconsistent and compacted inputs cannot supply a missing clock. |
+| Which process led? | Continuous rank requires every family across the usable series. Observed rank sums recorded CPU seconds on compatible frames, with a second coverage check on those frames. Missing work is unknown. A family seen only briefly can be undercounted. Ties share a rank. |
+| Why are cells blank? | Incompatible host and process totals cannot support a share. A process that exits between snapshots can also leave CPU or I/O incomplete. Group and family shares use the same usable periods within each table. Observed shares use the paired host CPU over the recorded frames. |
+| How is memory counted? | Working sets may count shared pages more than once. Windows private working sets are shown separately when available. Both shares use the sum of reported processes in the corresponding memory measure. |
+
+The JSON manifest records the profile and failed inputs. `-IncludeWorkbook` adds worker, group, process, timeline, matrix, fleet statistics and failure sheets when evidence is available. Use `Export-MsDefenderWorkbook -IncludeFleet` to build the workbook separately. `-Compact` trims the repeated per-sample family lists from the HTML while keeping the aggregate tables and original files. Use `-Redact` to replace names and times and remove family detail, leaders and core counts. The original reports and unredacted exports remain private.
+
+### Record process families
+
+Use `-IncludeProcesses` on a Windows audit, a performance watcher or an authorised session capture to retain counters grouped by process name. This increases the report size and records application names. Name-based categories cannot establish the binary's identity or account for every file-system filter cost.
+
+```powershell
+.\defender.ps1 -RecordingSeconds 60 -SampleIntervalSeconds 2 -ReportPath $out -IncludeProcesses -NoOpenReport
+Get-MsDefenderResourceSample -IncludeProcesses
+```
+
+On Windows the detailed reader matches instances by process ID, start counter and name across two snapshots of `Win32_PerfRawData_PerfProc_Process`. It keeps these identifiers in memory only. The process and idle counters share a clock. Read and write byte rates use the performance timer. The sampler's CPU is shown separately and remains part of the host total. Clock or identity conflicts withhold the affected evidence. The first reading needs a pair of snapshots. For an existing pair, use `ConvertFrom-MsDefenderWindowsSample` with `-Before`, `-After` and `-Cores`. Supply full instances including the reserved total and idle labels. See Microsoft's [counter calculations](https://learn.microsoft.com/en-us/windows/win32/wmisdk/timer-algorithm-counter-types) and [instance naming limitations](https://learn.microsoft.com/en-us/windows/win32/perfctrs/collecting-performance-data).
 
 ### Compare an inventory with saved advisory files
 

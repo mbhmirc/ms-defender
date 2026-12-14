@@ -10,7 +10,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | [Cyb5r4Gene/DefenderLens](https://github.com/Cyb5r4Gene/DefenderLens/tree/1288e53d3c07822a6f1d5ede09c276b6171300d4) | Portable offline findings, relative rankings and simple report opening | Self-contained HTML, drag and drop for the project's JSON schema, data tables, share-by-category treemaps, comparison and redaction | Includes a reader for supported DefenderLens 1.0 exports. Other schemas require an explicit adapter. |
 | [Tsora-Pop/DefenderAV-PerformanceAutoAssess](https://github.com/Tsora-Pop/DefenderAV-PerformanceAutoAssess/tree/deea253fd4decbe0b8e31e79afa48116837bc7fd) | CPU and target thresholds, risk, audit, controlled trials, before/after and macOS | Pressure and evidence gates, separate withheld evidence, matched task timings and weighted host counters, configurable CPU and RAM decisions, P95 warnings, owner, ticket, rollback plan, expiry and SHA-256 linkage, macOS CPU, RAM and RSS | No automatic exclusion trial or rollback. Earlier process sampling ran on a hosted Mac. The new interval reader used saved synthetic observations and injected command responses. Live Mac verification remains open. |
 | [theTd/defender-watch](https://github.com/theTd/defender-watch/tree/6eb62489a850ace4c550f5baa816856578b24ccf) | Live monitoring, history, alerts, depth controls, time windows and scheduling | Live HTML, bounded memory chart, retention and daily journals, CPU warnings, 15-minute to seven-day windows, exact-entry badges, saved scan windows and CPU journals, folder depth 1–12, scheduled audit wrapper, Windows tray menu and recording interval | The tray needs a desktop session.  Automated tests cover the menu state and exit path.  Saved intervals preserve scan totals and flag blind spots. There is no evidence for individual scan timestamps in window aggregates. |
-| [guykru/Defender-Perf-Analyzer](https://github.com/guykru/Defender-Perf-Analyzer/tree/cc3605cc64159d25335c3a758a2d35922cda98db) | Multi-worker analysis, resource groups, policy drift, DLP, CSV and Excel | Parallel authorised sessions, partial failure manifest, grouped counters, last-loaded host matrix, drift reference, optional existing Purview session, local Open XML workbook | Fleet tests use saved reports or injected session responses.  No live Citrix/WinRM estate or Purview tenant was available.  No remote watchdog installation, central ETL transfer or 100-worker capacity claim. |
+| [guykru/Defender-Perf-Analyzer](https://github.com/guykru/Defender-Perf-Analyzer/tree/cc3605cc64159d25335c3a758a2d35922cda98db) | Multi-worker analysis, resource groups, policy drift, DLP, CSV and Excel | Parallel authorised sessions, partial failure manifest, paired counters, group and process rankings, weighted worker matrix, drift reference, optional existing Purview session, local Open XML workbook | [Matched arithmetic and 1,024 saved workers](#capacity-across-recorded-workers) tested. The session path used simulated responses. No live Citrix/WinRM estate, Purview tenant, remote watchdog installation or central ETL transfer was tested. |
 
 ## Additional workflows reviewed
 
@@ -102,6 +102,23 @@ A separate in-memory timing run alternated the readers over all five files, with
 | --- | ---: | ---: |
 | PowerShell 7 | 1,617 / 874 ms | 291 / 864 ms |
 | Windows PowerShell 5.1 | 1,379 / 773 ms | 715 / 936 ms |
+
+## Capacity across recorded workers
+
+The comparison used [Defender Perf Analyzer's resource calculation](https://github.com/guykru/Defender-Perf-Analyzer/blob/cc3605cc64159d25335c3a758a2d35922cda98db/DefenderPerfAnalyzer-GUI.ps1#L1910-L2096) and its display helpers. The fixture supplied matched aggregate counters to that routine and the corresponding 6,480 raw samples to this project's [fleet analysis](field-guide.md#compare-recorded-workers). It covered 144 workers, seven workload groups, 51,840 process family observations and three missing inputs.
+
+All 144 decisions agreed at the 15% warning level, including 113 warnings. Each shell passed 85,262 checks against the reference's published precision and 7,200 independent checks from raw values. The reference rounds some chart heights to integers. The check kept those display values separate from the underlying shares.
+
+| Shell | Reference calculation | Local calculation |
+| --- | ---: | ---: |
+| Windows PowerShell 5.1 | 2,953.76 ms | 570.41 ms |
+| PowerShell 7 | 1,434.91 ms | 465.92 ms |
+
+These are medians of five warm, alternating in-memory runs on one Windows 11 PC. The two functions start from different representations and produce different supporting detail. Times exclude collection, reading, rendering and export. They cannot establish a collection speed or a capacity limit for a remote estate.
+
+An independent set of 480 generated Windows intervals exercised 8,647 process observations and 52,758 checks per shell, including changing process IDs, churn, gaps, resets and clock conflicts. Two 30-second local recordings retained 58 paired readings across 26,842 observed process instances. Two group totals conflicted with the host totals and were withheld. The raw and redacted dashboards passed 43,135 exported value checks.
+
+A second fixture used 1,024 saved workers with 64 repeated short names across 16 domains, six readings each and three missing files. Both shells reported all 800 expected warnings. A separate reader checked 750,836 workbook cells per shell and the offline browser checked 486,554 CSV fields per shell. The end-to-end import, analysis, HTML, manifest and workbook run took 37.35 seconds in Windows PowerShell 5.1 and 41.70 seconds in PowerShell 7. Earlier runs with the original worksheet routing took 147.53 and 61.59 seconds respectively. These are individual timings on that PC. A separate fixture with 126 populated sheet types yielded byte-identical XML before and after the routing change.
 
 ## Host impact on identical numbers
 
