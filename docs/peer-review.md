@@ -17,7 +17,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | Reference | Local implementation and scope |
 | --- | --- |
 | [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. Directory-scoped live file recording, a local reference workload, AvProfiler v1 file-operation imports, percentile and failure tables, excess above a supplied reference and comparison of shared groups. File operation latency and antivirus scan duration measure different things. |
-| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Detailed signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
+| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Detailed command and signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
 | [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
 | [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
 | [Defender parser](https://github.com/Cyber-Experts/defender-parser/tree/fa49cecd5695234c625a82d250595df284d821bb) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
@@ -85,6 +85,16 @@ Two further runs paired the local mixed workload generator with two ten-second W
 | 7 | 290 / 290 | 381 | 204 | 274 | 962 |
 
 Some generated files had only skipped records. The test matched exact file paths within the generator's recorded interval. These observations cannot establish the cost of the same workload without protection. The independent replays checked the window projection. The peer’s scheduler and notifications were outside the comparison.
+
+## Command logs on the same input
+
+The pinned [Defender Toolbox command reader](https://github.com/typicaldao/Defender-Toolbox/blob/9793fd41a0c3a1bfece517787e8a40bb9aa363f5/Read-MpCmdRunLog.ps1) read the same five saved logs in both Windows shells. It needed a matching process culture for each log, including German day and month abbreviations for March. This comparison matched timestamps as written, excluding offsets inferred on the reviewing computer. The local reader handled both languages in one pass without a locale change.
+
+Across 401,436 lines, all 28,467 recorded commands agreed on verb, option names, wall-clock start and end, detail-line count, severity and explicit return code. This included 34,079 named options, 988 blocks with error markers, 211 recorded returns and six end markers appended to another line. No argument values were compared. The 1,532 error and warning lines were checked against their source and parent identifiers.
+
+A second comparison used [defender-parser's text and command readers](https://github.com/Cyber-Experts/defender-parser/blob/fa49cecd5695234c625a82d250595df284d821bb/lib/defender/mpcmdrun.ts). All 28,467 header positions agreed. Its narrower categories classified 4,057 verbs separately from “other” and interpreted 33 starts and 28 ends in this bilingual input. The new reader recognised all 28,467 verbs and both clock labels in each block. This comparison covered verb categories and parsed clocks. The original viewer can also show unrestricted command lines.
+
+The combined import matched the six source logs in the separate cabinet, including 85 signature updates. Each shell's offline browser checks covered 33,323 CSV rows including filters and a JSON reload. An independent workbook reader verified 776,847 cells. These tests cover the observed records and the synthetic edge cases in `tests/Test-CommandLog.ps1`. They cannot establish that an operation changed the device.
 
 ## Signature updates on the same input
 

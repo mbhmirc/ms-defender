@@ -7,6 +7,7 @@
     if(r.Mdatp) return 'mdatp';
     if(r.FleetErrors) return 'fleet';
     if(!r.ReportMetadata.Redacted && r.ReportMetadata.BundleType==='Log' && r.CABIntelligence?.SignatureHistory) return 'updates';
+    if(!r.ReportMetadata.Redacted && r.ReportMetadata.BundleType==='Log' && r.CABIntelligence?.CommandHistory) return 'commands';
     if(r.SupportBundle) return 'support';
     if(r.Exposure) return 'exposure';
     if(!r.ReportMetadata.Redacted && !impacts(r).length && r.ScanProfile?.Rows?.length) return 'timing';
@@ -22,6 +23,7 @@
     if(r.TraceStream) return (key==='resources'&&!!r.ResourceSamples?.length)||(key==='map'&&!!r.TraceStream.Rows?.length);
     if(key==='mdatp'||r.Mdatp) return key==='mdatp'&&!!r.Mdatp;
     if(key==='updates') return !!r.CABIntelligence?.SignatureHistory && !m.Redacted;
+    if(key==='commands') return !!r.CABIntelligence?.CommandHistory && !m.Redacted;
     if(key==='support') return !!r.SupportBundle&&!m.Redacted;
     if(key==='diagnostics' && r.SupportBundle) return !m.Redacted&&m.BundleType!=='EVTX';
     if(['fleet','compare'].includes(key) && r.Exposure) return false;
@@ -400,6 +402,8 @@
         filters:[['Finding priority',x=>x.Severity],['Finding area',x=>x.Category]]}));
     if(cab.SignatureHistory) main.append(panel(head('Intelligence update logs',fmt(arr(cab.SignatureHistory.Attempts).length)+' recorded attempts',
       button('Review updates',()=>go('updates')))));
+    if(cab.CommandHistory) main.append(panel(head('Recorded command details',fmt(arr(cab.CommandHistory.Attempts).length)+' command headers',
+      button('Review command logs',()=>go('commands')))));
     showCommands(cab);
     cacheEvidence(cab);
     if(manifest.OmittedFindings||manifest.LineLimitedFiles) main.append(notice(

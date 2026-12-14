@@ -83,7 +83,7 @@ function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {
 function Import-MsDefenderSupportBundle {
     <#
     .SYNOPSIS
-        Read a Defender support CAB, Client Analyzer result ZIP, EVTX, MpSigStub log or extracted directory.
+        Read a Defender support CAB, Client Analyzer result ZIP, EVTX, MpSigStub or MpCmdRun log or extracted directory.
         Produce a standalone local evidence report. No collection or elevation required.
     #>
     [CmdletBinding()]
@@ -192,7 +192,7 @@ function Import-MsDefenderSupportBundle {
         [void][IO.Directory]::CreateDirectory($staging)
         $base=$source.FullName
         if (-not $source.PSIsContainer) {
-            $log=$source.Name -match '^MpSigStub\.log(?:\.bak)?$'
+            $log=$source.Name -match '^(?:MpSigStub|MpCmdRun(?:-[\w-]+)?)\.log(?:\.bak)?$'
             if (-not $log -and $source.Extension -notin '.zip','.cab','.evtx') { throw 'Expected a ZIP, CAB, EVTX, supported Defender log or directory.' }
             if ($source.Length -gt 2GB) { throw 'Support archive exceeds 2 GiB.' }
             $digest=(Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
@@ -259,6 +259,17 @@ function Import-MsDefenderSupportBundle {
             $details | Add-Member NoteProperty Inspection (Get-ArchiveInspection $inventory)
         }
         $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -IncludeLogContext:$IncludeLogContext -WarningVariable issues -WarningAction SilentlyContinue
+        $history=Get-Prop $cab CommandHistory
+        if ($history) {
+            $byFile=@{}
+            foreach ($s in $history.Sources) { $byFile[$s.File]=$s }
+            foreach ($member in $details.Files) {
+                $s=$byFile[$member.File]
+                if ($s) {
+                    $member.Signals="Lines $($s.Lines), commands $($s.Attempts), warning or error lines $($s.WarningLines), reader $($s.Status)"
+                }
+            }
+        }
         $details | Add-Member NoteProperty ParseWarnings (@($issues).Count)
         $report=[pscustomobject]@{
             ReportMetadata=[pscustomobject]@{Kind='Support'; SchemaVersion=3; ComputerName=$SourceHost
@@ -274,7 +285,7 @@ function Import-MsDefenderSupportBundle {
                 $report.ReportMetadata | Add-Member NoteProperty $key $trace.ReportMetadata.$key
             }
         }
-        Save-DefenderReport $report $OutputPath 'DefenderPerf_Support'
+        Save-DefenderReport $report $OutputPath 'DefenderPerf_Support' -Compact:($null -ne $history)
     } finally {
         if ($owned -and (Test-Path -LiteralPath $owned.FullName -PathType Container)) {
             Remove-Item -LiteralPath $owned.FullName -Recurse -Force -ErrorAction Stop

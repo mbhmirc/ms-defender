@@ -55,6 +55,9 @@ function Export-MsDefenderWorkbook {
         SignatureComponents=@('AttemptId','Component','Installed','Sha256','Target','Original','Updated','Change','Mismatch','InventoryLine','TargetLine','ValidationLine')
         SignatureFiles=@('AttemptId','Stage','Name','Version','FromVersion','ToVersion','Sha256','Line')
         SignatureContext=@('AttemptId','Stage','Line','Text')
+        CommandSources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
+        CommandAttempts=@('Id','SourceId','Command','Operation','Options','UnknownOptions','HeaderLine','StartLine','EndLine','LastLine','DetailLines','Start','End','Clock','Seconds','Level','ReturnCode','ReturnConflict','FirstCode','WarningLines','ErrorLines','Damaged','RepeatedStart')
+        CommandSignals=@('SourceId','AttemptId','Line','Level','Code','ReturnValue')
         CommandHistory=@('Operation','Commands','Ended','WithMarkers','FailureLines','SourceFile','SourceHash','Copy','FirstLine','LastLine','FirstMarker','Limited')
         LogMarkers=@('SourceFile','Line','Timestamp','Clock','LogType','Marker','TestLabel','DigestStatus','Sha256','TestDigest','SourceHash')
         LogDigests=@('Sha256','TestDigest','Sources','Records','MPLog','MPDetection','Mismatches')
@@ -187,6 +190,9 @@ function Export-MsDefenderWorkbook {
             SignatureComponents { Get-Prop (Get-Prop $cab SignatureHistory) Components }
             SignatureFiles { Get-Prop (Get-Prop $cab SignatureHistory) Files }
             SignatureContext { Get-Prop (Get-Prop $cab SignatureHistory) Context }
+            CommandSources { Get-Prop (Get-Prop $cab CommandHistory) Sources }
+            CommandAttempts { Get-Prop (Get-Prop $cab CommandHistory) Attempts }
+            CommandSignals { Get-Prop (Get-Prop $cab CommandHistory) Signals }
             CommandHistory { Get-Prop (Get-Prop $cab MpCmdRunLogs) Operations }
             LogMarkers { Get-Prop (Get-Prop $cab DetectionLogs) Rows }
             LogDigests { Get-Prop (Get-Prop $cab DetectionLogs) Digests }

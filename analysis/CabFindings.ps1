@@ -37,7 +37,7 @@ function Get-BundleParser([string]$Name) {
         '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
         '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log(?:\.bak)?$' { return 'Defender log' }
         '^MPOperationalEvents\.txt\.bak$' { return 'Defender state' }
-        '^MpCmdRun(?:-[\w-]+)?\.log\.bak$' { return 'Text signals' }
+        '^MpCmdRun(?:-[\w-]+)?\.log(?:\.bak)?$' { return 'Defender log' }
         '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
         '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
         '^MitigationPolic(?:y|ies)(?:-[\w-]{1,120})?\.xml$' { return 'Defender state' }
@@ -124,22 +124,6 @@ function Set-DefenderSnapshotStatus([object[]]$Inventory) {
 # observations. Attempting to remove every possible secret from a raw string
 # with regular expressions can expose unrecognised values.
 # Command lines can include account names, paths and other private input.
-# Classify only the first whole token after an exact MpCmdRun.exe name.
-function Get-RecordedCommand([string]$Arguments) {
-    if ($Arguments -notmatch '^(?:"(?:[^"]*[\\/])?MpCmdRun\.exe"|(?:[^\s"]*[\\/])?MpCmdRun\.exe)\s+[-/]?([A-Za-z]+)(?:\s|$)') {return 'Other'}
-    switch ($Matches[1]) {
-        'Scan' {'Scan'}
-        'SignatureUpdate' {'Intelligence update'}
-        'GetFiles' {'Support collection'}
-        'GetFilesDiagTrack' {'Support collection'}
-        'ValidateMapsConnection' {'Cloud connectivity check'}
-        'CheckExclusion' {'Exclusion check'}
-        'WdEnable' {'Antivirus service request'}
-        'Trace' {'Trace request'}
-        default {'Other'}
-    }
-}
-
 function Add-CabFindings {
     param([Collections.IDictionary]$Intel,[object[]]$Inventory,[string]$RedactionLevel,[switch]$IncludeLogContext)
     $signatures=$null
@@ -149,9 +133,7 @@ function Add-CabFindings {
     $sensor=[Collections.Generic.List[string]]::new()
     $proxy=[Collections.Generic.List[string]]::new()
     $hints=[ordered]@{}
-    $failures=0
-    $commands=[Collections.Generic.List[object]]::new()
-    $unscoped=0
+    $commands=$null
     $disabled=0
     $truncated=0
     $standard=$RedactionLevel -eq 'Standard'
@@ -290,12 +272,32 @@ function Add-CabFindings {
             }
             continue
         }
-        if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents') { continue }
+        if ($parser -eq 'MpCmdRun') {
+            if (-not $commands) {
+                Initialize-DefenderDiagnosticLog
+                $commands=[DefenderEvidence.CommandHistory]::new((-not $standard))
+            }
+            $firstSignal=$commands.Signals.Count
+            try { $parsed=Read-DefenderDiagnosticLog $commands $entry }
+            catch { $item.ParserStatus='Failed';continue }
+            $item.ParserStatus=$parsed.Status
+            if ($parsed.Status -eq 'Sampled') { $truncated++ }
+            $errors=0
+            for ($k=$firstSignal;$k -lt $commands.Signals.Count;$k++) {
+                if ($commands.Signals[$k].Level -ne 'Error') {continue}
+                if (++$errors -eq 1) { $firstError=$commands.Signals[$k] }
+            }
+            if ($errors) {
+                $key='MpCmdRun.FailuresPresent'
+                $definition=$script:CabObservations[$key]
+                $label="Command failure marker $($firstError.Code)".Trim()
+                Add-Observation $key $definition[0] $definition[1] $definition[2] $label $definition[3] -Line $firstError.Line -Count $errors -Text $commands.Excerpt($parsed.Id)
+            }
+            continue
+        }
+        if ($parser -notin 'SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents') { continue }
         $lineNo=0
-        $lineLimit=if ($parser -eq 'MpCmdRun') {250000} else {100000}
-        $commandGroups=@{}
-        $current=$null
-        $marked=$false
+        $lineLimit=100000
         $policyBlock=$false
         $counts=@{}
         $first=@{}
@@ -313,42 +315,6 @@ function Add-CabFindings {
                 $key=$null
                 $label=$null
                 switch ($parser) {
-                    'MpCmdRun' {
-                        if ($line -match '^MpCmdRun:\s*Command Line:\s*(.*)$') {
-                            $operation=Get-RecordedCommand $Matches[1]
-                            if (-not $commandGroups.ContainsKey($operation)) {
-                                $commandGroups[$operation]=[pscustomobject]@{
-                                    SourceFile=$entry.File;SourceHash=$entry.Sha256;Operation=$operation
-                                    Copy=if ($leaf -like '*.bak') {'Backup'} else {'Primary'}
-                                    Commands=0;Ended=0;WithMarkers=0;FailureLines=0;FirstMarker=$null
-                                    FirstLine=$lineNo;LastLine=$lineNo;Limited=$false
-                                }
-                            }
-                            $current=$commandGroups[$operation]
-                            $current.Commands++
-                            $current.LastLine=$lineNo
-                            $marked=$false
-                            break
-                        }
-                        if ($line -match '^MpCmdRun:\s*End Time:') {
-                            if ($current) { $current.Ended++ }
-                            $current=$null
-                            break
-                        }
-                        if ($line -match '\b(?:failed|failure|error)\b|\b(?:hr|hresult|errorcode)\s*[:=]\s*0x[8-9a-f][0-9a-f]{7}\b') {
-                            $code=if ($line -match '\b0x[8-9a-f][a-f0-9]{7}\b') { $Matches[0] }
-                            if ($code -or $line -notmatch '\b(?:no (?:error|failure)|(?:error|failure|failed)(?: code)?\s*[:=]\s*(?:0x)?0+\b|(?:hr|hresult)\s*[:=]\s*(?:0x)?0+\b)') {
-                                $key='MpCmdRun.FailuresPresent'
-                                $label="Command failure marker $code".Trim()
-                                $failures++
-                                if ($current) {
-                                    $current.FailureLines++
-                                    if (-not $current.FirstMarker) { $current.FirstMarker=$lineNo }
-                                    if (-not $marked) { $current.WithMarkers++;$marked=$true }
-                                } else { $unscoped++ }
-                            }
-                        }
-                    }
                     'SecurityHealth' {
                         if ($line -match '^(?:Status|LastHealthCheck|Version|OnboardingState|PackageFullName|ServiceName)\s*[:=]') {
                             if ($health.Count -lt 50) { $health.Add(($line -split '\s*[:=]',2)[0]) }
@@ -409,10 +375,6 @@ function Add-CabFindings {
             }
         } catch { $item.ParserStatus='Failed' }
         finally { if ($read) { $read.Dispose() } }
-        foreach ($group in ($commandGroups.Values|Sort-Object FirstLine)) {
-            $group.Limited=$item.ParserStatus -in 'Sampled','Failed'
-            $commands.Add($group)
-        }
         if ($policyBlock -and $devicePolicySource -ne $entry.Sha256) {
             try {
                 if ($devicePolicySource) { throw 'Multiple possible device policies.' }
@@ -439,17 +401,11 @@ function Add-CabFindings {
     if ($sensor.Count) { $Intel['MDEHealth']=[pscustomobject]@{Signals=$sensor.ToArray()} }
     if ($proxy.Count) { $Intel['WindowsProxy']=[pscustomobject]@{Signals=$proxy.ToArray()} }
     if ($hints.Count) { $Intel['RegistryPolicyHints']=[pscustomobject]$hints }
-    if (@($files | Where-Object Parser -eq 'MpCmdRun').Count) {
-        $totals=[ordered]@{
-            Commands=0;Ended=0;WithMarkers=0;FailureEventCount=$failures
-            UnscopedMarkers=$unscoped;Operations=$commands.ToArray()
+    if ($commands) {
+        $Intel['MpCmdRunLogs']=$commands.Summarize()
+        $Intel['CommandHistory']=[pscustomobject]@{
+            Sources=$commands.Sources.ToArray();Attempts=$commands.Attempts.ToArray();Signals=$commands.Signals.ToArray()
         }
-        foreach ($group in $commands) {
-            $totals.Commands+=$group.Commands
-            $totals.Ended+=$group.Ended
-            $totals.WithMarkers+=$group.WithMarkers
-        }
-        $Intel['MpCmdRunLogs']=[pscustomobject]$totals
     }
     if (@($files | Where-Object Parser -eq 'TaskScheduler').Count) { $Intel['ScheduledTasks']=[pscustomobject]@{DisabledSignalCount=$disabled} }
     $coverage=@(foreach ($group in ($files | Group-Object Parser | Sort-Object Name)) {

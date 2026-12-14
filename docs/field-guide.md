@@ -13,6 +13,7 @@ $out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\r
 | --- | --- |
 | A Defender support cabinet | `Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out` |
 | A completed Client Analyzer ZIP | `Import-MsDefenderSupportBundle -Path .\MDEClientAnalyzerResult.zip -OutputPath $out` |
+| Saved command log | `Import-MsDefenderSupportBundle -Path .\MpCmdRun.log -OutputPath $out` |
 | Saved intelligence update log | `Import-MsDefenderSupportBundle -Path .\MpSigStub.log -OutputPath $out` |
 | An already extracted directory | `Import-MsDefenderSupportBundle -Path .\Expanded -OutputPath $out` |
 | An existing trace or directory of traces on Windows | `Import-MsDefenderRecording -Path .\build.etl -SourceHost Build01 -RecordingSeconds 300 -OutputPath $out` |
@@ -35,6 +36,16 @@ The inventory still shows what the default reader did. Use the extra tables and 
 **Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison exposes the match result only.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
+
+### Review recorded commands
+
+Use `Import-MsDefenderSupportBundle` with a saved `MpCmdRun.log`, `MpCmdRun-*.log`, a `.bak` copy, a support cabinet or an extracted directory. The **Command logs** page links command headers, start and end times, warnings, error lines and explicit HRESULTs. Filter by verb, severity, clock quality, return evidence, status or copy. A command can have several errors. One operation-level count will include that command once. A return code, a warning, an end marker and the effect on the machine are separate observations.
+
+The reader handles standard English and abbreviated German calendar labels and checks any weekday against the date. Times without a zone remain local to the source. Wall-clock intervals can be distorted by clock changes. Mixed, repeated, reversed and unrecognised timestamps have no duration. A command header, a separator or the end of a member closes any preceding unfinished block. The reader accepts a valid inline end time when the preceding detail lacks a line break.
+
+Select a command for line numbers and a source hash. Choose the exact saved log in the panel to inspect a local excerpt after SHA-256 verification. The browser reads up to 64 MiB from the selected log. It shows at most 1,000 lines up to roughly 128 KiB of text. The command header and selected sensitive lines are withheld. Other text may still be sensitive. This preview stays out of exports. Close the panel when finished.
+
+Command tables keep known verb and switch names and omit argument values, even with `-IncludeLogContext`. The separate `-RedactionLevel None` option in the cabinet reader can retain a private error excerpt. Keep all source files and reports private. The reader accepts 250,000 lines per command log, one million lines overall, 8,192 characters per line, 50,000 commands and 50,000 signals. Duplicate files contribute once. Different logs can overlap. Unmatched signals remain separate.
 
 ### Trace a security intelligence update
 

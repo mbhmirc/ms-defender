@@ -1562,7 +1562,7 @@ $jsonData.ReportMetadata['AttributionStatus']=if ($ValidateLoad) { $proof.Verdic
     elseif ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
     elseif ($script:impactTableRows.Count) { 'Rankings only' }
     else { 'Inconclusive' }
-$jsonData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
+$jsonData | ConvertTo-Json -Depth 15 -Compress:($null -ne (Get-Prop $cabIntel CommandHistory)) | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
 Write-OK "Updated JSON report: $jsonFile"
 
 if ($AIMode) {

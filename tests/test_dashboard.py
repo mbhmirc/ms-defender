@@ -1030,6 +1030,50 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_be_visible()
         expect(page.locator("#message")).to_contain_text("Invalid signature history")
+    page.goto((root / "cmd-attempts.html").as_uri())
+    page.get_by_role("button", name="Command logs", exact=True).click()
+    cmd = page.get_by_role("table", name="Recorded commands", exact=True)
+    expect(cmd.locator("tbody tr")).to_have_count(12)
+    page.get_by_label("Command severity",exact=True).select_option("Error")
+    expect(cmd.locator("tbody tr")).to_have_count(3)
+    expect(page.locator("main")).not_to_contain_text("DEADBEEF")
+    cmd.get_by_text("SignatureUpdate", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("0x80070005")
+    expect(page.locator("dialog")).to_contain_text("MpCmdRun-System.log")
+    expect(page.locator("dialog")).to_contain_text("AccessKey")
+    expect(page.locator("dialog")).not_to_contain_text("Secret Folder")
+    reader = page.get_by_label("Choose matching command log",exact=True)
+    reader.set_input_files({"name":"incorrect.log","mimeType":"text/plain","buffer":b"incorrect"})
+    expect(page.locator("dialog")).to_contain_text("Digest mismatch")
+    reader.set_input_files(str(root / "cmd-example.log"))
+    expect(page.locator("dialog")).to_contain_text("Source digest matches")
+    expect(page.locator("dialog")).to_contain_text("update failed with hr=")
+    expect(page.locator("dialog")).not_to_contain_text("DEADBEEF")
+    expect(page.locator("dialog")).not_to_contain_text("Secret Folder")
+    page.keyboard.press("Escape")
+    page.get_by_label("Command severity",exact=True).select_option("")
+    page.get_by_label("Clock interpretation",exact=True).select_option("Reversed")
+    expect(cmd.locator("tbody tr")).to_have_count(1)
+    page.get_by_label("Signal assignment",exact=True).select_option("Outside command")
+    markers = page.get_by_role("table",name="Command signals",exact=True)
+    expect(markers.locator("tbody tr")).to_have_count(1)
+    expect(markers).to_contain_text("0x80000042")
+    page.goto((root / "cmd-single.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Command logs")
+    for group, key, wrong in (("Attempts","Options","AccessKey test"), ("Attempts","Id",12),
+                             ("Attempts","Level","Information"), ("Signals","Line",3),
+                             ("Signals","AttemptId",1), ("Attempts","EndLine",121),
+                             ("Sources","Lines",0), ("Sources","Sha256","A"*64),
+                             ("Attempts","Start","2025-01-01 01:01:00Z"), ("Attempts","ReturnCode",None),
+                             ("Attempts","FirstCode","0xDEADBEEF"), ("Summary","WithMarkers",123)):
+        page.reload()
+        old = json.loads((root / "cmd-single.json").read_text(encoding="utf-8-sig"))
+        cab = old["CABIntelligence"]
+        source = cab["MpCmdRunLogs"] if group=="Summary" else cab["CommandHistory"][group][0]
+        source[key] = wrong
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid command history")
     page.goto((root / "cmd-history.html").as_uri())
     commands = page.get_by_role("table", name="Defender command history")
     expect(commands.locator("tbody tr")).to_have_count(7)

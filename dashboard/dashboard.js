@@ -23,6 +23,7 @@
     timing:'M3 19h18 M4 14h6m-2-4h8m-3-4h7',
     resources:'M2 12h5l3-9 4 18 3-9h5',
     fleet:'M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2',
+    commands:'M3 4h18v16H3z M6 8l4 4-4 4 M12 16h6',
     updates:'M20 5v5h-5 M4 19v-5h5 M19 10a7.5 7.5 0 0 0-13-3 M5 14a7.5 7.5 0 0 0 13 3 M9 12l2 2 4-5',
     support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
     events:'M4 5h16M4 12h8M4 19h6 M19 11a5 5 0 1 0 .1 0 M19 14v2l2 1',
@@ -257,7 +258,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -287,7 +288,7 @@
     for(const [key,value] of Object.entries(pages)) {
       if(!visible(key,report)) continue;
       const section=['exclusions','exposure','endpoint','events','updates'].includes(key)?'Security':
-        ['support','diagnostics'].includes(key)?'Evidence':'Analysis';
+        ['support','commands','diagnostics'].includes(key)?'Evidence':'Analysis';
       if(section!==lastSection) nav.append(el('h2','',section));
       lastSection=section;
       const b=button(value,()=>go(key),'',key);
@@ -338,7 +339,7 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,updates:showSignatureHistory,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -354,6 +355,7 @@
   /*@@CONFIGURATION@@*/
   /*@@IMPACTLOG@@*/
   /*@@UPDATES@@*/
+  /*@@COMMANDS@@*/
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
 
@@ -616,7 +618,7 @@
     if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,CacheReferences,SignatureHistory,...other}=cab;
+    const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,CacheReferences,SignatureHistory,CommandHistory,...other}=cab;
     const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MpCmdRunLogs.Operations','MitigationPolicy.Settings','ScanSkips.Groups','ScanSkips.Sources'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
@@ -751,7 +753,7 @@
     if(membership.length) section.append(grid('Report list coverage',membership,[
       col('List','area'),col('Reports','status'),numCol('Baseline','before'),numCol('Current','after'),numCol('Differences','changes')
     ],{sub:'Differences compare membership in the two reported lists. Top-ranked records represent a sample.'}));
-    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','SignatureHistory','CacheReferences']);
+    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','SignatureHistory','CommandHistory','CacheReferences']);
     const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
@@ -846,6 +848,8 @@
     check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
     check(report.CABIntelligence?.SignatureHistory,'CABIntelligence.SignatureHistory',['Sources','Attempts','Components','Files','Context'],true);
     if(report.CABIntelligence?.SignatureHistory&&!validSignatureHistory(report.CABIntelligence.SignatureHistory,report)) throw Error('Invalid signature history.');
+    check(report.CABIntelligence?.CommandHistory,'CABIntelligence.CommandHistory',['Sources','Attempts','Signals'],true);
+    if(report.CABIntelligence?.CommandHistory&&!validCommandHistory(report.CABIntelligence.CommandHistory,report)) throw Error('Invalid command history.');
     check(report.CABIntelligence?.MpCmdRunLogs,'CABIntelligence.MpCmdRunLogs',['Operations']);
     check(report.CABIntelligence?.DetectionLogs,'CABIntelligence.DetectionLogs',['Rows','Digests']);
     check(report.CABIntelligence?.OperationalHistory,'CABIntelligence.OperationalHistory',['Summary','Rows','Scans','Sources']);
