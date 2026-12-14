@@ -17,10 +17,10 @@ $start=$epoch.ToFileTime()
 $origin=$epoch.ToUnixTimeMilliseconds()
 $raw=[pscustomobject]@{
     Overview=@{StartTime=$start;EndTime=$start+30000000;RealTimeScans=4;FileScans=0;OnDemandScans=0;ProcessScans=0;SkipScanCount=0}
-    TopProcesses=@(@{ProcessPath='C:\Tools\test.exe';TotalDuration=15000000;Count=4})
+    TopProcesses=@(@{ProcessPath='C:\Tools\fixture-private-test.exe';TotalDuration=15000000;Count=4})
     TopScans=@(foreach ($i in 0,1,2,3) {
         [pscustomobject]@{
-            Path="D:\Demo\$i.bin";ProcessPath='C:\Tools\test.exe';ScanType='RealTimeScan'
+            Path="D:\Demo\$i.bin";ProcessPath='C:\Tools\fixture-private-test.exe';ScanType='RealTimeScan'
             StartTime=$start+$i*7000000;Duration=5000000;SkipReason='Not skipped';ProcessId=17
         }
     })
@@ -71,8 +71,9 @@ Confirm-Link ($paired.TopScanContexts.Count -eq 4 -and $paired.ResourceSamples.C
 Confirm-Link ((Get-FileHash -LiteralPath $a).Hash -eq $hash) 'immutable input'
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'linked.html') -Force
 $shared=Join-Path $dir 'shared.html'
+Confirm-Link ([IO.File]::ReadAllText($result.JsonReport) -match 'fixture-private-test\.exe') 'linked evidence contains the private process marker'
 Export-MsDefenderDashboard -ReportPath $result.JsonReport -OutputPath $shared -Redact | Out-Null
-Confirm-Link ([IO.File]::ReadAllText($shared) -notmatch "$hash|inaccessible|Laboratory|0\.bin|test\.exe") 'redaction removes linkage'
+Confirm-Link ([IO.File]::ReadAllText($shared) -notmatch "$hash|inaccessible|Laboratory|0\.bin|fixture-private-test\.exe") 'redaction removes linkage'
 $replay.SourceInfo.Sha256='b'*64
 Save-Inputs
 Reject-Link 'digest' -Legacy
