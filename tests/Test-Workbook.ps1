@@ -104,6 +104,32 @@ try {
         }
     }
 } finally { $archive.Dispose() }
+# A bundle outranks the endpoint for activity, even when the requested table
+# is missing there. Policy rows can coexist. Include dictionaries and objects.
+$sparse=@(
+    @{ReportMetadata=@{ComputerName='first'};Endpoint=@{Detections=@(@{Threat='live-one'},@{Threat='live-two'})}},
+    @{ReportMetadata=@{ComputerName='middle'};Endpoint=@{Detections=@(@{Threat='ignored'})};SupportBundle=@{Files=@()}},
+    [pscustomobject]@{
+        ReportMetadata=[pscustomobject]@{ComputerName='last'}
+        Endpoint=@{Detections=@(@{Threat='ignored'});MitigationPolicy=@{Settings=@(@{Application='endpoint-a'})}}
+        CABIntelligence=@{MitigationPolicy=@{Settings=@(@{Application='bundle-b'})}}
+        SupportBundle=[pscustomobject]@{Detections=@(@{Threat='saved'})}
+    }
+)
+$mix=Join-Path $dir.FullName 'sparse.xlsx'
+& (Get-Module MSDefender) {
+    param($records,$book)
+    $null=Write-DefenderWorkbookData -Reports $records -Dest $book
+} $sparse $mix
+$archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($mix),[IO.Compression.ZipArchiveMode]::Read)
+try {
+    $names=@((Read-WorkbookXml 'xl/workbook.xml').workbook.sheets.sheet.name)
+    $x=Read-Sheet Detections
+    Confirm-Book ($x.sheetData.row.Count -eq 4 -and $x.InnerText -match 'firstlive-one.*firstlive-two.*lastsaved' -and
+        $x.InnerText -notmatch 'ignored' -and $x.sheetData.row[3].c[-1].v -eq '3') 'sparse source precedence and identity across input gaps'
+    Confirm-Book ((Read-Sheet MitigationSettings).InnerText -match 'lastendpoint-a.*lastbundle-b') 'both policy sources survive sparse projection'
+    Confirm-Book ($names -notcontains 'AnalyzerFiles') 'empty collection leaves no placeholder sheet'
+} finally { $archive.Dispose() }
 $rejected=$false
 try { Export-MsDefenderWorkbook -ReportPath $path -OutputPath (Join-Path $dir.FullName 'refused.xlsx') -Redact | Out-Null }
 catch { $rejected=$_.Exception.Message -like '*no redacted performance view*' }

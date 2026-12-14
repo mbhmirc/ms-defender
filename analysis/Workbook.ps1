@@ -192,11 +192,141 @@ function Write-DefenderWorkbookData {
     }
     # Bind only trusted, fixed columns. No report string is ever a sheet name,
     # relationship, formula, hyperlink or cell reference.
-    function Get-SheetRows([string]$Name,$Report) {
-        $endpoint=Get-Prop $Report Endpoint
-        $bundle=Get-Prop $Report SupportBundle
-        $source=if ($bundle) { $bundle } else { $endpoint }
-        $cab=Get-Prop $Report CABIntelligence
+    # Resolve simple paths once per worksheet. An absent section costs one
+    # lookup per input, without dispatching a switch or serialising any rows.
+    $rowPaths=@{
+        Runs='ReportMetadata'
+        ImportContext='SourceInfo.Context'
+        MdatpSummary='Mdatp'
+        MdatpSources='Mdatp.Groups'
+        MdatpRecords='Mdatp.Rows'
+        CpuWindows='ResourceActivity.Windows'
+        WorkloadGroups='ResourceActivity.Groups'
+        ASR='Endpoint.ASR'
+        Exposure='Exposure.Records'
+        NvdSummary='Exposure.Nvd.Summary'
+        NvdSources='Exposure.Nvd.Sources'
+        NvdAdvisories='Exposure.Nvd.Rows'
+        ExposureSummary='Exposure.Summary'
+        Remediations='Exposure.Remediations'
+        ExposureChanges='Exposure.Comparison.Changes'
+        ImportSources='Exposure.Inputs'
+        References='Exposure.Reference'
+        ScanRecords='ScanProfile.Rows'
+        CabLogSources='CABIntelligence.OperationalHistory.Sources'
+        CabEventCounts='CABIntelligence.OperationalHistory.Summary'
+        CabEvents='CABIntelligence.OperationalHistory.Rows'
+        CabScanIds='CABIntelligence.OperationalHistory.Scans'
+        SkipGroups='CABIntelligence.ScanSkips.Groups'
+        SkipSources='CABIntelligence.ScanSkips.Sources'
+        CacheReferences='CABIntelligence.CacheReferences'
+        SignatureSources='CABIntelligence.SignatureHistory.Sources'
+        SignatureAttempts='CABIntelligence.SignatureHistory.Attempts'
+        SignatureComponents='CABIntelligence.SignatureHistory.Components'
+        SignatureFiles='CABIntelligence.SignatureHistory.Files'
+        SignatureContext='CABIntelligence.SignatureHistory.Context'
+        OperationalSources='SupportBundle.OperationalLog.Sources'
+        OperationalRecords='SupportBundle.OperationalLog.Events'
+        OperationalChanges='SupportBundle.OperationalLog.Changes'
+        RegistrySources='SupportBundle.Registry.Sources'
+        RegistryValues='SupportBundle.Registry.Values'
+        ServiceSources='SupportBundle.ServiceLogs.Sources'
+        ServiceGroups='SupportBundle.ServiceLogs.Groups'
+        CommandSources='CABIntelligence.CommandHistory.Sources'
+        CommandAttempts='CABIntelligence.CommandHistory.Attempts'
+        CommandSignals='CABIntelligence.CommandHistory.Signals'
+        CommandHistory='CABIntelligence.MpCmdRunLogs.Operations'
+        LogMarkers='CABIntelligence.DetectionLogs.Rows'
+        LogDigests='CABIntelligence.DetectionLogs.Digests'
+        ProcessEstimates='CABIntelligence.MPLogHighlights.ImpactRecords'
+        SupportFindings='CABIntelligence.Findings'
+        SupportMembers='CABIntelligence.Manifest.Files'
+        LinkedEvents='@Evidence.Activity.Incidents'
+        OperationalEvents='@Evidence.Activity.Events'
+        MitigationEvents='@Evidence.MitigationActivity.Rows'
+        MitigationCoverage='@Evidence.MitigationActivity.Selections'
+        EventCollection='@Evidence.Activity.Selections'
+        UpdateHistory='@Evidence.Activity.Updates.Families'
+        UpdateFailures='@Evidence.Activity.Updates.Failures'
+        Detections='@Evidence.Detections'
+        RuntimeChecks='Endpoint.Readiness.Checks'
+        Services='Endpoint.Services'
+        RuleCoverage='Endpoint.ASRReview.Rules'
+        RuleExceptions='Endpoint.ASRReview.RuleExceptions'
+        ControlledFolders='Endpoint.ControlledFolders'
+        LoadMatches='LoadEvidence.Matches'
+        HelperEvidence='LoadEvidence.Helper'
+        ReplayMatches='LoadReplay.Matches'
+        Settings='CABIntelligence.Settings'
+        ExclusionOrigins='CABIntelligence.ExclusionEvidence'
+        ChangeHistory='CABIntelligence.ChangeHistory'
+        AnalyzerFiles='SupportBundle.Files'
+        AnalyzerOptions='SupportBundle.Options'
+        AnalyzerFindings='SupportBundle.Findings'
+        ConnectivityTests='SupportBundle.Connectivity.Tests'
+        ProxyMethods='SupportBundle.Connectivity.Attempts'
+        CertificateChecks='SupportBundle.Connectivity.Certificates'
+        SecurityCenter='SupportBundle.Connectivity.SecurityCenter'
+        WatchSummary='WatchHistory.Summary'
+        WatchSources='WatchHistory.Sources'
+        WatchWindows='WatchHistory.Windows'
+        WatchSeries='WatchHistory.Series'
+        WatchSamples='WatchHistory.Samples'
+        IoSummary='IoTrace.Summary'
+        IoGroups='IoTrace.Groups'
+        IoOperations='IoTrace.Rows'
+        IoFilters='IoTrace.Filters'
+        IoCapture='IoTrace.Capture'
+        IoCalibration='IoTrace.Calibration'
+        IoScanCoverage='IoTrace.ScanCoverage'
+        IoScans='IoTrace.Scans'
+        IoOverlap='IoTrace.Overlap'
+        StreamSummary='TraceStream'
+        StreamPairs='TraceStream.Rows'
+        ArchiveIndex='SupportBundle.Inspection.Sources'
+        ArchiveEventGroups='SupportBundle.Inspection.EventGroups'
+        ArchiveJournals='SupportBundle.Inspection.Journals'
+        ArchiveStructures='SupportBundle.Inspection.Structures'
+        TraceIndex='SupportBundle.TraceIndex'
+        RecordedPerformance='SupportBundle.PerformanceRows'
+        Components='SupportBundle.Components'
+        Software='SupportBundle.Software'
+        Packages='SupportBundle.Packages'
+        UpdateReferences='SupportBundle.UpdateReferences'
+    }
+    # Derived sheets have explicit prerequisites. A report property bearing
+    # their name must never be treated as a precomputed result.
+    $derived=@{
+        MitigationPolicy='HasPolicy';MitigationSettings='HasPolicy'
+        DeviceSources='HasPolicy';DeviceGroups='HasPolicy';DeviceDescriptors='HasPolicy'
+        DeviceRules='HasPolicy';DeviceEntries='HasPolicy';DeviceConditions='HasPolicy'
+        BenchmarkWindows='Benchmark';BenchmarkChanges='Benchmark';TimedRepetitions='Timed'
+        ServiceRecords='Bundle';GlobalASRExceptions='Endpoint';WatchMeasurements='Watch'
+    }
+    if ($Profile) {
+        foreach ($key in $sheets.Keys) {
+            if ($key -like 'Fleet*') { $derived[$key]='Fleet' }
+        }
+    }
+    $contexts=@(for ($pos=0;$pos -lt $reports.Count;$pos++) {
+        $report=$reports[$pos]
+        $metadata=Get-Prop $report ReportMetadata
+        $endpoint=Get-Prop $report Endpoint
+        $bundle=Get-Prop $report SupportBundle
+        $cab=Get-Prop $report CABIntelligence
+        @{
+            Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
+            Endpoint=$endpoint;Bundle=$bundle;Cab=$cab
+            Evidence=if ($bundle) { $bundle } else { $endpoint }
+            HasPolicy=$null -ne $endpoint -or $null -ne $cab
+            Benchmark=$windowsByInput.ContainsKey($pos+1);Timed=$null -ne (Get-Prop $report WorkloadMeasurement)
+            Watch=$null -ne (Get-Prop $report WatchHistory);Fleet=$null -ne $Profile
+        }
+    })
+    function Get-DerivedRows([string]$Name,$Report,$Context) {
+        $endpoint=$Context.Endpoint
+        $bundle=$Context.Bundle
+        $cab=$Context.Cab
         switch ($Name) {
             FleetCapacity { $Profile.Workers[$ordinal-1].Summary }
             FleetGroups { $Profile.Workers[$ordinal-1].Groups }
@@ -216,11 +346,6 @@ function Write-DefenderWorkbookData {
             FleetDefender { if ($ordinal -eq 1) { $Profile.DefenderFamilies } }
             FleetGroupSummary { if ($ordinal -eq 1) { $Profile.GroupSummary } }
             FleetFailures { if ($ordinal -eq 1) { $Failed } }
-            Runs { Get-Prop $Report ReportMetadata }
-            ImportContext { Get-Prop (Get-Prop $Report SourceInfo) Context }
-            MdatpSummary { Get-Prop $Report Mdatp }
-            MdatpSources { Get-Prop (Get-Prop $Report Mdatp) Groups }
-            MdatpRecords { Get-Prop (Get-Prop $Report Mdatp) Rows }
             MitigationPolicy {
                 foreach ($owner in $endpoint,$cab) { Get-Prop $owner MitigationPolicy }
             }
@@ -260,38 +385,6 @@ function Write-DefenderWorkbookData {
                     [pscustomobject]@{Iteration=$iteration;ElapsedMs=Get-ReportNumber $time}
                 }
             }
-            CpuWindows { Get-Prop (Get-Prop $Report ResourceActivity) Windows }
-            WorkloadGroups { Get-Prop (Get-Prop $Report ResourceActivity) Groups }
-            ASR { Get-Prop $endpoint ASR }
-            Exposure { Get-Prop (Get-Prop $Report Exposure) Records }
-            NvdSummary { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Nvd) Summary }
-            NvdSources { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Nvd) Sources }
-            NvdAdvisories { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Nvd) Rows }
-            ExposureSummary { Get-Prop (Get-Prop $Report Exposure) Summary }
-            Remediations { Get-Prop (Get-Prop $Report Exposure) Remediations }
-            ExposureChanges { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Comparison) Changes }
-            ImportSources { Get-Prop (Get-Prop $Report Exposure) Inputs }
-            References { Get-Prop (Get-Prop $Report Exposure) Reference }
-            ScanRecords { Get-Prop (Get-Prop $Report ScanProfile) Rows }
-            CabLogSources { Get-Prop (Get-Prop $cab OperationalHistory) Sources }
-            CabEventCounts { Get-Prop (Get-Prop $cab OperationalHistory) Summary }
-            CabEvents { Get-Prop (Get-Prop $cab OperationalHistory) Rows }
-            CabScanIds { Get-Prop (Get-Prop $cab OperationalHistory) Scans }
-            SkipGroups { Get-Prop (Get-Prop $cab ScanSkips) Groups }
-            SkipSources { Get-Prop (Get-Prop $cab ScanSkips) Sources }
-            CacheReferences { Get-Prop $cab CacheReferences }
-            SignatureSources { Get-Prop (Get-Prop $cab SignatureHistory) Sources }
-            SignatureAttempts { Get-Prop (Get-Prop $cab SignatureHistory) Attempts }
-            SignatureComponents { Get-Prop (Get-Prop $cab SignatureHistory) Components }
-            SignatureFiles { Get-Prop (Get-Prop $cab SignatureHistory) Files }
-            SignatureContext { Get-Prop (Get-Prop $cab SignatureHistory) Context }
-            OperationalSources { Get-Prop (Get-Prop $bundle OperationalLog) Sources }
-            OperationalRecords { Get-Prop (Get-Prop $bundle OperationalLog) Events }
-            OperationalChanges { Get-Prop (Get-Prop $bundle OperationalLog) Changes }
-            RegistrySources { Get-Prop (Get-Prop $bundle Registry) Sources }
-            RegistryValues { Get-Prop (Get-Prop $bundle Registry) Values }
-            ServiceSources { Get-Prop (Get-Prop $bundle ServiceLogs) Sources }
-            ServiceGroups { Get-Prop (Get-Prop $bundle ServiceLogs) Groups }
             ServiceRecords {
                 foreach ($entry in (Get-Prop (Get-Prop $bundle ServiceLogs) Entries)) {
                     $cells=$entry.Split('|')
@@ -299,51 +392,11 @@ function Write-DefenderWorkbookData {
                       Stamp=$cells[4];Status=$cells[5];Metrics=$cells[6]}
                 }
             }
-            CommandSources { Get-Prop (Get-Prop $cab CommandHistory) Sources }
-            CommandAttempts { Get-Prop (Get-Prop $cab CommandHistory) Attempts }
-            CommandSignals { Get-Prop (Get-Prop $cab CommandHistory) Signals }
-            CommandHistory { Get-Prop (Get-Prop $cab MpCmdRunLogs) Operations }
-            LogMarkers { Get-Prop (Get-Prop $cab DetectionLogs) Rows }
-            LogDigests { Get-Prop (Get-Prop $cab DetectionLogs) Digests }
-            ProcessEstimates { Get-Prop (Get-Prop $cab MPLogHighlights) ImpactRecords }
-            SupportFindings { Get-Prop $cab Findings }
-            SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }
-            LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }
-            OperationalEvents { Get-Prop (Get-Prop $source Activity) Events }
-            MitigationEvents { Get-Prop (Get-Prop $source MitigationActivity) Rows }
-            MitigationCoverage { Get-Prop (Get-Prop $source MitigationActivity) Selections }
-            EventCollection { Get-Prop (Get-Prop $source Activity) Selections }
-            UpdateHistory { Get-Prop (Get-Prop (Get-Prop $source Activity) Updates) Families }
-            UpdateFailures { Get-Prop (Get-Prop (Get-Prop $source Activity) Updates) Failures }
-            Detections { Get-Prop $source Detections }
-            RuntimeChecks { Get-Prop (Get-Prop $endpoint Readiness) Checks }
-            Services { Get-Prop $endpoint Services }
-            RuleCoverage { Get-Prop (Get-Prop $endpoint ASRReview) Rules }
-            RuleExceptions { Get-Prop (Get-Prop $endpoint ASRReview) RuleExceptions }
             GlobalASRExceptions {
                 foreach ($entry in (Get-Prop $endpoint ASRExceptions)) {
                     if ($entry -is [string] -and $entry.Trim()) { [pscustomobject]@{Value=$entry} }
                 }
             }
-            ControlledFolders { Get-Prop $endpoint ControlledFolders }
-            LoadMatches { Get-Prop (Get-Prop $Report LoadEvidence) Matches }
-            HelperEvidence { Get-Prop (Get-Prop $Report LoadEvidence) Helper }
-            ReplayMatches { Get-Prop (Get-Prop $Report LoadReplay) Matches }
-            Settings { Get-Prop $cab Settings }
-            ExclusionOrigins { Get-Prop $cab ExclusionEvidence }
-            ChangeHistory { Get-Prop $cab ChangeHistory }
-            AnalyzerFiles { Get-Prop $bundle Files }
-            AnalyzerOptions { Get-Prop $bundle Options }
-            AnalyzerFindings { Get-Prop $bundle Findings }
-            ConnectivityTests { Get-Prop (Get-Prop $bundle Connectivity) Tests }
-            ProxyMethods { Get-Prop (Get-Prop $bundle Connectivity) Attempts }
-            CertificateChecks { Get-Prop (Get-Prop $bundle Connectivity) Certificates }
-            SecurityCenter { Get-Prop (Get-Prop $bundle Connectivity) SecurityCenter }
-            EngineTime { Get-Prop $Report EngineTime }
-            WatchSummary { Get-Prop (Get-Prop $Report WatchHistory) Summary }
-            WatchSources { Get-Prop (Get-Prop $Report WatchHistory) Sources }
-            WatchWindows { Get-Prop (Get-Prop $Report WatchHistory) Windows }
-            WatchSeries { Get-Prop (Get-Prop $Report WatchHistory) Series }
             WatchMeasurements {
                 foreach ($row in (Get-Prop (Get-Prop $Report WatchHistory) Series)) {
                     for ($k=0;$k -lt $row.WindowIds.Length;$k++) {
@@ -352,29 +405,6 @@ function Write-DefenderWorkbookData {
                     }
                 }
             }
-            WatchSamples { Get-Prop (Get-Prop $Report WatchHistory) Samples }
-            IoSummary { Get-Prop (Get-Prop $Report IoTrace) Summary }
-            IoGroups { Get-Prop (Get-Prop $Report IoTrace) Groups }
-            IoOperations { Get-Prop (Get-Prop $Report IoTrace) Rows }
-            IoFilters { Get-Prop (Get-Prop $Report IoTrace) Filters }
-            IoCapture { Get-Prop (Get-Prop $Report IoTrace) Capture }
-            IoCalibration { Get-Prop (Get-Prop $Report IoTrace) Calibration }
-            IoScanCoverage { Get-Prop (Get-Prop $Report IoTrace) ScanCoverage }
-            IoScans { Get-Prop (Get-Prop $Report IoTrace) Scans }
-            IoOverlap { Get-Prop (Get-Prop $Report IoTrace) Overlap }
-            StreamSummary { Get-Prop $Report TraceStream }
-            StreamPairs { Get-Prop (Get-Prop $Report TraceStream) Rows }
-            ArchiveIndex { Get-Prop (Get-Prop $bundle Inspection) Sources }
-            ArchiveEventGroups { Get-Prop (Get-Prop $bundle Inspection) EventGroups }
-            ArchiveJournals { Get-Prop (Get-Prop $bundle Inspection) Journals }
-            ArchiveStructures { Get-Prop (Get-Prop $bundle Inspection) Structures }
-            TraceIndex { Get-Prop $bundle TraceIndex }
-            RecordedPerformance { Get-Prop $bundle PerformanceRows }
-            Components { Get-Prop $bundle Components }
-            Software { Get-Prop $bundle Software }
-            Packages { Get-Prop $bundle Packages }
-            UpdateReferences { Get-Prop $bundle UpdateReferences }
-            default { Get-Prop $Report $Name }
         }
     }
     function Get-SheetColumn([int]$Index) {
@@ -463,11 +493,32 @@ function Write-DefenderWorkbookData {
             $number=1
             try {
                 $ordinal=0
-                foreach ($report in $reports) {
+                $required=$derived[$name]
+                $path=$rowPaths[$name]
+                if (-not $path) { $path=$name }
+                $segments=$path.Split('.')
+                foreach ($context in $contexts) {
                     $ordinal++
-                    $m=Get-Prop $report ReportMetadata
-                    $identity=@((Get-Prop $m ComputerName),(Get-Prop $m GeneratedAt))
-                    foreach ($item in (Get-SheetRows $name $report)) {
+                    $report=$context.Report
+                    if ($required) {
+                        if (-not $context[$required]) { continue }
+                        $rows=Get-DerivedRows $name $report $context
+                    } else {
+                        $rows=$report
+                        foreach ($part in $segments) {
+                            if ($null -eq $rows) { break }
+                            if ($part -eq '@Evidence') { $rows=$context.Evidence }
+                            elseif ($rows -is [Collections.IDictionary]) { $rows=$rows[$part] }
+                            else {
+                                $member=$rows.PSObject.Properties[$part]
+                                if ($null -eq $member) { $rows=$null;break }
+                                $rows=$member.Value
+                            }
+                        }
+                    }
+                    if ($null -eq $rows) { continue }
+                    $identity=$context.Identity
+                    foreach ($item in $rows) {
                         if ($null -eq $item) { continue }
                         if (-not $xml) {
                             # Defer the ZIP entry and relationship until there is actual data.
