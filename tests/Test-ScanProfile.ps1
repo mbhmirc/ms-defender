@@ -50,6 +50,15 @@ $raw.Overview.SkipScanCount=1
 $raw.Overview.RealTimeScans=8
 $small=(Convert-Fixture $raw).ScanProfile
 Confirm-Trace ($small.ReportedTotal -eq 8 -and $small.Coverage -eq 'Partial') 'truncated report is explicit'
+$raw.Overview.SkipScanCount=5
+Confirm-Trace ((Convert-Fixture $raw).ScanProfile.Coverage -eq 'Count mismatch') 'four measured rows leave space for at most four skips in eight'
+$raw.Overview.SkipScanCount=4
+Confirm-Trace ((Convert-Fixture $raw).ScanProfile.Coverage -eq 'Partial') 'three unreturned skips can fit the total'
+$raw.Overview.Remove('FileScans')
+$raw.Overview.SkipScanCount=0
+Confirm-Trace ((Convert-Fixture $raw).ScanProfile.Coverage -eq 'Count mismatch') 'observed skips exceed the independent counter even without an overview total'
+$raw.Overview.FileScans=0
+$raw.Overview.SkipScanCount=1
 $raw.Overview.RealTimeScans=5
 $partial=@(
     New-TestScan 1 111 'quick.bin'
@@ -180,6 +189,19 @@ $rejected=$false
 try { Import-MsDefenderPerformanceReport -Path $nestedPath -Format DefenderLens -OutputPath $dir.FullName | Out-Null }
 catch { $rejected=$true }
 Confirm-Trace $rejected 'reject nested collector version'
+$flood=Join-Path $dir.FullName 'too-many-rows.json'
+# Null slots still count against both limits. Use compact data to keep this a small fixture.
+foreach ($excess in @(
+    @{Text=('{"TopFiles":['+('null,'*110000)+'null],"TopScans":[{"Duration":1}]}');Pattern='Too many input rows*'},
+    @{Text=('{"TopFiles":['+('null,'*109999)+'null],"TopScans":{"Duration":1}}');Pattern='Too many input rows*'},
+    @{Text=('{"TopScans":['+('null,'*100000)+'{"Duration":1}]}');Pattern='*100,000 scan rows*'}
+)) {
+    [IO.File]::WriteAllText($flood,$excess.Text)
+    $blocked=$false
+    try { Import-MsDefenderPerformanceReport -Path $flood -Format DefenderRaw -OutputPath $dir.FullName | Out-Null }
+    catch { $blocked=$_.Exception.Message -like $excess.Pattern }
+    Confirm-Trace $blocked 'bound all supplied rows including nulls and singleton objects'
+}
 foreach ($invalidDuration in -100, $true, 'oops', 2.5) {
     $raw.TopScans[0].Duration=$invalidDuration
     $raw | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rawPath -Encoding utf8

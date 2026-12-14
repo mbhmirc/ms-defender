@@ -118,12 +118,16 @@ function Get-DefenderScanProfile {
     }
     $durations.Sort()
     $n=$durations.Count
-    $coverage=if ($null -eq $reported) {
+    # Even an incomplete overview can contradict observed skips. With a
+    # known total, every measured row also removes one possible skip.
+    $mismatch=($null -ne $reported -and $reported -lt $rows.Count) -or
+        ($null -ne $reportedSkipped -and ($skipped -gt $reportedSkipped -or
+            ($null -ne $reported -and $reportedSkipped -gt ($reported-$n))))
+    $coverage=if ($mismatch) { 'Count mismatch' }
+      elseif ($null -eq $reported) {
         if ($Limit -gt 0 -and $rows.Count -ge $Limit) { 'Limit reached' } else { 'Ranked sample' }
-    } elseif ($reported -lt $rows.Count -or ($null -ne $reportedSkipped -and
-        ($reportedSkipped -gt $reported -or $skipped -gt $reportedSkipped -or
-        ($reported -eq $rows.Count -and ($skipped+$unknown) -lt $reportedSkipped)))) { 'Count mismatch' }
-      elseif ($reported -ne $rows.Count -or $MinDurationMs) { 'Partial' }
+      } elseif ($reported -ne $rows.Count -or $MinDurationMs -or
+            ($null -ne $reportedSkipped -and $skipped -ne $reportedSkipped)) { 'Partial' }
       else { 'All reported rows' }
     [pscustomobject]@{
         Rows=$rows.ToArray();SourceRows=$rows.Count;ReportedTotal=$reported;ReportedSkipped=$reportedSkipped;Coverage=$coverage
@@ -226,18 +230,29 @@ function Import-MsDefenderPerformanceReport {
         }
         $raw.Overview=[pscustomobject]$overview
     }
+    $sections='TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans'
+    # Count supplied slots before creating rows. Null entries consume input
+    # capacity even though they cannot establish a usable observation.
+    $supplied=0
+    foreach ($key in $sections) {
+        $section=$properties[$key]
+        if (-not $section -or $null -eq $section.Value) { continue }
+        $size=if ($section.Value -is [array]) { $section.Value.Length } else { 1 }
+        if ($key -eq 'TopScans' -and $size -gt 100000) {
+            throw 'Expected ranked performance data with at most 100,000 scan rows.'
+        }
+        $supplied+=$size
+        if ($supplied -gt 110000) {throw 'Too many input rows.'}
+    }
     $entries=0
-    foreach ($key in 'TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans') {
+    foreach ($key in $sections) {
         $isScan=$key -eq 'TopScans'
         $durationKey=if ($isScan) { 'Duration' } else { 'TotalDuration' }
         $section=$properties[$key]
         if (-not $section -or $null -eq $section.Value) { $raw[$key]=@();continue }
-        if ($section.Value -is [array] -and $isScan -and $section.Value.Length -gt 100000) {
-            throw 'Expected ranked performance data with at most 100,000 scan rows.'
-        }
         $raw[$key]=@(foreach ($item in $section.Value) {
             if ($null -eq $item) { continue }
-            if (++$entries -gt 110000) {throw 'Too many input rows.'}
+            $entries++
             if ($item -is [array] -or $item -isnot [pscustomobject]) { throw "Invalid $key row." }
             # Read raw property values without pipeline enumeration. This preserves
             # arrays for rejection and avoids a function call per field per row.
