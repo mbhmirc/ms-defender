@@ -236,6 +236,11 @@ $warnings = @(
         if ($before -ne $after) { "Different $field values ($before vs $after)." }
     }
     foreach ($report in $baseline, $current) {
+        if ((Get-Prop $report.ReportMetadata DuplicateStartWarnings) -gt 0 -or
+            (Get-Prop $report.ReportMetadata ReplayDuplicateStartWarnings) -gt 0) {
+            $role=if ([object]::ReferenceEquals($report,$baseline)) { 'Baseline' } else { 'Current' }
+            "$role trace reader dropped duplicate start events. Scan coverage may be incomplete."
+        }
         if (((Get-Prop $report PerformanceImpactTable) -or (Get-Prop $report ExtensionHotspots)) -and
             [double](Get-Prop $report.ReportMetadata 'RecordDuration') -le 0) { 'Missing recording length. Rates are unavailable.' }
         if ((Get-Prop (Get-Prop $report 'ExclusionDiscovery') 'Source') -eq 'none') { 'Exclusion visibility is uncertain.' }

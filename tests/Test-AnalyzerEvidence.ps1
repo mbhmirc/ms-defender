@@ -82,6 +82,8 @@ FileScan 0.0000ms Open Optimization 0 private-file
         $invocations.Add($Path)
         if (-not $Overview -or -not $Raw -or $TopScans -ne 100 -or $TopPaths -ne 5 -or $MinDuration -ne '0ms' -or
             (Get-Content -LiteralPath $Path -Raw -Encoding utf8) -ne 'fake sample') {throw 'Expected only a bounded ETL replay.'}
+        $warning=[Management.Automation.RemoteException]::new('warning: duplicate start event with same key dropped')
+        [Management.Automation.ErrorRecord]::new($warning,'NativeCommandError','NotSpecified',$null)
         $stamp=[datetimeoffset]::Parse('2026-03-15T12:00:00Z').ToFileTime()
         [pscustomobject]@{
             Overview=@{StartTime=$stamp;EndTime=$stamp+300000;RealTimeScans=1;FileScans=0;OnDemandScans=0;ProcessScans=0;SkipScanCount=0}
@@ -121,6 +123,7 @@ FileScan 0.0000ms Open Optimization 0 private-file
     Confirm-Analyzer ($invocations.Count -eq 1 -and -not (Test-Path -LiteralPath $invocations[0])) 'staged file only, cleaned up'
     Confirm-Analyzer ($record.ScanProfile.Measured -eq 1 -and $record.ScanProfile.BusyMs -eq 22 -and $record.PerformanceImpactTable.Count -eq 2) 'ranked and timeline analysis'
     Confirm-Analyzer ($record.ReportMetadata.Kind -eq 'Support' -and $record.SourceInfo.Sha256 -eq (Get-FileHash -LiteralPath (Join-Path $source 'merged.etl')).Hash) 'retain archive and member digests'
+    Confirm-Analyzer ($record.ReportMetadata.DuplicateStartWarnings -eq 1) 'selected trace reader limitations follow the support report'
     $files=$record.SupportBundle.Files
     Confirm-Analyzer (($files | Where-Object File -eq 'merged.etl').Status -eq 'Replayed' -and $record.SourceInfo.Member -eq 'merged.etl') 'member status'
     Confirm-Analyzer (($record.SupportBundle.Options | Where-Object Option -eq '-a').Coverage -eq 'Processed') 'explicit replay supersedes trace sample state'

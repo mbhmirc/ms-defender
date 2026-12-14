@@ -64,6 +64,7 @@ function Save-Example([bool]$New,[string]$Label) {
             MitigationPolicy=@{SourceHash="digest-$Label";Settings=@(@{Scope='System';Application=$null;Mitigation='DEP';Setting='Enable';Value=$New})}
         }
     }
+    if (-not $New) { $example.ReportMetadata.DuplicateStartWarnings=1 }
     $out=Join-Path $dir "$Label.json"
     $example | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $out -Encoding UTF8
     $out
@@ -75,6 +76,7 @@ $runDir=[IO.Directory]::CreateDirectory((Join-Path $dir ([guid]::NewGuid().ToStr
 $path=(Get-ChildItem -LiteralPath $runDir -Filter '*.json').FullName
 $comparison=Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json
 Confirm-Difference ($null -ne $comparison.PSObject.Properties['ConfigurationReview']) 'structured comparison'
+Confirm-Difference (($comparison.Summary.ComparisonWarnings -join ', ') -match 'Baseline.*duplicate start') 'reader warnings on the baseline'
 $review=$comparison.ConfigurationReview
 $changes=$review.Changes
 $discovery=$comparison.ExclusionDiscoveryChanges

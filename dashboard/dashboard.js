@@ -302,7 +302,7 @@
     const heading=el('div','heading',el('div','',el('h1','',titles[view]),meta));
     if(view==='overview'&&(!m.Redacted||reports.length>1)) heading.append(button('Compare runs',()=>go('compare'),'primary','compare'));
     main.replaceChildren(heading);
-    if(number(m.DuplicateStartWarnings)>0||number(m.ReplayDuplicateStartWarnings)>0)
+    if((view!=='compare'||reports.length<2)&&traceReaderWarning(m))
       main.append(notice('Defender dropped duplicate start events while reading this trace. Reported scan coverage may be incomplete.','warn'));
     if(!m.Redacted && arr(report.Reviews).length) {
       const entries=arr(report.Reviews).slice().reverse();
@@ -603,9 +603,15 @@
     ],{filters:[['Sections',r=>r.section]],sub:'Select a field for the full value. CSV includes the complete filtered values.'}));
   }
 
+  function traceReaderWarning(m) {
+    return number(m.DuplicateStartWarnings)>0||number(m.ReplayDuplicateStartWarnings)>0;
+  }
   function runWarnings(a,b) {
     const warnings=[];
     const left=a.ReportMetadata,right=b.ReportMetadata;
+    for(const [name,info] of [['Baseline',left],['Current',right]]) {
+      if(traceReaderWarning(info)) warnings.push(name+' trace reader dropped duplicate start events. Scan coverage may be incomplete.');
+    }
     for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['CustomScanRequested','custom scan request'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
       if(lower(left[field])!==lower(right[field])) warnings.push(`Different ${name} (${text(left[field])} vs ${text(right[field])}).`);
     }

@@ -281,6 +281,7 @@ def insights(page, root):
     for mode in ("saved", "pair"):
         page.goto((root / f"configuration-{mode}.html").as_uri())
         page.locator("nav").get_by_text("Compare runs").first.click()
+        expect(page.locator("main")).to_contain_text("Baseline trace reader dropped duplicate start events")
         coverage = page.get_by_role("table", name="Configuration coverage")
         expect(coverage.locator("tbody tr")).to_have_count(9)
         expect(coverage).to_contain_text("CAB settings")
@@ -862,6 +863,7 @@ def insights(page, root):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.set_viewport_size(before)
     page.goto((root / "analyzer-trace.html").as_uri())
+    expect(page.locator("main")).to_contain_text("Defender dropped duplicate start events")
     options = page.get_by_role("table", name="Recorded Analyzer options")
     expect(options).to_contain_text("Processed")
     page.get_by_label("Option coverage", exact=True).select_option("Missing")

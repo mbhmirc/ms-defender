@@ -78,6 +78,9 @@ function Get-SupportBundleDetails {
                 'Client Analyzer' {
                     $data=Read-ClientAnalyzerXml $file
                     foreach ($x in $data.Findings) {
+                        if ($x.category -match '^(Network )?Connectivity$' -and ($x.check -or $x.checkresult)) {
+                            $connectivitySources[$row.File]=$true
+                        }
                         if ($findings.Count -ge 5000) { $row.Status='Truncated';break }
                         $x | Add-Member NoteProperty SourceFile $row.File
                         $x | Add-Member NoteProperty SourceHash $row.Sha256
@@ -203,14 +206,30 @@ function Get-SupportBundleDetails {
                         }
                     }
                     $errors=0;$warnings=0;$codes=@{}
-                    $logReader=Open-DefenderText $file
-                    try {
-                        while ($null -ne ($line=$logReader.ReadLine())) {
-                            if ($line -match '(?i)\b(error|failed|failure)\b') { $errors++ }
-                            if ($line -match '(?i)\bwarn(ing)?\b') { $warnings++ }
-                            if ($line -match '\b0x[89a-fA-F][a-fA-F0-9]{7}\b' -and $codes.Count -lt 100) { $codes[$Matches[0]]+=1 }
+                    if ($name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzer_User.txt','MDEClientAnalyzerResult.txt','URLCheckLog.txt') {
+                        # Never scan URL text, issuer names, arguments or free text for
+                        # codes. An address or query can contain a hex identifier.
+                        for ($i=$methodCount;$i -lt $connectivity.Attempts.Count;$i++) {
+                            $method=$connectivity.Attempts[$i]
+                            if ($method.Outcome -ne 'Failed') {continue}
+                            $errors++
+                            if ($method.Code -match '^0x[0-9a-f]{1,8}$' -and $codes.Count -lt 100) { $codes[$method.Code]=$true }
                         }
-                    } finally { $logReader.Dispose() }
+                        for ($i=$certCount;$i -lt $connectivity.Certificates.Count;$i++) {
+                            $status=$connectivity.Certificates[$i].Observation
+                            if ($status -in 'Chain fetch failed','Issuer check failed') { $errors++ }
+                            elseif ($status -in 'Root missing','Unexpected issuer') { $warnings++ }
+                        }
+                    } else {
+                        $logReader=Open-DefenderText $file
+                        try {
+                            while ($null -ne ($line=$logReader.ReadLine())) {
+                                if ($line -notmatch '^\s*(error|failed|failure|warning|warn)\b\s*[:=-]?\s*(0x[0-9a-f]{1,8})?\s*$') { continue }
+                                if ($Matches[1] -in 'warn','warning') { $warnings++ } else { $errors++ }
+                                if ($Matches[2] -and $codes.Count -lt 100) { $codes[$Matches[2]]=$true }
+                            }
+                        } finally { $logReader.Dispose() }
+                    }
                     $diagnostics.Add([pscustomobject]@{File=$name;ErrorLines=$errors;WarningLines=$warnings;Codes=($codes.Keys -join ', ')})
                 }
                 'Onboarding' {
@@ -308,13 +327,16 @@ function Get-SupportBundleDetails {
         '-a'='merged\.etl|PerfReport\.txt';'-e'='merged\.etl|MP[^/]*\.etl';'-v'='MP[^/]*\.etl|MpSupportFiles\.cab'
         '-t'='DLP.*\.(etl|log|txt)';'-q'='DLPDiagnosing\.log|dlppol[^/]*\.txt'
         '-cfa'='CfaDiags\.txt';'-d'='[^/]+\.m?dmp';'-k'='[^/]+\.m?dmp';'-z'='WerRegBackup\.reg'
-        '-o'='MDEClientAnalyzer(Result)?\.xml';'-g'='MDEClientAnalyzer(Result)?\.xml'
+        '-o'='Connectivity';'-g'='Connectivity'
     }
     foreach ($option in $options) {
         $pattern=$outputs[$option.Option]
         $related=@(if ($pattern) {
-            $Inventory | Where-Object { -not $_.Nested -and ($_.File -match "(?:^|/)(?:$pattern)$" -or
-                ($option.Option -in '-o','-g' -and $connectivitySources.ContainsKey($_.File))) }
+            if ($pattern -eq 'Connectivity') {
+                $Inventory | Where-Object { -not $_.Nested -and $connectivitySources.ContainsKey($_.File) }
+            } else {
+                $Inventory | Where-Object { -not $_.Nested -and $_.File -match "(?:^|/)(?:$pattern)$" }
+            }
         })
         $parsed=@($related | Where-Object Status -In 'Analysed','Sampled','Expanded','CAB parser','Replayed')
         $full=@($related | Where-Object Status -In 'Analysed','Expanded','CAB parser','Replayed')

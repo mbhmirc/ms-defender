@@ -34,6 +34,7 @@ Testing URL : https://private-test.example/blob
 4 - Named proxy: Failed (12007)
 5 - Command line proxy: unknown private-error (200)
 Testing URL : https://private-test.example/empty
+Testing URL : https://bad@failed.example/?id=0x8abc1234
 Testing URL : file:///C:/secret-test
 1 - Default proxy: Succeeded (200)
 ### MDE certificate chain validation ###
@@ -77,7 +78,7 @@ $report=$body|ConvertFrom-Json
 $s=$report.SupportBundle
 $data=$s.Connectivity
 Confirm-Connectivity ($data.Tests.Count -eq 5) 'only recognised filenames, headers and web URIs'
-Confirm-Connectivity ($data.Targets -eq 4 -and $data.Rejected -eq 2) 'case-sensitive addresses, no credentials or file URIs'
+Confirm-Connectivity ($data.Targets -eq 4 -and $data.Rejected -eq 3) 'case-sensitive addresses, no credentials or file URIs'
 Confirm-Connectivity ($data.Attempts.Count -eq 13 -and $data.Certificates.Count -eq 6) 'per-method and certificate rows'
 Confirm-Connectivity ($data.SecurityCenter.Count -eq 5 -and $data.SecurityCenter[0].Health -eq 'Good' -and $data.SecurityCenter[1].Health -eq 'Poor') 'named Security Center results within the section only'
 Confirm-Connectivity ($data.SecurityCenter[2].Health -eq 'Not monitored' -and $data.SecurityCenter[3].Health -eq 'Snooze' -and $data.SecurityCenter[4].Health -eq 'Unknown') 'separate unknown and snoozed'
@@ -98,7 +99,10 @@ foreach ($option in $s.Options) {
     Confirm-Connectivity ($option.Coverage -eq 'Processed' -and $option.RelatedCount -eq 2 -and 'URLCheckLog.txt' -notin $option.Members) 'connectivity options linked to actual result files'
 }
 Confirm-Connectivity ($s.Options.Count -eq 2) 'command options still parsed'
-$pattern='private-|secret-test|secret-authority|hidden-root|user:pass|CN='
+$signals=$s.Diagnostics|Where-Object File -eq 'MDEClientAnalyzer.txt'
+Confirm-Connectivity ($signals.ErrorLines -eq 6 -and $signals.WarningLines -eq 2) 'free text and URLs do not affect failure counts'
+Confirm-Connectivity ($signals.Codes -notmatch '0x8abc1234' -and $signals.Codes -match '0x80072ee2') 'method codes only, ignore query values'
+$pattern='private-|secret-test|secret-authority|hidden-root|user:pass|CN=|0x8abc1234'
 Confirm-Connectivity ($body -notmatch $pattern -and (Get-Content $saved.HtmlReport -Raw) -notmatch $pattern) 'omit URLs, issuers, private methods, command arguments and unknown responses'
 Copy-Item -LiteralPath $saved.HtmlReport -Destination (Join-Path $OutputRoot 'analyzer-connectivity.html') -Force
 $reimport=Import-MsDefenderSupportBundle -Path $members.FullName -OutputPath (Join-Path $dir 'directory')
@@ -121,6 +125,7 @@ private-token
 ### END ###
 '@
 [IO.File]::WriteAllText((Join-Path $limits 'MDEClientAnalyzer.txt'),$notes)
+[IO.File]::WriteAllText((Join-Path $limits 'MDEClientAnalyzerResult.xml'),'<MDEResults/>')
 $only=Import-MsDefenderSupportBundle -Path $limits -OutputPath (Join-Path $dir 'optionsOnly')
 $tmp=(Get-Content $only.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json).SupportBundle
 Confirm-Connectivity ($tmp.Options[0].Coverage -eq 'Missing' -and -not $tmp.Connectivity) 'the request alone is not a recorded check'

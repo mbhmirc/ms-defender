@@ -263,7 +263,7 @@ function Import-MsDefenderSupportBundle {
             foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','ExclusionSuggestions','SourceInfo') {
                 $report | Add-Member NoteProperty $key $trace.$key -Force
             }
-            foreach ($key in 'TopN','MinDurationMs','RawDurationUnit') {
+            foreach ($key in 'TopN','MinDurationMs','RawDurationUnit','DuplicateStartWarnings') {
                 $report.ReportMetadata | Add-Member NoteProperty $key $trace.ReportMetadata.$key
             }
         }
