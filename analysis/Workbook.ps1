@@ -46,7 +46,7 @@ function Write-DefenderWorkbookData {
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact','Rank','RelativeBand','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs','ScanState','SourceOrdinal')
         ImportContext=@('Application','Description','OS','Version','ReportedAt')
-        ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs','CounterSource','CounterElapsedMs','ProcessPairs','ProcessGaps','ObserverCpu')
+        ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs','CounterSource','CounterElapsedMs','ProcessPairs','ProcessGaps','ObserverCpu','DefenderPrivateMiB','CpuConflict','UnassignedCpu','InstanceStarts','InstanceStops','ReusedIds','CpuResets','IoResets')
         ResourceActivity=@('FirstMs','LastMs','PeakAtMs','Threshold','Readings','CpuReadings','AboveCount','CpuP50','CpuP95','Sessions','Gaps','OutOfOrder','MissingCpu','Malformed','UnknownCadence','WindowCount','RepeatedWindows','OmittedWindows')
         CpuWindows=@('StartMs','EndMs','SpanMs','Readings','MeanCpu','PeakCpu','PeakAtMs','HostAtPeak','EngineAtPeak','MiBAtPeak','IoAtPeak')
         WorkloadGroups=@('Group','CpuSamples','CpuMean','CpuPeak','MiBSamples','MiBMean','MiBPeak','IoMiBsSamples','IoMiBsMean','IoMiBsPeak')
@@ -176,12 +176,12 @@ function Write-DefenderWorkbookData {
     if ($Profile) {
         $sheets.FleetCapacity=@('Latest','Assigned','State','Attention','ShareWarningPct','Cores','DurationMs','Readings','Pairs','CoveragePct',
             'LongestGapMs','HostCpu','DefenderCpu','DefenderP95','DefenderPeak','CpuCores','CpuSharePct','RestPerDefender',
-            'DefenderMiB','MemorySharePct','DefenderIoMiBs','IoSharePct','ObserverCpu','UnassignedCpu','Leader','LeaderCpu','DefenderRank',
-            'Incompatible','GroupConflicts','GroupFrames','InvalidGroups','ProcessFrames','InvalidProcesses')
+            'DefenderMiB','MemorySharePct','DefenderPrivateMiB','PrivateSharePct','DefenderIoMiBs','IoSharePct','ObserverCpu','UnassignedCpu','Leader','LeaderCpu','DefenderRank',
+            'Incompatible','OutsideWindow','GroupConflicts','GroupFrames','InvalidGroups','ProcessFrames','InvalidProcesses')
         $sheets.FleetGroups=@('Group','Readings','CpuReadings','CoveragePct','Cpu','Peak','P95','CpuSharePct','CpuCores','CpuSeconds','MiB',
-            'MemorySharePct','IoMiBs','IoSharePct','InstancesPeak')
+            'MemorySharePct','PrivateMiB','PrivateSharePct','IoMiBs','IoSharePct','InstancesPeak')
         $sheets.FleetProcesses=@('Name','Rank')+$sheets.FleetGroups
-        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','HasGroups',
+        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','OutsideWindow','HasGroups',
             'HasProcesses','Defender','Office','Citrix','Browsers','Windows','FSLogix','Other')
         $sheets.FleetGroupSummary=@('Group','Hosts','MeanCpuSharePct','MedianCpuSharePct','P95CpuSharePct','MaxCpuSharePct')
         $sheets.FleetFailures=@('Server','Stage')

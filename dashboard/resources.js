@@ -76,6 +76,7 @@
     }
     if(!all.length){main.append(empty('No readings fell inside this recording. Short workloads can finish between samples.'));return;}
     const mac=all.some(p=>p.CounterSource==='macOS top / ps');
+    const windows=all.some(p=>p.CounterSource==='Windows process deltas');
     const modes=['CPU','RAM','I/O'];
     if(all.some(p=>number(p.HostRam)!=null))modes.splice(2,0,'Host RAM');
     const peak=all.reduce((a,p)=>Math.max(a,number(p.DefenderCpuPeak)??number(p.DefenderCpu)??-1),-1);
@@ -84,6 +85,8 @@
       kpi('Peak CPU',peak<0?'—':percent(peak),'Defender · host capacity','activity','purple'),
       kpi('Working set',unit(s.DefenderMiBMean,'MiB'),'Defender · mean','device'),
       kpi('I/O throughput',unit(s.DefenderIoMiBsMean,'MiB/s'),'Defender · mean reads + writes','impact','ok')));
+    if(windows)main.append(panel(head('Windows counter intervals','Processor, idle and process readings use the same pair of snapshots.'),
+      body(hint('Host CPU uses time outside the idle process. Processes are matched by name, ID and start time. A gap means that a pair was missing or unusable. Private memory excludes shared pages. CPU outside the observed processes stays unassigned.'))));
     if(mac)main.append(panel(head('macOS counter sources','Host CPU and physical memory come from the final top frame.'),
       body(hint('Defender CPU uses accumulated process time over the measured interval. Working set is the sum of resident sizes, which can include shared pages. Process gaps include other applications. A blank reading means the counter could not be verified.'))));
     if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+percent(pressure.CoveragePct)+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
@@ -141,18 +144,23 @@
         cursor.value=i;cursor.setAttribute('aria-valuetext',stamp(p.AtMs));
         value.replaceChildren(el('strong','',stamp(p.AtMs)),...metrics.map(([k,label,u])=>el('span','',label+' ',el('b','',unit(p[k],u)))));
         if(number(p.ObserverCpu)!=null)value.append(el('span','','Sampler CPU ',el('b','',percent(p.ObserverCpu))));
-        if(p.CounterSource==='macOS top / ps')value.append(el('span','','Process interval ',el('b','',duration(p.CounterElapsedMs))),
+        if(p.CounterSource==='Windows process deltas')value.append(
+          el('span','','Private memory ',el('b','',unit(p.DefenderPrivateMiB,'MiB'))),
+          el('span','','Unassigned CPU ',el('b','',percent(p.UnassignedCpu))),
+          ...(p.CpuConflict?[tag('CPU counters disagree','warn')]:[]));
+        if(p.CounterSource==='macOS top / ps'||p.CounterSource==='Windows process deltas')value.append(el('span','','Process interval ',el('b','',duration(p.CounterElapsedMs))),
           el('span','','Process pairs ',el('b','',fmt(p.ProcessPairs))),el('span','','Gaps ',el('b','',fmt(p.ProcessGaps))));
         const near=active.filter(s=>Math.abs(s.StartUnixMs-p.AtMs)<=cadence/2);
         if(near.length) value.append(button(fmt(near.length)+(near.length===1?' nearby scan':' nearby scans'),()=>detail('Nearby scan starts',...near.map(row=>button(file(row.TargetPath)+' · '+duration(row.DurationMs),()=>showScan(row),'link'))),'link'));
         for(const node of captured.children)node.dispose?.();
         captured.replaceChildren();
         const processCols=[pctCol('CPU','Cpu'),numCol('Working set MiB','MiB'),numCol('I/O MiB/s','IoMiBs')];
+        if(p.CounterSource==='Windows process deltas')processCols.push(numCol('Private MiB','PrivateMiB'));
         if(arr(p.Groups).length) captured.append(grid('Workload groups at selected time',p.Groups,[col('Group','Group'),numCol('Processes','Count'),...processCols],{compact:true,sort:2}));
         if(arr(p.Processes).length) captured.append(grid('Process families at selected time',p.Processes,[
           col('Name','Name'),col('Group','Group'),numCol('Instances','Count'),...processCols
         ],{sort:3,filters:[['Process groups',r=>r.Group]],sub:'All reported instances grouped by process name. Names do not establish which executable started a process.'}));
-        if(arr(p.Top).length) captured.append(grid('Top active processes',p.Top,[col('Name','Name'),col('Group','Group'),...processCols],{compact:true,sort:2}));
+        if(arr(p.Top).length) captured.append(grid('Top active processes',p.Top,[col('Name','Name'),col('Group','Group'),...processCols.slice(0,3)],{compact:true,sort:2}));
       }
       cursor.oninput=()=>inspect(+cursor.value);
       function pointer(e){
@@ -169,8 +177,12 @@
       const columns=[col('Time',p=>stamp(p.AtMs)),...metrics.map(([key,label,u])=>numCol(label+' '+u,key)),
         numCol('Peak CPU %','DefenderCpuPeak'),numCol('Readings','Readings'),numCol('Valid CPU','DefenderCpuSamples')];
       if(points.some(p=>number(p.ObserverCpu)!=null))columns.push(pctCol('Sampler CPU','ObserverCpu'));
-      if(mac)columns.push(col('Source','CounterSource'),timeCol('Counter interval','CounterElapsedMs'),
+      if(mac||windows)columns.push(col('Source','CounterSource'),timeCol('Counter interval','CounterElapsedMs'),
         numCol('Process pairs','ProcessPairs'),numCol('Process gaps','ProcessGaps'));
+      if(windows)columns.push(numCol('Private MiB','DefenderPrivateMiB'),pctCol('Unassigned CPU','UnassignedCpu'),
+        col('CPU conflict',r=>r.CpuConflict===true?'Yes':r.CpuConflict===false?'No':'Unknown'),
+        numCol('Instances started','InstanceStarts'),numCol('Instances ended','InstanceStops'),numCol('Reused IDs','ReusedIds'),
+        numCol('CPU resets','CpuResets'),numCol('I/O resets','IoResets'));
       table.replaceChildren(grid('Resource samples',points,columns,{sub:'The CSV includes every filtered point in this time window.'}));
       if(active.length) table.append(grid('Timed scans',active,[col('Start',s=>stamp(s.StartUnixMs)),openCol('File','TargetPath',showScan,'path'),col('Process','ProcessPath'),timeCol('Time','DurationMs')],{sort:3}));
     }

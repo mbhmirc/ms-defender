@@ -11,6 +11,7 @@
     FunctionsToExport = @(
         'Get-MsDefenderResourceSample'
         'ConvertFrom-MsDefenderMacSample'
+        'ConvertFrom-MsDefenderWindowsSample'
         'Watch-MsDefenderPerformance'
         'Watch-MsDefenderScan'
         'Watch-MsDefenderScanHistory'

@@ -9,6 +9,7 @@
     }
     if(!profiles.some(w=>w.Summary.Readings>0))return;
     const redacted=reports.some(r=>r.ReportMetadata.Redacted);
+    const hasPrivate=profiles.some(w=>number(w.Summary.DefenderPrivateMiB)!=null);
     const latest=profiles.filter(w=>w.Summary.Latest);
     const valid=latest.map(w=>w.Summary).filter(s=>s.Assigned&&s.State==='Measured'&&number(s.CpuSharePct)!=null);
     const stored=profile.ShareWarningPct;
@@ -29,6 +30,7 @@
       const [key,title,about]={
         CPU:['CpuSharePct','Defender share of busy CPU','CPU used by Defender divided by total busy CPU over paired readings.'],
         Memory:['MemorySharePct','Share of reported working sets','Defender working set divided by summed process group working sets. Shared pages may appear more than once.'],
+        Private:['PrivateSharePct','Share of private working sets','Defender private memory divided by total reported private working sets.'],
         'I/O':['IoSharePct','Share of reported I/O','Defender read and write throughput relative to the sum of reported groups.']
       }[mode];
       heading.textContent=title;
@@ -69,9 +71,10 @@
         pctCol('P95','DefenderP95'),pctCol('Peak','DefenderPeak'),numCol('CPU cores','CpuCores'),numCol('Rest per Defender','RestPerDefender'),
         numCol('Working set MiB','DefenderMiB'),pctCol('Memory share','MemorySharePct'),numCol('I/O MiB/s','DefenderIoMiBs'),
         pctCol('I/O share','IoSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu')];
+      if(hasPrivate)columns.push(numCol('Private MiB','DefenderPrivateMiB'),pctCol('Private share','PrivateSharePct'));
       if(!redacted)columns.push(col('Leading family','Leader'),pctCol('Leader CPU','LeaderCpu'),numCol('Defender rank','DefenderRank'));
       columns.push(col('Evidence','State'),pctCol('Time covered','CoveragePct'),numCol('Paired','Pairs'),numCol('Readings','Readings'),
-        numCol('CPU conflicts','Incompatible'),numCol('Group CPU conflicts','GroupConflicts'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
+        numCol('Before recording','OutsideWindow'),numCol('CPU conflicts','Incompatible'),numCol('Group CPU conflicts','GroupConflicts'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
         numCol('Valid lists','ProcessFrames'),numCol('Rejected lists','InvalidProcesses'),timeCol('Largest gap','LongestGapMs'),
         timeCol('Window','DurationMs'),numCol('Logical processors','Cores'),pctCol('Warning threshold','Warning'));
       replace(scores,grid('Worker capacity',rows,columns,{
@@ -90,7 +93,7 @@
           timeCol('Covered','CoveredMs'),pctCol('Host CPU','HostCpu'),pctCol('Defender CPU','DefenderCpu'),
           pctCol('Busy CPU share','CpuSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu'),
           ...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k+' group',k)),
-          col('CPU evidence',r=>r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
+          col('CPU evidence',r=>r.OutsideWindow?'Starts before recording':r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
           col('Process totals',r=>r.HasProcesses?'Checked':'Unavailable'));
         replace(detailBox,grid(section,rows,cols,{filters:[['Reading hosts',r=>r.Host]],
           sub:'The recorded values can cover different intervals. A blank indicates missing or incompatible evidence.'}));
@@ -101,13 +104,14 @@
         pctCol('Peak','Peak'),numCol('CPU cores','CpuCores'),numCol('CPU seconds','CpuSeconds'),numCol('Working set MiB','MiB'),
         pctCol('Memory share','MemorySharePct'),numCol('I/O MiB/s','IoMiBs'),pctCol('I/O share','IoSharePct'),
         numCol('Peak instances','InstancesPeak'),pctCol('CPU coverage','CoveragePct'),numCol('Valid CPU','CpuReadings'),numCol('Readings','Readings'));
+      if(hasPrivate)cols.push(numCol('Private MiB','PrivateMiB'),pctCol('Private share','PrivateSharePct'));
       replace(detailBox,grid(families?'Process totals by host':'Workload groups by host',rows,cols,{
         filters:[[families?'Process hosts':'Workload hosts',r=>r.Host],['Workload categories',r=>r.Group]],
         sort:families?5:3,sub:'Time-weighted means use available readings. A conflicting group total cannot contribute to busy CPU share. Working sets can include shared pages. CPU seconds estimate observed work from sampled rates.',
         blank:families?'No complete process evidence. Record with -IncludeProcesses to capture family totals.':'No compatible workload groups were recorded.'
       }));
     }
-    const picker=segments('Fleet chart',['CPU','Memory','I/O'],mode,v=>{mode=v;chart();});
+    const picker=segments('Fleet chart',hasPrivate?['CPU','Memory','Private','I/O']:['CPU','Memory','I/O'],mode,v=>{mode=v;chart();});
     const views=['Workload groups'];
     if(!redacted)views.push('Process families');
     views.push('Worker readings');

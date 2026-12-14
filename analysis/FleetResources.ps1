@@ -1,17 +1,3 @@
-function Initialize-FleetResources {
-    if ('DefenderEvidence.FleetResources' -as [type]) { return }
-    $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FleetResources.cs'))
-    if ($PSVersionTable.PSVersion.Major -ge 7) {
-        Add-Type -TypeDefinition $code -CompilerOptions '/optimize+' -ErrorAction Stop
-    } else {
-        $parameters=[System.CodeDom.Compiler.CompilerParameters]::new()
-        $parameters.GenerateInMemory=$true
-        $parameters.CompilerOptions='/optimize+'
-        $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll',[Management.Automation.PSObject].Assembly.Location))
-        Add-Type -TypeDefinition $code -CompilerParameters $parameters -ErrorAction Stop
-    }
-}
-
 function Protect-DefenderFleetProfile($Profile,[object[]]$Views) {
     # Carry eligibility from the original observations. Recomputing after
     # editing clocks or dropping private fields could change the decision.
@@ -35,7 +21,7 @@ function Protect-DefenderFleetProfile($Profile,[object[]]$Views) {
 
 function Get-DefenderFleetProfile {
     param([object[]]$Reports,[ValidateRange(0.1,100)][double]$ShareWarningPct=15)
-    Initialize-FleetResources
+    Initialize-DefenderCounterReader FleetResources
     $last=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     $unassigned=0
     $workers=@(for ($i=0;$i -lt $Reports.Count;$i++) {

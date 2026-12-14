@@ -9,14 +9,14 @@ namespace DefenderEvidence
 
     public sealed class WorkerSummary
     {
-        public int Input, Readings, Pairs, Incompatible, GroupConflicts, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
+        public int Input, Readings, Pairs, OutsideWindow, Incompatible, GroupConflicts, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
         public string Host, State, Attention, Leader;
         public bool Latest, Assigned;
         public int? Cores, DefenderRank;
         public double ShareWarningPct;
         public long? DurationMs, LongestGapMs;
         public double? CoveragePct, HostCpu, DefenderCpu, DefenderPeak, DefenderP95, CpuCores, CpuSharePct,
-            RestPerDefender, DefenderMiB, MemorySharePct, DefenderIoMiBs, IoSharePct,
+            RestPerDefender, DefenderMiB, MemorySharePct, DefenderPrivateMiB, PrivateSharePct, DefenderIoMiBs, IoSharePct,
             ObserverCpu, UnassignedCpu, LeaderCpu;
     }
 
@@ -25,7 +25,7 @@ namespace DefenderEvidence
         public string Name, Group;
         public int Readings, CpuReadings, InstancesPeak;
         public int? Rank;
-        public double? Cpu, Peak, P95, CpuSharePct, CpuCores, CpuSeconds, MiB, MemorySharePct, IoMiBs, IoSharePct;
+        public double? Cpu, Peak, P95, CpuSharePct, CpuCores, CpuSeconds, MiB, MemorySharePct, PrivateMiB, PrivateSharePct, IoMiBs, IoSharePct;
         public double CoveragePct;
     }
 
@@ -34,7 +34,7 @@ namespace DefenderEvidence
         public long AtMs, CoveredMs;
         public double? HostCpu, DefenderCpu, CpuSharePct, ObserverCpu, UnassignedCpu;
         public double? Defender, Office, Citrix, Browsers, Windows, FSLogix, Other;
-        public bool Paired, HasGroups, HasProcesses, CpuConflict;
+        public bool Paired, HasGroups, HasProcesses, CpuConflict, OutsideWindow;
     }
 
     public sealed class WorkerProfile
@@ -174,7 +174,7 @@ namespace DefenderEvidence
         private sealed class Observation
         {
             internal string Name, Category;
-            internal double? Cpu, MiB, Io;
+            internal double? Cpu, MiB, Private, Io;
             internal int Count;
         }
 
@@ -182,10 +182,10 @@ namespace DefenderEvidence
         {
             internal readonly WorkerCounter Row=new WorkerCounter();
             internal readonly Distribution Cpu=new Distribution();
-            internal readonly Mean Ram=new Mean(), Io=new Mean();
-            internal readonly Share Busy=new Share(), Memory=new Share(), IO=new Share();
+            internal readonly Mean Ram=new Mean(), Private=new Mean(), Io=new Mean();
+            internal readonly Share Busy=new Share(), Memory=new Share(), PrivateMemory=new Share(), IO=new Share();
 
-            internal void Add(Observation o,long span,double? totalCpu,double? totalRam,double? totalIo)
+            internal void Add(Observation o,long span,double? totalCpu,double? totalRam,double? privateRam,double? totalIo)
             {
                 Row.Name=o.Name;
                 Row.Group=o.Category;
@@ -193,9 +193,11 @@ namespace DefenderEvidence
                 Row.InstancesPeak=Math.Max(o.Count,Row.InstancesPeak);
                 Cpu.Add(o.Cpu,span);
                 Ram.Add(o.MiB,span);
+                Private.Add(o.Private,span);
                 Io.Add(o.Io,span);
                 Busy.Add(o.Cpu,totalCpu,span);
                 Memory.Add(o.MiB,totalRam,span);
+                PrivateMemory.Add(o.Private,privateRam,span);
                 IO.Add(o.Io,totalIo,span);
             }
 
@@ -210,6 +212,8 @@ namespace DefenderEvidence
                 Row.P95=Cpu.P95();
                 Row.Peak=Cpu.Peak;
                 Row.MiB=Ram.Value;
+                Row.PrivateMiB=Private.Value;
+                Row.PrivateSharePct=PrivateMemory.Percent(window);
                 Row.IoMiBs=Io.Value;
                 Row.CpuSharePct=Busy.Percent(window);
                 Row.MemorySharePct=Memory.Percent(window);
@@ -244,7 +248,8 @@ namespace DefenderEvidence
                 bool bad=false;
                 var row=new Observation {Name=name,Category=group,Count=count,
                     Cpu=fields.Value("Cpu",100,ref bad),MiB=fields.Value("MiB",Maximum,ref bad),
-                    Io=fields.Value("IoMiBs",Maximum,ref bad)};
+                    Private=fields.Value("PrivateMiB",Maximum,ref bad),Io=fields.Value("IoMiBs",Maximum,ref bad)};
+                if (row.Private!=null && (!row.MiB.HasValue || row.Private>row.MiB)) return null;
                 if (bad) return null;
                 rows.Add(key,row);
             }
@@ -262,7 +267,7 @@ namespace DefenderEvidence
                 Observation total;
                 if (!sums.TryGetValue(row.Category,out total))
                 {
-                    total=new Observation {Cpu=0,MiB=0,Io=0};
+                    total=new Observation {Cpu=0,MiB=0,Private=0,Io=0};
                     sums.Add(row.Category,total);
                     terms[row.Category]=0;
                 }
@@ -270,6 +275,7 @@ namespace DefenderEvidence
                 total.Count+=row.Count;
                 total.Cpu+=row.Cpu;
                 total.MiB+=row.MiB;
+                total.Private+=row.Private;
                 total.Io+=row.Io;
                 terms[row.Category]++;
             }
@@ -282,13 +288,15 @@ namespace DefenderEvidence
                 // without invalidating the identities still present at the end.
                 if (group.Cpu!=null || !gaps)
                     if (!Consistent(group.Cpu,total.Cpu,n)) return false;
-                if (!Consistent(group.MiB,total.MiB,n) || !Consistent(group.Io,total.Io,n)) return false;
+                if (group.Io!=null || !gaps)
+                    if (!Consistent(group.Io,total.Io,n)) return false;
+                if (!Consistent(group.MiB,total.MiB,n) || !Consistent(group.Private,total.Private,n)) return false;
             }
             return true;
         }
 
         private static void Accumulate(Dictionary<string,Usage> result,Dictionary<string,Observation> current,
-            long support,double? host,double? ram,double? io)
+            long support,double? host,double? ram,double? privateRam,double? io)
         {
             foreach (var pair in current)
             {
@@ -298,7 +306,7 @@ namespace DefenderEvidence
                     usage=new Usage();
                     result.Add(pair.Key,usage);
                 }
-                usage.Add(pair.Value,support,host,ram,io);
+                usage.Add(pair.Value,support,host,ram,privateRam,io);
             }
         }
 
@@ -381,15 +389,19 @@ namespace DefenderEvidence
             s.DurationMs=window;
             long previous=start,lastPair=start,gap=0;
             bool bad=false,canRank=true;
-            bool unix=Object.Equals(new Row(samples[0]).Get("CounterSource"),"macOS top / ps");
+            object counter=new Row(samples[0]).Get("CounterSource");
+            bool unix=Object.Equals(counter,"macOS top / ps");
+            bool windows=Object.Equals(counter,"Windows process deltas");
             var allGroups=new Dictionary<string,Usage>(StringComparer.Ordinal);
             var allFamilies=new Dictionary<string,Usage>(unix?StringComparer.Ordinal:StringComparer.OrdinalIgnoreCase);
             var timeline=new List<WorkerTick>(samples.Length);
             var busy=new Share();
             var appMemory=new Share();
+            var appPrivate=new Share();
             var appIo=new Share();
             var distribution=new Distribution();
             var memory=new Mean();
+            var privateMemory=new Mean();
             var io=new Mean();
             var observer=new Mean();
             var residual=new Mean();
@@ -397,7 +409,7 @@ namespace DefenderEvidence
             foreach (var sample in samples)
             {
                 var point=new Row(sample);
-                if (Object.Equals(point.Get("CounterSource"),"macOS top / ps")!=unix) return result;
+                if (!Object.Equals(point.Get("CounterSource"),counter)) return result;
                 long at=Int(point.Get("AtMs"),0,LastMs);
                 if (at<firstAllowed || at<=previous || at>end) return result;
                 if ((point.Get("Readings")!=null && Int(point.Get("Readings"),1,1)!=1) ||
@@ -410,11 +422,29 @@ namespace DefenderEvidence
                 if (count<1 || (cores>0 && cores!=count)) return result;
                 cores=count;
                 long span=Math.Min(period,at-previous);
+                if (windows)
+                {
+                    var ms=Numeric(point.Get("CounterElapsedMs"),3600000);
+                    if (!(ms>=1) || Int(point.Get("ProcessGaps"),0,200000)<0 || Int(point.Get("ProcessPairs"),0,100000)<0) return result;
+                    // A missing frame can shorten the measured portion
+                    // of a gap. It cannot make two CPU intervals overlap.
+                    if (timeline.Count>0 && ms.Value>at-previous+1.001) return result;
+                    if (!history && timeline.Count==0 && ms.Value>at-start+1.001)
+                    {
+                        s.OutsideWindow++;
+                        timeline.Add(new WorkerTick {AtMs=at,OutsideWindow=true});
+                        previous=at;
+                        continue;
+                    }
+                    span=Math.Min(span,(long)Math.Floor(ms.Value+0.5));
+                }
                 previous=at;
                 if (span*2<period) return result;
                 var host=point.Value("HostCpu",100,ref bad);
                 var def=point.Value("DefenderCpu",100,ref bad);
                 var mem=point.Value("DefenderMiB",Maximum,ref bad);
+                var privateMem=point.Value("DefenderPrivateMiB",Maximum,ref bad);
+                if (privateMem.HasValue && (!mem.HasValue || privateMem>mem)) return result;
                 var throughput=point.Value("DefenderIoMiBs",Maximum,ref bad);
                 var overhead=point.Value("ObserverCpu",100,ref bad);
                 long expected=def==null?0:1;
@@ -423,6 +453,7 @@ namespace DefenderEvidence
                 var tick=new WorkerTick {AtMs=at,CoveredMs=span,HostCpu=host,DefenderCpu=def,ObserverCpu=overhead};
                 timeline.Add(tick);
                 memory.Add(mem,span);
+                privateMemory.Add(privateMem,span);
                 io.Add(throughput,span);
                 observer.Add(overhead,span);
                 if (host!=null && def!=null)
@@ -446,18 +477,19 @@ namespace DefenderEvidence
                 {
                     if ((def!=null && !Consistent(av.Cpu,def,1)) ||
                         (mem!=null && !Consistent(av.MiB,mem,1)) ||
+                        (privateMem!=null && !Consistent(av.Private,privateMem,1)) ||
                         (throughput!=null && !Consistent(av.Io,throughput,1))) groups=null;
                 }
                 else if (def!=null || mem!=null || throughput!=null) groups=null;
 
-                double? totalRam=null,totalIo=null,groupHost=null;
-                bool gaps=unix && Int(point.Get("ProcessGaps"),1,10000000)>0;
+                double? totalRam=null,totalPrivate=null,totalIo=null,groupHost=null;
+                bool gaps=(unix || windows) && Int(point.Get("ProcessGaps"),1,10000000)>0;
                 if (gaps) canRank=false;
                 if (groups!=null)
                 {
                     s.GroupFrames++;
                     tick.HasGroups=true;
-                    totalRam=totalIo=0;
+                    totalRam=totalPrivate=totalIo=0;
                     double knownCpu=0;
                     bool complete=true;
                     foreach (var group in groups.Values)
@@ -465,13 +497,14 @@ namespace DefenderEvidence
                         if (group.Cpu.HasValue) knownCpu+=group.Cpu.Value;
                         else complete=false;
                         totalRam+=group.MiB;
+                        totalPrivate+=group.Private;
                         totalIo+=group.Io;
                         TickGroup(tick,group);
                     }
                     // Host and process meters can have different update
                     // clocks. Never divide conflicting groups by the host.
                     double allowance=0.000501*groups.Count;
-                    tick.CpuConflict=knownCpu>(host??100.0)+allowance;
+                    tick.CpuConflict=knownCpu>(host??100.0)+allowance || (windows && Object.Equals(point.Get("CpuConflict"),true));
                     if (tick.CpuConflict) s.GroupConflicts++;
                     if (!complete || tick.CpuConflict) canRank=false;
                     else if (host!=null)
@@ -481,8 +514,9 @@ namespace DefenderEvidence
                         residual.Add(tick.UnassignedCpu,span);
                     }
                     appMemory.Add(mem,totalRam,span);
+                    appPrivate.Add(privateMem,totalPrivate,span);
                     appIo.Add(throughput,totalIo,span);
-                    Accumulate(allGroups,groups,span,groupHost,totalRam,totalIo);
+                    Accumulate(allGroups,groups,span,groupHost,totalRam,totalPrivate,totalIo);
                 }
                 else if (rawGroups!=null) s.InvalidGroups++;
 
@@ -497,7 +531,7 @@ namespace DefenderEvidence
                     canRank=false;
                     continue;
                 }
-                Accumulate(allFamilies,families,span,groupHost,totalRam,totalIo);
+                Accumulate(allFamilies,families,span,groupHost,totalRam,totalPrivate,totalIo);
                 if (allFamilies.Count>50000) { s.State="Limit";return result; }
                 s.ProcessFrames++;
                 tick.HasProcesses=true;
@@ -513,6 +547,8 @@ namespace DefenderEvidence
             s.DefenderPeak=distribution.Peak;
             s.CpuCores=s.DefenderCpu*s.Cores/100;
             s.DefenderMiB=memory.Value;
+            s.DefenderPrivateMiB=privateMemory.Value;
+            s.PrivateSharePct=appPrivate.Percent(window);
             s.DefenderIoMiBs=io.Value;
             s.ObserverCpu=observer.Value;
             s.UnassignedCpu=residual.Value;
@@ -527,7 +563,7 @@ namespace DefenderEvidence
                 if (s.CpuSharePct.HasValue && s.Assigned) s.Attention=s.CpuSharePct+1e-13>=warnAt?"Review":"Within limit";
             }
             foreach (var family in allFamilies.Values)
-                if (family.Cpu.Average.Count!=samples.Length) canRank=false;
+                if (family.Cpu.Average.Count!=samples.Length-s.OutsideWindow) canRank=false;
             result.Groups=Finish(allGroups,window,s.Cores,false);
             result.Processes=Finish(allFamilies,window,s.Cores,canRank && adequate);
             result.Timeline=timeline.ToArray();

@@ -70,10 +70,13 @@ function Watch-MsDefenderPerformance {
         $page=Join-Path $folder.FullName "DefenderDashboard_Live_$machine.html"
         $sessionId=[guid]::NewGuid().ToString('N')
     }
+    $intervalReader=@{}
     try {
         do {
             $next=$clock.ElapsedMilliseconds + $IntervalSeconds*1000
-            $sample=if ($IncludeProcesses) {
+            $sample=if ($IncludeProcesses -and $env:OS -eq 'Windows_NT') {
+                Get-WindowsIntervalSample $intervalReader $IntervalSeconds
+            } elseif ($IncludeProcesses) {
                 Get-MsDefenderResourceSample -IncludeProcesses
             } else { Get-MsDefenderResourceSample -Detail:$Detail }
             $sample | Add-Member NoteProperty IntervalSeconds $IntervalSeconds -Force

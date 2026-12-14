@@ -335,6 +335,14 @@ function ConvertTo-RedactedReport {
         foreach ($k in 'DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam','Readings','DefenderCpuPeak','DefenderCpuSamples') {
             $point[$k]=Get-ReportNumber (Get-Prop $row $k)
         }
+        if ([object]::Equals((Get-Prop $row CounterSource),'Windows process deltas')) {
+            $point.CounterSource='Windows process deltas'
+            foreach ($k in 'CounterElapsedMs','ProcessPairs','ProcessGaps','InstanceStarts','InstanceStops','ReusedIds','CpuResets','IoResets','UnassignedCpu','DefenderPrivateMiB','ObserverCpu') {
+                $point[$k]=Get-ReportNumber (Get-Prop $row $k)
+            }
+            $flag=Get-Prop $row CpuConflict
+            if ($flag -is [bool]) { $point.CpuConflict=$flag }
+        }
         if ([object]::Equals((Get-Prop $row CounterSource),'macOS top / ps')) {
             $point.CounterSource='macOS top / ps'
             foreach ($k in 'CounterElapsedMs','ProcessPairs','ProcessGaps') {

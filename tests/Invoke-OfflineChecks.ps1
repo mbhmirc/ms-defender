@@ -20,6 +20,7 @@ try {
     .\tests\Test-HostComparison.ps1
     .\tests\Test-MacCounters.ps1
     .\tests\Test-ProcessTotals.ps1
+    .\tests\Test-WindowsIntervals.ps1
     .\tests\Test-FleetCapacity.ps1
     .\tests\Test-NativeReport.ps1
     .\tests\Test-SupportBundle.ps1

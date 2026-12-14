@@ -1,5 +1,6 @@
 # Windows performance counters and the common sample format. All reads are local.
 . (Join-Path $PSScriptRoot 'ResourceActivity.ps1')
+. (Join-Path $PSScriptRoot 'WindowsInterval.ps1')
 function Get-DefenderProcessGroup([string]$Name) {
     switch -Regex ($Name) {
         '^(MsMpEng|MsMpEngCP|MpDefenderCoreService|NisSrv|MpCmdRun|MpCopyAccelerator|MsSense|Sense[A-Za-z]*|SenseM365|MpDlpService|MpDlpCmd|SecurityHealthService)$' { return 'Defender' }
@@ -13,7 +14,7 @@ function Get-DefenderProcessGroup([string]$Name) {
 }
 
 function ConvertTo-DefenderSample {
-    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail, [switch]$Mac, [switch]$IncludeProcesses)
+    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail, [switch]$Mac, [switch]$IncludeProcesses, [switch]$Intervals)
     $groups = @{}
     $top = @()
     $engine = $observer = $null
@@ -25,7 +26,7 @@ function ConvertTo-DefenderSample {
     }
     foreach ($row in $Processes) {
         if (-not $row -or (-not $Mac -and $row.Name -in '_Total','Idle')) { continue }
-        $name = if ($Mac) { $row.Name } else { $row.Name -replace '#\d+$','' }
+        $name = if ($Mac -or $Intervals) { $row.Name } else { $row.Name -replace '#\d+$','' }
         $isEngine = if ($Mac) { $name -cin 'wdavdaemon','wdavdaemon_unprivileged' } else { $name -eq 'MsMpEng' }
         $group = if ($Mac) {
             if (($row.PSObject.Properties['MacComponent'] -and $row.MacComponent) -or
@@ -34,6 +35,7 @@ function ConvertTo-DefenderSample {
         if (-not $Detail -and $group -ne 'Defender') { continue }
         if (-not $groups.ContainsKey($group)) {
             $groups[$group] = [ordered]@{ Group=$group; Cpu=0.0; MiB=0.0; IoMiBs=0.0; Count=0 }
+            if ($Intervals) { $groups[$group].PrivateMiB=0.0 }
         }
         $pct = if ($Cores -gt 0 -and $null -ne $row.PercentProcessorTime) { [double]$row.PercentProcessorTime / $Cores }
         $mb = if ($null -ne $row.WorkingSet -and [double]$row.WorkingSet -ge 0 -and [double]$row.WorkingSet -lt [double]::PositiveInfinity) {
@@ -45,11 +47,13 @@ function ConvertTo-DefenderSample {
         }
         if ($null -ne $pct -and -not ($pct -ge 0 -and $pct -le 100)) { $pct=$null }
         if ($null -ne $io -and $io -ge [double]::PositiveInfinity) { $io=$null }
+        $privateMb=if ($Intervals -and $null -ne $row.WorkingSetPrivate) { [double]$row.WorkingSetPrivate/1MB }
         $family=$null
         if ($IncludeProcesses) {
             $key=$group+'|'+$name
             if (-not $families.ContainsKey($key)) {
                 $families.Add($key,[ordered]@{Name=$name;Group=$group;Cpu=0.0;MiB=0.0;IoMiBs=0.0;Count=0})
+                if ($Intervals) { $families[$key].PrivateMiB=0.0 }
             }
             $family=$families[$key]
             if (-not $Mac -and $row.PSObject.Properties['IDProcess'] -and $row.IDProcess -eq $PID) { $observer=$pct }
@@ -59,6 +63,9 @@ function ConvertTo-DefenderSample {
             $g.Count++
             if ($null -ne $pct -and $null -ne $g.Cpu) { $g.Cpu += $pct } else { $g.Cpu = $null }
             if ($null -ne $mb -and $null -ne $g.MiB) { $g.MiB += $mb } else { $g.MiB = $null }
+            if ($Intervals) {
+                if ($null -ne $privateMb -and $null -ne $g.PrivateMiB) { $g.PrivateMiB+=$privateMb } else { $g.PrivateMiB=$null }
+            }
             if ($null -ne $io -and $null -ne $g.IoMiBs) { $g.IoMiBs += $io } else { $g.IoMiBs = $null }
         }
         if ($isEngine) {
@@ -75,6 +82,7 @@ function ConvertTo-DefenderSample {
         foreach ($k in 'Cpu','MiB','IoMiBs') {
             if ($null -ne $g[$k]) { $g[$k] = [Math]::Round($g[$k],3) }
         }
+        if ($Intervals -and $null -ne $g.PrivateMiB) { $g.PrivateMiB=[Math]::Round($g.PrivateMiB,3) }
         if ($g.Cpu -gt 100) { $g.Cpu = $null }
     }
     if ($engineGap) { $engine=$null }
@@ -92,6 +100,7 @@ function ConvertTo-DefenderSample {
         DefenderMiB = if ($av -and $enginePresent) { $av.MiB } else { $null }
         DefenderIoMiBs = if ($av -and $enginePresent) { $av.IoMiBs } else { $null }
     }
+    if ($Intervals) { $sample.DefenderPrivateMiB=if ($av -and $enginePresent) { $av.PrivateMiB } }
     if ($Detail) {
         $sample.Groups = @($groups.Values | ForEach-Object { [pscustomobject]$_ } | Sort-Object Group)
         $sample.Top = @($top | Sort-Object Cpu -Descending | Select-Object -First 5)
@@ -116,13 +125,13 @@ function Get-MsDefenderResourceSample {
         return Get-MacDefenderSample -Detail:$Detail -IncludeProcesses:$IncludeProcesses
     }
     if ($env:OS -ne 'Windows_NT') { throw 'Resource sampling requires Windows or macOS.' }
+    if ($IncludeProcesses) { return Get-WindowsIntervalSample @{} }
     $query = @{ ErrorAction='Stop'; OperationTimeoutSec=5 }
     $cpu = $memory = $processes = $null
     try { $cpu = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -Property PercentProcessorTime @query).PercentProcessorTime } catch { Write-Verbose $_ }
     try { $memory = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory @query } catch { Write-Verbose $_ }
     try {
         $params = @{ ClassName='Win32_PerfFormattedData_PerfProc_Process'; Property=@('Name','PercentProcessorTime','WorkingSet','IOReadBytesPersec','IOWriteBytesPersec') }
-        if ($IncludeProcesses) { $params.Property+='IDProcess' }
         if (-not $Detail) {
             $params.Filter = "Name LIKE 'MsMpEng%' OR Name LIKE 'Mp%' OR Name LIKE 'NisSrv%' OR Name LIKE 'MsSense%' OR Name LIKE 'Sense%' OR Name LIKE 'SecurityHealthService%'"
         }
@@ -139,6 +148,20 @@ function Start-DefenderSampler {
         param($Source,$Interval,$Full,$IncludeFamilies)
         $ErrorActionPreference = 'Stop'
         . $Source
+        if ($IncludeFamilies -and $env:OS -eq 'Windows_NT') {
+            $state=@{}
+            $failures=0
+            while ($true) {
+                try {
+                    Get-WindowsIntervalSample $state $Interval | ConvertTo-Json -Compress -Depth 6
+                    $failures=0
+                } catch {
+                    if (++$failures -ge 3) { throw 'Unable to read three consecutive Windows process intervals.' }
+                    $state=@{}
+                    Start-Sleep -Milliseconds 250
+                }
+            }
+        }
         while ($true) {
             $clock = [Diagnostics.Stopwatch]::StartNew()
             Get-MsDefenderResourceSample -Detail:$Full -IncludeProcesses:$IncludeFamilies | ConvertTo-Json -Compress -Depth 6
@@ -160,7 +183,12 @@ function Stop-DefenderSampler {
         foreach ($line in @(Receive-Job -Job $Job -ErrorAction SilentlyContinue)) {
             try {
                 $sample = ConvertFrom-Json -InputObject $line -ErrorAction Stop
-                if ($sample.AtMs -ge $StartMs -and $sample.AtMs -le $EndMs) { $sample }
+                if ($sample.AtMs -lt $StartMs -or $sample.AtMs -gt $EndMs) { continue }
+                if ($sample.PSObject.Properties['CounterElapsedMs']) {
+                    $span=$sample.CounterElapsedMs
+                    if ($null -eq $span -or $span -le 0 -or $span -gt $sample.AtMs-$StartMs+1.001) { continue }
+                }
+                $sample
             } catch { Write-Verbose 'Incomplete resource reading omitted.' }
         }
     } finally { Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue }
