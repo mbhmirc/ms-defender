@@ -129,6 +129,7 @@ function Export-MsDefenderWorkbook {
         StreamPairs=@('StartUtc','EndUtc','AtMs','RequestId','Activity','Process','Pid','Path','DurationMs','DurationTicks')
         ArchiveIndex=@('SourceFile','Kind','State','Records','Timed','MissingProvider','Groups','Ungrouped','FirstUtc','LastUtc','SpanMs','SourceHash')
         ArchiveEventGroups=@('SourceFile','Kind','ProviderId','Id','Level','Count','Timed','FirstUtc','LastUtc','SourceHash')
+        ArchiveJournals=@('SourceFile','SourceHash','Bytes','State','ChecksumOrder','PageSize','Frames','VerifiedFrames','TrailingBytes','UniquePages','Commits','LastCommit','DatabasePages','IndexFile','IndexHash','IndexBytes','IndexState','IndexFrame','IndexPages','Backfill','Mapped')
         ArchiveStructures=@('SourceFile','Format','State','Bytes','Records','Detail','SourceHash')
         TraceIndex=@('SourceFile','Scenario','Sampled','Timed','Limit','Limited','FirstUtc','LastUtc','SpanMs','ProviderCount','MissingProvider','ProviderSummary','SourceHash')
         RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
@@ -279,6 +280,7 @@ function Export-MsDefenderWorkbook {
             StreamPairs { Get-Prop (Get-Prop $Report TraceStream) Rows }
             ArchiveIndex { Get-Prop (Get-Prop $bundle Inspection) Sources }
             ArchiveEventGroups { Get-Prop (Get-Prop $bundle Inspection) EventGroups }
+            ArchiveJournals { Get-Prop (Get-Prop $bundle Inspection) Journals }
             ArchiveStructures { Get-Prop (Get-Prop $bundle Inspection) Structures }
             TraceIndex { Get-Prop $bundle TraceIndex }
             RecordedPerformance { Get-Prop $bundle PerformanceRows }

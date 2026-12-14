@@ -362,6 +362,7 @@
   /*@@SERVICELOGS@@*/
   /*@@REGISTRY@@*/
   /*@@OPERATIONALLOG@@*/
+  /*@@JOURNAL@@*/
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
 
@@ -868,6 +869,7 @@
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
     check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','TraceIndex','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);
+    if(report.SupportBundle?.Inspection?.Journals!==undefined&&!validArchiveJournals(report))throw Error('Invalid journal index.');
     check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
     check(report.Mdatp,'Mdatp',['Rows','Groups'],true);

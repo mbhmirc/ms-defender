@@ -445,6 +445,7 @@
       col('Provider ID','ProviderId'),col('First (UTC)','FirstUtc'),col('Last (UTC)','LastUtc'),col('Member','SourceFile'),col('SHA-256','SourceHash')
     ],{filters:[['Indexed group format',x=>x.Kind],['Indexed event level',label]],size:6,
       sub:'Groups use member, provider ID, event ID and level. Levels depend on the provider. Unidentified providers share a missing ID within each file.'}));
+    showArchiveJournals(arr(info.Journals));
     if(formats.length) main.append(grid('Archive structures',formats,[
       col('Format','Format'),col('Read result','State'),numCol('Records','Records'),col('Details','Detail'),
       numCol('Bytes','Bytes'),col('Member','SourceFile'),col('SHA-256','SourceHash')

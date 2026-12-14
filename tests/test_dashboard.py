@@ -1952,6 +1952,35 @@ def insights(page, root):
     page.goto((root / "watch-budget.html").as_uri())
     expect(page.locator("main")).to_contain_text("CPU sample limit reached")
     expect(page.get_by_role("table",name="Recording windows",exact=True)).to_contain_text("Budget exhausted")
+    page.goto((root / "journals.html").as_uri())
+    wal=page.get_by_role("table",name="SQLite journals",exact=True)
+    expect(wal).to_be_visible()
+    page.get_by_label("Journal result",exact=True).select_option("Frame checksum")
+    expect(wal.locator("tbody tr")).to_have_count(1)
+    wal.get_by_text("frame.db-wal",exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Beyond prefix")
+    expect(page.locator("dialog")).to_contain_text("frame.db-shm")
+    expect(page.locator("dialog")).not_to_contain_text("private-text")
+    page.keyboard.press("Escape")
+    page.get_by_label("Journal result",exact=True).select_option("")
+    page.get_by_label("Index comparison",exact=True).select_option("Earlier commit")
+    expect(wal.locator("tbody tr")).to_have_count(1)
+    wal.get_by_text("older.db-wal",exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Mapped pages")
+    page.keyboard.press("Escape")
+    page.locator("#files").set_input_files(str(root / "journals.json"))
+    expect(page.get_by_label("Active report",exact=True)).to_be_visible()
+    for key,value in (("Commits",9),("UniquePages",5),("PageSize",513),("IndexState","Earlier commit"),
+                      ("SourceHash","A"*64),("IndexFile","changed.db-shm"),("IndexHash","F"*64),("Mapped",4),
+                      ("TrailingBytes",1),("Bytes",0),("VerifiedFrames",3),("IndexFrame",4),("IndexPages",7),
+                      ("Backfill",9),("Frames",50),("State","Unknown format"),("IndexBytes",3),("Lost",0)):
+        page.reload()
+        old=json.loads((root / "journals.json").read_text(encoding="utf-8-sig"))
+        rows=old["SupportBundle"]["Inspection"]["Journals"]
+        if key=="Lost": rows.pop()
+        else: next(x for x in rows if x["SourceFile"]=="little.db-wal")[key]=value
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid journal index")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

@@ -149,6 +149,24 @@ function Read-ArchiveXmlSummary($Entry,$Result) {
     }
 }
 
+function Get-ArchiveJournals($Inventory) {
+    $members=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Inventory) {
+        if ($entry.Parser -eq 'File metadata' -and $entry.Location -and $entry.Sha256 -and $entry.File -match '-(?:wal|shm)$') {
+            $members.Add($entry.File,$entry)
+        }
+    }
+    foreach ($entry in $members.Values) {
+        if ($entry.File -notmatch '-wal$') {continue}
+        Initialize-DefenderDiagnosticLog
+        $sibling=$entry.File.Substring(0,$entry.File.Length-4)+'-shm'
+        $other=$null
+        if ($members.ContainsKey($sibling)) { $other=$members[$sibling] }
+        [DefenderEvidence.ArchiveJournal]::Read($entry.Location,$entry.File,$entry.Sha256,$entry.Bytes,
+            (Get-Prop $other Location),(Get-Prop $other File),(Get-Prop $other Sha256),(Get-Prop $other Bytes))
+    }
+}
+
 function Get-ArchiveInspection {
     param($Inventory,[int]$RecordBudget=2000000,[int]$GroupBudget=16384)
     $windows=[Collections.Generic.List[object]]::new()
@@ -217,6 +235,7 @@ function Get-ArchiveInspection {
     }
     [pscustomobject]@{
         RecordBudget=$RecordBudget;GroupBudget=$GroupBudget;Records=$total
+        Journals=@(Get-ArchiveJournals $Inventory)
         Sources=$windows.ToArray();EventGroups=$groups.ToArray();Structures=$structures.ToArray()
     }
 }
