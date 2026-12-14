@@ -1,6 +1,7 @@
 """Optional browser regression test. Run after examples/New-SampleDashboard.ps1."""
 import argparse
 import csv
+import io
 import json
 import re
 from pathlib import Path
