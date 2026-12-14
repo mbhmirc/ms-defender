@@ -74,10 +74,13 @@
   const serviceStamp=/^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?(Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))?$/;
   function validServiceLogs(h,report){
     const {Sources:s,Entries:entries,Groups:groups}=h;
+    const names=/^(?:[^\\/]+\/)*MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-[^\\/]+)?\.log(?:\.bak)?$/i;
     if(h.Format!=='ServiceIndex/1'||!Array.isArray(entries)||!Array.isArray(groups)||!report.CABIntelligence||
         entries.length>1000000||groups.length>1000000||
-        !validLogSources(s,500000,1000000,/^(?:[^\\/]+\/)*MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-[^\\/]+)?\.log(?:\.bak)?$/i)||
+        !validLogSources(s,500000,1000000,names)||
         !validSourceMembers(s,report)) return false;
+    const eligible=new Set(report.SupportBundle.Files.filter(x=>x.Parser==='Defender log'&&x.Sha256&&names.test(x.File)).map(x=>x.File));
+    if(eligible.size!==s.length||!s.every(x=>eligible.has(x.File)))return false;
     const expect=s.map(()=>({Lines:0,Malformed:0,LongLines:0,Attempts:0,FirstWarning:0,WarningLines:0,Ignored:0,chars:0}));
     const counts=new Map();
     let last=0,chars=0,over=0;
@@ -96,7 +99,7 @@
       let zoned=false;
       if(t){
         const m=t.match(serviceStamp);
-        if(!m||Number(t.slice(0,4))<1601||status==='Invalid clock'||(k==='Header'&&m[3]!=='Z'))return false;
+        if(!m||Number(t.slice(0,4))<1601||status==='Invalid clock')return false;
         const wall=m[1].replace(' ','T')+'Z',ms=Date.parse(wall);
         if(!Number.isFinite(ms)||new Date(ms).toISOString().replace('.000Z','Z')!==wall)return false;
         zoned=!!m[3];
@@ -112,13 +115,19 @@
           }else if(name==='Error'){
             if(!/^(?:0x)?[0-9a-f]{1,16}$/i.test(value))return false;
           }else if(name==='Reason'&&k==='Skipped scan'){
-            if(!['ScanError','PasswordProtected','UserLimit'].includes(value))return false;
+            if(!['ScanError','PasswordProtected','UserLimit','NotSupported'].includes(value))return false;
           }else if(name==='Reason'&&['OnOpen','OnClose'].includes(value)){
             continue;
           }else if(['Hr','Status','Result','Reason','State','Sequence','ThreatResult','Access','Attributes','Exit'].includes(name)){
             if(!/^(?:[0-9]{1,20}|0x[0-9a-f]{1,8})$/i.test(value))return false;
           }else if(!/^[0-9]{1,20}$/.test(value)||name==='Impact'&&(value.length>3||Number(value)>100))return false;
         }
+      }
+      if(k==='Header'){
+        if(status==='Incomplete'&&(t||fields))return false;
+      }else if(block){
+        const details=(fields?fields.split(' ').length:0)+Number(!!t||status==='Invalid clock');
+        if(span<1+details+Number(status!=='Incomplete'))return false;
       }
       const key=id+'|'+k;
       if(!counts.has(key))counts.set(key,{SourceId:source,Kind:k,FirstLine:line,Records:0,Lines:0,Timed:0,Zoned:0,Issues:0});

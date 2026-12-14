@@ -1344,7 +1344,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             $deviceControl['PoliciesLastUpdated'] = $Matches[1].Trim()
         }
 
-        $deviceControlLog = $cabFiles | Where-Object Name -Like 'MPDeviceControl-*.log' |
+        $deviceControlLog = $cabFiles | Where-Object Name -Match '^MPDeviceControl(?:-.+)?\.log$' |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
         if ($deviceControlLog) {
@@ -1496,7 +1496,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     }
 
     $detectionLog=New-DetectionLogBuffer
-    $mpLogFiles = @($cabFiles | Where-Object Name -Like 'MPLog-*.log' | Sort-Object LastWriteTime -Descending)
+    $mpLogFiles = @($cabFiles | Where-Object Name -Match '^MPLog(?:-.+)?\.log$' | Sort-Object LastWriteTime -Descending)
     if ($mpLogFiles) {
         $mpLogHighlights = [ordered]@{
             FileCount           = $mpLogFiles.Count
@@ -1605,12 +1605,12 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $scanSkipFiles = $cabFiles | Where-Object Name -Like 'MPScanSkip-*.log'
+    $scanSkipFiles = $cabFiles | Where-Object Name -Match '^MPScanSkip(?:-.+)?\.log(?:\.bak)?$'
     if ($scanSkipFiles) {
         $cabIntel['ScanSkips']=Get-DefenderSkipHistory $scanSkipFiles
     }
 
-    $detectionFiles = $cabFiles | Where-Object Name -Like 'MPDetection-*.log'
+    $detectionFiles = $cabFiles | Where-Object Name -Match '^MPDetection(?:-.+)?\.log$'
     if ($detectionFiles) {
         foreach ($detectionFile in $detectionFiles) {
             $reader=Open-DefenderText $detectionFile.FullName

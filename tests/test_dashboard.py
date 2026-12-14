@@ -1068,6 +1068,12 @@ def insights(page, root):
     page.locator("#files").set_input_files(str(root / "service-typed.json"))
     expect(page.get_by_label("Active report",exact=True)).to_be_visible()
     expect(services).to_contain_text("NTFSInstanceCacheHits=34")
+    page.reload()
+    page.locator("#files").set_input_files(str(root / "service-clocks.json"))
+    expect(page.get_by_label("Active report",exact=True)).to_be_visible()
+    expect(services).to_contain_text("2024-02-29 04:04:04+01:00")
+    expect(services).to_contain_text("2024-02-29 03:04:04Z")
+    expect(services.locator("tbody tr")).to_have_count(4)
     for group,key,value in (
         ("Entries",1,"2"),("Entries",2,"1025"),("Entries",3,"Altered"),
         ("Entries",4,"1900-02-29 00:00:00Z"),("Entries",4,"2026-03-08 10:11:12+15:01"),
@@ -1086,6 +1092,34 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_be_visible()
         expect(page.locator("#message")).to_contain_text("Invalid service logs")
+    for remaining in (1,2):
+        page.reload()
+        old=json.loads((root / "service-members.json").read_text(encoding="utf-8-sig"))
+        index=old["SupportBundle"]["ServiceLogs"]
+        index["Sources"]=index["Sources"][:remaining]
+        index["Entries"]=[r for r in index["Entries"] if r.startswith("1|")]
+        index["Groups"]=[r for r in index["Groups"] if r["SourceId"]==1]
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid service logs")
+    for mode in ("typed","incomplete","crowded"):
+        page.reload()
+        old=json.loads((root / "service-log.json").read_text(encoding="utf-8-sig"))
+        rows=old["SupportBundle"]["ServiceLogs"]["Entries"]
+        i=next((j for j,x in enumerate(rows) if "|Behavior telemetry|" in x),0) if mode=="crowded" else -1
+        parts=rows[i].split("|")
+        if mode=="incomplete":
+            parts[4]="2025-01-01 01:00:00Z"
+        else:
+            parts[6]="Pid=7 Session=0 Level=3" if mode=="crowded" else "Pid=123"
+        rows[i]="|".join(parts)
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid service logs")
+    page.goto((root / "service-preview.html").as_uri())
+    page.get_by_role("table",name="Service records",exact=True).get_by_text("Resource scan",exact=True).click()
+    page.get_by_label("Choose matching service log",exact=True).set_input_files(str(root / "service-preview.log"))
+    expect(page.locator("dialog")).to_contain_text("Showing a limited excerpt.")
+    expect(page.locator("dialog pre")).not_to_contain_text("1001    End Scan")
+    page.keyboard.press("Escape")
     page.goto((root / "cmd-attempts.html").as_uri())
     page.get_by_role("button", name="Command logs", exact=True).click()
     cmd = page.get_by_role("table", name="Recorded commands", exact=True)

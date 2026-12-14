@@ -159,13 +159,14 @@ namespace DefenderEvidence
             while (i<s.Length && !Char.IsWhiteSpace(s[i])) i++;
             return i;
         }
+        static readonly Regex banner=Pattern(@"^(?:Microsoft (?:Windows )?Defender(?: Antivirus)?|Windows Defender(?: Antivirus)?|Microsoft Antimalware)(?: \([A-Za-z0-9._{}-]{1,80}\))? Service Log$");
         static string Block(string line)
         {
             if (Begins(line,"Begin Resource Scan")) return "Resource scan";
             if (Begins(line,"Beginning threat actions")) return "Threat actions";
             if (Begins(line,"BEGIN BM telemetry")) return "Behavior telemetry";
             if (Begins(line,"Beginning quarantine recovery")) return "Recorded remediation";
-            if (line.EndsWith(" Service Log",StringComparison.Ordinal)) return "Header";
+            if (line.EndsWith(" Service Log",StringComparison.Ordinal) && banner.IsMatch(line)) return "Header";
             if (line.Length>0 && (line[0]=='*' || line[0]=='=' || line[0]=='-' || line[0]=='R'))
             {
                 string bare=line.TrimStart('*','=','-',' ');
@@ -179,9 +180,8 @@ namespace DefenderEvidence
         {
             if (body.Length==0) return timed?Unknown:"Blank";
             if (Begins(body,"[DC] ")) return "Device control";
-            if (Begins(body,"OnDemandScan skipped ") && Contains(body,"scan for [") && (Contains(body,"]. Reason [") || Contains(body,"]. Reason["))) return "Skipped scan";
+            if ((Begins(body,"OnDemandScan skipped ") || Begins(body,"Engine skipped ")) && Contains(body,"scan for [") && (Contains(body,"]. Reason [") || Contains(body,"]. Reason["))) return "Skipped scan";
             if (Begins(body,"[Cloud] ")) return "Cloud";
-            if (Begins(body,"[RTP] ")) body=body.Substring(6).TrimStart();
             if (Begins(body,"ProcessImageName:")) return "Process impact";
             if (Begins(body,"Per-process counts:")) return "Process counts";
             if (Begins(body,"[Mini-filter] "))
@@ -294,7 +294,7 @@ namespace DefenderEvidence
                 case "Error":return bareCode.IsMatch(value);
                 case "Reason":
                     return value=="OnOpen" || value=="OnClose" || value=="ScanError" || value=="PasswordProtected" ||
-                        value=="UserLimit" || scalar.IsMatch(value);
+                        value=="UserLimit" || value=="NotSupported" || scalar.IsMatch(value);
                 case "Impact":
                     int n;return value.Length<=3 && Int32.TryParse(value,NumberStyles.None,Culture,out n) && n<=100;
                 case "Hr":case "Status":case "Result":case "Sequence":case "ThreatResult":case "State":case "Access":case "Attributes":case "Exit":
@@ -356,13 +356,14 @@ namespace DefenderEvidence
                 case "Cloud":case "Configuration":case "Real-time protection":
                     Take(ref fields,"Hr",body,Contains(body," hr=")?" hr=":" hr = ");break;
                 case "Skipped scan":
-                    int reason=body.LastIndexOf("]. Reason",StringComparison.Ordinal);
+                    int reason=Begins(body,"Reason")?0:body.LastIndexOf("]. Reason",StringComparison.Ordinal);
                     if (reason>=0)
                     {
-                        string rest=body.Substring(reason+9).TrimStart();
+                        string rest=body.Substring(reason==0?6:reason+9).TrimStart();
                         if (rest.StartsWith("[Scan Error]",StringComparison.OrdinalIgnoreCase)) fields="Reason=ScanError";
                         else if (rest.StartsWith("[Password Protected]",StringComparison.OrdinalIgnoreCase)) fields="Reason=PasswordProtected";
                         else if (rest.StartsWith("[User defined limit reached]",StringComparison.OrdinalIgnoreCase)) fields="Reason=UserLimit";
+                        else if (rest.StartsWith("[Not Supported]",StringComparison.OrdinalIgnoreCase)) fields="Reason=NotSupported";
                         Take(ref fields,"Error",rest,Contains(rest,"]. Error Code [")?"]. Error Code [":"]. Error Code[");
                     }
                     break;
@@ -515,8 +516,12 @@ namespace DefenderEvidence
                 if (!ValidTime(time)) {time="";condition="Invalid clock";}
                 body=text.Substring(split).TrimStart();
             }
+            bool realtime=Begins(body,"[RTP] ");
+            if (realtime) body=body.Substring(6).TrimStart();
             string kind=Classify(body,split>=0);
-            if (Begins(body,"[RTP] ") && (kind==Unknown || kind==Fragment)) kind="Real-time protection";
+            if (kind==Fragment && (Begins(body,"Reason[") || Begins(body,"Reason [")) && Contains(body,"]") &&
+                source.File.Substring(source.File.LastIndexOf('/')+1).StartsWith("MPScanSkip",StringComparison.OrdinalIgnoreCase)) kind="Skipped scan";
+            if (realtime && (kind==Unknown || kind==Fragment)) kind="Real-time protection";
             Add(Line,1,kind,time,condition,Metrics(kind,body));
         }
     }

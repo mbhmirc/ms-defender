@@ -2,7 +2,7 @@
 # locations and counts, never infer a unique file count or an ETL scan result.
 function Get-DefenderSkipHistory([object[]]$Files,[int]$GroupLimit=10000) {
     $pattern=[regex]::new(
-        '^(?:(?<stamp>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|[-+]\d\d:\d\d)?)\s+'+
+        '^(?:(?<stamp>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[-+]\d\d:\d\d)?)\s+'+
         '[a-z0-9 -]{0,80}\bskipped\b[a-z0-9 -]{0,80}\bscan for\s*\[(?<target>.*)\]\.\s*)?'+
         'Reason\s*\[(?<reason>[a-z][a-z0-9 ()_-]{0,79})\](?:\.\s*Error\s+Code\s*\[(?<code>(?:0x)?[0-9a-f]{1,16})\])?\.?$',
         [Text.RegularExpressions.RegexOptions]'IgnoreCase,CultureInvariant',[timespan]::FromMilliseconds(150))

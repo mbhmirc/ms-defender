@@ -27,7 +27,7 @@ namespace DefenderEvidence
                 string value=pair.Substring(i+1);
                 Check(Contains(order," "+name+" ") && present.Add(name) && ValidMetric(name,value),"value");
                 if (name=="Reason") Check((kind=="Skipped scan")==
-                    (value=="ScanError" || value=="PasswordProtected" || value=="UserLimit"),"reason");
+                    (value=="ScanError" || value=="PasswordProtected" || value=="UserLimit" || value=="NotSupported"),"reason");
             }
         }
         static void VerifyShape(string[] row,int span)
@@ -38,17 +38,39 @@ namespace DefenderEvidence
             Check((damaged?status=="Damaged":status=="Complete" || status=="Invalid clock" || (status=="Incomplete" && block)) &&
                 (!block || status=="Incomplete" || span>=2),"record state");
             Check((time.Length==0 || (ValidTime(time) && status!="Invalid clock")) &&
-                (kind!="Header" || time.Length==0 || time.EndsWith("Z",StringComparison.Ordinal)) &&
                 (kind!=Unknown || time.Length>0 || status=="Invalid clock"),"record clock");
             if (kind==Fragment || kind=="Blank" || damaged)
                 Check(time.Length==0 && (damaged || status=="Complete"),"untimed row");
             VerifyFields(kind,row[6]);
+            if (kind=="Header")
+                Check(status!="Incomplete" || (time.Length==0 && row[6].Length==0),"header details");
+            else if (block)
+            {
+                int details=(row[6].Length==0?0:row[6].Split(' ').Length)+(time.Length!=0 || status=="Invalid clock"?1:0);
+                Check(span>=1+details+(status=="Incomplete"?0:1),"block details");
+            }
         }
         public static void ValidateReport(PSObject data,PSObject report)
         {
             Check(SavedLog.Value(data,"Format") as string=="ServiceIndex/1","format");
-            var sources=SavedLog.Sources(data,PerFile,Total,@"MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-[^\\/]+)?\.log(?:\.bak)?");
+            const string pattern=@"MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-[^\\/]+)?\.log(?:\.bak)?";
+            var sources=SavedLog.Sources(data,PerFile,Total,pattern);
             SavedLog.Bind(sources,report);
+            var bundle=SavedLog.Value(report,"SupportBundle") as PSObject;
+            var files=SavedLog.Value(bundle,"Files") as object[];
+            Check(files!=null,"staged files");
+            var eligible=new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in files)
+            {
+                var member=item as PSObject;
+                string file=SavedLog.Value(member,"File") as string;
+                if (SavedLog.Value(member,"Parser") as string=="Defender log" &&
+                    !String.IsNullOrEmpty(SavedLog.Value(member,"Sha256") as string) &&
+                    SavedLog.Matches(file,@"(?:[^\\/]+/)*"+pattern))
+                    eligible.Add(file);
+            }
+            Check(eligible.Count==sources.Length,"all service members");
+            foreach (var source in sources) Check(eligible.Contains(source.File),"eligible member");
             var entries=SavedLog.Value(data,"Entries") as object[];
             Check(entries!=null && entries.Length<=Total,"entries");
             var expected=new LogSource[sources.Length];

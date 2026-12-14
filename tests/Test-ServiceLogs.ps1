@@ -29,7 +29,7 @@ $lines=@(
     '2024-02-29T07:15:03+03:30 SDN:SDN query completed: 0'
     "$now DETECTION_ADD#1 SyntheticFile file:C:\Private"
     "$now DETECTIONEVENT MPSOURCE_REALTIME SyntheticFile file:C:\Private"
-    "$now DETECTION_CLEANEVENT MPSOURCE_REALTIME MP_ACTION_REMOVE 0x00000000 SyntheticFile"
+    "$now [RTP] DETECTION_CLEANEVENT MPSOURCE_REALTIME MP_ACTION_REMOVE 0x00000000 SyntheticFile"
     "$now Engine:command line reported as lowfi: private-value"
     "$now Engine:command line reported as threat: private-value"
     "$now Engine:EMS scan for process: C:\Private\one.exe pid: 3, sigseq: 42, sendMemoryScanReport: 1, source: 11"
@@ -114,6 +114,7 @@ Check-ServiceLog ($byLine[1][2] -eq 4 -and $byLine[1][4] -eq '2024-02-29 04:04:0
 Check-ServiceLog ($byLine[7][6] -eq 'Pid=42 Total=4308 Count=3 Max=1735 Impact=8' -and $byLine[7][4] -eq '2024-02-29 04:05:06.123456789Z') 'process impact and nine fractional digits'
 Check-ServiceLog ($byLine[8][4] -eq '' -and $byLine[8][6] -eq 'Count=27') 'a continuation has no invented time'
 Check-ServiceLog ($byLine[9][4] -eq '2024-02-29 07:15:02+03:30') 'retain explicit zone'
+Check-ServiceLog ($byLine[13][6] -eq 'Hr=0x00000000') 'real-time prefix leaves structured result intact'
 Check-ServiceLog ($byLine[16][6] -match 'Pid=3' -and $byLine[19][6] -match 'Status=0x80000005') 'typed scan and filter markers'
 Check-ServiceLog ($byLine[25][4] -eq '2024-02-29 01:15:08.34' -and $byLine[25][2] -eq 4 -and $byLine[29][4] -eq '2024-02-29 01:30:25' -and $byLine[32][4] -eq '2024-02-29 01:55:32' -and $byLine[36][4] -eq '') 'unqualified block clocks and unavailable values'
 Check-ServiceLog ($byLine[40][5] -eq 'Invalid clock' -and $byLine[41][5] -eq 'Invalid clock' -and $byLine[40][4] -eq '') 'bad dates and out-of-range time zones'
@@ -142,6 +143,81 @@ $book=Export-MsDefenderWorkbook -ReportPath $one.JsonReport,$deep.JsonReport -Ou
 Check-ServiceLog ($book.Length -gt 0) 'reopening and workbook'
 $module=Get-Module MSDefender
 $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved service' } $raw
+$shield=Join-Path $dir 'MPLog-block.log'
+[IO.File]::WriteAllLines($shield,@(
+    'Begin Resource Scan'
+    'Path: C:\Private\Client Service Log'
+    'End Scan'
+    'Signature Path:C:\Private\Client Service Log'
+    'Time remaining:17'
+    'AMSI Result:unknown'
+    'BEGIN BM telemetry'
+),[Text.Encoding]::Unicode)
+$shieldInput=Import-MsDefenderSupportBundle -Path $shield -OutputPath (Join-Path $dir 'shield')
+$shieldData=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shieldInput.JsonReport))
+$records=$shieldData.SupportBundle.ServiceLogs
+Check-ServiceLog ($records.Entries.Count -eq 5 -and $records.Entries[0].Split('|')[2] -eq '3' -and $records.Entries[2].Split('|')[6] -eq 'Remaining=17' -and $records.Entries[3].Split('|')[3] -eq 'AMSI') 'a service log suffix inside a path is never a banner'
+$coverage=Join-Path $dir 'coverage.zip'
+$archive=[IO.Compression.ZipFile]::Open($coverage,[IO.Compression.ZipArchiveMode]::Create)
+try {
+    $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$main,'MPLog.log')
+    $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$main,'MPLog.log.bak')
+    $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$back,'MPLog-second.log')
+    $null=$archive.CreateEntry('MPLog-empty.log')
+} finally { $archive.Dispose() }
+$allLogs=Import-MsDefenderSupportBundle -Path $coverage -IncludeServiceLogs -OutputPath (Join-Path $dir 'coverage')
+$allText=[IO.File]::ReadAllText($allLogs.JsonReport)
+$full=& $module { param($text) ConvertFrom-DefenderReportJson $text 'complete index' } $allText
+Check-ServiceLog ($full.SupportBundle.ServiceLogs.Sources.Count -eq 3 -and $full.SupportBundle.ServiceLogs.Sources[1].DuplicateOf -eq 1) 'include all nonempty service logs, including a backup copy'
+foreach ($remaining in 1,2) {
+    $altered=ConvertFrom-Json -InputObject $allText
+    $inc=$altered.SupportBundle.ServiceLogs
+    $inc.Sources=@($inc.Sources|Select-Object -First $remaining)
+    $inc.Groups=@($inc.Groups|Where-Object SourceId -eq 1)
+    $inc.Entries=@($inc.Entries|Where-Object { $_.StartsWith('1|') })
+    $forged=ConvertTo-Json -InputObject $altered -Depth 35 -Compress
+    $rejected=$false
+    try { $null=& $module {param($t) ConvertFrom-DefenderReportJson $t 'partial index'} $forged }
+    catch { $rejected=$_.Exception.Message -like '*Invalid service logs*' }
+    Check-ServiceLog $rejected "all eligible sources must remain with $remaining visible"
+}
+Copy-Item -LiteralPath $allLogs.JsonReport -Destination (Join-Path $OutputRoot 'service-members.json') -Force
+$skipDir=[IO.Directory]::CreateDirectory((Join-Path $dir 'skip-logs')).FullName
+[IO.File]::WriteAllText((Join-Path $skipDir 'MPScanSkip.log'),'2024-02-29T04:05:06.123456789Z OnDemandScan skipped a file scan for [x]. Reason [Scan Error]. Error Code [80070005].')
+[IO.File]::WriteAllText((Join-Path $skipDir 'MPScanSkip-earlier.log.bak'),'2024-02-29T04:05:06Z Engine skipped a requested scan for [x]. Reason[Scan Error]')
+[IO.File]::WriteAllText((Join-Path $skipDir 'MPScanSkip-other.log.bak'),'Reason[Not Supported]')
+$skipPack=Join-Path $dir 'skips.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($skipDir,$skipPack)
+$skipEvidence=Import-MsDefenderSupportBundle -Path $skipPack -OutputPath (Join-Path $dir 'skips')
+$skipResult=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($skipEvidence.JsonReport))
+Check-ServiceLog ($skipResult.CABIntelligence.ScanSkips.TotalSkipped -eq 3 -and $skipResult.CABIntelligence.ScanSkips.Sources.Count -eq 3 -and $skipResult.CABIntelligence.Manifest.ParsedFileCount -eq 3) 'active and backup skips parsed even for a lightweight archive'
+$fullSkips=Import-MsDefenderSupportBundle -Path $skipPack -IncludeServiceLogs -OutputPath (Join-Path $dir 'skips-indexed')
+$skipped=(& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved skips' } ([IO.File]::ReadAllText($fullSkips.JsonReport))).SupportBundle.ServiceLogs
+Check-ServiceLog (@($skipped.Entries|Where-Object { $_ -like '*|Skipped scan|*' }).Count -eq 3) 'legacy skip spellings and compact reasons also in service index'
+$clockPath=Join-Path $dir 'MPLog-header.log'
+$clocks=@(
+    'Microsoft Defender Antivirus Service Log'
+    'Current time: 02/29/2024 04:04:04'
+    'Microsoft Defender Antivirus Service Log'
+    'Current time: 2024-02-29T04:04:04+01:00'
+    'Microsoft Defender Antivirus Service Log'
+    'Current time: 02/29/2024 04:04:04 UTC'
+    'Microsoft Defender Antivirus Service Log'
+    'Current time: 02/29/2023 04:04:04 UTC'
+)
+[IO.File]::WriteAllLines($clockPath,$clocks,[Text.Encoding]::Unicode)
+$timeData=Import-MsDefenderSupportBundle -Path $clockPath -OutputPath (Join-Path $dir 'headers')
+$savedClocks=(& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved clock' } ([IO.File]::ReadAllText($timeData.JsonReport))).SupportBundle.ServiceLogs
+Check-ServiceLog ($savedClocks.Groups[0].Timed -eq 3 -and $savedClocks.Groups[0].Zoned -eq 2 -and $savedClocks.Groups[0].Issues -eq 1) 'clock policy applies equally to header records'
+Check-ServiceLog ($savedClocks.Entries[0].Split('|')[4] -eq '2024-02-29 04:04:04' -and $savedClocks.Entries[1].Split('|')[4] -eq '2024-02-29 04:04:04+01:00') 'header offsets and unzoned dates round-trip'
+$clockBook=Export-MsDefenderWorkbook -ReportPath $timeData.JsonReport -OutputPath (Join-Path $dir 'clocks.xlsx')
+Check-ServiceLog ($clockBook.Length -gt 0) 'header clocks reopen in workbook'
+Copy-Item -LiteralPath $timeData.JsonReport -Destination (Join-Path $OutputRoot 'service-clocks.json') -Force
+$long=Join-Path $dir 'MPLog-preview.log'
+[IO.File]::WriteAllLines($long,@('Begin Resource Scan')+@('Detail: N')*999+@('End Scan'),[Text.Encoding]::Unicode)
+$longReport=Import-MsDefenderSupportBundle -Path $long -OutputPath (Join-Path $dir 'preview')
+Copy-Item -LiteralPath $longReport.HtmlReport -Destination (Join-Path $OutputRoot 'service-preview.html') -Force
+Copy-Item -LiteralPath $long -Destination (Join-Path $OutputRoot 'service-preview.log') -Force
 $init=Join-Path $dir 'MPDetection-local.log'
 [IO.File]::WriteAllLines($init,@(
     "$now [init][RTP] RTPPlugin initialization"
@@ -161,7 +237,7 @@ $startup=Import-MsDefenderSupportBundle -Path $init -OutputPath (Join-Path $dir 
 $startupLog=(& $module { param($text) ConvertFrom-DefenderReportJson $text 'startup service' } ([IO.File]::ReadAllText($startup.JsonReport))).SupportBundle.ServiceLogs
 Check-ServiceLog ($startupLog.Entries.Count -eq 12 -and $startupLog.Sources[0].Ignored -eq 1 -and $startupLog.Entries[9].Split('|')[3] -eq 'Other' -and $startupLog.Entries[-1].Split('|')[3] -eq 'Device control') 'source-specific startup records and opaque nested labels'
 
-foreach ($bad in 'shape','line','span','time','status','fields','source','secret','type','member','counts','order','limit','missing','repeated','scope','anchor','clock','marker','fake','parts') {
+foreach ($bad in 'shape','line','span','time','status','fields','source','secret','type','member','counts','order','limit','missing','repeated','scope','anchor','clock','marker','fake','parts','incomplete','short','crowded') {
     $old=ConvertFrom-Json -InputObject $raw
     $log=$old.SupportBundle.ServiceLogs
     $row=$log.Entries[0].Split('|')
@@ -187,6 +263,13 @@ foreach ($bad in 'shape','line','span','time','status','fields','source','secret
         marker {$log.Sources[0].Malformed=0}
         fake {$log.Sources[0].WarningLines=0}
         parts {$row[6]='BootMs=2|hidden'}
+        incomplete {$log.Entries[-1]+='Pid=123'}
+        short {$log.Entries[-1]=$log.Entries[-1].Replace('||Incomplete','|2024-01-01 01:23:45Z|Incomplete')}
+        crowded {
+            $i=0
+            while (-not $log.Entries[$i].StartsWith('1|32|')) { $i++ }
+            $log.Entries[$i]+=' Pid=123 Session=0 Level=3'
+        }
     }
     $log.Entries[0]=$row -join '|'
     $changed=ConvertTo-Json -InputObject $old -Depth 35 -Compress

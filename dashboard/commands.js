@@ -154,11 +154,11 @@
         let line=0,output='',offset=0;
         const sep=/\r\n|[\r\n]/g;
         while(offset<body.length&&line<x.LastLine){
+          if(line-x.HeaderLine+1>=1000||output.length>=128*1024) break;
           const end=sep.exec(body);
           const start=offset;
           offset=end?sep.lastIndex:body.length;
           if(++line<x.HeaderLine) continue;
-          if(line-x.HeaderLine>=1000||output.length>=128*1024) break;
           const plain=body.slice(start,Math.min(end?end.index:body.length,start+8193));
           const hidden=!service&&line===x.HeaderLine||plain.length>8192||
             service&&/command line|lowfi:|threat:|quarantine|\u0000/i.test(plain)||/command line:|accesskey|password|credential|bearer|privatekey|secret|token/i.test(plain);

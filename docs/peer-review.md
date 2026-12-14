@@ -96,6 +96,13 @@ The pinned [defender-parser MPLog reader](https://github.com/Cyber-Experts/defen
 - The scalar comparison matched 154,503 shared values. A separate check against the input lines verified 116,583 additional values. The checks included all 19,136 process impact records, all 97 five-part version inventories and counters for three cache families in 114 real-time performance blocks. Raw paths, arguments and unrestricted field values were outside the comparison.
 - A disconnected browser checked 230,949 CSV rows per shell across full and filtered views, a JSON reload and the source and category tables. An independent workbook check matched 1,999,540 cells. Synthetic tests cover all 26 named reference families, timestamps with nine fractional digits, clipped blocks, corrupt input, duplicate suppression and rejected edits. Coverage on these inputs does not guarantee coverage on other builds or languages.
 
+A separate in-memory timing run alternated the readers over all five files, with two initial passes followed by 12 measured pairs per shell. The service index included source hashing on every pass. The TypeScript harness checked the input digest once before timing. The table excludes disk access, application startup and report generation. The first call includes the service reader's on-demand compilation. The original code had already been loaded in Node. The service index was faster in each of the 24 warm pairs and slower on both first calls.
+
+| Service index host | First call, service index / Node | Warm median, service index / Node |
+| --- | ---: | ---: |
+| PowerShell 7 | 1,617 / 874 ms | 291 / 864 ms |
+| Windows PowerShell 5.1 | 1,379 / 773 ms | 715 / 936 ms |
+
 ## Command logs on the same input
 
 The pinned [Defender Toolbox command reader](https://github.com/typicaldao/Defender-Toolbox/blob/9793fd41a0c3a1bfece517787e8a40bb9aa363f5/Read-MpCmdRunLog.ps1) read the same five saved logs in both Windows shells. It needed a matching process culture for each log, including German day and month abbreviations for March. This comparison matched timestamps as written, excluding offsets inferred on the reviewing computer. The local reader handled both languages in one pass without a locale change.
