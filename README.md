@@ -127,7 +127,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 | View | What to check |
 | --- | --- |
 | Overview | Switch between scan time and count.  Select a process or extension to investigate the rows behind it. |
-| Impact explorer | Search, sort and filter individual categories.  Export the full filtered selection as CSV, including rows on later pages. |
+| Impact explorer | Compare [category ranks, relative costs and duration distributions](docs/field-guide.md#read-ranked-costs). Search across tables and export all filtered scans as CSV. |
 | Treemap | Explore scan time or counts by process, file, extension or folder.  Select a tile for its supporting records. |
 | Resources | Compare CPU, memory and I/O in the recording window.  Select a point to inspect process groups and nearby scans. |
 | Fleet | Check outliers, failed inputs and configuration differences across the last loaded report for each host. |

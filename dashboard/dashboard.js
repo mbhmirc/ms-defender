@@ -239,6 +239,11 @@
         tbody.append(tr);
       }
     }
+    root.setQuery=(value,clear=false)=>{
+      search.value=value;
+      if(clear) fields.forEach(f=>f.control.value='');
+      reset();
+    };
     search.oninput=reset;
     if(!compact) {const updatePrint=printing=>{if(root.isConnected) printing?draw(active):update();};printable.add(updatePrint);root.dispose=()=>printable.delete(updatePrint);}
     update();
@@ -437,13 +442,14 @@
   }
   function showHotspot(h) {
     const folders=arr(h.HotspotFolders);
+    const rank=arr(reports[current].PerformanceImpactTable).find(r=>r.Category==='Extension'&&lower(r.Item)===lower(h.Extension));
     const matched=arr(reports[current].TopScanContexts).filter(c=>lower(c.TargetPath).endsWith(lower(h.Extension)));
     detail(text(h.Extension)+' hotspot',
       group('Extension evidence',descriptions([
         ['Total scan time',duration(h.TotalDurationMs)],['Scans',fmt(h.Count)],['Impact',h.EstimatedImpact],
         ['Folder coverage',h.ObservedCoveragePercent>100?'Overlapping observations':percent(h.ObservedCoveragePercent)],
         ['Evidence source',h.AttributionSource],['Dominant folder',h.DominantFolderPath],['Dominant process',h.DominantProcessPath||h.DominantProcessImage],
-        ['Share within observed folders',percent(h.DominantFolderShare)]])),
+        ['Share within observed folders',percent(h.DominantFolderShare)],...rankDetails(rank||{})])),
       hint('Folder share uses only the attributed portion. A large share with limited coverage is weak evidence for changing policy.'),
       ...folders.map(f=>group(text(f.FolderPath),descriptions([
         ['Time',duration(f.TotalDurationMs)],['Share',percent(f.ShareOfObservedDuration)],['Process',f.TopProcessPath||f.TopProcessImage],['Examples',arr(f.ExamplePaths).join('\n')]]))),
@@ -460,21 +466,11 @@
     detail(text(r.Item),group('Impact evidence',descriptions([
       ['Category',r.Category],['Duration',duration(r.DurationMs)],['Scans',fmt(r.Count)],['Impact',r.Impact],
       ['Average',duration(r.Count && number(r.DurationMs)!=null?r.DurationMs/r.Count:null)],
-      ['Per recorded minute',duration(rate(r.DurationMs,report.ReportMetadata.RecordDuration))]])),
+      ['Per recorded minute',duration(rate(r.DurationMs,report.ReportMetadata.RecordDuration))],...rankDetails(r)])),
       matches.length?button('View matching scan contexts',()=>go('activity',{query}),'link','next'):hint('No matching context in the returned top scans.'),
       ...matches.slice(0,5).map(c=>group(text(c.TargetPath),descriptions([['Process',c.ProcessPath],['Duration',duration(c.DurationMs)],['Started',c.StartTimeLocal],['Type',c.ScanType]]))));
   }
-  function impactTable(rows,opts) {
-    return grid('Performance impact',rows,[
-      openCol('Item','Item',showImpact,'path'),col('Category','Category'),timeCol('Duration','DurationMs'),numCol('Scans','Count'),
-      timeCol('Mean',r=>number(r.Count)>0&&number(r.DurationMs)!=null?r.DurationMs/r.Count:null),impactCol()
-    ],{...opts,sort:2,filters:[['Categories',r=>r.Category,opts.category],['Impact levels',r=>r.Impact]]});
-  }
-  function explorer(report,opts) {
-    main.append(impactTable(impacts(report),opts));
-    if(hotspots(report).length) main.append(hotspotTable(hotspots(report)));
-    main.append(hint('Select any item to inspect its evidence. Similar scan work appears in multiple categories. Compare like categories only.'));
-  }
+  /*@@RANKINGS@@*/
   function showScan(r) {
     detail(text(r.TargetPath),group('Scan context',descriptions([
       ['Process',r.ProcessPath||r.ProcessImage],['Start (host time)',r.StartTimeLocal],['Duration',duration(r.DurationMs)],
@@ -811,6 +807,7 @@
       }
     };
     check(report,'',[...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']);
+    if(!validRankings(report.PerformanceImpactTable)) throw Error('Invalid ranked performance data.');
     for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top']);
     for(const part of ['Endpoint','SupportBundle']) {
       const obj=report[part];

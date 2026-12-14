@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'RankEvidence.ps1')
+
 # Windows raw durations and FILETIME values use 100 ns ticks. Remove the epoch
 # in integer space. Summed scan time, union time, and time with at least two
 # scans in progress answer different questions. None measures application delay.
@@ -45,10 +47,12 @@ function Get-DefenderScanProfile {
             $start=$scan['StartTime']
             $type=[string]$scan['ScanType']
             $reason=[string]$scan['SkipReason']
+            $scanReason=$scan['Reason']
             $process=$scan['ProcessPath']
             $target=$scan['Path']
             $processId=$scan['ProcessId']
         } else {
+            $scanReason=if ($fields['Reason']) { $scan.Reason } else { $null }
             $ticks=if ($fields['Duration']) { $scan.Duration } else { $null }
             $start=if ($fields['StartTime']) { $scan.StartTime } else { $null }
             $type=if ($fields['ScanType']) { [string]$scan.ScanType } else { '' }
@@ -93,7 +97,7 @@ function Get-DefenderScanProfile {
         if (-not $target) { $target=Get-Prop $scan File }
         $rows.Add([pscustomobject]@{
             OffsetMs=$at;DurationMs=$duration;State=$state;Type=$type;Skip=$reason
-            Target=$target;Process=$process;Pid=$processId
+            Target=$target;Process=$process;Pid=$processId;Reason=$scanReason
         })
     }
 
@@ -169,9 +173,11 @@ function Import-MsDefenderPerformanceReport {
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateRange(1,1000)][int]$TopN=100,
         [ValidateRange(0,86400)][int]$RecordingSeconds=0,
-        [string]$SourceHost
+        [string]$SourceHost,
+        [switch]$IncludeSourceContext
     )
     $ErrorActionPreference='Stop'
+    if ($IncludeSourceContext -and $Format -ne 'DefenderLens') { throw 'IncludeSourceContext is for DefenderLens exports.' }
     $file=Get-Item -LiteralPath $Path -ErrorAction Stop
     $activity=$Format -like 'Mdatp*'
     $formatted=$activity -and $file.Extension -eq '.txt'
@@ -203,9 +209,13 @@ function Import-MsDefenderPerformanceReport {
         return Save-DefenderReport $report $OutputPath 'DefenderPerf_Mdatp'
     }
     if (-not $text.TrimStart().StartsWith('{')) { throw 'Expected one report object.' }
-    $source=ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    $options=@{}
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind='String' }
+    $source=ConvertFrom-Json -InputObject $text -ErrorAction Stop @options
     $text=$null
     $lens=$Format -eq 'DefenderLens'
+    $sourceLabels=$null
+    if ($IncludeSourceContext) { $sourceLabels=[Collections.Generic.List[object]]::new() }
     $properties=$source.PSObject.Properties
     if ($lens) {
         if (-not $properties['meta'] -or $source.meta -isnot [pscustomobject] -or $source.meta -is [array]) {
@@ -278,6 +288,10 @@ function Import-MsDefenderPerformanceReport {
             }
             $row=[ordered]@{}
             $row[$durationKey]=if ($lens) { [long][math]::Round([double]$d*10000.0) } else { [long]$d }
+            if (-not $isScan) { Read-DefenderRankStatistics $fields $row $lens }
+            elseif ($IncludeSourceContext) {
+                $sourceLabels.Add(@((Get-DefenderSourceLabel $item StartTime 128),(Get-DefenderSourceLabel $item EndTime 128)))
+            }
             foreach ($k in 'Path','File','Process','ProcessPath','ProcessName','Image','Extension','ScanType','Reason','SkipReason') {
                 $property=$fields[$k]
                 if (-not $property -or $null -eq $property.Value) { continue }
@@ -330,6 +344,21 @@ function Import-MsDefenderPerformanceReport {
     if (-not $entries) { throw 'Expected ranked performance data with at most 100,000 scan rows.' }
     $source=$properties=$section=$fields=$item=$null
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN 0 $file.Name
+    if ($IncludeSourceContext) {
+        $context=[pscustomobject]@{
+            Application=Get-DefenderSourceLabel $meta appName
+            Description=Get-DefenderSourceLabel $meta description 4096
+            OS=Get-DefenderSourceLabel $meta osVersion
+            Version=Get-DefenderSourceLabel $meta mdeVersion
+            ReportedAt=Get-DefenderSourceLabel $meta recordedAt 128
+        }
+        $report.SourceInfo | Add-Member NoteProperty Context $context
+        for ($i=0;$i -lt $sourceLabels.Count;$i++) {
+            $fields=$report.ScanProfile.Rows[$i].PSObject.Properties
+            $fields.Add([Management.Automation.PSNoteProperty]::new('ReportedStart',$sourceLabels[$i][0]))
+            $fields.Add([Management.Automation.PSNoteProperty]::new('ReportedEnd',$sourceLabels[$i][1]))
+        }
+    }
     $report.SourceInfo | Add-Member NoteProperty Format $Format
     $report.SourceInfo | Add-Member NoteProperty Sha256 $hash
     $report.ReportMetadata | Add-Member NoteProperty SourceDurationUnit $(if ($lens) {'milliseconds'} else {'ticks'})

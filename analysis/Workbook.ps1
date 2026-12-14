@@ -21,7 +21,8 @@ function Export-MsDefenderWorkbook {
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
-        PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact')
+        PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact','Rank','RelativeBand','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs')
+        ImportContext=@('Application','Description','OS','Version','ReportedAt')
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs')
         ResourceActivity=@('FirstMs','LastMs','PeakAtMs','Threshold','Readings','CpuReadings','AboveCount','CpuP50','CpuP95','Sessions','Gaps','OutOfOrder','MissingCpu','Malformed','UnknownCadence','WindowCount','RepeatedWindows','OmittedWindows')
         CpuWindows=@('StartMs','EndMs','SpanMs','Readings','MeanCpu','PeakCpu','PeakAtMs','HostAtPeak','EngineAtPeak','MiBAtPeak','IoAtPeak')
@@ -41,7 +42,7 @@ function Export-MsDefenderWorkbook {
         ImportSources=@('Kind','Bytes','Sha256')
         References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs','StartRemainderTicks')
-        ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid')
+        ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid','Reason','ReportedStart','ReportedEnd')
         CabLogSources=@('File','Copy','Headers','Selected','Limited','SourceHash')
         CabEventCounts=@('File','Copy','Area','Id','Outcome','Headers','Selected','Limited')
         CabEvents=@('File','Copy','Line','Timestamp','Area','Id','Outcome','ScanId','ThreatId','TestLabel','Version','ErrorCode','Conflicts')
@@ -121,6 +122,7 @@ function Export-MsDefenderWorkbook {
         $cab=Get-Prop $Report CABIntelligence
         switch ($Name) {
             Runs { Get-Prop $Report ReportMetadata }
+            ImportContext { Get-Prop (Get-Prop $Report SourceInfo) Context }
             MdatpSummary { Get-Prop $Report Mdatp }
             MdatpSources { Get-Prop (Get-Prop $Report Mdatp) Groups }
             MdatpRecords { Get-Prop (Get-Prop $Report Mdatp) Rows }

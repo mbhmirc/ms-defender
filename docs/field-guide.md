@@ -50,6 +50,14 @@ Import-MsDefenderPerformanceReport -Path (Join-Path $out 'raw.json') -Format Def
 - For either JSON format the limits are 64 MiB, 100,000 scan entries and 110,000 entries across all ranked sections, including null slots. A recording can span up to ten days. Missing total counts give a sample label. Contradictions between observed rows and independently reported counts give **Count mismatch**. A duplicate-start warning means the provider dropped evidence even when the remaining row counts agree.
 - For a Linux or macOS investigation, supply a saved report with `-Format MdatpStatistics`, `MdatpHotFiles` or `MdatpHotExecutables`. These summaries cannot establish Windows ETL timing. No provider or statistics mode is enabled during import.
 
+### Read ranked costs
+
+**Impact explorer** keeps two different measures. **Impact** applies fixed duration thresholds. **Relative cost** compares with the most expensive listed item in that category. Above 50% is high, above 20% is medium and the rest are low. When the peak is zero the relative measure stays blank. Items with the same duration share a rank and cumulative share. **Listed share** uses the category's returned rows as the denominator, even after filtering. Summing categories would count overlapping scan work multiple times.
+
+Use **Search all** to search the impact rows, individual scans and extension evidence together. Each table also has its own filters. The recorded scans table includes all supplied rows and the scan reasons that were available. Relative scan cost uses measured records only. CSV includes every matching row. The calculated mean uses total duration divided by count. The reported minimum, mean, median and maximum retain the source statistics when present. Rounded time values can explain small differences between the means.
+
+To retain collector labels, include `-IncludeSourceContext` with `-Format DefenderLens`. This includes the application, description, platform, version, reported time and per-scan start and end labels in the private report and workbook. The session ID and account fields are omitted. User-entered descriptions can still contain sensitive information. The application label describes the recording session and does not prove which process caused a scan. The labels never supply clock offsets for correlation.
+
 ### Read the comparison and workbook
 
 **Compare runs** shows which sections each file supplied. A missing, unreadable or misaligned list cannot establish that an entry was removed. Use **Configuration coverage** and **Reported configuration changes** to distinguish changed values and changed source labels from evidence visible on only one side. Device Control rules, groups, descriptors and entries are separate observations. The workbook **Input** column numbers the reports in command-line order, including repeated hosts with identical time labels. **AsOf** records the exposure snapshot date where available.

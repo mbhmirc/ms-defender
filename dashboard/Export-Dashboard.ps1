@@ -63,7 +63,7 @@ function ConvertTo-RedactedReport {
     $impactRows = @(
         foreach ($row in (Get-Prop $Report 'PerformanceImpactTable')) {
             $category = Get-Prop $row 'Category'
-            if ($category -isnot [string] -or $category -cnotin 'Process','Extension','File','Scan') { continue }
+            if ($category -isnot [string] -or $category -cnotin 'Process','Extension','File','Scan','Path') { continue }
             $rating = Get-Prop $row 'Impact'
             $entry = [ordered]@{
                 Category = $category
@@ -71,6 +71,12 @@ function ConvertTo-RedactedReport {
                 Count = Get-ReportNumber (Get-Prop $row 'Count')
                 DurationMs = Get-ReportNumber (Get-Prop $row 'DurationMs')
             }
+            foreach ($key in 'Rank','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs') {
+                $value=Get-ReportNumber (Get-Prop $row $key)
+                if ($null -ne $value) { $entry[$key]=$value }
+            }
+            $band=Get-Prop $row 'RelativeBand'
+            if ($band -is [string] -and $band -cin 'HIGH','MEDIUM','LOW') { $entry.RelativeBand=$band }
             if ($rating -is [string] -and $rating -cin 'HIGH','MEDIUM','LOW') { $entry.Impact = $rating }
             $entry
         }
@@ -225,7 +231,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','stream','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
+    foreach ($part in 'insights','timing','rankings','stream','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

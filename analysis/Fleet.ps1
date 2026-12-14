@@ -22,11 +22,11 @@ function ConvertFrom-DefenderTrace {
             if (-not $item) { $item=Get-Prop $entry ProcessPath }
             if (-not $item) { $item='Unknown' }
             $count=Get-Prop $entry Count
-            [pscustomobject]@{Category=$category;Item=$item;DurationMs=$ms
-                Count=if ($category -eq 'Scan') { 1 } else { $count }
-                Impact=Get-ImpactLevel $ms}
+            if ($category -eq 'Scan') { $count=1 }
+            New-DefenderImpactRow $category $item $ms $count (Get-ImpactLevel $ms) $entry
         }
     })
+    Complete-DefenderRanks $rows
     [pscustomobject]@{
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Replay';ComputerName=$SourceHost
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); RecordDuration=if ($Seconds) { $Seconds } else { $null }

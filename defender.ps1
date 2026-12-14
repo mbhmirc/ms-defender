@@ -446,11 +446,9 @@ function New-ReportCabSnapshot {
 $script:impactTableRows = [System.Collections.Generic.List[PSObject]]::new()
 
 function Add-ImpactRow {
-    param([string]$Category, [string]$Item, [string]$Duration, [double]$DurationMs, [int]$Count, [string]$Impact)
-    $script:impactTableRows.Add([PSCustomObject]@{
-            Category = $Category; Item = $Item; Duration = $Duration
-            DurationMs = $DurationMs; Count = $Count; Impact = $Impact
-        })
+    param([string]$Category, [string]$Item, [string]$Duration, [double]$DurationMs, [int]$Count, [string]$Impact, $Entry)
+    $row=New-DefenderImpactRow $Category $Item $DurationMs $Count $Impact $Entry $Duration
+    $script:impactTableRows.Add($row)
 }
 
 # Impact classification
@@ -1322,7 +1320,7 @@ if ($perfReport.TopFiles) {
 
         Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, (Truncate $filePath)) -ForegroundColor $colour
 
-        Add-ImpactRow -Category "File" -Item $filePath `
+        Add-ImpactRow -Category "File" -Item $filePath -Entry $f `
             -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
             -Count $count -Impact $impact
     }
@@ -1351,7 +1349,7 @@ if ($perfReport.TopProcesses) {
         $procDisplay = $procPath
         Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, (Truncate $procDisplay)) -ForegroundColor $colour
 
-        Add-ImpactRow -Category "Process" -Item $procDisplay `
+        Add-ImpactRow -Category "Process" -Item $procDisplay -Entry $p `
             -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
             -Count $count -Impact $impact
     }
@@ -1375,7 +1373,7 @@ if ($perfReport.TopExtensions) {
 
         Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, $extDisplay) -ForegroundColor $colour
 
-        Add-ImpactRow -Category "Extension" -Item $extDisplay `
+        Add-ImpactRow -Category "Extension" -Item $extDisplay -Entry $e `
             -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
             -Count $count -Impact $impact
     }
@@ -1643,12 +1641,8 @@ if ($ValidateLoad) {
     if (-not $proof.MatchedCount) { Write-Warn 'No ranked scan matched a generated file within the workload window. Attribution is inconclusive.' }
     $workloadOutput=$null
 }
-$jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object {
-        [ordered]@{
-            Category = $_.Category; Item = $_.Item; Duration = $_.Duration
-            DurationMs = $_.DurationMs; Count = $_.Count; Impact = $_.Impact
-        }
-    })
+Complete-DefenderRanks $script:impactTableRows
+$jsonData['PerformanceImpactTable'] = $script:impactTableRows.ToArray()
 
 $jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
 $jsonData.ReportMetadata['AttributionStatus']=if ($ValidateLoad) { $proof.Verdict }

@@ -133,6 +133,9 @@ td.path {min-width:200px}
 .sort .ico {width:14px;height:14px;opacity:.65}
 [aria-sort] .sort {color:var(--accent)}
 td .track {width:60px;height:5px}
+.rank-percent {display:inline-flex;gap:8px;align-items:center}
+.filters.rank-filter {padding:0;min-width:0}
+.rank-filter input {min-width:0}
 td .fill {background:var(--c2)}
 td .label {gap:9px}
 .pager {padding:12px 21px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);flex-wrap:wrap}
