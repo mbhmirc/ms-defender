@@ -224,7 +224,8 @@ function Assert-MdatpSession($Data,[int]$TopN) {
                 [Globalization.DateTimeStyles]::None,[ref]$date) -or
             $step.Check -isnot [string] -or [array]::IndexOf($checks,$step.Check) -lt 0 -or
             $step.Status -isnot [string] -or [array]::IndexOf($statuses,$step.Status) -lt 0 -or
-            ($step.Check -ceq 'Other') -ne ($step.Status -ceq 'Unsupported')) {throw $fail}
+            ($step.Check -ceq 'Other' -and $step.Status -cnotin 'Unsupported','Failed','Empty') -or
+            ($step.Check -cne 'Other' -and $step.Status -ceq 'Unsupported')) {throw $fail}
         if ($step.Status -cne 'Imported') {
             if ($null -ne $step.Data -or $null -ne $step.Level) {throw $fail}
             continue

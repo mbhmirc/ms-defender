@@ -135,6 +135,20 @@ foreach ($bad in '', '<html>unsupported</html>',($fixture+$fixture),
     try {Import-TestSession $bad|Out-Null} catch {$rejected=$true}
     Confirm-Session $rejected 'reject broken, ambiguous or oversized structure'
 }
+$duplicate=$fixture.Substring($fixture.IndexOf('<section'),$fixture.IndexOf('</section>')-$fixture.IndexOf('<section')+10)
+foreach ($bad in $fixture.Replace('<nav class="toc">',$duplicate+'<nav class="toc">'),$fixture.Replace('<main>',''),
+    $fixture.Replace('<main>','<main><main>'),$fixture.Replace('</footer>',''),$fixture.Replace('</head>',''),
+    $fixture.Replace('</footer>','</footer></footer>'),$fixture.Replace('<main>','<main><div class="summary-grid"><div>9 checks</div></div>')) {
+    $rejected=$false
+    try {Import-TestSession $bad|Out-Null} catch {$rejected=$true}
+    Confirm-Session $rejected 'reject ambiguous outer session structure'
+}
+$explicit=Import-TestSession (New-TestSession @(@('Unknown check','[ERROR] Failed private-detail-01'),@('Unknown check','(no output captured for this step)')))
+$unknownLog=Get-Content $explicit.JsonReport -Raw -Encoding UTF8
+$statuses=($unknownLog|ConvertFrom-Json).Mdatp.Steps
+Confirm-Session (($statuses.Check -join ',') -ceq 'Other,Other' -and ($statuses.Status -join ',') -ceq 'Failed,Empty') 'unsupported checks still show failure or absence'
+Confirm-Session ($unknownLog -notmatch 'Unknown check|private-detail') 'no raw labels or failure detail'
+$reopened=Export-MsDefenderDashboard -ReportPath $explicit.JsonReport -OutputPath (Join-Path $OutputRoot 'linux-session-errors.html') -Force
 $invalidOnly=Import-TestSession (New-TestSession $candidates[6..10])
 Copy-Item -LiteralPath $invalidOnly.HtmlReport -Destination (Join-Path $OutputRoot 'linux-session-empty.html') -Force
 $none=(Get-Content -Raw -Encoding UTF8 $invalidOnly.JsonReport|ConvertFrom-Json).Mdatp

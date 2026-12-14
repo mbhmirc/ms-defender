@@ -130,7 +130,7 @@
         if(!shape(s,['Step','Check','Captured','Status','Level','Data'])||s.Step!==index+1||
            !(modes.has(s.Check)||['Log level','Other'].includes(s.Check))||
            !['Imported','Unsupported','Failed','Empty','Invalid'].includes(s.Status)||
-           (s.Check==='Other')!==(s.Status==='Unsupported')||
+           (s.Check==='Other'?!['Unsupported','Failed','Empty'].includes(s.Status):s.Status==='Unsupported')||
            typeof s.Captured!=='string'||!/^([0-9]{4})-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/.test(s.Captured)||
            s.Captured.startsWith('0000')) return false;
         const stamp=s.Captured.replace(' ','T')+'Z',t=Date.parse(stamp);
@@ -167,6 +167,7 @@
       fmt(RowCount)+' source and syscall records. Each check has its own measurement window. Times are as reported, with no time zone.',
       filters:[['Outcome',s=>s.Status]]}));
     if(Imported<Steps.length) main.append(notice('Some checks have no usable results. The session keeps their outcomes and omits the original log text.','info'));
+    if(!hidden&&report.SourceInfo?.Sha256) main.append(hint('Saved input · '+text(report.SourceInfo.File)+' · SHA-256 '+text(report.SourceInfo.Sha256)));
     if(!current) {
       main.append(hint('This session contains no usable activity tables.'));
       return;
@@ -175,7 +176,7 @@
       String(current.Step),selectStep);
     main.append(panel(head('Step '+current.Step+' · '+current.Check,
       'Select a measurement to inspect its own contributions.'),body(selector)));
-    showMdatp({...report,Mdatp:current.Data},{step:current.Step});
+    showMdatp({...report,Mdatp:current.Data,SourceInfo:null},{step:current.Step});
   }
 
   function showSyscalls(data,hidden,stepCols) {
