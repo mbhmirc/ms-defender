@@ -17,6 +17,49 @@ function Expect-Rejected([scriptblock]$Block,[string]$Test) {
     Check-Window $caught $Test
 }
 . (Join-Path $PSScriptRoot 'validation/WindowsEvidence.ps1')
+# A stale last record can survive when a channel has been disabled.
+function Get-WinEvent {
+    [CmdletBinding()]
+    param([string]$LogName,[string]$ListLog,[int]$MaxEvents)
+    if ($ListLog) {return [pscustomobject]@{IsEnabled=$script:channelEnabled}}
+    $value=[pscustomobject]@{RecordId=2008;TimeCreated=[datetime]::UtcNow}
+    $value | Add-Member ScriptMethod Dispose {}
+    $value
+}
+$script:channelEnabled=$true
+Check-Window ((Get-ValidationLogMarker).Id -eq 2008) 'enabled channel marker'
+$script:channelEnabled=$false
+Expect-Rejected { Get-ValidationLogMarker } 'disabled channel with a retained event'
+if ($env:OS -eq 'Windows_NT') {
+    $local=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('review-'+[guid]::NewGuid().ToString('N'))))
+    $archive=[IO.Directory]::CreateDirectory((Join-Path $local.FullName 'archive'))
+    $link=Join-Path $local.FullName 'redirected'
+    $alias=Join-Path $local.FullName 'cloud'
+    $future=Join-Path $local.FullName 'private\subdirectory'
+    $testRepo=Split-Path -Parent $PSScriptRoot
+    Check-Window ((Resolve-ValidationOutput $future $testRepo) -eq $future -and -not (Test-Path -LiteralPath $future)) 'a future local path is checked before any writes'
+    $eventPath=Join-Path $local.FullName 'filtered.evtx'
+    Check-Window ((Resolve-ValidationEventFile $eventPath $testRepo) -eq $eventPath -and -not (Test-Path -LiteralPath $eventPath)) 'a local EVTX destination is checked before any writes'
+    Expect-Rejected { Resolve-ValidationEventFile (Join-Path $local.FullName 'old.txt') $testRepo } 'unexpected event file extension'
+    Expect-Rejected { Resolve-ValidationEventFile (Join-Path $testRepo 'filtered.evtx') $testRepo } 'event export inside checkout'
+    Expect-Rejected { Resolve-ValidationOutput (Join-Path $testRepo 'capture') $testRepo } 'inside checkout'
+    Expect-Rejected { Resolve-ValidationOutput (Join-Path $alias 'child') $testRepo @($alias) } 'configured sync root'
+    Check-Window ((Resolve-ValidationOutput ($alias+'-sibling') $testRepo @($alias)) -eq ($alias+'-sibling')) 'similar sibling shares only a prefix'
+    Expect-Rejected { Resolve-ValidationOutput '\\unavailable.invalid\private-log' $testRepo } 'network path rejected lexically'
+    if ($local.Name -notmatch '^review-[a-f0-9]{32}$' -or $link -ne (Join-Path $local.FullName 'redirected')) {throw 'Unexpected fixture path.'}
+    try {
+        $junction=New-Item -ItemType Junction -Path $link -Target $archive.FullName -ErrorAction Stop
+        Expect-Rejected { Resolve-ValidationOutput (Join-Path $link 'new\child') $testRepo } 'junction ancestor refused'
+        Expect-Rejected { Resolve-ValidationEventFile (Join-Path $link 'test.evtx') $testRepo } 'no event export through a directory link'
+        Check-Window (-not (Test-Path -LiteralPath (Join-Path $archive.FullName 'new'))) 'no writes through the link'
+    } finally {
+        if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) {
+            [IO.Directory]::Delete($link,$false)
+        }
+        [IO.Directory]::Delete($archive.FullName,$false)
+        [IO.Directory]::Delete($local.FullName,$false)
+    }
+}
 function New-SampleState {
     [pscustomobject]@{
         PreferenceHashes=@{Example='a'*64;Other='b'*64}

@@ -56,16 +56,7 @@ if ($ProbeOnly) {
     return
 }
 if (-not $OutputRoot) { $OutputRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Defender2\runs' }
-$base=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
-if ($base.StartsWith('\\') -or $base -notmatch '^[A-Za-z]:\\' -or
-    [IO.DriveInfo]::new([IO.Path]::GetPathRoot($base)).DriveType -eq [IO.DriveType]::Network) {
-    throw 'Use a private local output directory.'
-}
-foreach ($skip in $repo,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer) {
-    if ($skip -and ($base.TrimEnd('\')+'\').StartsWith(($skip.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Keep validation files outside the repository and OneDrive.'
-    }
-}
+$base=Resolve-ValidationOutput $OutputRoot $repo
 $runName='win_'+[datetime]::UtcNow.ToString('yyyyMMdd_HHmmss')+'_'+[guid]::NewGuid().ToString('N').Substring(0,8)
 $dir=(New-Item -ItemType Directory -Path (Join-Path $base $runName) -ErrorAction Stop).FullName
 $failures=[Collections.Generic.List[string]]::new()

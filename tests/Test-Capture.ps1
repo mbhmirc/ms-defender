@@ -29,7 +29,9 @@ if ($ProbeOnly) {
 if (-not $ready) { throw 'Capture requires an elevated session, running Defender Antivirus and both performance cmdlets.' }
 
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $OutputRoot) { $OutputRoot = Join-Path $PSScriptRoot 'results' }
+. (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+if (-not $OutputRoot) { $OutputRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Defender2\runs' }
+$OutputRoot=Resolve-ValidationOutput $OutputRoot $root
 $path = Join-Path $OutputRoot ('capture_' + [guid]::NewGuid().ToString('N'))
 $dir = (New-Item -ItemType Directory -Path $path -ErrorAction Stop).FullName
 $log = Join-Path $dir 'audit.log'

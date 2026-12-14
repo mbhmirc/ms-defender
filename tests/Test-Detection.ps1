@@ -14,13 +14,8 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if (-not $Eicar) { throw 'Live EICAR validation requires explicit -Eicar on an authorised Windows test machine.' }
 if ($env:OS -ne 'Windows_NT') { throw 'Windows Defender Antivirus is required.' }
-if ($SaveEventLog) {
-    $SaveEventLog=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SaveEventLog)
-    if ([IO.Path]::GetExtension($SaveEventLog) -ne '.evtx' -or
-        -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($SaveEventLog)) -or (Test-Path -LiteralPath $SaveEventLog)) {
-        throw 'Choose a new .evtx file in an existing local directory.'
-    }
-}
+. (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+if ($SaveEventLog) { $SaveEventLog=Resolve-ValidationEventFile $SaveEventLog (Split-Path -Parent $PSScriptRoot) }
 $root=Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $root 'MSDefender\MSDefender.psd1') -Force
 $module=Get-Module MSDefender

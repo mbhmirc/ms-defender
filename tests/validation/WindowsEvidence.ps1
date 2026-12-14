@@ -1,5 +1,6 @@
 # Windows validation is separate from the operational module. No setting is
 # changed. Preference hashes exist only while this script is running.
+. (Join-Path $PSScriptRoot 'LocalOutput.ps1')
 function Compare-ValidationStates {
     param($Before,$After,[int[]]$Events,[bool]$Continuous)
     $keys=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -280,7 +281,11 @@ function Get-ValidationCapture($Report,[string]$Mode,[bool]$Custom) {
 }
 
 function Get-ValidationLogMarker {
-    $record=Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -MaxEvents 1 -ErrorAction Stop
+    $channel='Microsoft-Windows-Windows Defender/Operational'
+    if ((Get-WinEvent -ListLog $channel -ErrorAction Stop).IsEnabled -ne $true) {
+        throw 'Defender operational logging must be enabled to verify the validation window.'
+    }
+    $record=Get-WinEvent -LogName $channel -MaxEvents 1 -ErrorAction Stop
     try {
         if (-not $record.RecordId -or -not $record.TimeCreated) {throw 'Operational log marker unavailable.'}
         [pscustomobject]@{Id=[long]$record.RecordId;At=$record.TimeCreated.ToUniversalTime().Ticks}

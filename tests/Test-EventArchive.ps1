@@ -14,13 +14,8 @@ param(
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if ($env:OS -ne 'Windows_NT') { throw 'Windows event logs are required.' }
-if ($SaveEventLog) {
-    $SaveEventLog=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SaveEventLog)
-    if ([IO.Path]::GetExtension($SaveEventLog) -ne '.evtx' -or
-        -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($SaveEventLog)) -or (Test-Path -LiteralPath $SaveEventLog)) {
-        throw 'Choose a new .evtx file in an existing local directory.'
-    }
-}
+. (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+if ($SaveEventLog) { $SaveEventLog=Resolve-ValidationEventFile $SaveEventLog (Split-Path -Parent $PSScriptRoot) }
 Import-Module (Join-Path $PSScriptRoot '..\MSDefender\MSDefender.psd1') -Force
 $channel='Microsoft-Windows-Windows Defender/Operational'
 $provider='Microsoft-Windows-Windows Defender'
