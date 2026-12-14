@@ -443,14 +443,6 @@ function New-ReportCabSnapshot {
     return [PSCustomObject]$snapshot
 }
 
-$script:impactTableRows = [System.Collections.Generic.List[PSObject]]::new()
-
-function Add-ImpactRow {
-    param([string]$Category, [string]$Item, [string]$Duration, [double]$DurationMs, [int]$Count, [string]$Impact, $Entry)
-    $row=New-DefenderImpactRow $Category $Item $DurationMs $Count $Impact $Entry $Duration
-    $script:impactTableRows.Add($row)
-}
-
 # Impact classification
 $thresholdHigh = 5000
 $thresholdMedium = 1000
@@ -1305,77 +1297,21 @@ $script:suppressedSuggestions = $analysis.SuppressedCandidates
 # ===============================================================================
 Write-Section "6 - Performance Impact Analysis"
 
-# Top Files
-if ($perfReport.TopFiles) {
-    Write-Host ""
-    Write-Host "  +-- Top Files by Scan Time ------------------------------------------" -ForegroundColor White
-    foreach ($f in $perfReport.TopFiles) {
-        $durationMs = Get-DurationMs -RawTicks $f
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-        $count = if (Get-Prop $f 'Count') { $f.Count } else { 1 }
-        $filePath = if (Get-Prop $f 'Path') { $f.Path }
-        elseif (Get-Prop $f 'File') { $f.File }
-        else { '<unresolved file path>' }
-
-        Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, (Truncate $filePath)) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "File" -Item $filePath -Entry $f `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count $count -Impact $impact
+$script:impactTableRows=@(Get-DefenderImpactTable $perfReport -Display)
+foreach ($category in 'File','Process','Extension','Scan','Path') {
+    $section=@($script:impactTableRows | Where-Object Category -eq $category)
+    if (-not $section.Count) { continue }
+    $title=switch ($category) {
+        'File' {'Top Files'} 'Process' {'Top Processes'} 'Extension' {'Top Extensions'}
+        'Scan' {'Top Individual Scans'} 'Path' {'Top Paths'}
     }
-    Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
-}
-
-# Top Processes
-if ($perfReport.TopProcesses) {
     Write-Host ""
-    Write-Host "  +-- Top Processes by Scan Time --------------------------------------" -ForegroundColor White
-    $skippedProcessEntries = 0
-    foreach ($p in $perfReport.TopProcesses) {
-        $durationMs = Get-DurationMs -RawTicks $p
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-        $count = if (Get-Prop $p 'Count') { $p.Count } else { 1 }
-        $procPath = if ((Get-Prop $p 'Process') -and $p.Process) { $p.Process }
-        elseif ((Get-Prop $p 'ProcessPath') -and $p.ProcessPath) { $p.ProcessPath }
-        else { $null }
-
-        if (-not $procPath) {
-            $skippedProcessEntries++
-            continue
-        }
-
-        $procDisplay = $procPath
-        Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, (Truncate $procDisplay)) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "Process" -Item $procDisplay -Entry $p `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count $count -Impact $impact
-    }
-    if ($skippedProcessEntries -gt 0) {
-        Write-Info "Skipped $skippedProcessEntries process aggregate(s) with no resolved path"
-    }
-    Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
-}
-
-# Top Extensions
-if ($perfReport.TopExtensions) {
-    Write-Host ""
-    Write-Host "  +-- Top Extensions by Scan Time -------------------------------------" -ForegroundColor White
-    foreach ($e in $perfReport.TopExtensions) {
-        $durationMs = Get-DurationMs -RawTicks $e
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-        $count = if (Get-Prop $e 'Count') { $e.Count } else { 1 }
-        $ext = if (Get-Prop $e 'Extension') { $e.Extension } else { '?' }
-        $extDisplay = if ($ext -eq '?') { $ext } else { Format-ExtensionDisplay $ext }
-
-        Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, $extDisplay) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "Extension" -Item $extDisplay -Entry $e `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count $count -Impact $impact
+    Write-Host ("  +-- {0} by Scan Time" -f $title) -ForegroundColor White
+    foreach ($row in $section) {
+        $status=if ($row.Impact) { $row.Impact } else { $row.ScanState }
+        $colour=if ($row.Impact) { Get-ImpactColour $row.Impact } else { 'Gray' }
+        $quantity=if ($null -eq $row.Count) { 'n/a' } else { $row.Count }
+        Write-Host ("  | {0,-8} {1,10}  x{2,-5}  {3}" -f $status, $row.Duration, $quantity, (Truncate $row.Item 45)) -ForegroundColor $colour
     }
     Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
 }
@@ -1399,29 +1335,6 @@ if ($script:extensionHotspots -and $script:extensionHotspots.Count -gt 0) {
     Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
 }
 
-# Top Scans
-if ($perfReport.TopScans) {
-    Write-Host ""
-    Write-Host "  +-- Top Individual Scans --------------------------------------------" -ForegroundColor White
-    foreach ($s in $perfReport.TopScans) {
-        $durationMs = Get-DurationMs -RawTicks $s
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-
-        $scanType = if (Get-Prop $s 'ScanType') { $s.ScanType } else { 'n/a' }
-        $scanPath = if (Get-Prop $s 'Path') { $s.Path }
-        elseif (Get-Prop $s 'Process') { $s.Process }
-        elseif (Get-Prop $s 'File') { $s.File }
-        else { '<unresolved scan target>' }
-
-        Write-Host ("  | {0,-6} {1,10}  [{2,-12}]  {3}" -f $impact, (Format-Duration $durationMs), $scanType, (Truncate $scanPath 45)) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "Scan" -Item "$scanType | $scanPath" `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count 1 -Impact $impact
-    }
-    Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
-}
 
 if ($script:topScanContexts -and $script:topScanContexts.Count -gt 0) {
     Write-Host ""
@@ -1581,8 +1494,9 @@ if ($script:impactTableRows.Count -gt 0) {
     Write-Host ("  " + ("-" * 78)) -ForegroundColor DarkGray
 
     foreach ($row in ($script:impactTableRows | Sort-Object DurationMs -Descending)) {
-        $colour = Get-ImpactColour $row.Impact
-        Write-Host ($fmt -f $row.Category, $row.Impact, $row.Duration, $row.Count, (Truncate $row.Item 40)) -ForegroundColor $colour
+        $status=if ($row.Impact) { $row.Impact } else { $row.ScanState }
+        $colour=if ($row.Impact) { Get-ImpactColour $row.Impact } else { 'Gray' }
+        Write-Host ($fmt -f $row.Category, $status, $row.Duration, $row.Count, (Truncate $row.Item 40)) -ForegroundColor $colour
     }
     Write-Host ""
 }
@@ -1641,8 +1555,7 @@ if ($ValidateLoad) {
     if (-not $proof.MatchedCount) { Write-Warn 'No ranked scan matched a generated file within the workload window. Attribution is inconclusive.' }
     $workloadOutput=$null
 }
-Complete-DefenderRanks $script:impactTableRows
-$jsonData['PerformanceImpactTable'] = $script:impactTableRows.ToArray()
+$jsonData['PerformanceImpactTable'] = $script:impactTableRows
 
 $jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
 $jsonData.ReportMetadata['AttributionStatus']=if ($ValidateLoad) { $proof.Verdict }

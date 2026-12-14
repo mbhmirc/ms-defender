@@ -607,6 +607,51 @@ def insights(page, root):
     page.reload()
     page.locator("#files").set_input_files(str(root / "ranks.json"))
     expect(page.locator("#run option")).to_have_count(2)
+    for mode in ("negative", "missing", "duration"):
+        page.reload()
+        invalid_rank = json.loads((root / "ranks.json").read_text(encoding="utf-8-sig"))
+        entries = invalid_rank["PerformanceImpactTable"]
+        if mode == "negative":
+            entries[0]["MinMs"] = -5
+            entries[0]["ReportedMeanMs"] = -4
+        if mode == "missing":
+            for entry in entries:
+                del entry["RelativeBand"]
+                del entry["PeakPercent"]
+            entries[0]["Rank"] = -35
+            entries[0]["ListedPercent"] = 804
+        if mode == "duration":
+            invalid_rank["ScanProfile"]["Rows"][0]["DurationMs"] = -5
+        page.locator("#files").set_input_files({"name": "invalid-rank.json", "mimeType": "application/json",
+                                               "buffer": json.dumps(invalid_rank).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid ranked")
+    page.goto((root / "ranks-sparse.html").as_uri())
+    page.locator("nav").get_by_text("Impact explorer", exact=True).click()
+    rankings.get_by_text(".tmp", exact=True).first.click()
+    expect(page.locator("dialog")).to_contain_text("40 ms")
+    expect(page.locator("dialog")).to_contain_text("3 ms")
+    expect(page.locator("dialog")).not_to_contain_text("12.004 ms")
+    page.keyboard.press("Escape")
+    rankings.get_by_text(".tmp", exact=True).nth(1).click()
+    expect(page.locator("dialog")).to_contain_text("12.004 ms")
+    expect(page.locator("dialog")).not_to_contain_text("40 ms")
+    page.keyboard.press("Escape")
+    hotspots = page.get_by_role("table", name="Extension hotspots", exact=True)
+    hotspots.get_by_text(".tmp", exact=True).nth(1).click()
+    expect(page.locator("dialog")).to_contain_text("12.004 ms")
+    page.keyboard.press("Escape")
+    expect(hotspots).to_contain_text("2,147,483,648")
+    page.goto((root / "ranks-mixed.html").as_uri())
+    expect(page.locator("main")).not_to_contain_text("10.00 s")
+    page.locator("nav").get_by_text("Impact explorer", exact=True).click()
+    expect(rankings.locator("tbody tr")).to_have_count(4)
+    expect(rankings.locator("tbody tr").first).to_contain_text("Skipped")
+    expect(rankings.locator("tbody tr").last).to_contain_text("100%")
+    page.get_by_label("Relative band", exact=True).select_option("HIGH")
+    expect(rankings.locator("tbody tr")).to_have_count(1)
+    expect(rankings.locator("tbody tr")).to_contain_text("real.tmp")
+    page.locator("#files").set_input_files(str(root / "ranks-mixed.json"))
+    expect(page.locator("#run option")).to_have_count(2)
     page.goto((root / "scan-untimed.html").as_uri())
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     expect(timing).to_contain_text("2.35 ms")

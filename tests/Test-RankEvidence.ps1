@@ -69,6 +69,34 @@ Check-Ranking ($details -notmatch 'private-session|private-user' -and $data.Sour
     $data.SourceInfo.Context.Description -like 'Synthetic *test' -and $data.SourceInfo.Context.ReportedAt -eq '2026-03-10 12:00:00') 'opt in to collection labels only'
 Check-Ranking ($data.ScanProfile.Rows[-1].ReportedStart -eq '01/02/2026 10:02:03' -and $data.ScanProfile.Rows[-1].ReportedEnd -eq '01/02/2026 10:02:04' -and
     $null -eq $data.ScanProfile.BusyMs) 'source clock labels stay separate from timed evidence'
+$unmeasured=@{
+    meta=$sample.meta
+    topScans=@(
+        @{Duration=10000.0;Path='D:\Demo\skip.tmp';SkipReason='Optimization'}
+        @{Duration=6000.0;Path='D:\Demo\unknown.tmp';SkipReason='unrecognised'}
+        @{Duration=900.0;Path='D:\Demo\not-marked.tmp'}
+        @{Duration=10.0;Path='D:\Demo\real.tmp';SkipReason='Not skipped'}
+    )
+}
+$excluded=Import-MsDefenderPerformanceReport -Path (New-RankFixture $unmeasured 'skip.json') -Format DefenderLens -OutputPath $dir
+$mixed=[IO.File]::ReadAllText($excluded.JsonReport)|ConvertFrom-Json
+$measures=$mixed.PerformanceImpactTable
+Check-Ranking ($null -eq $mixed.TopScanContexts[0].EstimatedImpact -and
+    $null -eq $mixed.TopScanContexts[1].EstimatedImpact -and $null -eq $mixed.TopScanContexts[2].EstimatedImpact -and
+    $mixed.TopScanContexts[3].EstimatedImpact -eq 'LOW') 'measured-only absolute impact in context table'
+$context=& (Get-Module MSDefender) {
+    Get-DefenderTopScanContexts -TopScans @(@{Process='C:\Tools\program.exe';Duration=12345;SkipReason='None'}) -RawTicks
+}
+Check-Ranking ($context.TargetPath -eq '<unresolved scan target>' -and $context.ProcessPath -eq 'C:\Tools\program.exe') 'a process is not a fallback file target'
+Check-Ranking (($measures.ScanState -join ',') -eq 'Skipped,Unknown,Unknown,Measured') 'measurement state propagated to impact rows'
+foreach ($row in $measures[0..2]) {
+    Check-Ranking ($null -eq $row.Rank -and $null -eq $row.PeakPercent -and $null -eq $row.RelativeBand -and
+        $null -eq $row.ListedPercent -and $null -eq $row.Impact) 'unmeasured rows retain evidence without impact'
+}
+Check-Ranking ($measures[3].Rank -eq 1 -and $measures[3].PeakPercent -eq 100 -and $measures[3].ListedPercent -eq 100 -and
+    $measures[3].RelativeBand -eq 'HIGH') 'rank within the measured population'
+[IO.File]::Copy($excluded.HtmlReport,(Join-Path $OutputRoot 'ranks-mixed.html'),$true)
+[IO.File]::Copy($excluded.JsonReport,(Join-Path $OutputRoot 'ranks-mixed.json'),$true)
 $raw=[pscustomobject]@{
     TopPaths=@{Path='D:\Demo';TotalDuration=0;Count=0}
     TopFiles=@{Path='D:\Demo\file.obj';TotalDuration=10005;Count=3;MaxDuration=5000;AverageDuration=3335;MinDuration=1005;MedianDuration=4000}
@@ -114,20 +142,43 @@ try {
         Check-Ranking ($id -gt 0 -and (Read-RankTab "xl/worksheets/sheet$id.xml").worksheet.InnerText.Contains($test[1])) "worksheet $($test[0])"
     }
 } finally { $zip.Dispose() }
-# Load only the row builder used by the live audit. No endpoint cmdlets.
+# Run the actual audit ranking loop, including unresolved processes. No capture.
 $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../defender.ps1'))
-$ast=[Management.Automation.Language.Parser]::ParseInput($code,[ref]$null,[ref]$null)
-$function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Add-ImpactRow'},$true)
+$start=$code.IndexOf('$script:impactTableRows=@(Get-DefenderImpactTable')
+$stop=$code.IndexOf('if ($script:extensionHotspots -and',$start)
 $liveRows=& $module {
     param($builder)
-    . ([scriptblock]::Create($builder))
-    $script:impactTableRows=[Collections.Generic.List[PSObject]]::new()
+    function Get-ImpactColour { param($value) 'Gray' }
+    function Truncate { param($value,$limit) $value }
+    $perfReport=@{
+        TopFiles=@(@{Path='a';TotalDuration=10000;Count=1;MinDuration=10000},@{Path='b';TotalDuration=40000;Count=0;MinDuration=40000})
+        TopProcesses=@(@{TotalDuration=1000000;Count=2147483648L},@{ProcessPath='known';TotalDuration=100000})
+        TopScans=@(@{Path='skip';Duration=110000000;SkipReason='Optimization'})
+    }
     try {
-        Add-ImpactRow -Category File -Item 'a' -Duration '1ms' -DurationMs 1 -Count 1 -Impact LOW -Entry @{MinDuration=10000}
-        Add-ImpactRow -Category File -Item 'b' -Duration '4ms' -DurationMs 4 -Count 1 -Impact LOW -Entry @{MinDuration=40000}
-        Complete-DefenderRanks $script:impactTableRows
-        $script:impactTableRows.ToArray()
+        . ([scriptblock]::Create($builder)) 6>$null
+        $script:impactTableRows
     } finally { Remove-Variable -Name impactTableRows -Scope Script }
-} $function.Extent.Text
-Check-Ranking ($liveRows[0].Rank -eq 2 -and $liveRows[1].MinMs -eq 4 -and $liveRows[1].Duration -eq '4ms') 'same statistical model for live audit and replay'
+} $code.Substring($start,$stop-$start)
+Check-Ranking ($liveRows[0].Rank -eq 2 -and $liveRows[1].MinMs -eq 4 -and $liveRows[1].Duration -like '4*ms') 'same statistical model for live audit and replay'
+Check-Ranking ($liveRows[4].ScanState -eq 'Skipped' -and $null -eq $liveRows[4].RelativeBand -and $null -eq $liveRows[4].Impact) 'audit excludes skipped costs'
+Check-Ranking ($liveRows[2].Item -eq 'Unknown' -and $liveRows[2].PeakPercent -eq 100 -and $liveRows[3].PeakPercent -eq 10) 'live unknown process retained in peak'
+Check-Ranking ($liveRows[1].Count -eq 0 -and $null -eq $liveRows[3].Count -and $liveRows[2].Count -eq 2147483648L) 'live zero, missing and large counts'
+$sparse=@{
+    meta=$sample.meta
+    topFiles=@{ProcessPath='C:\Tools\not-a-file-target.exe';TotalDuration=1}
+    topProcesses=@(@{Image='from-image.cmd';TotalDuration=20},@{ProcessName='from-name';TotalDuration=11})
+    topExtensions=@(@{Extension='TMP';TotalDuration=12.004;MinDuration=12.004},
+        @{Extension='.tmp';TotalDuration=40;MinDuration=3;Count=0},@{Extension='pdf';TotalDuration=11;Count='2147483648'})
+    topScans=@(@{File='target.tmp';ProcessPath='app.exe';Duration=50;SkipReason='Not skipped'},
+        @{File='only.tmp';Duration=40;SkipReason='Not skipped'},@{ProcessPath='possible.exe';Duration=3;SkipReason='Not skipped'})
+}
+$unusual=Import-MsDefenderPerformanceReport -Path (New-RankFixture $sparse 'sparse.json') -Format DefenderLens -OutputPath $dir
+$fixture=([IO.File]::ReadAllText($unusual.JsonReport)|ConvertFrom-Json)
+Check-Ranking ((($fixture.PerformanceImpactTable|ForEach-Object {$_.Item}) -join '|') -eq 'Unknown|from-image.cmd|from-name|.tmp|.tmp|.pdf|target.tmp|only.tmp|Unknown') 'file targets, processes and extension labels have independent fallbacks'
+$hot=$fixture.ExtensionHotspots
+Check-Ranking ($hot[0].Count -eq 0 -and $null -eq $hot[1].Count -and $hot[2].Count -eq 2147483648L) 'zero, missing and large extension counts'
+Check-Ranking ($hot[0].SourceOrdinal -eq 2 -and $hot[1].SourceOrdinal -eq 1 -and $hot[2].SourceOrdinal -eq 3) 'preserve source order after sorting duplicate normalized extensions'
+[IO.File]::Copy($unusual.HtmlReport,(Join-Path $OutputRoot 'ranks-sparse.html'),$true)
+[IO.File]::Copy($unusual.JsonReport,(Join-Path $OutputRoot 'ranks-sparse.json'),$true)
 Write-Host "[PASS] $checks relative rankings, source distributions and scan context checks."

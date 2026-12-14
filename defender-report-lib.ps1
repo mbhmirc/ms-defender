@@ -295,8 +295,15 @@ function Convert-FolderAggregateMapToRows {
     )
 
     $rows = foreach ($entry in $Map.Values) {
-        $topProcessEntry = @($entry.ProcessDurations.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1)
-        $topProcessKey = if ($topProcessEntry.Count -gt 0) { [string]$topProcessEntry[0].Key } else { $null }
+        $topProcessKey=$null
+        $longest=-1.0
+        foreach ($candidate in $entry.ProcessDurations.GetEnumerator()) {
+            if ($candidate.Value -gt $longest -or ($candidate.Value -eq $longest -and
+                [string]::CompareOrdinal($candidate.Key,$topProcessKey) -lt 0)) {
+                $longest=$candidate.Value
+                $topProcessKey=[string]$candidate.Key
+            }
+        }
         $topProcessPath = if ($topProcessKey -and -not $topProcessKey.StartsWith('Image:', [System.StringComparison]::OrdinalIgnoreCase)) { $topProcessKey } else { $null }
         $topProcessImage = if ($topProcessPath) { (Get-ReportLeaf $topProcessPath) } elseif ($topProcessKey) { $topProcessKey.Substring(6) } else { $null }
         $shareOfObserved = if ($ObservedDurationMs -gt 0) { [math]::Round(($entry.TotalDurationMs / $ObservedDurationMs) * 100, 1) } else { 0 }
@@ -308,7 +315,7 @@ function Convert-FolderAggregateMapToRows {
             Count                   = $entry.Count
             ShareOfObservedDuration = $shareOfObserved
             TopProcessPath          = $topProcessPath
-            TopProcessDurationMs    = if ($topProcessKey) { [math]::Round([double]$topProcessEntry[0].Value,4) } else { $null }
+            TopProcessDurationMs    = if ($topProcessKey) { [math]::Round([double]$longest,4) } else { $null }
             TopProcessOnAccessMs    = if ($topProcessPath) { [math]::Round([double]$entry.OnAccessDurations[$topProcessPath],4) } else { 0 }
             VerifiedDurationMs      = [math]::Round($entry.VerifiedMs,4)
             ObserverRows            = $entry.ObserverRows
@@ -318,6 +325,7 @@ function Convert-FolderAggregateMapToRows {
         }
     }
 
+    if ($Map.Count -le 1) { return $rows }
     return @($rows | Sort-Object TotalDurationMs -Descending)
 }
 
@@ -503,24 +511,27 @@ function Get-DefenderTopScanContexts {
     return @(
         foreach ($scan in $TopScans) {
             $durationMs = Get-DurationMs -RawTicks:$RawTicks $scan
-            $scanPath = if (Get-Prop $scan 'Path') { $scan.Path } elseif (Get-Prop $scan 'File') { $scan.File } elseif (Get-Prop $scan 'Process') { $scan.Process } else { '<unresolved scan target>' }
-            $processPath = if (Get-Prop $scan 'ProcessPath') { $scan.ProcessPath } elseif (Get-Prop $scan 'Process') { $scan.Process } else { $null }
-            $image = if (Get-Prop $scan 'Image') { $scan.Image } elseif ($processPath) { (Get-ReportLeaf $processPath) } else { $null }
+            $scanPath=Get-Prop $scan Path
+            if (-not $scanPath) { $scanPath=Get-Prop $scan File }
+            if (-not $scanPath) { $scanPath='<unresolved scan target>' }
+            $processPath=Get-Prop $scan ProcessPath
+            if (-not $processPath) { $processPath=Get-Prop $scan Process }
+            $image=Get-Prop $scan Image
+            if (-not $image -and $processPath) { $image=Get-ReportLeaf $processPath }
+            $type=Get-Prop $scan ScanType
+            $skip=Get-Prop $scan SkipReason
+            $rawStart=Get-Prop $scan StartTime
+            $state=Get-DefenderScanState $type $skip
+            if ($state -eq 'Measured' -and $RawTicks -and [string](Get-Prop $scan Duration) -notmatch '^[0-9]{1,18}$') {
+                $state='Unknown'
+            }
             $relatedFolderMap = @{}
             $commentSamples = [System.Collections.Generic.List[string]]::new()
-            $scanComments = @()
-
-            foreach ($rawComment in @(Get-Prop $scan 'Comments')) {
-                if (-not [string]::IsNullOrWhiteSpace($rawComment)) {
-                    $scanComments += $rawComment
-                }
-            }
-
-            foreach ($comment in $scanComments) {
-                if (-not [string]::IsNullOrWhiteSpace($comment) -and $commentSamples.Count -lt 5) {
-                    [void]$commentSamples.Add($comment)
-                }
-
+            $commentCount=0
+            foreach ($comment in (Get-Prop $scan Comments)) {
+                if ([string]::IsNullOrWhiteSpace($comment)) { continue }
+                $commentCount++
+                if ($commentSamples.Count -lt 5) { $commentSamples.Add($comment) }
                 $parsedComment = Parse-ScanComment $comment
                 if (-not $parsedComment) { continue }
 
@@ -538,32 +549,59 @@ function Get-DefenderTopScanContexts {
                 foreach ($folderEntry in $relatedFolderMap.Values) {
                     $observedRelatedDurationMs += [double]$folderEntry['TotalDurationMs']
                 }
-                $relatedFolders = @(Convert-FolderAggregateMapToRows -Map $relatedFolderMap -ObservedDurationMs $observedRelatedDurationMs | Select-Object -First 5)
+                $relatedFolders = @(Convert-FolderAggregateMapToRows -Map $relatedFolderMap -ObservedDurationMs $observedRelatedDurationMs)
+                if ($relatedFolders.Count -gt 5) { $relatedFolders=$relatedFolders[0..4] }
             }
             [PSCustomObject]@{
-                EstimatedImpact  = Get-ImpactLevel -DurationMs $durationMs -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
+                EstimatedImpact  = if ($state -eq 'Measured') { Get-ImpactLevel $durationMs $HighThresholdMs $MediumThresholdMs } else { $null }
                 DurationMs       = [math]::Round($durationMs, 4)
                 Duration         = Format-Duration $durationMs
                 StartUnixMs      = $(try {
-                    $rawStart=Get-Prop $scan 'StartTime'
                     if ($rawStart) { [datetimeoffset]::FromFileTime([long]$rawStart).ToUnixTimeMilliseconds() } else { $null }
                 } catch { $null })
-                StartTimeLocal   = Convert-FileTimeValueToLocalText (Get-Prop $scan 'StartTime')
-                ScanState        = Get-DefenderScanState (Get-Prop $scan ScanType) (Get-Prop $scan SkipReason)
+                StartTimeLocal   = Convert-FileTimeValueToLocalText $rawStart
+                ScanState        = $state
                 EvidenceSource   = Get-RecommendationEvidenceSource -Path $scanPath -ProcessPath $processPath
-                ScanType         = if (Get-Prop $scan 'ScanType') { $scan.ScanType } else { 'n/a' }
+                ScanType         = if ($type) { $type } else { 'n/a' }
                 Reason           = Get-Prop $scan 'Reason'
-                SkipReason       = Get-Prop $scan 'SkipReason'
+                SkipReason       = $skip
                 TargetPath       = $scanPath
                 ProcessPath      = $processPath
                 ProcessImage     = $image
                 ProcessName      = Get-Prop $scan 'ProcessName'
-                RelatedFileCount = $scanComments.Count
+                RelatedFileCount = $commentCount
                 RelatedFolders   = @($relatedFolders)
                 CommentSamples   = @($commentSamples)
             }
         }
     )
+}
+
+# Index the optional context fallback once, after discovering that a nested
+# table could not supply folder evidence. Keep one slot per observation. A
+# comment matching the target suffix already represents that target.
+function Get-DefenderExtensionIndex {
+    param([object[]]$Contexts)
+    $index=@{}
+    foreach ($context in $Contexts) {
+        $state=Get-Prop $context ScanState
+        if ($state -in 'Skipped','Unknown') { continue }
+        $target=$context.TargetPath
+        $suffix=if ($target) { Normalize-Extension (Get-SafePathExtension $target) }
+        $covered=$false
+        foreach ($comment in $context.CommentSamples) {
+            $parsed=Parse-ScanComment $comment
+            if (-not $parsed -or -not $parsed.Extension) { continue }
+            $extension=$parsed.Extension
+            if ($extension -eq $suffix) { $covered=$true }
+            if (-not $index.ContainsKey($extension)) { $index[$extension]=[Collections.Generic.List[object]]::new() }
+            $index[$extension].Add(@{Context=$context;Comment=$parsed;State=$state})
+        }
+        if ($covered -or -not $suffix) { continue }
+        if (-not $index.ContainsKey($suffix)) { $index[$suffix]=[Collections.Generic.List[object]]::new() }
+        $index[$suffix].Add(@{Context=$context;Comment=$null;State=$state})
+    }
+    $index
 }
 
 function Get-DefenderExtensionHotspots {
@@ -577,8 +615,11 @@ function Get-DefenderExtensionHotspots {
 
     if (-not $TopExtensions) { return @() }
 
+    $fallbackIndex=$null
+    $sourceOrdinal=0
     return @(
         foreach ($extensionEntry in $TopExtensions) {
+            $sourceOrdinal++
             $rawExtension = Normalize-Extension (Get-Prop $extensionEntry 'Extension')
             if (-not $rawExtension) { continue }
 
@@ -603,34 +644,26 @@ function Get-DefenderExtensionHotspots {
             # The same scan can appear in both top lists. Use a single source
             # per extension so repeated evidence never inflates coverage.
             $attribution = if ($folderMap.Count) { 'Extension scans' } else { 'Scan contexts' }
-            foreach ($scanContext in $TopScanContexts) {
-                if ($attribution -eq 'Extension scans') { break }
-                $state=Get-Prop $scanContext ScanState
-                if ($state -in 'Skipped','Unknown') { continue }
-                $hasExtensionComment = $false
-                foreach ($comment in @($scanContext.CommentSamples)) {
-                    $parsedComment = Parse-ScanComment $comment
-                    if (-not $parsedComment -or $parsedComment.Extension -ne $rawExtension) { continue }
-
-                    $hasExtensionComment = $true
-                    $commentMatches++
-                    Add-FolderAggregateObservation -Map $folderMap `
-                        -FolderPath $parsedComment.FolderPath `
-                        -DurationMs $parsedComment.DurationMs `
-                        -ProcessPath $scanContext.ProcessPath `
-                        -Image $scanContext.ProcessImage `
-                        -ExamplePath $parsedComment.Path
-                }
-
-                if (-not $hasExtensionComment -and $scanContext.TargetPath) {
-                    $scanContextExtension = Normalize-Extension (Get-SafePathExtension ([string]$scanContext.TargetPath))
-                    if ($scanContextExtension -eq $rawExtension) {
+            if (-not $folderMap.Count -and $TopScanContexts) {
+                if ($null -eq $fallbackIndex) { $fallbackIndex=Get-DefenderExtensionIndex $TopScanContexts }
+                foreach ($match in $fallbackIndex[$rawExtension]) {
+                    $scanContext=$match.Context
+                    if ($match.Comment) {
+                        $parsedComment=$match.Comment
+                        $commentMatches++
+                        Add-FolderAggregateObservation -Map $folderMap `
+                            -FolderPath $parsedComment.FolderPath `
+                            -DurationMs $parsedComment.DurationMs `
+                            -ProcessPath $scanContext.ProcessPath `
+                            -Image $scanContext.ProcessImage `
+                            -ExamplePath $parsedComment.Path
+                    } else {
                         Add-FolderAggregateObservation -Map $folderMap `
                             -FolderPath (Get-PathDirectory ([string]$scanContext.TargetPath)) `
                             -DurationMs ([double]$scanContext.DurationMs) `
                             -ProcessPath $scanContext.ProcessPath `
                             -Image $scanContext.ProcessImage `
-                            -ExamplePath ([string]$scanContext.TargetPath) -ScanType $scanContext.ScanType -ScanState $state
+                            -ExamplePath ([string]$scanContext.TargetPath) -ScanType $scanContext.ScanType -ScanState $match.State
                     }
                 }
             }
@@ -642,19 +675,21 @@ function Get-DefenderExtensionHotspots {
 
             $hotspotFolders = @()
             if ($folderMap.Count -gt 0) {
-                $hotspotFolders = @(Convert-FolderAggregateMapToRows -Map $folderMap -ObservedDurationMs $observedDurationMs | Select-Object -First 5)
+                $hotspotFolders = @(Convert-FolderAggregateMapToRows -Map $folderMap -ObservedDurationMs $observedDurationMs)
+                if ($hotspotFolders.Count -gt 5) { $hotspotFolders=$hotspotFolders[0..4] }
             }
 
-            $dominantFolder = @($hotspotFolders | Select-Object -First 1)
+            $dominantFolder = $hotspotFolders
             $observedCoveragePercent = if ($totalDurationMs -gt 0) { [math]::Round(($observedDurationMs / $totalDurationMs) * 100, 1) } else { 0 }
 
             [PSCustomObject]@{
+                SourceOrdinal           = $sourceOrdinal
                 Extension               = Format-ExtensionDisplay $rawExtension
                 RawExtension            = $rawExtension
                 EstimatedImpact         = Get-ImpactLevel -DurationMs $totalDurationMs -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
-                TotalDurationMs         = [math]::Round($totalDurationMs, 2)
+                TotalDurationMs         = [math]::Round($totalDurationMs, 4)
                 Duration                = Format-Duration $totalDurationMs
-                Count                   = if (Get-Prop $extensionEntry 'Count') { [int]$extensionEntry.Count } else { 1 }
+                Count                   = Get-Prop $extensionEntry 'Count'
                 ObservedDurationMs      = [math]::Round($observedDurationMs, 2)
                 ObservedDuration        = Format-Duration $observedDurationMs
                 ObservedCoveragePercent = if ($totalDurationMs -gt 0 -and $observedDurationMs -le $totalDurationMs) { $observedCoveragePercent } else { $null }

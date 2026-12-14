@@ -1,25 +1,66 @@
 # Relative cost is calculated within each returned category. Absolute
 # impact thresholds remain separate. Resolve ties at the end of each group.
-function New-DefenderImpactRow {
-    param([string]$Category,[string]$Item,[double]$DurationMs,$Count,[string]$Impact,$Entry,[string]$Display)
-    $row=[ordered]@{
-        Category=$Category;Item=$Item;DurationMs=$DurationMs;Count=$Count;Impact=$Impact
-        Rank=$null;RelativeBand=$null;PeakPercent=$null;ListedPercent=$null;CumulativePercent=$null
-        MinMs=$null;ReportedMeanMs=$null;MedianMs=$null;MaxMs=$null
+# Snapshot and replay share the same category, unit and eligibility rules.
+# Avoid formatting or copying untrusted nested properties into each row.
+function Get-DefenderImpactTable {
+    param($Report,[switch]$Display)
+    $keys=@{
+        File=@('Path','File');Process=@('ProcessPath','Process','Image','ProcessName')
+        Extension=@('Extension');Scan=@('Path','File');Path=@('Path','Folder')
     }
-    if ($Display) { $row.Duration=$Display }
-    if ($Category -ne 'Scan' -and $null -ne $Entry) {
-        $fields=$Entry.PSObject.Properties
-        foreach ($name in 'Min','Average','Median','Max') {
-            $key=$name+'Duration'
-            $value=if ($Entry -is [Collections.IDictionary]) { $Entry[$key] }
-                elseif ($fields[$key]) { $fields[$key].Value } else { $null }
-            if ($null -eq $value) { continue }
-            $column=if ($name -eq 'Average') { 'ReportedMeanMs' } else { $name+'Ms' }
-            $row[$column]=if ($value -is [TimeSpan]) { $value.TotalMilliseconds } else { [double]$value/10000.0 }
+    $rows=@(foreach ($category in 'File','Process','Extension','Scan','Path') {
+        $section=if ($category -eq 'Process') { 'TopProcesses' } else { 'Top'+$category+'s' }
+        $ordinal=0
+        foreach ($entry in (Get-Prop $Report $section)) {
+            $ordinal++
+            if ($null -eq $entry) { continue }
+            $map=$entry -is [Collections.IDictionary]
+            $fields=$entry.PSObject.Properties
+            $item=$null
+            foreach ($key in $keys[$category]) {
+                if ($map) { $item=$entry[$key] }
+                elseif ($fields[$key]) { $item=$fields[$key].Value }
+                if (-not [string]::IsNullOrWhiteSpace($item)) { break }
+            }
+            if ($category -eq 'Extension') { $item=Format-ExtensionDisplay $item }
+            if ([string]::IsNullOrWhiteSpace($item)) { $item='Unknown' }
+            $isScan=$category -eq 'Scan'
+            $durationKey=if ($isScan) { 'Duration' } else { 'TotalDuration' }
+            $ticks=if ($map) { $entry[$durationKey] } elseif ($fields[$durationKey]) { $fields[$durationKey].Value }
+            if ($ticks -is [long] -or $ticks -is [uint64] -or $ticks -is [int]) { $ms=[double]$ticks/10000.0 }
+            else { $ms=Get-DurationMs $entry -RawTicks }
+            $count=if ($isScan) { 1 } elseif ($map) { $entry['Count'] } elseif ($fields['Count']) { $fields['Count'].Value }
+            $row=[ordered]@{
+                Category=$category;Item=$item;DurationMs=$ms;Count=$count;Impact=Get-ImpactLevel $ms
+                Rank=$null;RelativeBand=$null;PeakPercent=$null;ListedPercent=$null;CumulativePercent=$null
+                MinMs=$null;ReportedMeanMs=$null;MedianMs=$null;MaxMs=$null
+            }
+            if ($Display) { $row.Duration=Format-Duration $ms }
+            if ($category -eq 'Extension') { $row.SourceOrdinal=$ordinal }
+            if ($isScan) {
+                $scanType=Get-Prop $entry ScanType
+                $state=Get-DefenderScanState $scanType (Get-Prop $entry SkipReason)
+                if ($state -ne 'Skipped' -and ($state -ne 'Measured' -or [string]$ticks -notmatch '^[0-9]{1,18}$')) { $state='Unknown' }
+                $row.ScanState=$state
+                if ($state -ne 'Measured') { $row.Impact=$null }
+                if ($Display) {
+                    if (-not $scanType) { $scanType='n/a' }
+                    $row.Item="$scanType | $item"
+                }
+            } else {
+                foreach ($name in 'Min','Average','Median','Max') {
+                    $key=$name+'Duration'
+                    $value=if ($map) { $entry[$key] } elseif ($fields[$key]) { $fields[$key].Value }
+                    if ($null -eq $value) { continue }
+                    $column=if ($name -eq 'Average') { 'ReportedMeanMs' } else { $name+'Ms' }
+                    $row[$column]=if ($value -is [TimeSpan]) { $value.TotalMilliseconds } else { [double]$value/10000.0 }
+                }
+            }
+            [pscustomobject]$row
         }
-    }
-    [pscustomobject]$row
+    })
+    Complete-DefenderRanks $rows
+    $rows
 }
 
 function Complete-DefenderRanks {
@@ -27,6 +68,7 @@ function Complete-DefenderRanks {
     $groups=@{}
     foreach ($row in $Rows) {
         $key=$row.Category
+        if ($key -eq 'Scan' -and $row.ScanState -ne 'Measured') { continue }
         if (-not $groups.ContainsKey($key)) { $groups[$key]=[Collections.Generic.List[object]]::new() }
         $groups[$key].Add($row)
     }

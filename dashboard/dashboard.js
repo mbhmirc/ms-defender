@@ -360,7 +360,7 @@
     return hotspots(report).map(h=>({Category:'Extension',Item:h.Extension,DurationMs:h.TotalDurationMs,Count:h.Count,Impact:h.EstimatedImpact}));
   }
   function overview(report) {
-    const m=report.ReportMetadata, rows=impacts(report);
+    const m=report.ReportMetadata, rows=impacts(report).filter(r=>r.Category!=='Scan'||r.ScanState==null||r.ScanState==='Measured');
     const processes=rows.filter(r=>r.Category==='Process'), extensions=hotspots(report);
     const sample=processes.length?processes:rows.filter(r=>r.Category===rows[0].Category);
     const category=sample[0]?.Category||'Item';
@@ -442,11 +442,12 @@
   }
   function showHotspot(h) {
     const folders=arr(h.HotspotFolders);
-    const rank=arr(reports[current].PerformanceImpactTable).find(r=>r.Category==='Extension'&&lower(r.Item)===lower(h.Extension));
+    const candidates=arr(reports[current].PerformanceImpactTable).filter(r=>sameExtension(r,h));
+    const rank=candidates.length===1&&relatedExtension(candidates[0],reports[current])===h?candidates[0]:null;
     const matched=arr(reports[current].TopScanContexts).filter(c=>lower(c.TargetPath).endsWith(lower(h.Extension)));
     detail(text(h.Extension)+' hotspot',
       group('Extension evidence',descriptions([
-        ['Total scan time',duration(h.TotalDurationMs)],['Scans',fmt(h.Count)],['Impact',h.EstimatedImpact],
+        ['Total scan time',scanLabel(h.TotalDurationMs)],['Scans',fmt(h.Count)],['Impact',h.EstimatedImpact],
         ['Folder coverage',h.ObservedCoveragePercent>100?'Overlapping observations':percent(h.ObservedCoveragePercent)],
         ['Evidence source',h.AttributionSource],['Dominant folder',h.DominantFolderPath],['Dominant process',h.DominantProcessPath||h.DominantProcessImage],
         ['Share within observed folders',percent(h.DominantFolderShare)],...rankDetails(rank||{})])),
@@ -458,13 +459,13 @@
   function showImpact(r) {
     const report=reports[current];
     if(r.Category==='Extension') {
-      const h=hotspots(report).find(x=>lower(x.Extension)===lower(r.Item));
+      const h=relatedExtension(r,report);
       if(h){showHotspot(h);return;}
     }
     const query=text(r.Item).replace(/^.+? \| /,'');
     const matches=arr(report.TopScanContexts).filter(c=>[c.ProcessPath,c.ProcessImage,c.TargetPath].some(item=>item&&lower(item).includes(lower(query))));
     detail(text(r.Item),group('Impact evidence',descriptions([
-      ['Category',r.Category],['Duration',duration(r.DurationMs)],['Scans',fmt(r.Count)],['Impact',r.Impact],
+      ['Category',r.Category],['Duration',scanLabel(r.DurationMs)],['Scans',fmt(r.Count)],['Impact',r.Impact],
       ['Average',duration(r.Count && number(r.DurationMs)!=null?r.DurationMs/r.Count:null)],
       ['Per recorded minute',duration(rate(r.DurationMs,report.ReportMetadata.RecordDuration))],...rankDetails(r)])),
       matches.length?button('View matching scan contexts',()=>go('activity',{query}),'link','next'):hint('No matching context in the returned top scans.'),
@@ -807,7 +808,7 @@
       }
     };
     check(report,'',[...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']);
-    if(!validRankings(report.PerformanceImpactTable)) throw Error('Invalid ranked performance data.');
+    if(!validRankings(report.PerformanceImpactTable,report.ScanProfile)) throw Error('Invalid ranked performance data.');
     for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top']);
     for(const part of ['Endpoint','SupportBundle']) {
       const obj=report[part];

@@ -1,32 +1,24 @@
 function ConvertFrom-DefenderTrace {
     param($Raw,[string]$SourceHost,[int]$Seconds,[int]$TopN,[int]$MinDurationMs,[string]$Name,[int]$ScanLimit=0)
-    $allScans=@(Get-Prop $Raw 'TopScans' | Where-Object { $null -ne $_ })
-    $profile=Get-DefenderScanProfile -Scans $allScans -Overview (Get-Prop $Raw Overview) -Limit $ScanLimit -MinDurationMs $MinDurationMs
+    $allScans=@(foreach ($entry in (Get-Prop $Raw TopScans)) { if ($null -ne $entry) { $entry } })
+    $overview=Get-Prop $Raw Overview
+    $profile=Get-DefenderScanProfile -Scans $allScans -Overview $overview -Limit $ScanLimit -MinDurationMs $MinDurationMs
     # Keep ranked tables bounded regardless of the interval sample size.
     $ranked=@{}
     foreach ($k in 'TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans') {
-        $ranked[$k]=@(Get-Prop $Raw $k | Where-Object { $null -ne $_ } | Select-Object -First $TopN)
+        $members=if ($k -eq 'TopScans') { $allScans } else { Get-Prop $Raw $k }
+        $used=0
+        $ranked[$k]=@(foreach ($entry in $members) {
+            if ($null -eq $entry) { continue }
+            $entry
+            if (++$used -ge $TopN) { break }
+        })
     }
     # Replays have no policy or recommendation output. Build the two
     # descriptive tables directly, using the same functions as a live audit.
     $contexts=@(Get-DefenderTopScanContexts -TopScans $ranked.TopScans -RawTicks)
     $hotspots=@(Get-DefenderExtensionHotspots -TopExtensions $ranked.TopExtensions -TopScanContexts $contexts -RawTicks)
-    $rows=@(foreach ($category in 'File','Process','Extension','Scan','Path') {
-        $key=switch ($category) { 'Process' {'TopProcesses'} 'Path' {'TopPaths'} default {"Top$($category)s"} }
-        foreach ($entry in $ranked[$key]) {
-            if ($null -eq $entry) { continue }
-            $ms=Get-DurationMs $entry -RawTicks
-            $item=Get-Prop $entry $category
-            if ($category -eq 'Extension') { $item=Format-ExtensionDisplay $item }
-            if (-not $item) { $item=Get-Prop $entry Path }
-            if (-not $item) { $item=Get-Prop $entry ProcessPath }
-            if (-not $item) { $item='Unknown' }
-            $count=Get-Prop $entry Count
-            if ($category -eq 'Scan') { $count=1 }
-            New-DefenderImpactRow $category $item $ms $count (Get-ImpactLevel $ms) $entry
-        }
-    })
-    Complete-DefenderRanks $rows
+    $rows=@(Get-DefenderImpactTable $ranked)
     [pscustomobject]@{
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Replay';ComputerName=$SourceHost
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); RecordDuration=if ($Seconds) { $Seconds } else { $null }
@@ -34,7 +26,7 @@ function ConvertFrom-DefenderTrace {
         TopScanContexts=$contexts; ExtensionHotspots=$hotspots
         ScanProfile=$profile
         PerformanceImpactTable=$rows; ExclusionSuggestions=@(); ExclusionDiscovery=@{Source='none'}
-        SourceInfo=[pscustomobject]@{Name=$Name;Overview=Get-Prop $Raw 'Overview'}
+        SourceInfo=[pscustomobject]@{Name=$Name;Overview=$overview}
     }
 }
 
@@ -88,10 +80,10 @@ function Read-DefenderRecording {
     if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
     $raw=Get-DefenderNativeReport $params
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit
-    $report.ReportMetadata | Add-Member NoteProperty DuplicateStartWarnings $raw.DuplicateStartWarnings
-    $report.SourceInfo | Add-Member NoteProperty Format 'ETL'
-    $report.SourceInfo | Add-Member NoteProperty Sha256 (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
-    if ($report.SourceInfo.Sha256 -ne $digest) { throw 'Recording changed during replay.' }
+    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $digest) { throw 'Recording changed during replay.' }
+    $report.ReportMetadata.PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('DuplicateStartWarnings',$raw.DuplicateStartWarnings))
+    $report.SourceInfo.PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('Format','ETL'))
+    $report.SourceInfo.PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('Sha256',$digest))
     $report
 }
 

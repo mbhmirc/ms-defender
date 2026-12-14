@@ -71,9 +71,13 @@ function ConvertTo-RedactedReport {
                 Count = Get-ReportNumber (Get-Prop $row 'Count')
                 DurationMs = Get-ReportNumber (Get-Prop $row 'DurationMs')
             }
-            foreach ($key in 'Rank','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs') {
+            foreach ($key in 'Rank','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs','SourceOrdinal') {
                 $value=Get-ReportNumber (Get-Prop $row $key)
                 if ($null -ne $value) { $entry[$key]=$value }
+            }
+            $state=Get-Prop $row 'ScanState'
+            if ($category -eq 'Scan' -and $state -is [string] -and $state -cin 'Measured','Skipped','Unknown') {
+                $entry.ScanState=$state
             }
             $band=Get-Prop $row 'RelativeBand'
             if ($band -is [string] -and $band -cin 'HIGH','MEDIUM','LOW') { $entry.RelativeBand=$band }
@@ -88,7 +92,7 @@ function ConvertTo-RedactedReport {
                 DominantFolderPath = Get-ReportAlias $Aliases 'Folder' (Get-Prop $row 'DominantFolderPath')
                 DominantProcessPath = Get-ReportAlias $Aliases 'Process' (Get-Prop $row 'DominantProcessPath')
             }
-            foreach ($key in 'TotalDurationMs','Count','ObservedCoveragePercent','DominantFolderShare') {
+            foreach ($key in 'TotalDurationMs','Count','ObservedCoveragePercent','DominantFolderShare','SourceOrdinal') {
                 $entry[$key] = Get-ReportNumber (Get-Prop $row $key)
             }
             $rating = Get-Prop $row 'EstimatedImpact'

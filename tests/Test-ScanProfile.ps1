@@ -35,6 +35,38 @@ function Convert-Fixture($InputData) {
     & $module { param($r) ConvertFrom-DefenderTrace $r 'Example' 1 5 0 'test.etl' } $InputData
 }
 $report=Convert-Fixture $raw
+# A saved export may have many extensions with no nested scan list.
+# Parse each context comment at most once regardless of extension count.
+$indexed=& $module {
+    $counter=[pscustomobject]@{Reads=0}
+    $original=(Get-Command Parse-ScanComment -CommandType Function).ScriptBlock
+    function Parse-ScanComment([string]$Comment) {
+        $counter.Reads++
+        & $original $Comment
+    }
+    $entries=@(foreach($i in 1..40) {
+        [pscustomobject]@{Extension="v$i";Count=2;TotalDuration=100000}
+    })
+    $contexts=@(foreach($i in 1..40) {
+        [pscustomobject]@{
+            ScanState=if ($i -eq 5) { 'Skipped' } else { 'Measured' }
+            TargetPath="C:\Demo\example\item$i.v$i";ProcessPath='C:\Tools\app.exe'
+            ProcessImage='app.exe';ScanType='RealTimeScan';DurationMs=1.5
+            CommentSamples=if ($i -eq 8) { @("File C:\Demo\docs\item$i.v$($i+1) lasted 5100") }
+                else { @("File C:\Demo\lib\item$i.v$i lasted 3000","File C:\Demo\docs\item$i.v$($i+1) lasted 5100") }
+        }
+    })
+    $rows=@(Get-DefenderExtensionHotspots $entries $contexts -RawTicks)
+    [pscustomobject]@{Reads=$counter.Reads;Rows=$rows}
+}
+Confirm-Trace ($indexed.Reads -eq 77 -and $indexed.Rows.Count -eq 40) 'single pass over extension fallback comments'
+$byKey=@{}
+foreach ($hotspot in $indexed.Rows) { $byKey[$hotspot.RawExtension]=$hotspot }
+Confirm-Trace ($byKey.v3.CommentMatchCount -eq 2 -and $byKey.v3.ObservedDurationMs -eq 0.81 -and
+    $byKey.v3.HotspotFolders[0].FolderPath -eq 'C:\Demo\docs') 'preserve both comments and avoid repeated target attribution'
+Confirm-Trace ($byKey.v5.CommentMatchCount -eq 1 -and $byKey.v5.ObservedDurationMs -eq 0.51 -and
+    $byKey.v6.ObservedDurationMs -eq 0.3) 'a skipped context adds no indexed comments'
+Confirm-Trace ($byKey.v8.CommentMatchCount -eq 1 -and $byKey.v8.ObservedDurationMs -eq 2.01) 'fallback target and a separate matching comment'
 # Replays produce descriptive rankings. They should never need to derive
 # proposed changes or look up a recommendation catalog to render them.
 $rich=[pscustomobject]@{
