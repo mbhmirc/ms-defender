@@ -18,7 +18,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | --- | --- |
 | [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. Directory-scoped live file recording, a local reference workload, AvProfiler v1 file-operation imports, percentile and failure tables, excess above a supplied reference and comparison of shared groups. File operation latency and antivirus scan duration measure different things. |
 | [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Operational event headers, paired settings, scoped registry values, command and signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
-| [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
+| [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Review exported XML, group scope, conditions and entry order. Inspect and export a separate trace for each of seven access bits, conditional outcomes, conflicts and audit options. Saved rules cannot prove device access. |
 | [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
 | [Defender parser](https://github.com/Cyber-Experts/defender-parser/tree/fa49cecd5695234c625a82d250595df284d821bb) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
 | [xancatos](https://github.com/xancatos/windows_defender_performance_tool/tree/62ecc590c506abe24edf1b4a8158082db982e98b) and [michael-hawker](https://github.com/michael-hawker/windows_defender_performance_tool/tree/8bef84d54e52ff1db3eaefc4c8bb7f85ef4be591) | Review process and file rankings in the context of trace coverage and overlapping scans. The native request viewer supports time selection and per-process, folder, extension and file summaries. |
@@ -102,6 +102,16 @@ A separate in-memory timing run alternated the readers over all five files, with
 | --- | ---: | ---: |
 | PowerShell 7 | 1,617 / 874 ms | 291 / 864 ms |
 | Windows PowerShell 5.1 | 1,379 / 773 ms | 715 / 936 ms |
+
+## Windows Device Control
+
+The comparison used the [pinned JavaScript policy reader](https://github.com/gegoameric/device-control-analyzer/blob/ca68b2568d60e309691076c47f530d3f4d6a7a24/server.js) on local synthetic XML. The server and file upload routes never ran. The same nine files went through Windows PowerShell 5.1 and PowerShell 7.6. Chrome reopened each saved report offline. Each edition passed 4,869 exported row checks, including filtered traces. A separate workbook reader verified 7,168 cells across three inputs.
+
+- On 6,069 shared cases, the two readers agreed on 485,520 group membership checks and 291,312 rule scope checks. These are repeated combinations of 17 vendors, 17 products, seven identifier formats and three XML encodings. Each scenario supplied a removable media device. A separate expectation for each access bit matched 42,483 decisions, including 336 scenarios where the reference returned one mixed result.
+- Another 252 cases targeted open vendor or product fields, negative match modes, an explicit device class and a group with a name. Of the 1,260 comparable group checks, 567 agreed and 693 differed. The differences were 252 open halves, 378 negative-mode checks and 63 cases where a group title was treated as a descriptor. The local results matched the test expectations derived from [Microsoft's documented group and entry semantics](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies). Neither implementation was tested against an applied Windows policy.
+- On the same Node process, the local preview was faster on all 26 paired trials at both 64 rules and 256 rules. The one-rule case varied, with 14 of 26 faster. These trials compare repeated requests. The local preview operates on imported rows and the reference analyzes XML anew. Loading a policy and building the HTML are separate costs.
+
+The projection separates audit options from access decisions and leaves incompatible or incomplete evidence unresolved. It never tests a physical device or infers group membership from the reviewing PC.
 
 ## SQLite journal structure
 
