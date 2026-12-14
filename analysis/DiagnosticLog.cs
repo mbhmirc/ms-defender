@@ -42,24 +42,61 @@ namespace DefenderEvidence
         {
             return new Regex(expression,RegexOptions.CultureInvariant|RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
         }
-        // Only a labelled status can supply a failure code. A diagnostic can
-        // also quote arguments or paths that contain arbitrary hex values.
-        static readonly Regex statusLabel=Pattern(@"(?:^|(?<=[\s,;]))(?:(?:hr|hresult|error(?:\s*code)?|failure|failed)\s*[:=]\s*|(?:failed|error|error code)\s*\(\s*|error(?:\s+code)?\s+)(0x[8-9a-f][0-9a-f]{7})(?=$|[\s\),;]|\.$)");
-        protected static string FailureStatus(string text)
+        // Suppress opaque tokens before testing either severity or status.
+        // Leave a placeholder to avoid joining a label to a new value.
+        static readonly char[] controls={'"','\'','/','\\','-','\u2018','\u201c'};
+        protected static string DiagnosticText(string text)
         {
-            int cursor=0;
-            bool quoted=false;
-            for (var m=statusLabel.Match(text);m.Success;m=m.NextMatch())
+            if (text.IndexOfAny(controls)<0) return text;
+            char[] masked=null;
+            bool argument=false;
+            for (int i=0;i<text.Length;)
             {
-                for (;cursor<m.Index;cursor++) if (text[cursor]=='"') quoted=!quoted;
-                if (quoted) continue;
-                int i=m.Index-1;
-                while (i>=0 && Char.IsWhiteSpace(text[i])) i--;
-                while (i>=0 && !Char.IsWhiteSpace(text[i])) i--;
-                if (i+1<m.Index && (text[i+1]=='-' || text[i+1]=='/')) continue;
-                return "0x"+m.Groups[1].Value.Substring(2).ToUpperInvariant();
+                if (Char.IsWhiteSpace(text[i])) { i++;continue; }
+                int start=i;
+                bool option=(text[i]=='-' || text[i]=='/') && i+1<text.Length && Char.IsLetter(text[i+1]);
+                bool opaque=argument || option;
+                argument=option;
+                char quote='\0';
+                do
+                {
+                    char c=text[i];
+                    if (quote!='\0')
+                    {
+                        if (c==quote) quote='\0';
+                    }
+                    else if (c=='"' || c=='\u2018' || c=='\u201c' ||
+                        (c=='\'' && (i==start || !Char.IsLetterOrDigit(text[i-1]))))
+                    {
+                        quote=c=='\u2018'?'\u2019':c=='\u201c'?'\u201d':c;
+                        opaque=true; argument=false;
+                    }
+                    else if (c=='\\' || c=='/' || c==':' || c=='=')
+                    {
+                        if (c=='\\' || c=='/') opaque=true;
+                        if (i>start) argument=false;
+                    }
+                    i++;
+                } while (i<text.Length && (quote!='\0' || !Char.IsWhiteSpace(text[i])));
+                if (!opaque) continue;
+                if (masked==null) masked=text.ToCharArray();
+                for (int j=start;j<i;j++) masked[j]='#';
             }
-            return null;
+            return masked==null?text:new string(masked);
+        }
+        // Only a labelled status can supply a failure code.
+        static readonly Regex statusLabel=Pattern(@"(?:^|(?<=\s))(?:(?:hr|hresult|error(?:\s*code)?|failure|failed)\s*[:=]\s*|(?:failed|error|error code)\s*\(\s*|error(?:\s+code)?\s+)(0x[8-9a-f][0-9a-f]{7})(?=[\).,;]?(?:\s|$))");
+        protected static string FailureStatus(string diagnostic)
+        {
+            var value=statusLabel.Match(diagnostic);
+            return value.Success?"0x"+value.Groups[1].Value.Substring(2).ToUpperInvariant():null;
+        }
+        protected static bool CorruptBoundary(string text)
+        {
+            // A corrupted marker can no longer be trusted as detail belonging
+            // to the preceding record, even if a delimiter was lost.
+            return text.Length==0 || text.IndexOf('\u0000')>=0 || text.IndexOf('\ufffd')>=0 ||
+                text.StartsWith("--------------------",StringComparison.Ordinal);
         }
         protected void Limit(string why)
         {

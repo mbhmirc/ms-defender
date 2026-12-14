@@ -148,6 +148,10 @@ $noCode=Read-SyntheticSignatures $secret
 Check-Signature ($noCode.Sources[0].WarningLines -eq 0 -and $null -eq $noCode.Attempts[0].ErrorCode -and $noCode.Attempts[0].PayloadVersion -eq '3.4.5.6') 'raw context does not create warnings'
 $keyLine=Read-SyntheticSignatures ($block.Replace($success,'ERROR: rejected -AccessKey 0xDEADBEEF hr=0x80070005'))
 Check-Signature ($keyLine.Attempts[0].ErrorCode -eq '0x80070005' -and ($keyLine|ConvertTo-Json -Depth 10) -notmatch 'DEADBEEF') 'error code excludes hex credentials on diagnostic line'
+foreach ($message in 'ERROR: cannot open C:\logs\batch;hr=0xDEADBEEF,part.txt hr=0x80070005',"ERROR: rejected -AccessKey 'prefix hr=0xDEADBEEF expired' hr=0x80070005",'WARNING: hr=0x80070005','Warning: hr=0x80070005') {
+    $recheck=Read-SyntheticSignatures ($block.Replace($success,$message))
+    Check-Signature ($recheck.Attempts[0].ErrorCode -eq '0x80070005' -and ($recheck|ConvertTo-Json -Depth 10) -notmatch 'DEADBEEF') 'opaque quoted and path tokens and consistent warning case'
+}
 $broken=Read-SyntheticSignatures ("Start time: 2026-03-08 01:42:00Z~Start time: $([char]0)bad~$success~End time: 2026-03-08 01:43:00Z".Replace('~',[char]10))
 Check-Signature ($broken.Attempts.Count -eq 1 -and $broken.Attempts[0].Partial -and -not $broken.Attempts[0].SuccessLine -and -not $broken.Attempts[0].EndLine) 'damaged new record isolates subsequent signature results'
 $realCode=Read-SyntheticSignatures ($secret.Replace($success,$failed))

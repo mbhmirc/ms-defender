@@ -162,7 +162,7 @@ namespace DefenderEvidence
             if (damaged)
             {
                 if (current!=null) current.Partial=true;
-                if (clock.IsMatch(text) || text.StartsWith("--------------------",StringComparison.Ordinal)) End();
+                if (CorruptBoundary(text) || clock.IsMatch(text)) End();
                 return;
             }
             if (text.Length>=20 && text.Trim('-').Length==0) { End();return; }
@@ -170,7 +170,8 @@ namespace DefenderEvidence
             if (m.Success && Same(m.Groups[1].Value,"Start")) { Start(m.Groups[2].Value);return; }
             bool failed=failure.IsMatch(text);
             bool opaque=context.IsMatch(text) || (current!=null && stage==2 && !failed);
-            bool flagged=!opaque && (failed || warning.IsMatch(text));
+            string visible=opaque?null:DiagnosticText(text);
+            bool flagged=!opaque && (failed || warning.IsMatch(visible));
             if (flagged) Warning();
             var a=current;
             if (a==null) { source.Ignored++; return; }
@@ -180,7 +181,7 @@ namespace DefenderEvidence
             {
                 a.Warnings++;
                 if (failed && !a.FailureLine.HasValue) a.FailureLine=Line;
-                if (a.ErrorCode==null && (failed || text.StartsWith("Warning",StringComparison.Ordinal))) a.ErrorCode=FailureStatus(text);
+                if (a.ErrorCode==null && (failed || text.StartsWith("Warning",StringComparison.OrdinalIgnoreCase))) a.ErrorCode=FailureStatus(visible);
             }
             if (text.StartsWith("==",StringComparison.Ordinal))
             {

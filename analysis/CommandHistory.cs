@@ -189,11 +189,12 @@ namespace DefenderEvidence
         void Signal(string text)
         {
             var ret=returned.Match(text);
-            bool error=diagnostic.IsMatch(text);
-            bool warn=warning.IsMatch(text);
+            string visible=DiagnosticText(text);
+            bool error=diagnostic.IsMatch(visible);
+            bool warn=warning.IsMatch(visible);
             if (!error && !warn && !ret.Success) return;
-            string code=ret.Success?"0x"+ret.Groups[1].Value.Substring(2).ToUpperInvariant():error?FailureStatus(text):null;
-            if (error && code==null && benign.IsMatch(text)) error=false;
+            string code=ret.Success?"0x"+ret.Groups[1].Value.Substring(2).ToUpperInvariant():error?FailureStatus(visible):null;
+            if (error && code==null && benign.IsMatch(visible)) error=diagnostic.IsMatch(benign.Replace(visible," "));
             if (!error && !warn && !ret.Success) return;
             if (Signals.Count>=50000) {Limit("Signal limit");if (current!=null) current.Damaged=true;return;}
             var marker=new CommandSignal {SourceId=source.Id,Line=Line,Code=code,ReturnValue=ret.Success,
@@ -220,7 +221,7 @@ namespace DefenderEvidence
             if (damaged)
             {
                 if (current!=null) current.Damaged=true;
-                if (header.IsMatch(text) || finish.IsMatch(text) || text.StartsWith("--------------------",StringComparison.Ordinal)) End();
+                if (CorruptBoundary(text) || header.IsMatch(text) || finish.IsMatch(text)) End();
                 return;
             }
             if (text.Length>=20 && text.Trim('-').Length==0) { End();return; }
