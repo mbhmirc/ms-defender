@@ -285,6 +285,7 @@ details p,details li {margin:9px 0}
 @media print{.window-controls,.time-tip{display:none}.time-plot{break-inside:avoid}}
 .device-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:15px 0}
 .device-fields input{width:100%;min-width:0;font-weight:400}
+.device-form>.device-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
 .device-conditions{margin:14px 0}
 .device-conditions summary{cursor:pointer;font-weight:600;display:list-item}
 .device-conditions .device-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,242px),1fr))}

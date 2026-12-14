@@ -103,7 +103,7 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
         Confirm-PolicyKey $g.GroupId
         Confirm-PolicyStrings $g @('Name','MatchType')
         Confirm-PolicyLink $g $null
-        if ($g.Supported -isnot [bool] -or -not (Test-PolicyCount $g.Properties 10000) -or $g.Type -isnot [string] -or
+        if ($g.Supported -isnot [bool] -or -not (Test-PolicyCount $g.Properties 10000) -or $g.Type -isnot [string] -or $g.Type.Length -gt 2048 -or
             ($g.Supported -and (-not $g.Properties -or $g.MatchType -cnotin $modes))) {throw 'Invalid group.'}
         if (-not $g.Supported) { $unparsed++ }
         $groups.Add($g.GroupId,$g)

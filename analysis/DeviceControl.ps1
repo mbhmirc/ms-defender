@@ -217,6 +217,7 @@ function Read-DefenderDevicePolicy {
                     $groupMap[$id]=$type
                     $mode=Get-DevicePolicyField $member 'MatchType'
                     $modeAttr=$member.GetAttribute('MatchType')
+                    if ($type.Length -gt 2048 -or $modeAttr.Length -gt 2048) {throw 'Device group attribute limit reached.'}
                     if ($mode -and $modeAttr -and $mode -ne $modeAttr) { throw 'Conflicting group match modes.' }
                     if (-not $mode) { $mode=$modeAttr }
                     $props=$member.SelectNodes('DescriptorIdList/*')

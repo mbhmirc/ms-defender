@@ -77,7 +77,7 @@
         (conflict?null:fallback)!==dc.DefaultEnforcement)return false;
     let unparsed=Number(conflict);
     for(const g of dc.Groups){
-      if(!id(g.GroupId)||groups.has(g.GroupId)||!bound(g)||!label(g.Name)||typeof g.Type!=='string'||
+      if(!id(g.GroupId)||groups.has(g.GroupId)||!bound(g)||!label(g.Name)||typeof g.Type!=='string'||g.Type.length>2048||
           !label(g.MatchType)||!bool(g.Supported)||!count(g.Properties,10000)||g.Supported&&(!deviceModes.includes(g.MatchType)||!g.Properties))return false;
       if(!g.Supported)unparsed++;
       groups.set(g.GroupId,g);described.set(g.GroupId,0);
@@ -176,7 +176,7 @@
       else if(single)record(single[1],single[2]);
       else pathIds(pair,true);
     }
-    for(const key of ['DeviceId','InstancePathId'])if(values[key])pathIds(values[key],false);
+    for(const key of ['DeviceId','InstancePathId','HardwareId'])if(values[key])pathIds(values[key],false);
     return data;
   }
   function deviceField(kind,property){return kind==='Device'?property:kind+' · '+property;}
@@ -197,7 +197,7 @@
         });
         return deviceCombine('MatchAll',tests);
       }
-      if(usb.invalid&&['InstancePathId','DeviceId'].includes(p.Property))return null;
+      if(usb.invalid&&['InstancePathId','DeviceId','HardwareId'].includes(p.Property))return null;
       const actual=values[deviceField(kind,p.Property)];
       if(!actual||actual.length>1024||/[*?\x00-\x1f]/.test(actual)||!deviceDescriptor(kind,p.Property,actual))return null;
       const path=['InstancePathId','HardwareId','DeviceId','PathId','PrintDocumentNameId','PrintOutputFileNameId'].includes(p.Property);

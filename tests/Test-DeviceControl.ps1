@@ -391,4 +391,25 @@ foreach ($mutation in 'EntryRule','EmptyEntry','PartEntry','PartRule','GroupKey'
     catch { $refused=$_.Exception.Message -like 'Invalid device policy*' }
     Confirm-Device $refused "invalid keys do not reach dashboard $mutation"
 }
+$blank=@'
+DefaultEnforcement=DefaultDeny
+<Groups><Group Id="{11111111-1111-4111-8111-111111111111}" MatchType="MatchAny">
+  <DescriptorIdList><VID>34AB</VID></DescriptorIdList>
+</Group></Groups>
+<Rules/>
+'@
+[IO.File]::WriteAllText($accessLog,$blank)
+$empty=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+$model=& $module {param($p) Read-DefenderReport $p} $empty.JsonReport
+Confirm-Device ($model.Endpoint.DeviceControlPolicy.RulesCollected -and -not $model.Endpoint.DeviceControlPolicy.Entries.Count) 'valid empty rule set still has an applicable default'
+Copy-Item -LiteralPath $empty.HtmlReport -Destination (Join-Path $OutputRoot 'device-blank.html') -Force
+[IO.File]::WriteAllText($accessLog,$joined.Replace('InstancePathId','HardwareId'))
+$hardware=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+Copy-Item -LiteralPath $hardware.HtmlReport -Destination (Join-Path $OutputRoot 'device-hardware.html') -Force
+foreach ($large in $blank.Replace('MatchAny',('a'*2049)),$blank.Replace('MatchType=',('Type="'+('b'*2049)+'" MatchType='))) {
+    [IO.File]::WriteAllText($accessLog,$large)
+    $refused=$false
+    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$true}
+    Confirm-Device $refused 'oversized attributes rejected on input'
+}
 Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

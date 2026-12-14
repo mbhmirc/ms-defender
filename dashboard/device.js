@@ -14,7 +14,7 @@
       const kind=groupMap.get(prop.GroupId)?.Type;
       if(prop.Supported===true&&deviceTypes.get(kind)?.includes(prop.Property)&&(advanced||kind==='Device'))collect(kind,prop.Property);
     }
-    if(advanced&&entries.length)collect('Device','PrimaryId');
+    if(advanced&&dc.RulesCollected)collect('Device','PrimaryId');
     if(types.has('PID')||types.has('VID'))collect('Device','VID_PID');
     const form=el('div','device-form'),standard=el('div','device-fields'),extra=el('div','device-fields'),result=el('div','device-results');
     function input(container,label,placeholder,options) {
@@ -35,12 +35,12 @@
     const rank=x=>priority.includes(x)?priority.indexOf(x):priority.length;
     for(const [label,[kind,k]] of [...types].sort(([a],[b])=>rank(a)-rank(b)||a.localeCompare(b))) {
       const options=deviceChoices.get(k);
-      input(kind==='Device'?standard:extra,label,k==='VID_PID'?'0751_55E0':options?.[0],options);
+      input(kind==='Device'?standard:extra,label,k==='VID_PID'?'Example · 0751_55E0':options?'Choose or enter a value':'Unknown',options);
     }
     if(advanced&&entries.some(e=>e.Sid))input(extra,'Known user or group IDs','SID or object ID');
     if(advanced&&entries.some(e=>e.ComputerSid))input(extra,'Known computer or group IDs','SID or object ID');
     if(standard.childElementCount)form.append(standard);
-    if(types.has('VID_PID'))form.append(hint('Use a vendor and product pair or a USB instance path with VID and PID. Enter only known values. Separate VID and PID fields must agree with the pair.'));
+    if(types.has('VID_PID'))form.append(hint('Use a vendor and product pair or a USB instance path with VID and PID. Enter only known values. Separate IDs, USB hardware IDs and instance paths must agree.'));
     if(extra.childElementCount)form.append(el('details','device-conditions',el('summary','','Additional conditions'),
       hint('Use a comma or a space between verified IDs. A missing ID cannot rule out group membership. No directory lookups are made.'),extra));
     const noticeText=[count(groups.length,'group'),count(rules.length,'rule'),count(entries.length,'entry','entries'),
@@ -122,7 +122,7 @@
       summary.replaceChildren(hint('Properties changed. Check device scope to update the matches.'));
     };
     main.append(panel(head('Device control',noticeText,button('Policy sources',sources,'','lock')),
-      body(hint('Enter known properties for one hypothetical request. This offline model cannot confirm enforcement or actual access.'),
+      body(hint('Enter known properties for one hypothetical request. Choose a device type in PrimaryId to review applicable operations. This offline model cannot confirm enforcement or actual access.'),
         fields.size?form:null,fields.size?el('div','actions',check,clear):null,summary,
         !advanced?notice('Reimport the source policy to review individual access rights and conditions.','info'):null,
         dc.Unparsed?notice(count(dc.Unparsed,'policy item')+(dc.Unparsed===1?' contains':' contain')+' unknown or incomplete values. Review the original policy.'):null)),result);
