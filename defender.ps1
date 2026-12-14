@@ -35,6 +35,8 @@
 
 .PARAMETER SampleIntervalSeconds
     Sample resource counters at this interval. Default 2 seconds.
+.PARAMETER IncludeProcesses
+    Save all sampled process names and grouped counters. The default retains only the leading active instances.
 .PARAMETER NoResourceSampling
     Disable concurrent performance counter collection.
 .PARAMETER IncludeDiagnostics
@@ -128,10 +130,12 @@ param(
     [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
     [ValidateRange(1,60)][int]$SampleIntervalSeconds = 2,
     [switch]$NoResourceSampling,
-    [switch]$IncludeDiagnostics
+    [switch]$IncludeDiagnostics,
+    [switch]$IncludeProcesses
 )
 
 Set-StrictMode -Version Latest
+if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
@@ -1095,7 +1099,7 @@ $maxRecordingAttempts = 2
 $recordingError = $null
 try {
     if (-not $NoResourceSampling) {
-        try { $sampler = Start-DefenderSampler -IntervalSeconds $SampleIntervalSeconds -Detail }
+        try { $sampler = Start-DefenderSampler -IntervalSeconds $SampleIntervalSeconds -Detail -IncludeProcesses:$IncludeProcesses }
         catch { Write-Warn 'Resource counters unavailable. Continuing with scan evidence only.' }
     }
     if ($ValidateLoad) {
@@ -1230,6 +1234,7 @@ $jsonData = [ordered]@{
         RecordingStartUnixMs = $traceStartMs
         LogicalProcessors  = [Environment]::ProcessorCount
         SampleIntervalSeconds = $SampleIntervalSeconds
+        ProcessBreakdown   = [bool]$IncludeProcesses
         Kind               = 'Audit'
         RawDurationUnit    = 'ticks'
         TopN               = $TopN

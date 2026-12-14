@@ -102,6 +102,7 @@ function Invoke-MsDefenderFleet {
         [Parameter(ParameterSetName='Remote')][ValidateRange(10,900)][int]$RecordingSeconds=60,
         [Parameter(ParameterSetName='Remote')][ValidateRange(5,100)][int]$TopN=25,
         [Parameter(ParameterSetName='Remote')][switch]$IncludeDiagnostics,
+        [Parameter(ParameterSetName='Remote')][switch]$IncludeProcesses,
         [Parameter(Mandatory)][string]$OutputPath,
         [switch]$Redact
     )
@@ -113,7 +114,7 @@ function Invoke-MsDefenderFleet {
     if ($PSCmdlet.ParameterSetName -eq 'Remote') {
         if (@($Session.ComputerName | Sort-Object -Unique).Count -ne $Session.Count) { throw 'Specify one session per server.' }
         $collect={
-            param($Root,$Seconds,$Limit,$Detailed)
+            param($Root,$Seconds,$Limit,$Detailed,$Families)
             $ErrorActionPreference='Stop'
             $stage='Preflight'
             try {
@@ -125,14 +126,16 @@ function Invoke-MsDefenderFleet {
                 $stage='Capture'
                 $folder=Join-Path $env:TEMP ('DefenderAudit_'+[guid]::NewGuid().ToString('N'))
                 $LASTEXITCODE=0
-                & $scriptFile -RecordingSeconds $Seconds -TopN $Limit -ReportPath $folder -IncludeDiagnostics:$Detailed -NoOpenReport *> $null
+                $options=@{}
+                if ($Families) { $options.IncludeProcesses=$true }
+                & $scriptFile @options -RecordingSeconds $Seconds -TopN $Limit -ReportPath $folder -IncludeDiagnostics:$Detailed -NoOpenReport *> $null
                 if ($LASTEXITCODE) { throw 'Capture failed' }
                 $stage='Read report'
                 $file=Get-ChildItem -LiteralPath $folder -File -Filter 'DefenderPerf_*.json' | Select-Object -First 1
                 [pscustomobject]@{Body=[IO.File]::ReadAllText($file.FullName);Stage='Complete'}
             } catch { [pscustomobject]@{Body=$null;Stage=$stage} }
         }
-        $results=@(Invoke-Command -Session $Session -ThrottleLimit $ThrottleLimit -ScriptBlock $collect -ArgumentList $RemoteRoot,$RecordingSeconds,$TopN,([bool]$IncludeDiagnostics) -ErrorAction SilentlyContinue)
+        $results=@(Invoke-Command -Session $Session -ThrottleLimit $ThrottleLimit -ScriptBlock $collect -ArgumentList $RemoteRoot,$RecordingSeconds,$TopN,([bool]$IncludeDiagnostics),([bool]$IncludeProcesses) -ErrorAction SilentlyContinue)
         foreach ($s in $Session) {
             $r=$results | Where-Object { $_.PSComputerName -eq $s.ComputerName } | Select-Object -First 1
             if (-not $r -or -not $r.Body) {

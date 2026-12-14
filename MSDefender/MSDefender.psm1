@@ -107,7 +107,8 @@ function Invoke-MsDefenderPerformanceAudit {
         [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
         [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
         [switch]$NoResourceSampling,
-        [switch]$IncludeDiagnostics
+        [switch]$IncludeDiagnostics,
+        [switch]$IncludeProcesses
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.Defender -Parameters $PSBoundParameters
@@ -136,7 +137,8 @@ function Invoke-MsDefenderSingleRun {
         [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
         [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
         [switch]$NoResourceSampling,
-        [switch]$IncludeDiagnostics
+        [switch]$IncludeDiagnostics,
+        [switch]$IncludeProcesses
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.SingleRun -Parameters $PSBoundParameters

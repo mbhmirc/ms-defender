@@ -50,6 +50,7 @@ function Watch-MsDefenderPerformance {
         [string]$HistoryDirectory,
         [ValidateRange(1,90)][int]$RetentionDays=7,
         [switch]$Detail,
+        [switch]$IncludeProcesses,
         [switch]$LiveDashboard,
         [ValidateRange(1,100)][int]$AlertCpu=30
     )
@@ -72,7 +73,9 @@ function Watch-MsDefenderPerformance {
     try {
         do {
             $next=$clock.ElapsedMilliseconds + $IntervalSeconds*1000
-            $sample=Get-MsDefenderResourceSample -Detail:$Detail
+            $sample=if ($IncludeProcesses) {
+                Get-MsDefenderResourceSample -IncludeProcesses
+            } else { Get-MsDefenderResourceSample -Detail:$Detail }
             $sample | Add-Member NoteProperty IntervalSeconds $IntervalSeconds -Force
             if ($HistoryDirectory) {
                 $day=[datetimeoffset]::FromUnixTimeMilliseconds($sample.AtMs).UtcDateTime.Date

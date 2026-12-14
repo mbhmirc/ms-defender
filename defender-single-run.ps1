@@ -37,7 +37,8 @@ param(
     [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
     [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
     [switch]$NoResourceSampling,
-    [switch]$IncludeDiagnostics
+    [switch]$IncludeDiagnostics,
+    [switch]$IncludeProcesses
 )
 
 Set-StrictMode -Version Latest
@@ -157,6 +158,7 @@ if (-not (Test-IsAdministrator)) {
 
     if ($ScanGeneratedFiles) { $argList += '-ScanGeneratedFiles' }
     if ($IncludeDiagnostics) { $argList += '-IncludeDiagnostics' }
+    if ($IncludeProcesses) { $argList += '-IncludeProcesses' }
     if ($NoResourceSampling) { $argList += '-NoResourceSampling' }
     if ($ValidateLoad) {
         $argList += '-ValidateLoad'
@@ -215,6 +217,7 @@ try {
         ReportPath       = $OutputRoot
         SampleIntervalSeconds = $SampleIntervalSeconds
         IncludeDiagnostics = $IncludeDiagnostics
+        IncludeProcesses = $IncludeProcesses
         NoResourceSampling = $NoResourceSampling
     }
 

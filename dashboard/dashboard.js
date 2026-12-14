@@ -839,7 +839,7 @@
     };
     check(report,'',[...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']);
     if(!validRankings(report.PerformanceImpactTable,report.ScanProfile)) throw Error('Invalid ranked performance data.');
-    for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top']);
+    for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top','Processes']);
     for(const part of ['Endpoint','SupportBundle']) {
       const obj=report[part];
       check(obj,part,['Detections','Events']);

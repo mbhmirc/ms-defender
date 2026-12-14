@@ -140,6 +140,7 @@
         marker.setAttribute('d','M'+a+' 8V205');
         cursor.value=i;cursor.setAttribute('aria-valuetext',stamp(p.AtMs));
         value.replaceChildren(el('strong','',stamp(p.AtMs)),...metrics.map(([k,label,u])=>el('span','',label+' ',el('b','',unit(p[k],u)))));
+        if(number(p.ObserverCpu)!=null)value.append(el('span','','Sampler CPU ',el('b','',percent(p.ObserverCpu))));
         if(p.CounterSource==='macOS top / ps')value.append(el('span','','Process interval ',el('b','',duration(p.CounterElapsedMs))),
           el('span','','Process pairs ',el('b','',fmt(p.ProcessPairs))),el('span','','Gaps ',el('b','',fmt(p.ProcessGaps))));
         const near=active.filter(s=>Math.abs(s.StartUnixMs-p.AtMs)<=cadence/2);
@@ -147,6 +148,9 @@
         captured.replaceChildren();
         const processCols=[pctCol('CPU','Cpu'),numCol('Working set MiB','MiB'),numCol('I/O MiB/s','IoMiBs')];
         if(arr(p.Groups).length) captured.append(grid('Workload groups at selected time',p.Groups,[col('Group','Group'),numCol('Processes','Count'),...processCols],{compact:true,sort:2}));
+        if(arr(p.Processes).length) captured.append(grid('Process families at selected time',p.Processes,[
+          col('Name','Name'),col('Group','Group'),numCol('Instances','Count'),...processCols
+        ],{sort:3,filters:[['Process groups',r=>r.Group]],sub:'All reported instances grouped by process name. Names do not establish which executable started a process.'}));
         if(arr(p.Top).length) captured.append(grid('Top active processes',p.Top,[col('Name','Name'),col('Group','Group'),...processCols],{compact:true,sort:2}));
       }
       cursor.oninput=()=>inspect(+cursor.value);
@@ -163,6 +167,7 @@
       for(const gridNode of table.children) gridNode.dispose?.();
       const columns=[col('Time',p=>stamp(p.AtMs)),...metrics.map(([key,label,u])=>numCol(label+' '+u,key)),
         numCol('Peak CPU %','DefenderCpuPeak'),numCol('Readings','Readings'),numCol('Valid CPU','DefenderCpuSamples')];
+      if(points.some(p=>number(p.ObserverCpu)!=null))columns.push(pctCol('Sampler CPU','ObserverCpu'));
       if(mac)columns.push(col('Source','CounterSource'),timeCol('Counter interval','CounterElapsedMs'),
         numCol('Process pairs','ProcessPairs'),numCol('Process gaps','ProcessGaps'));
       table.replaceChildren(grid('Resource samples',points,columns,{sub:'The CSV includes every filtered point in this time window.'}));

@@ -667,6 +667,21 @@ def insights(page, root):
     page.locator("nav").get_by_text("Resources", exact=True).click()
     expect(main).to_contain_text("2 declared input files")
     expect(main).to_contain_text("P95")
+    page.goto((root / "process-groups.html").as_uri())
+    expect(page.locator("main")).to_contain_text("Sampler CPU")
+    t=page.get_by_role("table",name="Process families at selected time",exact=True)
+    expect(t).to_contain_text("msedge")
+    expect(t).not_to_contain_text("msedge#1")
+    with page.expect_download() as save:
+        t.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    with save.value.path().open(encoding="utf-8-sig",newline="") as stream:
+        processrows={r["Name"].lower():r for r in csv.DictReader(stream)}
+    assert len(processrows)==8 and processrows["msedge"]["Instances"]=="3"
+    assert float(processrows["msedge"]["CPU (%)"])==6 and float(processrows["msedge"]["Working set MiB"])==956
+    assert float(processrows["msteams"]["CPU (%)"])==0
+    page.goto((root / "process-redacted.html").as_uri())
+    expect(page.get_by_role("table",name="Process families at selected time",exact=True)).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("msedge")
     page.goto((root / "mac-counters.html").as_uri())
     expect(page.locator("main")).to_contain_text("macOS counter sources")
     page.get_by_role("button",name="Host RAM",exact=True).click()

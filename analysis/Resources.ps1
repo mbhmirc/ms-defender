@@ -2,21 +2,27 @@
 . (Join-Path $PSScriptRoot 'ResourceActivity.ps1')
 function Get-DefenderProcessGroup([string]$Name) {
     switch -Regex ($Name) {
-        '^(MsMpEng|MpDefenderCoreService|NisSrv|MpCmdRun|MpCopyAccelerator|MsSense|Sense[A-Za-z]*|SecurityHealthService)$' { return 'Defender' }
+        '^(MsMpEng|MsMpEngCP|MpDefenderCoreService|NisSrv|MpCmdRun|MpCopyAccelerator|MsSense|Sense[A-Za-z]*|SenseM365|MpDlpService|MpDlpCmd|SecurityHealthService)$' { return 'Defender' }
         '^(frx|FSLogix)' { return 'FSLogix' }
-        '^(Ctx|Citrix|wfica|wfcrun|CDViewer|SelfService|BrokerAgent)' { return 'Citrix' }
-        '^(OUTLOOK|WINWORD|EXCEL|POWERPNT|ONENOTE|Teams|ms-teams|OfficeClickToRun)$' { return 'Office' }
-        '^(msedge|chrome|firefox|brave|opera|msedgewebview2)$' { return 'Browsers' }
-        '^(System|Registry|svchost|lsass|winlogon|csrss|services|dwm|explorer|smss|wininit|WmiPrvSE|Memory Compression)$' { return 'Windows' }
+        '^(Ctx|Citrix|wfica|wfshell|wfcrun|CDViewer|SelfService|BrokerAgent|Pica|CdfSvc|UpmSvc|Hdx|Receiver|Concentr|Redirector|AuthManSvr|VdaRedirector|Icast)' { return 'Citrix' }
+        '^(Outlook|Olk|WinWord|Excel|PowerPnt|OneNote|MsAccess|MsPub|Visio|WinProj|Lync|Teams|ms-?teams|OfficeClickToRun|OneDrive|FileCoAuth|OfficeSvcMgr)$' { return 'Office' }
+        '^(msedge|chrome|firefox|brave|opera|msedgewebview2|iexplore)$' { return 'Browsers' }
+        '^(System|Registry|svchost|lsass|winlogon|csrss|services|dwm|explorer|smss|wininit|WmiPrvSE|Memory Compression|Spoolsv|SearchIndexer|SearchHost|SearchProtocolHost|SearchFilterHost|TiWorker|TrustedInstaller|RuntimeBroker|Sihost|TaskHostw|Ctfmon|ShellExperienceHost|StartMenuExperienceHost|TextInputHost|Conhost|FontdrvHost|LogonUI|AudioDg|Dllhost|Rdpclip|Wsmprovhost|Lsaiso|Vmmem|WindowsInternal\.ComposableShell\.Experiences\.TextInput\.InputApp)$' { return 'Windows' }
         default { return 'Other' }
     }
 }
 
 function ConvertTo-DefenderSample {
-    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail, [switch]$Mac)
+    param([long]$AtMs, [int]$Cores, $Cpu, $Memory, [array]$Processes, [switch]$Detail, [switch]$Mac, [switch]$IncludeProcesses)
     $groups = @{}
     $top = @()
-    $engine = $null
+    $engine = $observer = $null
+    $engineGap=$false
+    if ($IncludeProcesses) {
+        $Detail=$true
+        $comparer=if ($Mac) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
+        $families=[Collections.Generic.Dictionary[string,object]]::new($comparer)
+    }
     foreach ($row in $Processes) {
         if (-not $row -or $row.Name -in '_Total','Idle') { continue }
         $name = if ($Mac) { $row.Name } else { $row.Name -replace '#\d+$','' }
@@ -29,27 +35,48 @@ function ConvertTo-DefenderSample {
         if (-not $groups.ContainsKey($group)) {
             $groups[$group] = [ordered]@{ Group=$group; Cpu=0.0; MiB=0.0; IoMiBs=0.0; Count=0 }
         }
-        $g = $groups[$group]
-        $g.Count++
         $pct = if ($Cores -gt 0 -and $null -ne $row.PercentProcessorTime) { [double]$row.PercentProcessorTime / $Cores }
-        $mb = if ($null -ne $row.WorkingSet) { [double]$row.WorkingSet / 1MB }
-        $io = if ($null -ne $row.IOReadBytesPersec -and $null -ne $row.IOWriteBytesPersec) {
+        $mb = if ($null -ne $row.WorkingSet -and [double]$row.WorkingSet -ge 0 -and [double]$row.WorkingSet -lt [double]::PositiveInfinity) {
+            [double]$row.WorkingSet / 1MB
+        }
+        $io = if ($null -ne $row.IOReadBytesPersec -and $null -ne $row.IOWriteBytesPersec -and
+            [double]$row.IOReadBytesPersec -ge 0 -and [double]$row.IOWriteBytesPersec -ge 0) {
             ([double]$row.IOReadBytesPersec + [double]$row.IOWriteBytesPersec) / 1MB
         }
-        if ($null -ne $pct -and $pct -ge 0 -and $pct -le 100 -and $null -ne $g.Cpu) { $g.Cpu += $pct } else { $g.Cpu = $null }
-        if ($null -ne $mb -and $null -ne $g.MiB) { $g.MiB += $mb } else { $g.MiB = $null }
-        if ($null -ne $io -and $null -ne $g.IoMiBs) { $g.IoMiBs += $io } else { $g.IoMiBs = $null }
-        if ($isEngine -and $null -ne $pct -and $pct -le 100) { $engine = [double]$engine + $pct }
+        if ($null -ne $pct -and -not ($pct -ge 0 -and $pct -le 100)) { $pct=$null }
+        if ($null -ne $io -and $io -ge [double]::PositiveInfinity) { $io=$null }
+        $family=$null
+        if ($IncludeProcesses) {
+            $key=$group+'|'+$name
+            if (-not $families.ContainsKey($key)) {
+                $families.Add($key,[ordered]@{Name=$name;Group=$group;Cpu=0.0;MiB=0.0;IoMiBs=0.0;Count=0})
+            }
+            $family=$families[$key]
+            if (-not $Mac -and $row.PSObject.Properties['IDProcess'] -and $row.IDProcess -eq $PID) { $observer=$pct }
+        }
+        foreach ($g in $groups[$group],$family) {
+            if ($null -eq $g) {continue}
+            $g.Count++
+            if ($null -ne $pct -and $null -ne $g.Cpu) { $g.Cpu += $pct } else { $g.Cpu = $null }
+            if ($null -ne $mb -and $null -ne $g.MiB) { $g.MiB += $mb } else { $g.MiB = $null }
+            if ($null -ne $io -and $null -ne $g.IoMiBs) { $g.IoMiBs += $io } else { $g.IoMiBs = $null }
+        }
+        if ($isEngine) {
+            if ($null -ne $pct) { $engine = [double]$engine+$pct } else { $engineGap=$true }
+        }
         if ($Detail -and $null -ne $pct -and $pct -gt 0) {
             $top += [pscustomobject]@{ Name=$name; Group=$group; Cpu=[Math]::Round($pct,2); MiB=$mb; IoMiBs=$io }
         }
     }
-    foreach ($g in $groups.Values) {
+    $members=@($groups.Values)
+    if ($IncludeProcesses) { $members+=@($families.Values) }
+    foreach ($g in $members) {
         foreach ($k in 'Cpu','MiB','IoMiBs') {
             if ($null -ne $g[$k]) { $g[$k] = [Math]::Round($g[$k],3) }
         }
         if ($g.Cpu -gt 100) { $g.Cpu = $null }
     }
+    if ($engineGap) { $engine=$null }
     $av = $groups['Defender']
     $sample = [ordered]@{
         AtMs = $AtMs
@@ -68,6 +95,10 @@ function ConvertTo-DefenderSample {
         $sample.Groups = @($groups.Values | ForEach-Object { [pscustomobject]$_ } | Sort-Object Group)
         $sample.Top = @($top | Sort-Object Cpu -Descending | Select-Object -First 5)
     }
+    if ($IncludeProcesses) {
+        $sample.Processes=@($families.Values | ForEach-Object { [pscustomobject]$_ } | Sort-Object Group,Name -CaseSensitive)
+        $sample.ObserverCpu=if ($null -ne $observer) { [math]::Round($observer,3) } else { $null }
+    }
     [pscustomobject]$sample
 }
 
@@ -77,10 +108,11 @@ function Get-MsDefenderResourceSample {
         Read host CPU, memory and Defender process counters. Missing readings stay null.
     #>
     [CmdletBinding()]
-    param([switch]$Detail)
+    param([switch]$Detail,[switch]$IncludeProcesses)
+    if ($IncludeProcesses) { $Detail=$true }
     if ($PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS) {
         . (Join-Path $PSScriptRoot 'Mac.ps1')
-        return Get-MacDefenderSample -Detail:$Detail
+        return Get-MacDefenderSample -Detail:$Detail -IncludeProcesses:$IncludeProcesses
     }
     if ($env:OS -ne 'Windows_NT') { throw 'Resource sampling requires Windows or macOS.' }
     $query = @{ ErrorAction='Stop'; OperationTimeoutSec=5 }
@@ -89,28 +121,29 @@ function Get-MsDefenderResourceSample {
     try { $memory = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory @query } catch { Write-Verbose $_ }
     try {
         $params = @{ ClassName='Win32_PerfFormattedData_PerfProc_Process'; Property=@('Name','PercentProcessorTime','WorkingSet','IOReadBytesPersec','IOWriteBytesPersec') }
+        if ($IncludeProcesses) { $params.Property+='IDProcess' }
         if (-not $Detail) {
             $params.Filter = "Name LIKE 'MsMpEng%' OR Name LIKE 'Mp%' OR Name LIKE 'NisSrv%' OR Name LIKE 'MsSense%' OR Name LIKE 'Sense%' OR Name LIKE 'SecurityHealthService%'"
         }
         $processes = @(Get-CimInstance @params @query)
     } catch { Write-Verbose $_ }
-    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores ([Environment]::ProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail
+    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores ([Environment]::ProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
 }
 
 function Start-DefenderSampler {
-    param([int]$IntervalSeconds=2, [switch]$Detail)
+    param([int]$IntervalSeconds=2, [switch]$Detail, [switch]$IncludeProcesses)
     # The recording cmdlet blocks its caller. Prime the independent sampler before
     # timing and discard samples outside the final successful recording attempt.
     $job = Start-Job -ScriptBlock {
-        param($Source,$Interval,$Full)
+        param($Source,$Interval,$Full,$IncludeFamilies)
         $ErrorActionPreference = 'Stop'
         . $Source
         while ($true) {
             $clock = [Diagnostics.Stopwatch]::StartNew()
-            Get-MsDefenderResourceSample -Detail:$Full | ConvertTo-Json -Compress -Depth 6
+            Get-MsDefenderResourceSample -Detail:$Full -IncludeProcesses:$IncludeFamilies | ConvertTo-Json -Compress -Depth 6
             Start-Sleep -Milliseconds ([math]::Max(50, $Interval*1000 - [int]$clock.ElapsedMilliseconds))
         }
-    } -ArgumentList (Join-Path $PSScriptRoot 'Resources.ps1'),$IntervalSeconds,([bool]$Detail) -ErrorAction Stop
+    } -ArgumentList (Join-Path $PSScriptRoot 'Resources.ps1'),$IntervalSeconds,([bool]$Detail),([bool]$IncludeProcesses) -ErrorAction Stop
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($job.ChildJobs[0].Output.Count -eq 0 -and $job.State -in 'NotStarted','Running' -and $clock.Elapsed.TotalSeconds -lt 8) {
         Start-Sleep -Milliseconds 100

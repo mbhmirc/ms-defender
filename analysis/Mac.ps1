@@ -111,8 +111,9 @@ function ConvertFrom-MsDefenderMacSample {
         [Parameter(Mandatory)][ValidateRange(1,65536)][int]$Cores,
         [Parameter(Mandatory)][ValidateRange(1,3600000)][double]$ElapsedMs,
         [Parameter(Mandatory)][ValidateRange(1,253402300799999L)][long]$AtMs,
-        [switch]$Detail
+        [switch]$Detail,[switch]$IncludeProcesses
     )
+    if ($IncludeProcesses) { $Detail=$true }
     if ($Before.Length -gt 100000 -or $After.Length -gt 100000 -or $TopLines.Length -gt 10000) {
         throw 'Expected bounded macOS process and host samples.'
     }
@@ -171,7 +172,7 @@ function ConvertFrom-MsDefenderMacSample {
         $pairs=0
         foreach ($row in $processes) { $row.PercentProcessorTime=$null }
     }
-    $sample=ConvertTo-DefenderSample -AtMs $AtMs -Cores $Cores -Cpu $hostFrame.Cpu -Memory $hostFrame.Memory -Processes $processes -Detail:$Detail -Mac
+    $sample=ConvertTo-DefenderSample -AtMs $AtMs -Cores $Cores -Cpu $hostFrame.Cpu -Memory $hostFrame.Memory -Processes $processes -Detail:$Detail -Mac -IncludeProcesses:$IncludeProcesses
     if ($missingAv) { $sample.DefenderCpu=$null }
     if ($missingEngine) { $sample.EngineCpu=$null }
     $sample.DefenderMiB=if ($engineSeen -and -not $last.Malformed) { [math]::Round($avRss/1MB,3) } else { $null }
@@ -222,7 +223,7 @@ function Read-MacCounterText([string]$Path,[string]$Arguments) {
 }
 
 function Get-MacDefenderSample {
-    param([switch]$Detail)
+    param([switch]$Detail,[switch]$IncludeProcesses)
     $cpuInfo=@(Read-MacCounterText '/usr/sbin/sysctl' '-n hw.logicalcpu' | Where-Object { $_ -match '\S' })
     if ($cpuInfo.Count -ne 1 -or $cpuInfo[0] -notmatch '^[1-9][0-9]{0,4}$') { throw 'Cannot determine physical host capacity.' }
     $cores=[int]$cpuInfo[0]
@@ -237,5 +238,5 @@ function Get-MacDefenderSample {
     if (-not $top.Count -and -not $after.Count) { throw 'macOS counter sources are unavailable.' }
     if ($elapsed -lt 1) { throw 'Insufficient time between macOS process snapshots.' }
     $at=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
-    ConvertFrom-MsDefenderMacSample -TopLines $top -Before $before -After $after -AtMs $at -Cores $cores -ElapsedMs $elapsed -Detail:$Detail
+    ConvertFrom-MsDefenderMacSample -TopLines $top -Before $before -After $after -AtMs $at -Cores $cores -ElapsedMs $elapsed -Detail:$Detail -IncludeProcesses:$IncludeProcesses
 }
