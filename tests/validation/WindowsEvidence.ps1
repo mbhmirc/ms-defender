@@ -170,6 +170,70 @@ function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
     [pscustomobject]@{Matched=$true;Files=$files.Count;AnchorChecked=[bool]$ExpectedSha256;ManifestSha256=$digest}
 }
 
+# Match records by identity, not position. A deeper replay can reorder ties.
+# The audit displays time to hundredths of a millisecond and uses a whole
+# millisecond epoch. The ETL rows retain 100 ns offsets and durations.
+function Assert-ValidationRankCoverage($Report) {
+    $profile=$Report.ScanProfile
+    $generated=$Report.LoadEvidence
+    $replay=$Report.LoadReplay
+    if ($profile.Rows.Count -ne $profile.SourceRows -or
+        $generated.Examined -ne $Report.TopScanContexts.Count -or $generated.Examined -gt $profile.SourceRows -or
+        $Report.ReportMetadata.MinDurationMs -ne 0 -or $Report.TraceLink.ReplayMinDurationMs -ne 0 -or
+        $null -eq $profile.StartRemainderTicks -or $profile.StartRemainderTicks -notmatch '\A\d{1,4}\z') {
+        throw 'Missing ranked or replay rows, a nonzero filter or an incomplete trace clock.'
+    }
+    $required=@{}
+    $rankedIds=[Collections.Generic.HashSet[int]]::new()
+    foreach ($match in $generated.Matches) {
+        if ($match.Rank -notmatch '\A[1-9]\d{0,5}\z' -or $match.Rank -gt $generated.Examined -or -not $rankedIds.Add($match.Rank)) {
+            throw 'Invalid or duplicate audit rank.'
+        }
+        $original=$Report.TopScanContexts[$match.Rank-1]
+        if (-not $original.TargetPath -or ($original.TargetPath -split '[\\/]')[-1] -ne $match.File -or
+            $original.DurationMs -le 0 -or $original.DurationMs -ne $match.DurationMs -or
+            [long]$original.StartUnixMs-[long]$Report.ReportMetadata.RecordingStartUnixMs -ne $match.OffsetMs) {
+            throw 'A generated scan disagrees with its ranked audit row.'
+        }
+        $key=@($original.TargetPath,$original.ProcessPath,$original.ScanType,$original.StartUnixMs) -join [char]0
+        if (-not $required.ContainsKey($key)) { $required[$key]=[Collections.Generic.List[long]]::new() }
+        $required[$key].Add([long][math]::Round(10000.0*$original.DurationMs))
+    }
+    $seen=[Collections.Generic.HashSet[int]]::new()
+    $files=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $helpers=0
+    foreach ($hit in $replay.Matches) {
+        if ($hit.Rank -notmatch '\A[1-9]\d{0,5}\z' -or $hit.Rank -gt $profile.SourceRows -or -not $seen.Add($hit.Rank)) {
+            throw 'Invalid or duplicate replay rank.'
+        }
+        $row=$profile.Rows[$hit.Rank-1]
+        if ($row.State -ne 'Measured' -or -not $row.Target -or ($row.Target -split '[\\/]')[-1] -ne $hit.File -or
+            $row.DurationMs -le 0 -or $hit.DurationMs -ne $row.DurationMs -or
+            $null -eq $row.OffsetMs -or $hit.OffsetMs -ne $row.OffsetMs -or $hit.Helper -isnot [bool]) {
+            throw 'A generated replay match disagrees with the ETL row.'
+        }
+        [void]$files.Add(($row.Target.Replace('/','\') -replace '^\\\\\?\\',''))
+        if ($hit.Helper) { $helpers++ }
+        $startTicks=[long][math]::Round($row.OffsetMs*10000.0)+[long]$profile.StartRemainderTicks
+        $started=[long]$profile.StartUnixMs+[long][math]::Floor($startTicks/10000.0)
+        $key=@($row.Target,$row.Process,$row.Type,$started) -join [char]0
+        if (-not $required.ContainsKey($key)) {continue}
+        $durations=$required[$key]
+        $ticks=[long][math]::Round(10000.0*$row.DurationMs)
+        # Half of one audit rounding unit. Consume each ranked observation once.
+        for ($i=0;$i -lt $durations.Count;$i++) {
+            if ([math]::Abs($ticks-$durations[$i]) -le 50) {
+                $durations.RemoveAt($i)
+                if (-not $durations.Count) { $required.Remove($key) }
+                break
+            }
+        }
+    }
+    if ($required.Count -or $helpers -ne $replay.HelperScans -or $files.Count -ne $replay.DistinctFiles) {
+        throw 'The deeper replay does not account for the original matches, helper or distinct file count.'
+    }
+}
+
 function Get-ValidationCapture($Report,[string]$Mode,[bool]$Custom) {
     $meta=$Report.ReportMetadata
     $generated=$Report.LoadEvidence
@@ -189,7 +253,12 @@ function Get-ValidationCapture($Report,[string]$Mode,[bool]$Custom) {
         $generated.MatchedCount -ne $generated.Matches.Count -or $generated.MatchedCount -gt $generated.Examined) {
         throw 'Generator activity or matching ranked scan evidence is missing.'
     }
-    if ($replay.Examined -ne $profile.SourceRows -or $replay.MatchedCount -lt 1 -or
+    if ($profile.Coverage -notin 'All reported rows','Partial','Limit reached','Ranked sample' -or
+        $profile.Unknown -lt 0 -or $profile.Measured -lt 0 -or $profile.Skipped -lt 0 -or
+        ($null -ne $profile.ReportedTotal -and $profile.ReportedTotal -lt $profile.SourceRows) -or
+        ($null -ne $profile.ReportedSkipped -and ($profile.ReportedSkipped -lt $profile.Skipped -or
+            ($null -ne $profile.ReportedTotal -and $profile.ReportedSkipped -gt ($profile.ReportedTotal-$profile.Measured)))) -or
+        $replay.Examined -ne $profile.SourceRows -or $replay.MatchedCount -lt $generated.MatchedCount -or
         $replay.MatchedCount -ne $replay.Matches.Count -or $replay.MatchedCount -gt $profile.Measured -or
         $replay.DistinctFiles -lt 1 -or $replay.DistinctFiles -gt $generated.Files -or
         $replay.DistinctFiles -gt $replay.MatchedCount -or $replay.HelperScans -gt $replay.MatchedCount -or
@@ -198,6 +267,7 @@ function Get-ValidationCapture($Report,[string]$Mode,[bool]$Custom) {
             ($null -ne $profile.ReportedSkipped -and $profile.ReportedSkipped -ne $profile.Skipped)))) {
         throw 'The scan sample or replay counts disagree.'
     }
+    Assert-ValidationRankCoverage $Report
     [pscustomobject]@{
         Mode=$Mode;CustomScan=$Custom;ScanElapsedMs=$null;Seconds=$meta.RecordDuration
         Generated=$generated.Files;Children=$generated.Children;OverlapMs=$generated.OverlapMs;Cleaned=$generated.CleanupVerified

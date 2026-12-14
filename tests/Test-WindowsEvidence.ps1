@@ -87,18 +87,45 @@ foreach ($alter in @(
     Expect-Rejected {Get-ValidationResponse $sample ('a'*64)} 'reject mismatched saved response'
 }
 function New-SampleCapture {
+    # Two distinct files, three measured visits. Rank numbers can move
+    # between replays when an equal-duration tie is resolved differently.
+    $epoch=1772725200000L
+    $rows=@(foreach ($i in 1..10) {
+        $leaf=if ($i -eq 1) {'alpha.dat'} else {'beta.dat'}
+        [pscustomobject]@{
+            Target="C:\Example\$leaf";Process='C:\Tools\Builder.exe';Type='Real-time';Skip='Not skipped'
+            State=if ($i -le 7) {'Measured'} else {'Skipped'}
+            OffsetMs=(10*$i-0.2345);DurationMs=if ($i -le 3) {17.0187} else {1}
+        }
+    })
+    $ranked=@(foreach ($i in 1..5) {
+        $r=$rows[$i-1]
+        [pscustomobject]@{
+            TargetPath=$r.Target;ProcessPath=$r.Process;ScanType=$r.Type;SkipReason=$r.Skip
+            StartUnixMs=$epoch+10*$i;DurationMs=[math]::Round($r.DurationMs,2)
+        }
+    })
+    $matches=@(foreach ($i in 1..2) {
+        [pscustomobject]@{Rank=$i;File=($ranked[$i-1].TargetPath -split '\\')[-1];DurationMs=17.02;OffsetMs=10*$i}
+    })
+    $replayed=@(foreach ($i in 1..3) {
+        $r=$rows[$i-1]
+        [pscustomobject]@{Rank=$i;File=($r.Target -split '\\')[-1];DurationMs=$r.DurationMs;OffsetMs=$r.OffsetMs;Helper=($i -eq 1)}
+    })
     [pscustomobject]@{
-        ReportMetadata=[pscustomobject]@{SyntheticWorkload=$true;ExclusionValidation=$false;RecordingSha256='f'*64;RecordDuration=30;RealTimeProtection=$true}
-        TraceLink=[pscustomobject]@{Method='Recording SHA-256';RecordingSha256='f'*64;SamplesInTrace=15}
+        TopScanContexts=$ranked
+        ReportMetadata=[pscustomobject]@{SyntheticWorkload=$true;ExclusionValidation=$false;RecordingSha256='f'*64;RecordDuration=30;RealTimeProtection=$true;RecordingStartUnixMs=$epoch;MinDurationMs=0}
+        TraceLink=[pscustomobject]@{Method='Recording SHA-256';RecordingSha256='f'*64;SamplesInTrace=15;ReplayMinDurationMs=0}
         ExclusionSuggestions=@()
         LoadEvidence=[pscustomobject]@{
             InventorySha256='e'*64;Mode='Mixed';Files=9;Children=2;OverlapMs=28315;CleanupVerified=$true
-            CustomScan=$false;Examined=5;MatchedCount=2;Matches=@(1,2)
+            CustomScan=$false;Examined=5;MatchedCount=2;Matches=$matches
         }
         LoadReplay=[pscustomobject]@{
-            InventorySha256='e'*64;MatchedCount=3;Examined=10;DistinctFiles=2;HelperScans=1;Matches=@(1,2,3)
+            InventorySha256='e'*64;MatchedCount=3;Examined=10;DistinctFiles=2;HelperScans=1;Matches=$replayed
         }
         ScanProfile=[pscustomobject]@{
+            Rows=$rows;StartUnixMs=$epoch;StartRemainderTicks=2345
             SourceRows=10;ReportedTotal=10;Measured=7;Skipped=3;Unknown=0;ReportedSkipped=3
             Coverage='All reported rows';BusyMs=120.75;P95Ms=19.75;PeakParallel=2;TotalMs=150.59
         }
@@ -119,6 +146,23 @@ foreach ($alter in @(
     {$sample.LoadReplay.DistinctFiles=5},
     {$sample.LoadReplay.InventorySha256='c'*64},
     {$sample.ScanProfile.Unknown=1},
+    {$sample.ScanProfile.ReportedTotal=9;$sample.ScanProfile.Coverage='Count mismatch'},
+    {$sample.ScanProfile.ReportedTotal=9;$sample.ScanProfile.Coverage='Partial'},
+    {$sample.ScanProfile.ReportedTotal=11;$sample.ScanProfile.ReportedSkipped=2;$sample.ScanProfile.Coverage='Partial'},
+    {$sample.ScanProfile.Coverage='not reported'},
+    {$sample.ScanProfile.Unknown=-1;$sample.ScanProfile.Measured=8},
+    {$sample.LoadReplay.Matches=$sample.LoadReplay.Matches[0..0];$sample.LoadReplay.MatchedCount=1;$sample.LoadReplay.DistinctFiles=1},
+    {$sample.LoadReplay.Matches[1].Rank=1},
+    {$sample.LoadEvidence.Matches[0].Rank=2},
+    {$sample.ScanProfile.Rows[1].Target='C:\Other\beta.dat'},
+    {$sample.ScanProfile.Rows[1].Process='C:\Other\Builder.exe'},
+    {$sample.ScanProfile.Rows[1].State='Skipped'},
+    {$sample.TopScanContexts[0].StartUnixMs++},
+    {$sample.TopScanContexts[0].DurationMs+=0.01;$sample.LoadEvidence.Matches[0].DurationMs+=0.01},
+    {$sample.LoadReplay.Matches[1].OffsetMs+=1},
+    {$sample.LoadReplay.Matches[1].DurationMs+=0.1},
+    {$sample.LoadReplay.HelperScans=0},
+    {$sample.TraceLink.ReplayMinDurationMs=1},
     {$sample.TraceLink.Method='Ranked scan match'},
     {$sample.TraceLink.RecordingSha256='b'*64}
 )) {
@@ -126,6 +170,17 @@ foreach ($alter in @(
     . $alter
     Expect-Rejected {Get-ValidationCapture $sample 'Mixed' $false} 'reject unverified activity'
 }
+$sample=New-SampleCapture
+$sample.ScanProfile.Rows[0],$sample.ScanProfile.Rows[1]=$sample.ScanProfile.Rows[1],$sample.ScanProfile.Rows[0]
+$sample.LoadReplay.Matches[0].Rank=2
+$sample.LoadReplay.Matches[1].Rank=1
+$changed=Get-ValidationCapture $sample 'Mixed' $false
+Check-Window ($changed.Ranked -eq 2) 'matching by identity tolerates a change in rank'
+$sample.ScanProfile.Coverage='Partial'
+$sample.ScanProfile.ReportedTotal=12
+$sample.ScanProfile.ReportedSkipped=5
+$partial=Get-ValidationCapture $sample 'Mixed' $false
+Check-Window ($partial.Coverage -eq 'Partial') 'known partial sample with consistent totals'
 $sample=New-SampleCapture
 $sample.LoadEvidence.CustomScan=$true
 $custom=Get-ValidationCapture $sample 'Mixed' $true
