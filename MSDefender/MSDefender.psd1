@@ -25,6 +25,7 @@
         'Export-MsDefenderDiagnostics'
         'Import-MsDefenderFirewallLog'
         'Get-MsDefenderFirewallEvent'
+        'Get-MsDefenderFirewallRule'
         'Invoke-MsDefenderFleet'
         'Import-MsDefenderRecording'
         'Import-MsDefenderPerformanceReport'

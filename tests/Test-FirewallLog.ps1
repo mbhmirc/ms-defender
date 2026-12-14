@@ -235,7 +235,7 @@ foreach ($redact in $true,$false) {
             Confirm-Firewall ($idx -gt 0) "include $name"
             $part=Read-FirewallPart "xl/worksheets/sheet$idx.xml"
             Confirm-Firewall ($part.worksheet.sheetData.row.Count -eq $sheets[$name]+1) "record count in $name"
-            if ($redact) { Confirm-Firewall ($part.InnerText -notmatch $privatePattern) "redact $name" }
+            if ($redact) { Confirm-Firewall ($part.DocumentElement.InnerText.Length -gt 0 -and $part.DocumentElement.InnerText -notmatch $privatePattern) "redact $name" }
         }
     } finally { $archive.Dispose() }
 }

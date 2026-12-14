@@ -2155,6 +2155,73 @@ def insights(page, root):
             expect(page.locator("#message")).to_contain_text("Invalid firewall")
         page.locator("#files").set_input_files(str(root / "firewall-combined.json"))
         expect(page.get_by_label("Active report")).to_have_value("1")
+    page.goto((root / "firewall-rules.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Endpoint")
+    page.get_by_role("button", name="Firewall rules",exact=True).click()
+    expect(page.locator("h1")).to_have_text("Firewall rules")
+    expect(page.locator("main")).to_contain_text("Incomplete")
+    listing=page.get_by_role("table", name="Rule inventory", exact=True)
+    rule_panel=listing.locator("xpath=ancestor::section[1]")
+    expect(listing).to_contain_text("Client entry")
+    expect(listing).to_contain_text("80, 443")
+    expect(listing).to_contain_text("Ambiguous")
+    expect(page.get_by_role("table", name="Policy reads", exact=True)).to_contain_text("Unavailable")
+    pairs=page.get_by_role("table", name="Store comparison", exact=True)
+    expect(pairs.locator("tbody tr")).to_have_count(8)
+    expect(pairs).to_contain_text("Active only")
+    expect(pairs).to_contain_text("RemotePort")
+    pairs.get_by_role("button", name="idA", exact=True).first.click()
+    expect(page.locator("dialog")).to_contain_text("Block")
+    expect(page.locator("dialog")).to_contain_text("Allow")
+    page.keyboard.press("Escape")
+    assert page.evaluate("window.injected") is None
+    rule_panel.get_by_label("Store",exact=True).select_option("ActiveStore")
+    expect(listing.locator("tbody tr")).to_have_count(8)
+    rule_panel.get_by_label("Listed profile",exact=True).select_option("Public")
+    expect(listing.locator("tbody tr")).to_have_count(0)
+    rule_panel.get_by_label("Listed profile",exact=True).select_option("Public + Any")
+    expect(listing.locator("tbody tr")).to_have_count(7)
+    rule_panel.get_by_label("Listed profile",exact=True).select_option("Private")
+    rule_panel.get_by_label("Name or program",exact=True).fill("SAMPLE.EXE")
+    rule_panel.get_by_label("Enabled",exact=True).select_option("True")
+    rule_panel.get_by_label("Direction",exact=True).select_option("Inbound")
+    rule_panel.get_by_label("Action",exact=True).select_option("Block")
+    expect(listing.locator("tbody tr")).to_have_count(1)
+    listing.get_by_role("button", name="Client entry", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("192.0.2.0/24")
+    expect(page.locator("dialog")).to_contain_text("Unavailable")
+    page.keyboard.press("Escape")
+    with page.expect_download() as downloaded_rules:
+        rule_panel.get_by_role("button", name="CSV",exact=True).click()
+    with open(downloaded_rules.value.path(),encoding="utf-8-sig",newline="")as src:
+        saved_rules=list(csv.DictReader(src))
+    assert len(saved_rules)==1 and saved_rules[0]["InstanceId"]=="idA" and saved_rules[0]["ServiceStatus"]=="Unavailable"
+    rule_panel.get_by_role("button", name="Reset").click()
+    rule_panel.get_by_label("Name or program",exact=True).fill("*")
+    expect(listing.locator("tbody tr")).to_have_count(0)
+    for fault in ["store","order","extra","unknown","kind","count","label","shape","null","time","copy","manual","marker"]:
+        policy=json.loads((root / "firewall-rules.json").read_text(encoding="utf-8-sig"))
+        table=policy["FirewallPolicy"]["Tables"][0]
+        if fault=="store":table["Store"]="Bad"
+        if fault=="order":policy["FirewallPolicy"]["Tables"].reverse()
+        if fault=="extra":table["Rows"][0]["Coverage"]="Good"
+        if fault=="unknown":table["State"]="Unavailable"
+        if fault=="kind":table["Kind"]="Other"
+        if fault=="count":table["Count"]=False
+        if fault=="label":table["Rows"][0]["DisplayName"]="line\nbreak"
+        if fault=="shape":table["Rows"][0]["DisplayName"]=[1]
+        if fault=="null":table["Rows"]=None
+        if fault=="time":table["ReadUtc"]="2025-02-29 12:00:00"
+        if fault=="copy":policy["Endpoint"]["FirewallRules"]=[]
+        if fault=="manual":policy["FirewallPolicy"]["Rows"]=[]
+        if fault=="marker":del policy["ReportMetadata"]["FirewallRules"]
+        page.locator("#files").set_input_files({"name":"fw.json","mimeType":"application/json","buffer":json.dumps(policy).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid firewall policy")
+    page.locator("#files").set_input_files(str(root / "firewall-rules.json"))
+    expect(page.get_by_label("Active report")).to_have_value("1")
+    expect(page.locator("h1")).to_have_text("Endpoint")
+    expect(page.locator("#message")).to_be_hidden()
     page.goto((root / "stream.html").as_uri())
     expect(page.locator("h1")).to_have_text("Scan stream")
     expect(page.locator(".metrics")).to_contain_text("43.75 ms")

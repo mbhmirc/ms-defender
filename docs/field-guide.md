@@ -463,6 +463,27 @@ As a separate option, `Get-MsDefenderVersionReference -FromMicrosoft` sends one 
 
 **Published version comparison** and the `VersionReference` worksheet compare the last covered reading or the single snapshot with each published number. **Older** and **Newer** indicate numeric order only. A missing first reading still permits a covered end reading for this comparison. The observation remains incomplete. An absent end, an invalid time window or conflicting values give **Unknown**. Release channels and rollout dates can differ. The page supplies no time zone for its release time. The separate read time records when the command read the file or response. The SHA-256 digest identifies those bytes. It cannot authenticate a saved page or an edited report. Redaction omits the version details, and endpoint-only reports remain private.
 
+## Windows Firewall rule inventory
+
+Use the optional `-IncludeFirewallRules` switch for the local [active and persistent policy stores](https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallrule?view=windowsserver2025-ps). The active store combines applicable policy. The persistent store contains locally persisted rules. Either may include disabled rules. The query reads the two stores separately. The report records each table's start time in UTC, elapsed milliseconds and read status.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\rule-review'
+$review = Export-MsDefenderDiagnostics -OutputPath $out -IncludeFirewallRules
+Get-MsDefenderFirewallRule -ReportPath $review.JsonReport -Store ActiveStore -Direction Inbound -Enabled True
+Get-MsDefenderFirewallRule -ReportPath $review.JsonReport -Profile Private -IncludeAnyProfile -Search 'client'
+Get-MsDefenderFirewallRule -ReportPath $review.JsonReport -Coverage Partial
+Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath (Join-Path $out 'rules.xlsx')
+```
+
+Open **Firewall rules** and select a display name to inspect its fields. A filter joins to a rule only when its identifier is unique in the same store. The view separates [port and protocol](https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallportfilter?view=windowsserver2025-ps), [application](https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallapplicationfilter?view=windowsserver2025-ps), address, service, interface and interface type records. **Complete** means that all six links and the core controls were present. Blank values remain unknown. The reader never fills an absent filter with `Any`. **Policy reads** counts ambiguous and unused rows, including missing identifiers.
+
+Name or program search uses literal text. Profile filters match explicit names in a list. Select **Private + Any** or use `-Profile Private -IncludeAnyProfile` to include entries marked `Any`. This is a label filter. It cannot determine which rule decided a packet.
+
+**Store comparison** pairs unique IDs and shows fields whose recorded values differ. Controls cover enabled state, direction, action, profile and edge traversal. Conditions cover comparable linked fields. Program, label and runtime differences are listed separately because raw and resolved paths, display strings and enforcement state can differ. The two stores are distinct sources. Differences alone cannot establish who changed a rule or when.
+
+The saved report contains the original selected table fields. Reopening derives joins and comparisons again. Collection accepts up to 10,000 rows per table, 4,096 characters per field and 16,777,216 characters in total. The report marks unavailable, unsupported or oversized tables. Windows does not expose every AppContainer network isolation rule through these cmdlets. The report does not simulate packet processing. Store the files outside OneDrive and the repository. Diagnostics include private program, service, address and policy data and have no redacted export.
+
 ## Windows Firewall traffic
 
 For **Firewall logs**, use saved local files or read existing logs configured in the active policy store. The reader opens files for reading only. It never requests a logging or protection change. Use a private folder outside the repository and OneDrive.

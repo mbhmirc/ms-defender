@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -72,6 +72,12 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['FirewallPolicy'] -or (Test-VersionField $report.ReportMetadata FirewallRules)) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        . (Join-Path $PSScriptRoot '../analysis/FirewallRules.ps1')
+        try { $null=Get-DefenderFirewallRuleViews $report }
+        catch { throw "Invalid firewall policy. $($_.Exception.Message)" }
     }
     if ($fields['FirewallLog'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Firewall' -or
         (Test-VersionField $report.ReportMetadata FirewallOrigin)) {
@@ -459,7 +465,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
@@ -474,10 +480,12 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }
+    $fields=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/FirewallRules.json'))
+    $code=$code.Replace('/*@@FIREWALL_RULE_FIELDS@@*/[]',$fields.Trim().Replace("`r`n","`n"))
     $markers=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/BuildPatterns.json'))
     $code=$code.Replace('/*@@BUILD_RULES@@*/{}',$markers.Trim().Replace("`r`n","`n"))
     $rules=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/Configuration.json'))

@@ -63,7 +63,7 @@ function Select-DefenderFields {
 }
 
 function Get-DefenderEndpointEvidence {
-    param($Status,$Preferences,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,$FirewallEvidence)
+    param($Status,$Preferences,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,$FirewallEvidence,[switch]$FullFirewallPolicy)
     $available=Select-DefenderFields $Status @(
         'AMProductVersion','AMEngineVersion','AMServiceVersion','AMRunningMode','AMServiceEnabled','AntivirusEnabled',
         'AntispywareEnabled','NISEnabled','NISEngineVersion','NISSignatureVersion','AntivirusSignatureVersion',
@@ -150,17 +150,19 @@ function Get-DefenderEndpointEvidence {
     try {
         $result.Firewall=@(Get-NetFirewallProfile -ErrorAction Stop | Select-Object Name,Enabled,DefaultInboundAction,DefaultOutboundAction,LogAllowed,LogBlocked,LogFileName)
     } catch { $missing.Add('Firewall profiles') }
-    try {
-        $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop | Select-Object -First ($Limit+1))
-        $result.FirewallRulesTruncated=$rules.Count -gt $Limit
-        $result.FirewallRules=@(foreach ($rule in ($rules | Select-Object -First $Limit)) {
-            $port=$rule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
-            $app=$rule | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue
-            [pscustomobject]@{Name=$rule.DisplayName; Direction=[string]$rule.Direction; Enabled=[string]$rule.Enabled
-                Action=[string]$rule.Action; Profile=[string]$rule.Profile; Protocol=Get-Prop $port 'Protocol'
-                LocalPort=Get-Prop $port 'LocalPort'; RemotePort=Get-Prop $port 'RemotePort'; Program=Get-Prop $app 'Program'}
-        })
-    } catch { $missing.Add('Firewall rules') }
+    if (-not $FullFirewallPolicy) {
+        try {
+            $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop | Select-Object -First ($Limit+1))
+            $result.FirewallRulesTruncated=$rules.Count -gt $Limit
+            $result.FirewallRules=@(foreach ($rule in ($rules | Select-Object -First $Limit)) {
+                $port=$rule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
+                $app=$rule | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue
+                [pscustomobject]@{Name=$rule.DisplayName; Direction=[string]$rule.Direction; Enabled=[string]$rule.Enabled
+                    Action=[string]$rule.Action; Profile=[string]$rule.Profile; Protocol=Get-Prop $port 'Protocol'
+                    LocalPort=Get-Prop $port 'LocalPort'; RemotePort=Get-Prop $port 'RemotePort'; Program=Get-Prop $app 'Program'}
+            })
+        } catch { $missing.Add('Firewall rules') }
+    }
     try {
         $preview=if ($FirewallEvidence) {
             Get-DefenderFirewallPreview -FirewallEvidence $FirewallEvidence -Limit $Limit
@@ -185,6 +187,9 @@ function Export-MsDefenderDiagnostics {
     .SYNOPSIS
         Snapshot the local endpoint without starting ETW or altering settings.
         Optionally include policy metadata from an existing Purview PowerShell session.
+    .PARAMETER IncludeFirewallRules
+        Read the local active and persistent rule stores with their port,
+        program, address, service and interface conditions. No settings change.
     .PARAMETER IncludeFirewallLog
         Read existing local firewall logs referenced by the active policy store.
         This does not enable logging. Save private reports outside the checkout.
@@ -196,12 +201,17 @@ function Export-MsDefenderDiagnostics {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$OutputPath,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,
-        [switch]$IncludePurview,[switch]$IncludeMitigations,[switch]$IncludeFirewallLog,[ValidateNotNull()]$VersionReference)
+        [switch]$IncludePurview,[switch]$IncludeMitigations,[switch]$IncludeFirewallLog,[switch]$IncludeFirewallRules,[ValidateNotNull()]$VersionReference)
     if ($PSBoundParameters.ContainsKey('VersionReference')) { Assert-DefenderVersionReference $VersionReference }
     $additional=@{}
-    if ($IncludeFirewallLog) {
+    $private=$IncludeFirewallLog -or $IncludeFirewallRules
+    if ($private) {
         $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
-        $additional.FirewallEvidence=Get-DefenderFirewallEvidence $null $true
+        if ($IncludeFirewallRules) {
+            $additional.FullFirewallPolicy=$true
+            $policy=Get-DefenderFirewallPolicy
+        }
+        if ($IncludeFirewallLog) { $additional.FirewallEvidence=Get-DefenderFirewallEvidence $null $true }
         $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
     }
     $status=Get-MpComputerStatus -ErrorAction Stop
@@ -229,7 +239,11 @@ function Export-MsDefenderDiagnostics {
     if ($IncludeFirewallLog) {
         $report.ReportMetadata | Add-Member NoteProperty FirewallOrigin 'Active profiles'
         $report | Add-Member NoteProperty FirewallLog $additional.FirewallEvidence
-        $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
     }
-    Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics' -Compact:$IncludeFirewallLog -PrivateOutput:$IncludeFirewallLog
+    if ($IncludeFirewallRules) {
+        $report.ReportMetadata | Add-Member NoteProperty FirewallRules 'Local stores'
+        $report | Add-Member NoteProperty FirewallPolicy $policy
+    }
+    if ($private) { $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot }
+    Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics' -Compact:$private -PrivateOutput:$private
 }

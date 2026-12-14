@@ -47,6 +47,9 @@ function Write-DefenderWorkbookData {
     }
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
+        FirewallRuleSources=@('Store','Kind','State','ReadUtc','ElapsedMs','Count','MissingId','Ambiguous','Linked','Unmatched','Unresolved')
+        FirewallRules=@('Store','Ordinal','InstanceId','Name','DisplayName','Enabled','Direction','Action','Profile','Protocol','LocalPort','RemotePort','Program','Coverage','DisplayGroup','PrimaryStatus','EnforcementStatus','EdgeTraversalPolicy','PolicyStoreSource','PolicyStoreSourceType','StatusCode','IcmpType','DynamicTarget','Package','LocalAddress','RemoteAddress','Service','InterfaceAlias','InterfaceType','RuleStatus','PortStatus','ApplicationStatus','AddressStatus','ServiceStatus','InterfaceStatus','InterfaceTypeStatus')
+        FirewallRulePairs=@('InstanceId','Relation','ActiveOrdinal','PersistentOrdinal','Coverage','Controls','Conditions','Program','Labels','Runtime')
         FirewallSources=@('SourceId','File','Profiles','Status','DuplicateOf','Bytes','Sha256','Lines','Comments','BlankLines','Records','Rejected','LossMarkers')
         FirewallHeaders=@('SourceId','Line','Kind','Value')
         FirewallRecords=@('SourceId','Line','LayoutLine','Timestamp','Clock','Action','Protocol','SourceIp','DestinationIp','SourcePort','DestinationPort','PacketBytes','TcpFlags','TcpSyn','TcpAck','TcpWin','IcmpType','IcmpCode','Info','Direction','Pid')
@@ -328,6 +331,7 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
+        FirewallRuleSources='PolicyStores';FirewallRules='PolicyStores';FirewallRulePairs='PolicyStores'
         VersionChecks='Versions';VersionChanges='Versions';VersionReference='Release'
         BuildSummary='Build';BuildFolders='Build';BuildProcesses='Build';BuildMembers='Build';BuildOmissions='Build'
         MitigationPolicy='HasPolicy';MitigationSettings='HasPolicy'
@@ -356,6 +360,7 @@ function Write-DefenderWorkbookData {
         }
         @{
             Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
+            PolicyStores=if ((Get-Prop $report FirewallPolicy) -and -not $Redact) { Get-DefenderFirewallRuleViews $report } else { $null }
             Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build;Versions=$versions
             Session=if ((Get-Prop $activity Metric) -ceq 'Session') { $activity } else { $null }
             Release=if (-not $Redact) { Get-ConfigurationSection $report VersionReference } else { $null }
@@ -390,6 +395,9 @@ function Write-DefenderWorkbookData {
         $bundle=$Context.Bundle
         $cab=$Context.Cab
         switch ($Name) {
+            FirewallRuleSources { $Context.PolicyStores.Sources }
+            FirewallRules { $Context.PolicyStores.Rows }
+            FirewallRulePairs { $Context.PolicyStores.Comparisons }
             VersionChecks { $Context.Versions.Rows }
             VersionReference { Get-DefenderVersionRelation $Context.Versions $Context.Release }
             VersionChanges {

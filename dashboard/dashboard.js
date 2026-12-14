@@ -16,6 +16,7 @@
   }
   const paths = {
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    firewallrules:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h4',
     firewall:'M3 4h18v16H3z M3 9h18 M3 15h18 M10 4v5 M15 9v6 M9 15v5',
     mdatp:'M3 5h14 M3 11h10 M3 17h6 M20 4v2 M16 10v2 M12 16v2',
     watch:'M4 4v16h17 M6 13h3l3-7 4 11 2-5h4',
@@ -174,10 +175,10 @@
     const results=el('span','muted');
     results.setAttribute('aria-live','polite');
     let page=0, sortBy=sort, direction=desc?-1:1, active=[];
-    const fields=filters.map(([label,fn,initial])=>{
-      const values=[...new Set(rows.map(r=>text(fn(r))))].sort(collator.compare);
+    const fields=filters.map(([label,fn,initial,choices,matches])=>{
+      const values=choices||[...new Set(rows.map(r=>text(fn(r))))].sort(collator.compare);
       const control=select(label,[['','All '+label.toLowerCase()],...values.map(v=>[v,v])],initial||'',reset);
-      return {control,fn};
+      return {control,fn,matches};
     });
     const inputs=(options.inputs||[]).map(([label,matches])=>{
       const control=el('input');
@@ -213,7 +214,7 @@
     function update(){
       const needle=search.value.toLowerCase().trim();
       const queries=inputs.map(f=>[f.matches,f.control.value.toLowerCase().trim()]).filter(pair=>pair[1]);
-      active=rows.filter(row=>(!queries.length||queries.every(([matches,q])=>matches(row,q)))&&fields.every(({control,fn})=>!control.value||control.value===text(fn(row))) &&
+      active=rows.filter(row=>(!queries.length||queries.every(([matches,q])=>matches(row,q)))&&fields.every(({control,fn,matches})=>!control.value||(matches?matches(row,control.value):control.value===text(fn(row)))) &&
         (!needle||cols.some(c=>lower(c.value(row)).includes(needle))||lower(row).includes(needle)));
       headers.forEach(([th,b],i)=>{
         if (sortBy===i) th.setAttribute('aria-sort',direction===1?'ascending':'descending');
@@ -270,7 +271,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',firewallrules:'Firewall rules',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -351,7 +352,7 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,firewallrules:showFirewallRules,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -377,6 +378,7 @@
   /*@@REGISTRY@@*/
   /*@@OPERATIONALLOG@@*/
   /*@@JOURNAL@@*/
+  /*@@FIREWALLRULES@@*/
   /*@@FIREWALL@@*/
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
@@ -839,7 +841,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp','FirewallLog'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp','FirewallLog','FirewallPolicy'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -895,6 +897,8 @@
     if(report.SupportBundle?.Inspection?.Journals!==undefined&&!validArchiveJournals(report))throw Error('Invalid journal index.');
     check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
+    if((Object.hasOwn(report,'FirewallPolicy')||Object.keys(report.ReportMetadata).some(k=>k.toLowerCase()==='firewallrules'))&&
+        !firewallRules(report))throw Error('Invalid firewall policy. Check the store labels and source records.');
     if((Object.hasOwn(report,'FirewallLog')||String(report.ReportMetadata.Kind).toLowerCase()==='firewall'||
         Object.keys(report.ReportMetadata).some(k=>k.toLowerCase()==='firewallorigin'))&&!validFirewall(report))
       throw Error('Invalid firewall log. Check fields, source coverage and totals.');
