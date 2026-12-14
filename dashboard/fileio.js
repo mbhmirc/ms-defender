@@ -5,6 +5,7 @@
   const ioOutcomes=['Success','Information','Warning','Error'];
   const ioTime=x=>number(x)==null?'—':fmt(x,3)+' µs';
   const ioRatio=x=>number(x)==null?'—':fmt(x,3)+'×';
+  const ioDisplay=x=>typeof x==='string'&&/^\s+$/.test(x)?'Whitespace ('+x.length+')':text(x);
   const ioUs=(label,key)=>col(label,key,ioTime,true,'',label+' (µs)');
   function ioKey(x,kind) {
     return kind==='Process'?x.ProcessName:kind==='File'?x.Path:x[kind];
@@ -27,9 +28,20 @@
     if(path.length<=root) return input;
     return path.slice(0,Math.max(root,path.lastIndexOf('\\')))||input;
   }
-  function ioExtension(path) {
+  function ioExtensionMatches(path,value) {
     const slash=Math.max(path.lastIndexOf('\\'),path.lastIndexOf('/')),dot=path.lastIndexOf('.');
-    return dot>slash&&dot<path.length-1?path.slice(dot).toLowerCase():'(no extension)';
+    if(dot<=slash||dot===path.length-1) return value==='(no extension)';
+    const suffix=path.slice(dot);
+    if(!/[^\x00-\x7f]/.test(suffix)) return suffix.toLowerCase()===value;
+    // Invariant .NET casing is by code point, with no word-final sigma
+    // or dotted-I expansion. Older Windows tables may preserve a letter.
+    const expected=Array.from(value);
+    let at=0;
+    for(const c of suffix) {
+      const actual=expected[at++],lower=c==='\u0130'?c:c.toLowerCase();
+      if(actual!==lower&&!(c.charCodeAt(0)>127&&c===actual)) return false;
+    }
+    return at===expected.length;
   }
   function ioStamp(value) {
     const m=typeof value==='string'&&/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?Z$/.exec(value);
@@ -63,7 +75,7 @@
       const row=rows[i];
       if(!uint(row.DurationUs,86400000000)||row.Ordinal!==i+1||!uint(row.ProcessId,2147483647)||
          !string(row.Path,32768)||!string(row.ProcessName,2048)||row.Directory!==ioDirectory(row.Path)||
-         !string(row.Extension,32768)||row.Extension!==ioExtension(row.Path)||
+         !string(row.Extension,32768)||!ioExtensionMatches(row.Path,row.Extension)||
          typeof row.StatusCode!=='string'||!/^0x[0-9A-F]{8}$/.test(row.StatusCode)||ioOutcomes[Number(row.StatusCode)>>>30]!==row.Status||
          !ioOperations.includes(row.Operation)||!ioStamp(row.Utc)) return false;
       if(native?(!uint(row.OffsetTicks)||!uint(row.DurationTicks,864000000000)||Math.floor(row.DurationTicks/10)!==row.DurationUs):
@@ -194,7 +206,7 @@
       comparison?.dispose?.();
       const data=io.Groups.filter(g=>g.Dimension===dimension);
       groups=grid('Latency by group',data,[
-        openCol(dimension,'Key',selectGroup,'path'),numCol('Operations','Requests'),ioUs('Total','TotalUs'),
+        col(dimension,'Key',(k,g)=>button(ioDisplay(k),()=>selectGroup(g),'link'),false,'path'),numCol('Operations','Requests'),ioUs('Total','TotalUs'),
         ioUs('Mean','MeanUs'),ioUs('Median','P50Us'),ioUs('P95','P95Us'),ioUs('P99','P99Us'),
         ioUs('Maximum','MaxUs'),numCol('Errors','Errors'),numCol('Warnings','Warnings'),
         col('Reference ratio','Ratio',ioRatio,true),ioUs('Above reference','AboveBaselineUs'),ioUs('Minimum','MinUs'),
@@ -221,7 +233,7 @@
       },dimension==='Operation'?ioOperations.indexOf(selection):-1,events);
       const data=bucket!=null?rows.filter(x=>bandFor(x)===bucket):
         selection==null?rows:rows.filter(x=>ioKey(x,dimension)===selection);
-      const selected=bucket!=null?bands[bucket][2]:selection==null?'Full capture':dimension+' · '+selection;
+      const selected=bucket!=null?bands[bucket][2]:selection==null?'Full capture':dimension+' · '+ioDisplay(selection);
       status.replaceChildren(el('div','readings',el('strong','',selected),fmt(data.length)+' operations',ioTime(sum(data,'DurationUs'))+' summed'),
         button('All operations',reset,'','close'));
       operations?.dispose?.();

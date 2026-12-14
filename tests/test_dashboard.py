@@ -1244,6 +1244,13 @@ def insights(page, root):
         expect(ops.locator("tbody tr")).to_have_count(2)
         page.get_by_label("Group operations by").select_option("Process")
         expect(io_groups.locator("tbody tr")).to_have_count(3)
+    for mode in ("io-variant.html", "io-variant-private.html"):
+        page.goto((root/mode).as_uri())
+        page.get_by_label("Group operations by").select_option("Process")
+        expect(io_groups.locator("tbody tr")).to_have_count(3)
+        io_groups.locator("tbody tr button").first.click()
+        expect(ops.locator("tbody tr")).to_have_count(1)
+        expect(ops).to_contain_text("15 µs")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

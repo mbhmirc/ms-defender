@@ -179,7 +179,7 @@ foreach ($kind in 'view','private','book','privateBook') {
     } catch { $fail=$_.Exception.Message -match 'Invalid|inconsistent|file operation' }
     Check-FileIo $fail "reject false baseline in $kind"
 }
-foreach ($case in 'groupCount','clock','outcome','time','driver','type','status','imported','rank','date','path') {
+foreach ($case in 'groupCount','clock','outcome','time','driver','type','status','imported','rank','date','path','aliasClaim','aliasString') {
     $bad=$document|ConvertFrom-Json
     $t=$bad.IoTrace
     switch ($case) {
@@ -194,6 +194,8 @@ foreach ($case in 'groupCount','clock','outcome','time','driver','type','status'
         rank {$t.Groups[0].Rank=2}
         date {$t.Summary.CapturedUtc='2026-04-31T12:23:00Z'}
         path {$t.Rows[0].Directory='wrong'}
+        aliasClaim {$bad.ReportMetadata|Add-Member NoteProperty Redacted $true}
+        aliasString {$bad.ReportMetadata|Add-Member NoteProperty Redacted 'false'}
     }
     [IO.File]::WriteAllText($badBefore,($bad|ConvertTo-Json -Depth 16 -Compress),$utf8)
     $fail=$false
@@ -201,6 +203,18 @@ foreach ($case in 'groupCount','clock','outcome','time','driver','type','status'
     catch { $fail=$true }
     Check-FileIo $fail "reject corrupt saved $case"
 }
+$variant=@(New-FileIoRow 'Read' 15 0 ' ' ('D:\sample\alpha.'+[char]0x130)
+    New-FileIoRow 'Read' 8 0 '   ' ('D:\sample\beta.A'+[char]0x3a3)
+    New-FileIoRow 'Read' 4 0 'WorkerC' ('D:\sample\other.'+[char]0x212a)
+)
+$mixedNames.Summary.RawEvents=$variant
+$mixedNames.Summary.TotalLatencyMicroseconds=27
+[IO.File]::WriteAllText($file,($mixedNames|ConvertTo-Json -Depth 10 -Compress),$utf8)
+$variantRun=Import-MsDefenderFileIo @options
+[IO.File]::Copy($variantRun.HtmlReport,(Join-Path $OutputRoot 'io-variant.html'),$true)
+Export-MsDefenderDashboard -ReportPath $variantRun.JsonReport -Redact -Force -OutputPath (Join-Path $OutputRoot 'io-variant-private.html')|Out-Null
+$aliases=& $module { param($report) ConvertTo-RedactedReport $report @{} 1 } ([IO.File]::ReadAllText($variantRun.JsonReport)|ConvertFrom-Json)
+Check-FileIo ($aliases.IoTrace.Rows[0].ProcessName -and $aliases.IoTrace.Rows[0].ProcessName -cne $aliases.IoTrace.Rows[1].ProcessName) 'distinct whitespace process names remain separate aliases'
 $book=Export-MsDefenderWorkbook -ReportPath $render.JsonReport -OutputPath (Join-Path $folder 'io.xlsx')
 $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($book.FullName),[IO.Compression.ZipArchiveMode]::Read)
 try {

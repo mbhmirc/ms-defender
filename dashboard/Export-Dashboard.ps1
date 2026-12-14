@@ -16,6 +16,11 @@ function Read-DefenderReport {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
+    # Only the allowlisted export below may claim a report is redacted.
+    $claim=$report.ReportMetadata.PSObject.Properties['Redacted']
+    if ($claim -and ($claim.Value -isnot [bool] -or $claim.Value)) {
+        throw 'Invalid report. Supply full reports and use -Redact to create fresh aliases.'
+    }
     foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors') {
         if ($fields[$key] -and $null -ne $report.$key -and $report.$key -isnot [array]) {
             throw "Expected an array for $key in $Path"
@@ -77,31 +82,13 @@ function ConvertTo-RedactedFileIo {
         $key=if ($type -eq 'Operation') {
             if ($g.Key -cnotin $operations) { throw 'Invalid operation name.' }
             $g.Key
-        } elseif ($type -eq 'Extension') { Get-ReportAlias $keys Suffix $g.Key }
-        else { Get-ReportAlias $keys $type $g.Key }
+        } elseif ($type -eq 'Extension') { [DefenderEvidence.FileIoTrace]::Alias($keys,'Suffix',$g.Key) }
+        else { [DefenderEvidence.FileIoTrace]::Alias($keys,$type,$g.Key) }
         $item=[ordered]@{Dimension=$type;Key=$key}
         foreach ($k in $stats+@('Rank','SourceRatio')) { $item[$k]=Get-ReportNumber (Get-Prop $g $k) }
         [pscustomobject]$item
     })
-    $rows=@(foreach ($x in $Source.Rows) {
-        if ($x.Operation -isnot [string] -or $x.Operation -cnotin $operations -or $x.Status -isnot [string] -or
-            $x.Status -cnotin 'Success','Information','Warning','Error' -or $x.ProcessName -isnot [string] -or $x.Path -isnot [string]) {
-            throw 'Invalid operation evidence.'
-        }
-        $directory=$x.Directory
-        $suffix=$x.Extension
-        [pscustomobject]@{
-            Ordinal=Get-ReportNumber $x.Ordinal
-            Path=Get-ReportAlias $keys File $x.Path
-            ProcessName=Get-ReportAlias $keys Process $x.ProcessName
-            Directory=Get-ReportAlias $keys Directory $directory
-            Extension=Get-ReportAlias $keys Suffix $suffix
-            Operation=$x.Operation;Status=$x.Status
-            DurationUs=Get-ReportNumber $x.DurationUs
-            OffsetTicks=Get-ReportNumber $x.OffsetTicks
-            DurationTicks=Get-ReportNumber $x.DurationTicks
-        }
-    })
+    $rows=[DefenderEvidence.FileIoTrace]::AliasRows($Source.Rows,$keys)
     [pscustomobject]@{Summary=[pscustomobject]$summary;Rows=$rows;Groups=$groups;Filters=@()}
 }
 

@@ -80,6 +80,50 @@ namespace DefenderEvidence
                 else if (Integer(saved,f.Name,Int64.MaxValue)!=Convert.ToInt64(value)) throw Bad(f.Name);
             }
         }
+        // Keep exact, ordinal keys, including whitespace. Never copy a
+        // dynamic property or a free-form name into this projection.
+        public sealed class AliasedOperation
+        {
+            public int Ordinal;
+            public string Path,ProcessName,Directory,Extension,Operation,Status;
+            public long DurationUs;
+            public long? OffsetTicks,DurationTicks;
+        }
+        public static string Alias(System.Collections.Hashtable keys,string kind,string value)
+        {
+            if (String.IsNullOrEmpty(value)) return null;
+            var map=(System.Collections.Hashtable)keys[kind];
+            string id=(string)map[value];
+            if (id==null)
+            {
+                id=kind+" "+(map.Count+1).ToString("00",CultureInfo.InvariantCulture);
+                map.Add(value,id);
+            }
+            return id;
+        }
+        public static AliasedOperation[] AliasRows(object[] values,System.Collections.Hashtable keys)
+        {
+            if (values==null || values.Length>100000) throw Bad("Rows");
+            var list=new AliasedOperation[values.Length];
+            for (int i=0;i<values.Length;i++)
+            {
+                var x=Obj(values[i]);
+                string op=Str(x,"Operation",16,false),state=Str(x,"Status",24,false);
+                if (Array.IndexOf(Ops,op)<0 || Array.IndexOf(Classes,state)<0) throw Bad("operation");
+                var output=new AliasedOperation {
+                    Ordinal=(int)Integer(x,"Ordinal",100000),
+                    Path=Alias(keys,"File",Str(x,"Path",32768,false)),
+                    ProcessName=Alias(keys,"Process",Str(x,"ProcessName",2048,false)),
+                    Directory=Alias(keys,"Directory",Str(x,"Directory",32768,true)),
+                    Extension=Alias(keys,"Suffix",Str(x,"Extension",32768,false)),
+                    Operation=op,Status=state,DurationUs=Integer(x,"DurationUs",MaxUs)
+                };
+                if (Get(x,"OffsetTicks")!=null) output.OffsetTicks=Integer(x,"OffsetTicks",TimeSpan.TicksPerDay);
+                if (Get(x,"DurationTicks")!=null) output.DurationTicks=Integer(x,"DurationTicks",TimeSpan.TicksPerDay);
+                list[i]=output;
+            }
+            return list;
+        }
         public static void ValidateReport(PSObject report)
         {
             var metadata=Obj(Get(report,"ReportMetadata"));
