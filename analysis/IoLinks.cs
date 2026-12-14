@@ -206,13 +206,26 @@ namespace DefenderEvidence
             var expected=NumericOverlap(ArrayOf(io,"Overlap",100000));
             var scans=NumericScans(data);
             long pairs=Integer(coverage,"Pairs",SafeInteger),omitted=Integer(coverage,"Omitted",SafeInteger);
-            if (pairs-omitted>100000 || pairs-omitted<scans.Length) throw Bad("scan retention");
-            foreach (var key in new[]{"LostEvents","LostBuffers","InvalidTimes","Pending","MissingActivity","OrphanStops",
+            // The native source has a 16-bit byte length, 24 bytes of
+            // fixed fields/terminators and two UTF-16 strings. At most
+            // 32,755 characters fit into any one completed request.
+            const int minRetained=25165824/32755;
+            if (pairs-omitted>100000 || pairs-omitted<scans.Length || (omitted>0 && pairs-omitted<minRetained))
+                throw Bad("scan retention");
+            Integer(coverage,"Pending",32768);
+            foreach (var key in new[]{"LostEvents","LostBuffers","InvalidTimes","MissingActivity","OrphanStops",
                 "IdConflicts","DuplicateStarts","AmbiguousStops","DroppedStarts","ExpiredStarts","InvalidSchema"})
                 Integer(coverage,key,UInt32.MaxValue);
             long cap=(Integer(Obj(Get(io,"Capture")),"DurationSeconds",300)+30)*TimeSpan.TicksPerSecond;
+            long first=0,last=0;
+            foreach (var row in Rows) last=Math.Max(last,row.OffsetTicks.Value+row.DurationTicks.Value);
             foreach (var scan in scans)
-                if (scan.OffsetTicks< -cap || scan.OffsetTicks+scan.DurationTicks>cap) throw Bad("scan span");
+            {
+                if (scan.DurationTicks>cap) throw Bad("scan duration");
+                first=Math.Min(first,scan.OffsetTicks);
+                last=Math.Max(last,scan.OffsetTicks+scan.DurationTicks);
+            }
+            if (last-first>cap) throw Bad("scan span");
             Associate(scans);
             if (Integer(coverage,"MatchingScans",100000)!=Scans.Length || Integer(coverage,"OverlappingScans",100000)!=OverlappingScans ||
                 Integer(coverage,"OverlappingOperations",100000)!=Overlap.Length || Integer(coverage,"Intersections",10000000000L)!=Intersections ||

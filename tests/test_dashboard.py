@@ -1370,7 +1370,7 @@ def insights(page, root):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2")
         page.set_viewport_size({"width":1440,"height":960})
     page.goto((root / "io-joint.html").as_uri())
-    for key in ("link","row","ordinal","clock","length","negative","links","counts","lost","partial","parent","shape"):
+    for key in ("link","row","ordinal","clock","length","negative","links","counts","lost","partial","parent","shape","wide","outside","pending","short","missing"):
         bad=json.loads((root / "io-joint.json").read_text(encoding="utf-8-sig"))
         t=bad["IoTrace"]
         if key=="link":
@@ -1393,6 +1393,18 @@ def insights(page, root):
             t["ScanCoverage"]["LostEvents"]=-1
         elif key=="partial":
             t["ScanCoverage"]["Omitted"]=6
+        elif key=="wide":
+            t["Scans"][1]["OffsetTicks"]=-390000000
+            t["Scans"][4]["OffsetTicks"]=390000000
+        elif key=="outside":
+            t["Scans"][1]["OffsetTicks"]=-400000000
+        elif key=="pending":
+            t["ScanCoverage"]["Pending"]=32769
+        elif key=="short":
+            t["ScanCoverage"]["Omitted"]=1
+        elif key=="missing":
+            t["ScanCoverage"]["Pairs"]=768
+            t["ScanCoverage"]["Omitted"]=1
         elif key=="shape":
             t["Scans"][0]=None
         elif key=="parent":
@@ -1400,6 +1412,9 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid file operation")
         expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(str(root/"io-link-tail.json"))
+    expect(page.locator("#run option")).to_have_count(2)
+    expect(page.locator("main")).to_contain_text("Some scan events were incomplete")
     page.goto((root/"io-window.html").as_uri())
     expect(page.locator("main")).to_contain_text("Baseline coverage")
     expect(page.locator("main")).to_contain_text("1,000 omitted")
@@ -1422,12 +1437,22 @@ def insights(page, root):
     expect(ops.locator("tbody tr")).to_have_count(4)
     expect(ops).to_contain_text("item.dat:details:$DATA")
     page.get_by_role("button", name="Capture details").click()
-    expect(page.locator("dialog")).to_contain_text("Data stream operations")
+    expect(page.locator("dialog")).to_contain_text("Explicit stream requests")
     page.keyboard.press("Escape")
     bad=json.loads((root / "io-named-streams.json").read_text(encoding="utf-8-sig"))
     bad["IoTrace"]["Capture"]["StreamRequests"]=3
     page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
     expect(page.locator("#message")).to_contain_text("Invalid file operation")
+    page.goto((root/"io-v3.html").as_uri())
+    expect(ops.locator("tbody tr")).to_have_count(5)
+    expect(page.locator("main")).to_contain_text("Earlier file report")
+    for number in [2,3,4,5]:
+        bad=json.loads((root / "io-v3.json").read_text(encoding="utf-8-sig"))
+        bad["ReportMetadata"]["SchemaVersion"]=number
+        if number==3:
+            bad["IoTrace"]["Capture"]["InvalidNames"]=0
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid file operation")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

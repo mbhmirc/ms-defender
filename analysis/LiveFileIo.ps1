@@ -51,7 +51,8 @@ function ConvertFrom-FileIoFilter {
         $entry.Instances=[int]$Matches[2]
         $entry.Altitude=[double]::Parse($Matches[3].Replace(',','.'),[cultureinfo]::InvariantCulture)
         $entry.VendorProduct=''
-        if ($entry.DriverName.Length -gt 256 -or $entry.DriverName -match '[\x00-\x1f]' -or $entry.Altitude -gt 1e9 -or
+        if ([string]::IsNullOrWhiteSpace($entry.DriverName) -or $entry.DriverName.Trim() -cne $entry.DriverName -or
+                $entry.DriverName.Length -gt 256 -or $entry.DriverName -match '[\x00-\x1f]' -or $entry.Altitude -gt 1e9 -or
                 -not $seen.Add($entry.DriverName) -or $items.Count -ge 1024) { throw 'Invalid or duplicate filter.' }
         $items.Add($entry)
     }

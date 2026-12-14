@@ -98,19 +98,27 @@
     if(s===undefined&&scans===undefined&&overlap===undefined) return true;
     if(!io.Capture||!s||!Array.isArray(scans)||!Array.isArray(overlap)||scans.length>100000||overlap.length>rows.length||
        !uint(s.Pairs)||!uint(s.Omitted)||s.Pairs-s.Omitted>100000||s.Pairs-s.Omitted<scans.length||
+       (s.Omitted>0&&s.Pairs-s.Omitted<Math.floor(25165824/32755))||s.Pending>32768||
        s.MatchingScans!==scans.length||s.OverlappingOperations!==overlap.length) return false;
     for(const key of ['LostEvents','LostBuffers','InvalidTimes','Pending','MissingActivity','OrphanStops','IdConflicts',
         'DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema'])
       if(!uint(s[key],4294967295)) return false;
     const files=new Map(),cap=(io.Capture.DurationSeconds+30)*1e7;
+    let first=0,last=0;
     for(const x of scans) {
       if(!x||!uint(x.FileOrdinal,rows.length)||!x.FileOrdinal||!Number.isSafeInteger(x.OffsetTicks)||
          !uint(x.DurationTicks,cap)||x.OffsetTicks< -cap||x.OffsetTicks+x.DurationTicks>cap) return false;
+      first=Math.min(first,x.OffsetTicks);
+      last=Math.max(last,x.OffsetTicks+x.DurationTicks);
       const path=rows[x.FileOrdinal-1].Path;
       if(!files.has(path)) files.set(path,{scans:[],ops:[]});
       files.get(path).scans.push(x);
     }
-    for(const row of rows) files.get(row.Path)?.ops.push(row);
+    for(const row of rows) {
+      files.get(row.Path)?.ops.push(row);
+      last=Math.max(last,row.OffsetTicks+row.DurationTicks);
+    }
+    if(last-first>cap) return false;
     let n=0,total=0,hits=0,matched=0;
     for(const f of files.values()) {
       const query=ioIntervals(f.ops);
@@ -152,16 +160,25 @@
        !string(c.ScopeRoot,32767)||!/^[a-z]:\\[^\\]/i.test(c.ScopeRoot)||/[:/*?]|\\$/.test(c.ScopeRoot.slice(2))||
        !['Collected','Not collected','Unavailable'].includes(c.FilterStatus)||(c.FilterStatus==='Collected')!==!!filters.length||
        s.SourceHash!=null||s.ReportedFraction!=null||s.Description!=null||s.ProcessFilter!=null||s.ImportedGroups!==0) return false;
+    const version=r.ReportMetadata.SchemaVersion;
+    if(version!==3&&version!==4) return false;
+    const legacy=version===3&&c.InvalidNames===undefined&&c.StreamRequests===undefined&&c.SkippedDirectories===undefined;
+    if(legacy?r.IoTrace.ScanCoverage!==undefined:(!uint(c.InvalidNames)||!uint(c.SkippedDirectories)||!uint(c.StreamRequests))) return false;
     for(const key of ['Eligible','Pairs','TotalTicks','RetainedTicks','Omitted','Pending','CapacityDrops','OpenFiles',
-        'ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','InvalidNames','StreamRequests','SkippedDirectories','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers'])
+        'ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers'])
       if(!uint(c[key])) return false;
     if(c.Pairs!==rows.length+c.Omitted||(!rows.length&&c.Pairs)||c.Pending>32768||c.OpenFiles>32768||
        c.LostEvents>4294967295||c.LostBuffers>4294967295||c.Eligible<c.Pairs+c.Pending+c.CapacityDrops+c.MissingKeys||
        c.UnknownPids>c.Pairs||(c.ProcessId&&c.UnknownPids)) return false;
     const drivers=new Set();
     for(const f of filters) {
-      if(!f.DriverName||f.DriverName.trim()!==f.DriverName||f.VendorProduct!==''||drivers.has(f.DriverName.toUpperCase())) return false;
-      drivers.add(f.DriverName.toUpperCase());
+      // OrdinalIgnoreCase never expands a character into multiple letters.
+      const id=Array.from(f.DriverName,c=>{
+        const upper=c.toUpperCase();
+        return upper.length===c.length&&c!=='\u0131'&&c!=='\u017f'?upper:c;
+      }).join('');
+      if(!f.DriverName||f.DriverName.trim()!==f.DriverName||f.VendorProduct!==''||drivers.has(id)) return false;
+      drivers.add(id);
     }
     const [utc,fraction]=ioStamp(s.CapturedUtc);
     const relative=stamp=>{
@@ -181,7 +198,7 @@
       if(x.ProcessId===null) unknown++;
       total+=x.DurationTicks;chars+=x.Path.length;
     }
-    if(c.StreamRequests!==streams||chars>25165824||(c.Omitted&&rows.length<c.Limit&&chars<=25165824-32768)||
+    if((legacy?streams!==0:c.StreamRequests!==streams)||chars>25165824||(c.Omitted&&rows.length<c.Limit&&chars<=25165824-32768)||
        c.TotalTicks-total>c.Omitted*(c.DurationSeconds+15)*1e7) return false;
     if(!Number.isSafeInteger(total)||c.RetainedTicks!==total||c.TotalTicks<total||(!c.Omitted&&c.TotalTicks!==total)||
         unknown>c.UnknownPids||c.UnknownPids>unknown+c.Omitted) return false;
@@ -324,7 +341,7 @@
       ['Paired operations',c.Pairs],['Retention limit',c.Limit],['Removed from window',c.Omitted],
       ['Summed ticks',c.TotalTicks],['Retained ticks',c.RetainedTicks],['Unfinished',c.Pending],['Open objects',c.OpenFiles],
       ['State limit drops',c.CapacityDrops],['Reused request IDs',c.ReusedRequests],['Reused objects',c.ReusedObjects],
-      ['Invalid times',c.InvalidTimes],['Unsupported events',c.InvalidSchema],['Unsupported names',c.InvalidNames],['Data stream operations',c.StreamRequests],
+      ['Invalid times',c.InvalidTimes],['Unsupported events',c.InvalidSchema],['Unsupported names',c.InvalidNames],['Explicit stream requests',c.StreamRequests],
       ['Directory markers skipped',c.SkippedDirectories],['Missing keys',c.MissingKeys],
       ['Unconfirmed links',c.Unconfirmed],['Unknown PIDs',c.UnknownPids],['ETW events lost',c.LostEvents],['Buffers lost',c.LostBuffers]
     ]),hint('Only requests tied to an observed create inside the directory are included. Handles that were already open may be invisible. Multiprocess requests may be absent with a PID filter.'));
@@ -399,6 +416,7 @@
     if(c) {
       const stats=intervalStats(rows.map(x=>({start:x.OffsetTicks,length:x.DurationTicks})));
       const warn=partialIo(c);
+      if(c.InvalidNames==null) main.append(notice('Earlier file report. Skipped names, directory markers and explicit stream counts are unavailable.','info'));
       const inspectOverlap=button('Overlapping operations',()=>{
         bucket='overlap';selection=null;paintRows();status.scrollIntoView({block:'nearest'});
       },'link');

@@ -225,7 +225,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $filters=@(ConvertFrom-FileIoFilter $lines)
     Check-NativeIo ($filters.Count -eq 2 -and $filters[0].DriverName -ceq 'Driver Name' -and $filters[0].Instances -eq 17 -and
         $filters[0].Altitude -eq 12345.14 -and $filters[1].Altitude -eq 245.5 -and $filters[1].VendorProduct -eq '') 'localized filter inventory without vendor assumptions'
-    foreach ($invalid in 'not a filter','SomeName    0  123  ?','OtherName  15     111    0','SomeName  9999999999999  0  0','Recent   12  -1234  0') {
+    foreach ($invalid in 'not a filter','      17 12345 0','SomeName    0  123  ?','OtherName  15     111    0','SomeName  9999999999999  0  0','Recent   12  -1234  0') {
         $invalidFilter=$false
         try { ConvertFrom-FileIoFilter ($lines+@($invalid)) | Out-Null } catch { $invalidFilter=$true }
         Check-NativeIo $invalidFilter 'incomplete or duplicate inventories are unavailable'
@@ -240,13 +240,15 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         $expected=[math]::Floor(($series[2..8]|Measure-Object -Sum).Sum/7)
         Check-NativeIo ($result.BaselineUs[$field] -eq $expected) "recompute $field trimmed mean"
     }
+    $unicodeInventory=@(ConvertFrom-FileIoFilter ($lines[0..1]+@(('Stra'+[char]0xdf+'e   20   345   0'),'STRASSE  1  555  0')))
+    Check-NativeIo ($unicodeInventory.Length -eq 2) 'driver identity does not expand sharp s'
     $cal=New-FileIoTrace 100 $result.BaselineUs
     $cal.ReadWindows($snap.Rows,[datetime]::FromFileTimeUtc($origin-170),$false)
-    foreach ($filter in $filters) { $cal.Filters.Add($filter) }
+    foreach ($filter in ($filters+$unicodeInventory)) { $cal.Filters.Add($filter) }
     $fromSnap.FilterStatus='Collected'
     $withProbe=Write-FileIoReport $cal $Folder 100 'Example' 10 $fromSnap $result
     $live=Read-DefenderReport $withProbe.JsonReport
-    Check-NativeIo ($live.IoTrace.Calibration.Count -eq 11 -and $live.IoTrace.Filters.Count -eq 2 -and
+    Check-NativeIo ($live.IoTrace.Calibration.Count -eq 11 -and $live.IoTrace.Filters.Count -eq 4 -and
         $live.IoTrace.Summary.BaselineSource -eq 'Local probe') 'capture checked calibration'
     [IO.File]::Copy($withProbe.HtmlReport,(Join-Path $Out 'io-probe.html'),$true)
     [IO.File]::Copy($withProbe.JsonReport,(Join-Path $Out 'io-probe.json'),$true)
@@ -452,5 +454,50 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Check-NativeIo ($streamReport.IoTrace.Capture.StreamRequests -eq 4 -and $streamReport.IoTrace.Rows[1].Path -ceq 'D:\Project\item.dat:details:$DATA') 'keep stream labels as exact text'
     [IO.File]::Copy($streamOut.HtmlReport,(Join-Path $Out 'io-named-streams.html'),$true)
     [IO.File]::Copy($streamOut.JsonReport,(Join-Path $Out 'io-named-streams.json'),$true)
+    foreach ($case in 'short','wide','outside','pending','missing','possible') {
+        $test=[IO.File]::ReadAllText($saved.JsonReport)|ConvertFrom-Json
+        $link=$test.IoTrace
+        switch ($case) {
+            short { $link.ScanCoverage.Omitted=1 }
+            wide {
+                $link.Scans[1].OffsetTicks=-390000000
+                $link.Scans[4].OffsetTicks=390000000
+            }
+            outside { $link.Scans[1].OffsetTicks=-400000000 }
+            pending { $link.ScanCoverage.Pending=32769 }
+            missing { $link.ScanCoverage.Pairs=768; $link.ScanCoverage.Omitted=1 }
+            possible {
+                $link.ScanCoverage.Pairs=769
+                $link.ScanCoverage.Omitted=1
+                $link.ScanCoverage.Pending=32768
+            }
+        }
+        $dest=Join-Path $Folder "limits-$case.json"
+        [IO.File]::WriteAllText($dest,($test|ConvertTo-Json -Depth 20 -Compress))
+        $blocked=$false
+        try { $null=Read-DefenderReport $dest } catch { $blocked=$true }
+        Check-NativeIo ($blocked -eq ($case -ne 'possible')) "verify combined capture bound $case"
+        if ($case -eq 'possible') { [IO.File]::Copy($dest,(Join-Path $Out 'io-link-tail.json'),$true) }
+    }
+    $legacy=$raw|ConvertFrom-Json
+    $legacy.ReportMetadata.SchemaVersion=3
+    $h=$legacy.IoTrace.Capture
+    foreach ($k in 'InvalidNames','SkippedDirectories','StreamRequests') { $h.PSObject.Properties.Remove($k) }
+    $legacyPath=Join-Path $Out 'io-v3.json'
+    [IO.File]::WriteAllText($legacyPath,($legacy|ConvertTo-Json -Depth 20 -Compress))
+    $oldReport=Read-DefenderReport $legacyPath
+    $oldPrivate=ConvertTo-RedactedReport $oldReport @{} 1
+    Check-NativeIo ($oldReport.IoTrace.Rows.Count -eq 5 -and $null -eq $oldPrivate.IoTrace.Capture.InvalidNames -and
+        $null -eq $oldPrivate.IoTrace.Capture.StreamRequests -and $null -eq $oldPrivate.IoTrace.Capture.SkippedDirectories) 'previous native schema keeps unknown counters unknown'
+    Export-MsDefenderDashboard -ReportPath $legacyPath -OutputPath (Join-Path $Out 'io-v3.html') -Force | Out-Null
+    foreach ($number in 2,3,4,5) {
+        $legacy.ReportMetadata.SchemaVersion=$number
+        if ($number -eq 3) { $h|Add-Member -NotePropertyName InvalidNames -NotePropertyValue 0 }
+        $dest=Join-Path $Folder "incomplete-v$number.json"
+        [IO.File]::WriteAllText($dest,($legacy|ConvertTo-Json -Depth 20 -Compress))
+        $blocked=$false
+        try { $null=Read-DefenderReport $dest } catch { $blocked=$true }
+        Check-NativeIo $blocked "strict native version $number"
+    }
     Write-Host "[PASS] $($checks.Count) file operation pairing and scope checks."
 } $dir $OutputRoot

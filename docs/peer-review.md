@@ -33,8 +33,8 @@ The offline comparison used the [JetBrains ETL reader](https://github.com/JetBra
 
 | Input | Equality check on every trial | Native median | Reference median |
 | --- | --- | ---: | ---: |
-| Synthetic ETL with interleaved requests | 2,000 of 2,000 | 2.49 ms | 5.02 ms |
-| Recorded Windows workload | 1,786 of 1,786 | 25.53 ms | 33.18 ms |
+| Synthetic ETL with interleaved requests | 2,000 of 2,000 | 2.65 ms | 5.65 ms |
+| Recorded Windows workload | 1,786 of 1,786 | 25.27 ms | 35.11 ms |
 
 The check compared multisets of full file path, process leaf name and duration in 100 ns ticks. The synthetic fixture used a dedicated provider and a test-only reader binding. A separate Windows Event Log reader verified event timestamps and activity IDs. The recorded workload had one unmatched stop. An independent check recomputed the interval union, overlap, peak and percentiles. The native reader was faster in all 24 measured pairs on each input on this PC. Timings on another machine may differ. The measurements do not rank full applications, assess the cost of live capture or establish a change in workload speed.
 
@@ -44,8 +44,8 @@ The offline comparison used the [AvProfiler aggregator](https://github.com/trucu
 
 | Input | Reader median | Reference median | Reader faster | Median bytes allocated here / reference |
 | --- | ---: | ---: | ---: | ---: |
-| 16,000 operations | 35.52 ms | 47.19 ms | 14/16 | 16,339,344 / 35,328,320 |
-| 100,000 operations | 271.31 ms | 301.39 ms | 13/16 | 105,410,344 / 221,411,360 |
+| 16,000 operations | 44.18 ms | 56.75 ms | 11/16 | 16,339,344 / 35,328,096 |
+| 100,000 operations | 274.95 ms | 315.98 ms | 13/16 | 105,410,356 / 221,411,264 |
 
 In a single .NET 8 Release process, four warm-up pairs preceded sixteen measured pairs in alternating order. Each path opened the same JSON, loaded raw events and recalculated the top 25 directories, processes and extensions and the positive latency excess. This reader also checked the supplied summary and computed file and operation rankings. Key, count, sum, integer mean, nearest-rank P95 and weighted ratio matched for all 57 shared groups on every trial. The measurement excluded input generation, hashing, cross-checks, PowerShell and rendering. Allocation figures use the managed bytes allocated on that thread during the operation, which differ from peak memory.
 
@@ -55,7 +55,7 @@ A separate Windows validation captured a mixed eight-second workload in two simu
 
 After adding in-session process identification, a separate Windows PowerShell run matched all 213 generated files to both providers. Process names were verified for 12,677 of 12,686 operations. The remaining nine kept their PIDs without an unverified label. The pinned aggregator matched all 43 shared groups. Offline Chrome exported every operation, all 277 error statuses and the largest operation group of 3,662 rows.
 
-The joined recording uses two event sources. A third, separate engine session observed the same workload to test timing sensitivity. In one complete example the generator created 129 files. Both sources saw all of them. The file window kept 7,802 operations including 172 named stream requests. Both engine sessions produced 266 intervals for those retained paths, but their independently stamped endpoints differed. The joined recording found 671 concurrent operations and the separate session found 670. A ten-microsecond sensitivity check included the one disputed operation. Independent interval arithmetic reproduced all counts and covered ticks for each recording. All 43 shared groups agreed with the pinned file aggregator. The identified and redacted dashboards exported all operation links without a network request.
+The joined recording uses two event sources. A third, separate engine session observed the same workload to test timing sensitivity. In one complete example the generator created 129 files. Both sources saw all of them. The file window kept 7,802 operations including 172 requests with explicit stream syntax. Both engine sessions produced 266 intervals for those retained paths, but their independently stamped endpoints differed. The joined recording found 671 concurrent operations and the separate session found 670. A ten-microsecond sensitivity check included the one disputed operation. Independent interval arithmetic reproduced all counts and covered ticks for each recording. All 43 shared groups agreed with the pinned file aggregator. The identified and redacted dashboards exported all operation links without a network request.
 
 A synthetic stress check used 100,000 positive operations and 100,000 overlapping scans of one file. It checked the counts and covered ticks of every resulting row. The cumulative interval index counted 10 billion intersections and 15 billion covered operation ticks without enumerating every combination. This tests the join algorithm only.
 

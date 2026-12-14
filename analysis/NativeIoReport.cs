@@ -45,6 +45,14 @@ namespace DefenderEvidence
         static void ValidateCapture(PSObject io,PSObject metadata,PSObject summary,IoRow[] rows,int filterCount)
         {
             var c=Obj(Get(io,"Capture"));
+            int version=(int)Integer(metadata,"SchemaVersion",4);
+            if (version<3) throw Bad("SchemaVersion");
+            // Accept the original v3 reader with all three counters
+            // unavailable, or a full set. Never infer zero for missing data.
+            bool legacy=version==3 && c.Properties["InvalidNames"]==null &&
+                c.Properties["SkippedDirectories"]==null && c.Properties["StreamRequests"]==null;
+            if (legacy && io.Properties["ScanCoverage"]!=null) throw Bad("legacy capture");
+            if (!legacy) { Integer(c,"InvalidNames",SafeInteger); Integer(c,"SkippedDirectories",SafeInteger); }
             string scope=Str(c,"ScopeRoot",32767,false);
             if (scope.Length<4 || !(scope[0]>='A'&&scope[0]<='Z' || scope[0]>='a'&&scope[0]<='z') ||
                 scope[1]!=':' || scope[2]!='\\' || scope.EndsWith("\\",StringComparison.Ordinal) ||
@@ -63,7 +71,7 @@ namespace DefenderEvidence
             long pairs=Integer(c,"Pairs",SafeInteger),omitted=Integer(c,"Omitted",SafeInteger);
             long pending=Integer(c,"Pending",32768),capacity=Integer(c,"CapacityDrops",SafeInteger);
             long missing=Integer(c,"MissingKeys",SafeInteger),unknown=Integer(c,"UnknownPids",SafeInteger);
-            foreach (var field in new[]{"ReusedRequests","ReusedObjects","InvalidTimes","InvalidSchema","InvalidNames","SkippedDirectories","Unconfirmed"})
+            foreach (var field in new[]{"ReusedRequests","ReusedObjects","InvalidTimes","InvalidSchema","Unconfirmed"})
                 Integer(c,field,SafeInteger);
             Integer(c,"OpenFiles",32768);
             Integer(c,"LostBuffers",UInt32.MaxValue);
@@ -91,7 +99,7 @@ namespace DefenderEvidence
                 duration+=ticks;
                 chars+=row.Path.Length;
             }
-            if (Integer(c,"StreamRequests",rows.Length)!=streams) throw Bad("StreamRequests");
+            if (legacy?streams>0:Integer(c,"StreamRequests",rows.Length)!=streams) throw Bad("StreamRequests");
             // The final eviction is either a capacity eviction or just
             // crossed the cumulative path budget by at most one path.
             if (chars>25165824 || (omitted>0 && rows.Length<limit && chars<=25165824-32768))

@@ -26,7 +26,7 @@ function Write-FileIoReport {
     $section=[ordered]@{
         Summary=$Trace.Summary;Filters=$Trace.Filters.ToArray();Rows=$Trace.Rows;Groups=$Trace.Groups.ToArray()
     }
-    if ($Capture) { $section.Capture=$Capture }
+    if ($Capture) { $info.SchemaVersion=4; $section.Capture=$Capture }
     if ($ScanCoverage) {
         $section.ScanCoverage=$ScanCoverage
         $section.Scans=$Trace.Scans
