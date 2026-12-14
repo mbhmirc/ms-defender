@@ -195,12 +195,22 @@ if (-not (Test-Path -LiteralPath $OutputPath)) {
 
 $exclusionDiscovery = [ordered]@{}
 foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
-    $left = @(Get-Prop (Get-Prop $baseline 'ExclusionDiscovery') $key)
-    $right = @(Get-Prop (Get-Prop $current 'ExclusionDiscovery') $key)
-    $exclusionDiscovery[$key] = Get-StringSetDelta -BaselineItems $left -CurrentItems $right -Selector {
-        param($item)
-        if ($key -eq 'Extensions') { Format-ExtensionDisplay $item } else { $item }
-    }
+    $left = Get-ComparableExclusions $baseline $key
+    $right = Get-ComparableExclusions $current $key
+    $status = if ($null -eq $left -and $null -eq $right) { 'Unavailable' }
+        elseif ($null -eq $left) { 'Current only' } elseif ($null -eq $right) { 'Baseline only' }
+        elseif ($baseline.ExclusionDiscovery.Source.Trim() -ne $current.ExclusionDiscovery.Source.Trim()) { 'Different sources' }
+        else { 'Both' }
+    $entry=if ($status -eq 'Both') {
+        Get-StringSetDelta -BaselineItems $left -CurrentItems $right -Selector {
+            param($item)
+            if ($key -eq 'Extensions') { Format-ExtensionDisplay $item } else { $item }
+        }
+    } else { [pscustomobject]@{Added=@();Removed=@()} }
+    $entry | Add-Member NoteProperty Coverage $status
+    $entry | Add-Member NoteProperty BaselineCount $(if ($null -ne $left) {$left.Count})
+    $entry | Add-Member NoteProperty CurrentCount $(if ($null -ne $right) {$right.Count})
+    $exclusionDiscovery[$key]=$entry
 }
 
 $suggestionChanges = Get-StringSetDelta -BaselineItems @(Get-Prop $baseline 'ExclusionSuggestions') -CurrentItems @(Get-Prop $current 'ExclusionSuggestions') -Selector {

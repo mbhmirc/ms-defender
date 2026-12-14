@@ -59,11 +59,21 @@ function Get-DefenderAsrEvidence {
         if ($modes.ContainsKey($id) -and $modes[$id] -ne $mode) { $modes[$id]='Conflicting' }
         else { $modes[$id]=$mode }
     }
+    $assignmentState=if ($ids.Count -ne $actions.Count) {'Length mismatch'}
+        elseif ($missing) {'Partial'}
+        elseif (-not $ids.Count -and (
+            (Get-ConfigurationSection $Preferences 'AttackSurfaceReductionRules_Ids') -isnot [array] -or
+            (Get-ConfigurationSection $Preferences 'AttackSurfaceReductionRules_Actions') -isnot [array])) {'Not reported'}
+        else {'Aligned'}
     $perRule=[Collections.Generic.List[object]]::new()
     $readable=@{}
     $invalid=0
     $state=if ($values.Count -ne $exceptionIds.Count) { 'Length mismatch' }
-        elseif (-not $values.Count) { 'Not reported' } else { 'Aligned' }
+        elseif (-not $values.Count -and (
+            (Get-ConfigurationSection $Preferences 'AttackSurfaceReductionRules_RuleSpecificExclusions_Id') -isnot [array] -or
+            (Get-ConfigurationSection $Preferences 'AttackSurfaceReductionRules_RuleSpecificExclusions') -isnot [array])) {
+            'Not reported'
+        } else { 'Aligned' }
     if ($state -eq 'Aligned') {
         for ($i=0;$i -lt $values.Count;$i++) {
             $id=Resolve-RuleId $exceptionIds[$i]
@@ -95,7 +105,7 @@ function Get-DefenderAsrEvidence {
     })
     [pscustomobject]@{
         CatalogCount=$script:DefenderAsrRules.Count;Rules=$rows;Reported=$reported.ToArray()
-        MissingIds=$missing;ExtraActions=[math]::Max(0,$actions.Count-$ids.Count)
+        AssignmentState=$assignmentState;MissingIds=$missing;ExtraActions=[math]::Max(0,$actions.Count-$ids.Count)
         MissingActions=[math]::Max(0,$ids.Count-$actions.Count);RuleExceptions=$perRule.ToArray()
         ExceptionState=$state;ExceptionValues=$values.Count;ExceptionIds=$exceptionIds.Count;InvalidExceptions=$invalid
         EventsCollected=$observed;EventsLimited=[bool]$Limited

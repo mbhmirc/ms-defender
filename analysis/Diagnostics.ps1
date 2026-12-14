@@ -3,6 +3,30 @@
 . (Join-Path $PSScriptRoot 'MitigationActivity.ps1')
 . (Join-Path $PSScriptRoot 'Readiness.ps1')
 
+function Get-ReportedPreferenceList($Preferences,[string]$Name) {
+    $items=Get-ConfigurationSection $Preferences $Name
+    if ($null -eq $items) { return $null }
+    foreach ($value in $items) {
+        if ($value -isnot [string] -or -not $value.Trim()) { return $null }
+    }
+    return ,@($items)
+}
+
+function Get-EndpointPreferenceLists($Preferences) {
+    $reported=0
+    $folders=@(foreach ($slot in 'DefaultProtectedFolders','ProtectedFolders','AllowedApplications') {
+        $items=Get-ReportedPreferenceList $Preferences ('ControlledFolderAccess'+$slot)
+        if ($null -eq $items) { continue }
+        $reported++
+        foreach ($v in $items) { [pscustomobject]@{Kind=$slot;Value=$v} }
+    })
+    [pscustomobject]@{
+        ASRExceptions=Get-ReportedPreferenceList $Preferences 'AttackSurfaceReductionOnlyExclusions'
+        ControlledFolders=$folders
+        ControlledFolderState=if ($reported -eq 3) {'Aligned'} elseif ($reported) {'Partial'} else {'Not reported'}
+    }
+}
+
 function Select-DefenderFields {
     param($Source,[string[]]$Names)
     $picked=[ordered]@{}
@@ -38,12 +62,10 @@ function Get-DefenderEndpointEvidence {
     if (-not $Detailed) { return [pscustomobject]$result }
     $missing=[Collections.Generic.List[string]]::new()
     $result.Proxy=Select-DefenderFields $Preferences @('ProxyServer','ProxyPacUrl','ProxyBypass','ForceUseProxyOnly')
-    $result.ASRExceptions=@(Get-Prop $Preferences 'AttackSurfaceReductionOnlyExclusions' | Where-Object { $_ })
-    $result.ControlledFolders=@(foreach ($slot in 'DefaultProtectedFolders','ProtectedFolders','AllowedApplications') {
-        foreach ($v in (Get-Prop $Preferences ('ControlledFolderAccess'+$slot))) {
-            if ($v -is [string] -and $v.Trim()) { [pscustomobject]@{Kind=$slot;Value=$v} }
-        }
-    })
+    $lists=Get-EndpointPreferenceLists $Preferences
+    $result.ASRExceptions=$lists.ASRExceptions
+    $result.ControlledFolders=$lists.ControlledFolders
+    $result.ControlledFolderState=$lists.ControlledFolderState
     $result.Management=[ordered]@{}
     $paths=@{
         OnboardingState='HKLM:\SOFTWARE\Microsoft\Windows Advanced Threat Protection\Status'
@@ -156,8 +178,12 @@ function Export-MsDefenderDiagnostics {
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Diagnostics';ComputerName=[Environment]::MachineName
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss');RealTimeProtection=Get-Prop $status 'RealTimeProtectionEnabled'}
         PerformanceImpactTable=@()
-        ExclusionDiscovery=@{Source='Get-MpPreference'; Paths=@(Get-Prop $prefs ExclusionPath)
-            Processes=@(Get-Prop $prefs ExclusionProcess); Extensions=@(Get-Prop $prefs ExclusionExtension); IpAddresses=@(Get-Prop $prefs ExclusionIpAddress)}
+        ExclusionDiscovery=@{
+            Source='Get-MpPreference';Paths=Get-ReportedPreferenceList $prefs ExclusionPath
+            Processes=Get-ReportedPreferenceList $prefs ExclusionProcess
+            Extensions=Get-ReportedPreferenceList $prefs ExclusionExtension
+            IpAddresses=Get-ReportedPreferenceList $prefs ExclusionIpAddress
+        }
         Endpoint=$evidence
     }
     Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics'

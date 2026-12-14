@@ -47,6 +47,10 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $office).Action -eq 'Conflicting') 'contradictory duplicate assignments'
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $custom).Action -eq 'Unknown' -and $snapshot.MissingIds -eq 1 -and $snapshot.ExtraActions -eq 1) 'invalid mode and unmatched arrays'
     Confirm-Posture ($snapshot.RuleExceptions.Count -eq 0 -and $snapshot.ExceptionState -eq 'Length mismatch' -and $snapshot.ExceptionValues -eq 3 -and $null -eq $snapshot.Rules[0].ExceptionRows) 'unequal exclusion lists never paired'
+    $explicit=Get-DefenderAsrEvidence @{AttackSurfaceReductionRules_RuleSpecificExclusions_Id=@();AttackSurfaceReductionRules_RuleSpecificExclusions=@()} -IncludeEntries
+    Confirm-Posture ($explicit.ExceptionState -eq 'Aligned' -and $explicit.ExceptionValues -eq 0 -and $explicit.Rules[0].ExceptionRows -eq 0) 'two observed empty lists'
+    $one=Get-DefenderAsrEvidence @{AttackSurfaceReductionRules_RuleSpecificExclusions=@()} -IncludeEntries
+    Confirm-Posture ($one.ExceptionState -eq 'Not reported') 'missing exception IDs'
     $empty=Get-DefenderAsrEvidence @{}
     Confirm-Posture ($empty.Rules.Count -eq 19 -and $empty.Reported.Count -eq 0 -and $empty.ExceptionState -eq 'Not reported') 'absent preferences'
     $status=@{AMRunningMode='Normal';AMServiceEnabled=$true;AntivirusEnabled=$true;RealTimeProtectionEnabled=$true

@@ -38,11 +38,19 @@ function Save-Example([bool]$New,[string]$Label) {
     $example=[pscustomobject]@{
         ReportMetadata=@{Kind='Diagnostics';Demo=$true;ComputerName=$Label;GeneratedAt='2026-03-05 10:11:12'}
         PerformanceImpactTable=@()
+        ExclusionDiscovery=if ($New) {
+            @{Source='Get-MpPreference';Paths=@();Extensions=@('EXAMPLE');IpAddresses=$null}
+        } else {
+            @{Source='Get-MpPreference';Paths=@('C:\Observed');Processes=@('C:\Tools\unreported.exe');Extensions=@();IpAddresses=@('192.0.2.1')}
+        }
         Endpoint=@{
             Detailed=$true;Preferences=@{EnableNetworkProtection=([int]$New);DisableBehaviorMonitoring=$false}
             Status=@{AMRunningMode='Normal';AntivirusSignatureVersion="1.0.$([int]$New)";QuickScanAge=([int]$New)}
             ASR=@(@{RuleId='Example rule';Action=$(if ($New){'Block'}else{'Audit'})})
-            ASRReview=@{RuleExceptions=@(@{RuleId='Example rule';Value='C:\Tools\sample.exe'})}
+            ASRReview=@{
+                ExceptionState=if ($New) {'Length mismatch'} else {'Aligned'}
+                RuleExceptions=@(if (-not $New) {@{RuleId='Example rule';Value='C:\Tools\sample.exe'}})
+            }
             ControlledFolders=@(if($New){@{Kind='ProtectedFolders';Value='C:\Build'}})
             ASRExceptions=@('C:\Tools\overall')
         }
@@ -69,6 +77,13 @@ $comparison=Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json
 Confirm-Difference ($null -ne $comparison.PSObject.Properties['ConfigurationReview']) 'structured comparison'
 $review=$comparison.ConfigurationReview
 $changes=$review.Changes
+$discovery=$comparison.ExclusionDiscoveryChanges
+Confirm-Difference ($discovery.Processes.Removed.Count -eq 0 -and $discovery.Processes.Coverage -eq 'Baseline only') 'missing process list is not a removal'
+Confirm-Difference ($discovery.IpAddresses.Removed.Count -eq 0 -and $discovery.IpAddresses.Coverage -eq 'Baseline only') 'null list is not a removal'
+Confirm-Difference ($discovery.Paths.Coverage -eq 'Both' -and $discovery.Paths.Removed[0] -eq 'C:\Observed' -and
+    $discovery.Extensions.Added[0] -ceq '.example' -and $comparison.Summary.AddedDiscoveredItems -eq 1 -and $comparison.Summary.RemovedDiscoveredItems -eq 1) 'explicit empty lists compare'
+Confirm-Difference (($review.Coverage|Where-Object Area -eq 'Rule exceptions').Status -eq 'Baseline only' -and
+    @($changes|Where-Object Area -eq 'Rule exceptions').Count -eq 0) 'length mismatch is not absence'
 function Change-For([string]$Setting) {
     $matches=@($changes | Where-Object { $_.Setting -eq $Setting })
     if ($matches.Count -ne 1) {throw "Expected one difference for $Setting"}
@@ -104,6 +119,22 @@ $pair=@($before,$after|ForEach-Object {Get-Content -LiteralPath $_ -Raw -Encodin
     $partial=Get-DefenderConfigurationReview $left $minimal
     if ($partial.Changes.Count -ne 1 -or $partial.Changes[0].Area -ne 'ASR') {throw 'Uncollected sections created false differences.'}
     if (@($partial.Coverage|Where-Object Status -eq 'Baseline only').Count -lt 3) {throw 'Coverage omission lost.'}
+    foreach ($s in 'Partial','Not reported','Length mismatch') {
+        $right.Endpoint.ASRReview.ExceptionState=$s
+        if (@((Get-DefenderConfigurationReview $left $right).Changes|Where-Object Area -eq 'Rule exceptions').Count) { throw 'Unpaired ASR data created false removals.' }
+    }
+    $right.Endpoint.ASRReview.ExceptionState='Aligned'
+    if (((Get-DefenderConfigurationReview $left $right).Changes|Where-Object Area -eq 'Rule exceptions').State -ne 'Baseline only') {throw 'Reported empty rule list was ignored.'}
+    foreach ($src in 'none','CAB-MPLog','Unknown','hidden','') {
+        $right.ExclusionDiscovery.Source=$src
+        if ($null -ne (Get-ComparableExclusions $right Paths)) { throw "Unverified exclusions accepted for $src" }
+    }
+    $right.ExclusionDiscovery.Source='Get-MpPreference'
+    $right.ExclusionDiscovery.Paths=@('Test',$null)
+    if ($null -ne (Get-ComparableExclusions $right Paths)) { throw 'Skipped unreadable path.' }
+    $right.ExclusionDiscovery.Paths=@('Test')
+    $right.ReportMetadata|Add-Member NoteProperty Redacted $true
+    if ($null -ne (Get-ComparableExclusions $right Paths)) { throw 'Cannot compare aliases.' }
     $minimal.ReportMetadata.Redacted=$true
     if ((Get-DefenderConfigurationReview $left $minimal).Changes.Count) {throw 'Cannot compare aliases.'}
 } $pair[0] $pair[1]

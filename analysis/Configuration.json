@@ -4,9 +4,9 @@
   {"Area":"Preferences","Path":"Endpoint.Preferences"},
   {"Area":"Management","Path":"Endpoint.Management"},
   {"Area":"Runtime","Path":"Endpoint.Status","Include":["AMProductVersion","AMEngineVersion","AMRunningMode","AMServiceEnabled","AntivirusEnabled","NISEnabled","AntivirusSignatureVersion","DefenderSignaturesOutOfDate","RealTimeProtectionEnabled","OnAccessProtectionEnabled","BehaviorMonitorEnabled","IoavProtectionEnabled","IsTamperProtected"]},
-  {"Area":"ASR","Path":"Endpoint.ASR","Name":"RuleId","Keys":[],"Field":"Action"},
-  {"Area":"Rule exceptions","Path":"Endpoint.ASRReview.RuleExceptions","Name":"Value","Keys":["RuleId"],"Detailed":true},
+  {"Area":"ASR","Path":"Endpoint.ASR","Name":"RuleId","Keys":[],"Field":"Action","StatePath":"Endpoint.ASRReview.AssignmentState"},
+  {"Area":"Rule exceptions","Path":"Endpoint.ASRReview.RuleExceptions","Name":"Value","Keys":["RuleId"],"Detailed":true,"StatePath":"Endpoint.ASRReview.ExceptionState"},
   {"Area":"Global ASR exceptions","Path":"Endpoint.ASRExceptions","Name":"@","Keys":[],"Detailed":true},
-  {"Area":"Controlled folders","Path":"Endpoint.ControlledFolders","Name":"Value","Keys":["Kind"],"Detailed":true},
+  {"Area":"Controlled folders","Path":"Endpoint.ControlledFolders","Name":"Value","Keys":["Kind"],"Detailed":true,"StatePath":"Endpoint.ControlledFolderState"},
   {"Area":"Exploit protection","Path":"Endpoint.MitigationPolicy.Settings","Fallback":"CABIntelligence.MitigationPolicy.Settings","Name":"Setting","Keys":["Scope","Application","Mitigation"],"Field":"Value"}
 ]

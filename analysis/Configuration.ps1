@@ -11,6 +11,19 @@ function Get-ConfigurationSection($Report,[string]$Path) {
     return ,$section
 }
 
+function Get-ComparableExclusions($Report,[string]$Key) {
+    $source=Get-ConfigurationSection $Report 'ExclusionDiscovery.Source'
+    if ((Get-Prop (Get-Prop $Report ReportMetadata) Redacted) -or $source -isnot [string] -or -not $source.Trim() -or
+        $source.Trim() -in 'none','CAB-MPLog','Hidden','Unknown','Unavailable','Redacted','Not reported') { return }
+    $list=Get-ConfigurationSection $Report "ExclusionDiscovery.$Key"
+    if ($list -isnot [array]) { return }
+    foreach ($item in $list) {
+        if ($item -isnot [string] -or -not $item.Trim() -or
+            ($Key -eq 'Extensions' -and -not $item.Trim().TrimStart('.'))) { return }
+    }
+    return ,$list
+}
+
 function Get-ConfigurationSource($Item,[string]$Area) {
     if ($Area -eq 'CAB settings') {
         $label=Get-Prop $Item Source
@@ -38,6 +51,11 @@ function Get-ConfigurationIndex($Report,$Section) {
     if ($null -eq $data -or ((Get-Prop $Section Detailed) -and (Get-Prop (Get-Prop $Report Endpoint) Detailed) -eq $false)) {return}
     if ($name) {
         if ($data -isnot [array]) { return }
+        $statePath=Get-Prop $Section StatePath
+        if ($statePath) {
+            $state=Get-ConfigurationSection $Report $statePath
+            if ($state -ne 'Aligned' -and ($null -ne $state -or ($area -eq 'Rule exceptions' -and -not $data.Count))) { return }
+        }
     } else {
         $data=@(if ($data -is [Collections.IDictionary]) {
             foreach ($k in $data.Keys) { [pscustomobject]@{Setting=$k;Value=$data[$k]} }

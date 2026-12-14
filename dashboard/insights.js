@@ -163,6 +163,7 @@
       const d=report.ExclusionDiscovery;
       if(!d?.Source || d.Source==='none'||d.Source==='CAB-MPLog') return 'Unknown';
       const k=category==='Process'?'Processes':category==='Extension'?'Extensions':'Paths';
+      if(!Array.isArray(d[k])) return 'Unknown';
       const norm=x=>k==='Extensions'?lower(x).replace(/^\./,''):lower(x).replace(/[\\/]$/,'');
       return arr(d[k]).some(x=>norm(x)===norm(name))?'Exact entry':'No exact entry';
     }

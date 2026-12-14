@@ -48,6 +48,8 @@
       const area=spec.Area,raw=at(spec.Path)??at(spec.Fallback);
       if(raw==null||typeof raw!=='object'||Array.isArray(raw)!==!!spec.Name||
         (spec.Detailed&&report.Endpoint?.Detailed===false)) continue;
+      const state=at(spec.StatePath);
+      if(spec.StatePath&&state!=='Aligned'&&(state!=null||area==='Rule exceptions'&&!raw.length)) continue;
       const values=new Map();
       sections.set(area,values);
       const rows=spec.Name?raw:Object.entries(raw).map(([Setting,Value])=>({Setting,Value}));

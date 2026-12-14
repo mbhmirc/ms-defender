@@ -102,12 +102,20 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check (($e.ASR.Action -join ',') -eq 'Disabled,Block,Audit,Warn,Unknown') 'ASR pairing'
     Check ($e.Status.AMRunningMode -eq 'Passive') 'status projection'
     function Get-MpComputerStatus { @{AMRunningMode='Normal';RealTimeProtectionEnabled=$true} }
-    function Get-MpPreference { @{ExclusionIpAddress=@('192.0.2.1');EnableNetworkProtection=1} }
+    function Get-MpPreference { @{ExclusionIpAddress=@('192.0.2.1');ExclusionProcess=@();EnableNetworkProtection=1} }
     function Get-DlpCompliancePolicy { [pscustomobject]@{Name='Example DLP'} }
     function Get-DlpComplianceRule { [pscustomobject]@{Name='Review';BlockAccess=$true} }
     $diag=Export-MsDefenderDiagnostics -OutputPath $dir -IncludePurview
     $snapshot=Read-DefenderReport $diag.JsonReport
     Check ($snapshot.Endpoint.Purview.Policies[0].Name -eq 'Example DLP' -and $snapshot.ExclusionDiscovery.IpAddresses.Count -eq 1) 'existing DLP session and IPs'
+    Check ($null -eq $snapshot.ExclusionDiscovery.Paths -and $snapshot.ExclusionDiscovery.Processes -is [array] -and
+        $snapshot.ExclusionDiscovery.Processes.Count -eq 0) 'absent preferences do not become empty exclusion lists'
+    $lists=Get-EndpointPreferenceLists @{}
+    Check ($null -eq $lists.ASRExceptions -and $lists.ControlledFolderState -eq 'Not reported' -and
+        $snapshot.Endpoint.ASRReview.AssignmentState -eq 'Not reported') 'absent detailed lists and assignments'
+    $partial=Get-EndpointPreferenceLists @{ControlledFolderAccessProtectedFolders=@('Test');AttackSurfaceReductionOnlyExclusions=@()}
+    Check ($partial.ControlledFolders.Count -eq 1 -and $partial.ControlledFolderState -eq 'Partial' -and
+        $partial.ASRExceptions -is [array] -and $partial.ASRExceptions.Count -eq 0) 'readable folder entries retained with partial coverage'
     $source=Join-Path $dir 'input.etl'
     Set-Content -LiteralPath $source -Value 'fixture'
     function Get-MpPerformanceReport {

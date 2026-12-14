@@ -1227,6 +1227,15 @@ $resourceSummary = $resourceReview.Summary
 $pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds
 Write-Info "Defender CPU evidence: $($pressure.Status). Samples: $($resourceSummary.DefenderCpuSamples)."
 $endpoint = Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$IncludeDiagnostics
+# Preserve the difference between unavailable preferences and a reported empty list.
+$visibleLists=@{}
+foreach ($slot in 'Paths','Processes','Extensions') {
+    $name=@{Paths='ExclusionPath';Processes='ExclusionProcess';Extensions='ExclusionExtension'}[$slot]
+    $visibleLists[$slot]=$discoveredExcl[$slot]
+    if ($exclusionSource -eq 'Get-MpPreference' -and $null -eq (Get-ReportedPreferenceList $prefs $name)) {
+        $visibleLists[$slot]=$null
+    }
+}
 $jsonData = [ordered]@{
     ResourceSamples = $resourceSamples
     ResourceSummary = $resourceSummary
@@ -1278,10 +1287,10 @@ $jsonData = [ordered]@{
     ExclusionValidationDetails = $exclusionValidationDetails
     ExclusionDiscovery = [ordered]@{
         Source     = $exclusionSource
-        Paths      = $discoveredExcl.Paths
-        Processes  = $discoveredExcl.Processes
-        Extensions = $discoveredExcl.Extensions
-        IpAddresses = @(Get-Prop $prefs ExclusionIpAddress | Where-Object { $_ })
+        Paths      = $visibleLists.Paths
+        Processes  = $visibleLists.Processes
+        Extensions = $visibleLists.Extensions
+        IpAddresses = Get-ReportedPreferenceList $prefs ExclusionIpAddress
     }
     ExclusionGuidance  = $exclusionGuidance
     CABIntelligence    = $cabIntel

@@ -659,16 +659,30 @@
     const add=(area,key,before,after)=>result.push({area,key,before,after});
     function setChanges(area,l,r,stored) {
       const left=new Map(l.map(x=>[lower(x),x])),right=new Map(r.map(x=>[lower(x),x]));
-      const added=stored?arr(stored.Added):r.filter(x=>!left.has(lower(x)));
-      const removed=stored?arr(stored.Removed):l.filter(x=>!right.has(lower(x)));
+      const added=stored?arr(stored.Added):Array.from(right.values()).filter(x=>!left.has(lower(x)));
+      const removed=stored?arr(stored.Removed):Array.from(left.values()).filter(x=>!right.has(lower(x)));
       for(const x of added) add(area,'Added',null,x);
       for(const x of removed) add(area,'Removed',x,null);
     }
     const saved=baseline===0&&current===1&&delta?.CABIntelligenceChanges?delta:null;
+    const section=document.createDocumentFragment(),coverage=[];
+    const observed=(report,key)=>{
+      const d=report.ExclusionDiscovery,src=typeof d?.Source==='string'?d.Source.trim():'',v=d?.[key];
+      if(!src||/^(none|CAB-MPLog|hidden|unknown|unavailable|redacted|not reported)$/i.test(src)||!Array.isArray(v)||
+        v.some(x=>typeof x!=='string'||!x.trim()||key==='Extensions'&&!x.trim().replace(/^\.+/,''))) return null;
+      return v.map(x=>key==='Extensions'?'.'+x.trim().replace(/^\.+/,'').toLowerCase():x);
+    };
     for(const key of ['Paths','Processes','Extensions','IpAddresses']) {
-      const vals=r=>arr(r.ExclusionDiscovery?.[key]).map(x=>key==='Extensions'?'.'+text(x).replace(/^\.+/,''):x);
-      setChanges('Exclusions · '+key,vals(a),vals(b),saved?.ExclusionDiscoveryChanges?.[key]);
+      const l=observed(a,key),r=observed(b,key),stored=saved?.ExclusionDiscoveryChanges?.[key];
+      const status=!l&&!r?'Unavailable':!l?'Current only':!r?'Baseline only':
+        lower(a.ExclusionDiscovery.Source.trim())!==lower(b.ExclusionDiscovery.Source.trim())?'Different sources':'Both';
+      const index=result.length;
+      if(status==='Both') setChanges('Exclusions · '+key,l,r,stored?.Coverage==='Both'?stored:null);
+      coverage.push({key,status,before:l?.length,after:r?.length,changes:status==='Both'?result.length-index:null});
     }
+    if(a.ExclusionDiscovery||b.ExclusionDiscovery) section.append(grid('Exclusion list coverage',coverage,[
+      col('List','key'),col('Reports','status'),numCol('Baseline','before'),numCol('Current','after'),numCol('Differences','changes')
+    ],{sub:'Only shared lists from the same source are compared. A missing list may be hidden or uncollected.'}));
     for(const [area,key,fields,stored] of [
       ['Recommendations','ExclusionSuggestions',['Type','Value','Command'],saved?.RecommendationChanges],
       ['Suppressed','SuppressedCandidates',['Type','Value'],saved?.SuppressedCandidateChanges],
@@ -686,7 +700,10 @@
       const left=map(a),right=map(b);
       for(const k of new Set([...left.keys(),...right.keys()])) if(keepField(k)&&left.get(k)!==right.get(k)) add('CAB',k,left.get(k),right.get(k));
     }
-    return grid('Evidence changes',result,[col('Area','area'),col('Change','key'),col('Baseline','before'),col('Current','after')],{filters:[['Areas',r=>r.area]],blank:'No differences in reported configuration or scan context membership.'});
+    if(result.length) section.append(grid('Evidence changes',result,[
+      col('Area','area'),col('Change','key'),col('Baseline','before'),col('Current','after')
+    ],{filters:[['Areas',r=>r.area]]}));
+    return section;
   }
   function compare() {
     if(reports.length===1) {
