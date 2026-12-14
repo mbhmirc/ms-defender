@@ -179,7 +179,10 @@ function Import-MsDefenderPerformanceReport {
     $ErrorActionPreference='Stop'
     if ($IncludeSourceContext -and $Format -ne 'DefenderLens') { throw 'IncludeSourceContext is for DefenderLens exports.' }
     $activity=$Format -like 'Mdatp*'
-    if ($activity) { $Path=Resolve-LocalEvidencePath -Path $Path -InputFile }
+    if ($activity) {
+        $Path=Resolve-LocalEvidencePath -Path $Path -InputFile
+        $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
+    }
     $file=Get-Item -LiteralPath $Path -ErrorAction Stop
     $formatted=$activity -and $file.Extension -in '.txt','.log'
     if ($file.PSIsContainer -or $file.Length -gt 64MB -or ($file.Extension -ne '.json' -and -not $formatted)) {
@@ -192,8 +195,7 @@ function Import-MsDefenderPerformanceReport {
         if ($stream.Length -gt 64MB) {throw 'Input exceeds 64 MiB.'}
         $hash=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
         $stream.Position=0
-        $reader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true)
-        try { $text=$reader.ReadToEnd() } finally { $reader.Dispose() }
+        $text=Read-DefenderBoundedText $stream 64MB
     } finally { $stream.Dispose() }
     if ($activity) {
         if ($RecordingSeconds) { throw 'Saved mdatp activity does not establish a recording duration.' }
@@ -207,6 +209,7 @@ function Import-MsDefenderPerformanceReport {
             SourceInfo=[pscustomobject]@{File=$file.Name;Format=$Format;Sha256=$hash}
             Mdatp=$profile
         }
+        $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
         return Save-DefenderReport $report $OutputPath 'DefenderPerf_Mdatp'
     }
     if (-not $text.TrimStart().StartsWith('{')) { throw 'Expected one report object.' }

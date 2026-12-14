@@ -197,7 +197,8 @@ namespace DefenderEvidence
                 // Register once before interpreting those bytes.
                 seen.Add(hash,source.Id);
                 input.Position=0;
-                using (var reader=new StreamReader(input,encoding,true,32768,true)) Parse(reader);
+                // The caller selected the BOM-aware strict encoding explicitly.
+                using (var reader=new StreamReader(input,encoding,false,32768,true)) Parse(reader);
             }
             catch (Exception e)
             {

@@ -1946,6 +1946,29 @@ def insights(page, root):
     page.goto((root / "linux-structured.html").as_uri())
     expect(linux_rows).to_contain_text("Auth")
     expect(listed).to_contain_text("1,192")
+    for original, fields in [
+        ("linux-ebpf", [("SyscallCount", 1000), ("SourceCount", 2), ("Metric", "File events"), ("InputKind", "unknown"),
+                        ("Rows.1.Source", "/other/renamed"), ("Groups.0.Rows", 1), ("Groups.1.SharePct", 100),
+                        ("SyscallRows.0.Id", "80"), ("SyscallRows.0.Line", 6), ("SyscallGroups.1.Id", 80),
+                        ("SyscallGroups.1.Count", 9), ("Groups.0.Count", [850]), ("SyscallRows.0.Count", -2),
+                        ("SyscallIdCount", True), ("SyscallGroups.0.SharePct", 85), ("DurationMs", 900), ("Rows.0.Auth", 50)]),
+        ("linux-files", [("ReportedEvents", 1111), ("ListedPct", 99), ("RemainingEvents", 2), ("ReportedSeconds", -1),
+                         ("Rows.0.Notify", 5), ("DeclaredSources", 1), ("ReportedRate", "77.3333")]),
+        ("linux-structured", [("Rows.0.Auth", 9), ("Rows.0.PidCount", -1), ("InputKind", "Hot text")])
+    ]:
+        for field, value in fields:
+            item = json.loads((root / (original + ".json")).read_text(encoding="utf-8-sig"))
+            keys = field.split(".")
+            target = item["Mdatp"]
+            for key in keys[:-1]:
+                target = target[int(key) if key.isdigit() else key]
+            target[keys[-1]] = value
+            page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(item).encode()})
+            expect(page.locator("#message")).to_be_visible()
+            expect(page.locator("#message")).to_contain_text("Invalid mdatp")
+    page.locator("#files").set_input_files(str(root / "linux-ebpf.json"))
+    expect(sys_groups).to_contain_text("80%")
+    expect(page.locator("#message")).not_to_be_visible()
     page.goto((root / "linux-hidden.html").as_uri())
     page.get_by_label("Active report", exact=True).select_option("0")
     expect(sys_groups).to_contain_text("80%")

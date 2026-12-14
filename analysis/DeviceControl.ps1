@@ -27,14 +27,12 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
     $file=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     if ($file -isnot [IO.FileInfo] -or $file.Length -gt 32MB) { throw 'Expected a policy file or log of at most 32 MiB.' }
     $stream=$file.OpenRead()
-    $reader=$null
     try {
         $hash=(Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash
         if ($SourceHash -and $SourceHash -ne $hash) { throw 'Device policy source digest mismatch.' }
         $stream.Position=0
-        $reader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true)
-        $raw=$reader.ReadToEnd()
-    } finally { if ($reader) { $reader.Dispose() };$stream.Dispose() }
+        $raw=Read-DefenderBoundedText $stream 32MB
+    } finally { $stream.Dispose() }
     $parts=[Collections.Generic.List[object]]::new()
     $depth=0
     $defaults=@()

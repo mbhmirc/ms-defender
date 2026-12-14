@@ -94,6 +94,69 @@ foreach ($invalid in $hot.Replace('1200','0'),$hot.Replace('1200','900'),$hot.Re
 Confirm-LinuxReject $hot MdatpHotExecutables
 Confirm-LinuxReject $hotJson MdatpEbpf json
 Confirm-LinuxReject ($hotJson.Replace('1200','7')) MdatpHotFiles json
+if ($env:OS -eq 'Windows_NT') {
+    # Use a private synthetic directory as a blocked root in this process only.
+    $prev=$env:OneDrive
+    $blockedPath=Join-Path $dir 'simulated-sync'
+    $source=Join-Path $dir 'input.txt'
+    [IO.File]::WriteAllText($source,$ebpf)
+    $blocked=$false
+    try {
+        $env:OneDrive=$blockedPath
+        try { Import-MsDefenderPerformanceReport -Path $source -Format MdatpEbpf -OutputPath (Join-Path $blockedPath 'reports')|Out-Null }
+        catch { $blocked=$true }
+    } finally { $env:OneDrive=$prev }
+    Confirm-Linux ($blocked -and -not [IO.Directory]::Exists($blockedPath)) 'blocked output before any creation'
+}
+$encodingSource=Join-Path $dir 'marked.txt'
+$unicodeName='/input/'+[char]0x4e88+[char]0x00e9
+$sample="Top initiator paths:"+[char]10+$unicodeName+" : 3"+[char]10+"Top syscall ids:"+[char]10+"0 : 7"+[char]10
+foreach ($enc in [Text.UTF8Encoding]::new($true,$true),[Text.UnicodeEncoding]::new($false,$true,$true),
+    [Text.UnicodeEncoding]::new($true,$true,$true),[Text.UTF32Encoding]::new($false,$true,$true),[Text.UTF32Encoding]::new($true,$true,$true)) {
+    [IO.File]::WriteAllText($encodingSource,$sample,$enc)
+    $out=Import-MsDefenderPerformanceReport -Path $encodingSource -Format MdatpEbpf -OutputPath $dir
+    $decoded=Get-Content $out.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
+    Confirm-Linux ($decoded.Mdatp.Rows[0].Source -ceq $unicodeName) "strict Unicode $($enc.CodePage)"
+    $prefix=$enc.GetPreamble()+$enc.GetBytes('Top initiator paths:'+[char]10+'/input/')
+    $suffix=$enc.GetBytes(' : 3'+[char]10+'Top syscall ids:'+[char]10+'0 : 7')
+    [byte[]]$badBytes=switch($enc.CodePage) {
+        65001 {255}
+        1200  {0;216}
+        1201  {216;0}
+        12000 {0;0;17;0}
+        12001 {0;17;0;0}
+    }
+    foreach ($broken in @(($prefix+$badBytes+$suffix),($enc.GetPreamble()+$enc.GetBytes($sample)+[byte]240))) {
+        [IO.File]::WriteAllBytes($encodingSource,[byte[]]$broken)
+        $blocked=$false
+        try {Import-MsDefenderPerformanceReport -Path $encodingSource -Format MdatpEbpf -OutputPath $dir|Out-Null} catch { $blocked=$true }
+        Confirm-Linux $blocked "strict malformed bytes $($enc.CodePage)"
+    }
+}
+$corrupt=@(
+    @('linux-ebpf','SyscallCount',1000),@('linux-ebpf','SourceCount',2),@('linux-ebpf','Metric','File events'),
+    @('linux-ebpf','InputKind','Other text'),@('linux-ebpf','Rows.1.Source','/other/renamed'),@('linux-ebpf','Groups.0.Rows',1),
+    @('linux-ebpf','Groups.1.SharePct',100),@('linux-ebpf','SyscallRows.0.Id','80'),@('linux-ebpf','SyscallRows.0.Line',6),
+    @('linux-ebpf','SyscallGroups.1.Id',80),@('linux-ebpf','SyscallGroups.1.Count',9),@('linux-ebpf','Groups.0.Count',@('850')),
+    @('linux-ebpf','SyscallRows.0.Count',-2),@('linux-ebpf','SyscallIdCount',$true),@('linux-ebpf','SyscallGroups.0.SharePct',85),
+    @('linux-ebpf','DurationMs',900),@('linux-ebpf','Rows.0.Auth',50),@('linux-files','ReportedEvents',1111),
+    @('linux-files','ListedPct',99),@('linux-files','RemainingEvents',2),@('linux-files','ReportedSeconds',-1),
+    @('linux-files','Rows.0.Notify',5),@('linux-files','DeclaredSources',1),@('linux-files','ReportedRate','77.3333'),
+    @('linux-structured','Rows.0.Auth',9),@('linux-structured','Rows.0.PidCount',-1),@('linux-structured','InputKind','Hot text')
+)
+foreach ($case in $corrupt) {
+    $record=Get-Content (Join-Path $OutputRoot ($case[0]+'.json')) -Raw -Encoding UTF8|ConvertFrom-Json
+    $keys=$case[1].Split('.')
+    $item=$record.Mdatp
+    if ($keys.Count -gt 1) { $item=$item.($keys[0])[[int]$keys[1]] }
+    $item.($keys[-1])=$case[2]
+    $blocked=$false
+    try {
+        $json=$record|ConvertTo-Json -Depth 15 -Compress
+        & (Get-Module MSDefender) {param($src) ConvertFrom-DefenderReportJson $src 'local'} $json|Out-Null
+    } catch { if ($_.Exception.Message -like '*Invalid mdatp*') {$blocked=$true} else { throw } }
+    Confirm-Linux $blocked "corrupt $($case[1])"
+}
 $paths=@('linux-ebpf','linux-files','linux-executables','linux-structured')|ForEach-Object {Join-Path $OutputRoot "$_.json"}
 $hidden=Export-MsDefenderDashboard -ReportPath $paths -OutputPath (Join-Path $OutputRoot 'linux-hidden.html') -Redact -Force
 Confirm-Linux ([IO.File]::ReadAllText($hidden.FullName) -notmatch 'private-work|private-cli|sample-device|data sync') 'redaction withholds path and device'

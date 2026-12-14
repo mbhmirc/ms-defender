@@ -68,6 +68,11 @@ function ConvertFrom-DefenderReportJson {
             catch { throw "Invalid device policy. $($_.Exception.Message)" }
         }
     }
+    if ($fields['Mdatp'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Mdatp') {
+        . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
+        try { Assert-MdatpReport $report }
+        catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
     $inspection=Get-Prop (Get-Prop $report SupportBundle) Inspection
     if ($inspection -and $inspection.PSObject.Properties['Journals']) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')

@@ -6,8 +6,7 @@ function Read-CacheMember($Member,[long]$Limit) {
             throw 'Unexpected cache member size or content.'
         }
         $stream.Position=0
-        $reader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true)
-        try { $text=$reader.ReadToEnd() } finally { $reader.Dispose() }
+        $text=Read-DefenderBoundedText $stream $Limit
     } finally { $stream.Dispose() }
     if ($text.IndexOf([char]0) -ge 0) {throw 'Unexpected null character in cache text.'}
     return $text

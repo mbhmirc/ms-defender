@@ -1,3 +1,98 @@
+  function validMdatpReport(report) {
+    const m=report.ReportMetadata,data=report.Mdatp;
+    const int=(v,lo=0,hi=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
+    const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+    const textValue=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n&&!/[\x00-\x1f]/.test(s);
+    const near=(v,expected,epsilon=.00000051)=>expected==null?v==null:
+      Number.isFinite(v)&&v>=0&&Math.abs(v-expected)<=epsilon;
+    const matchesTime=(v,ms)=>near(v,ms,Math.max(.00000051,1e-12*ms));
+    if(!int(m.TopN,1,1000)||m.Kind!=='Mdatp'||!object(data)) return false;
+    function profile(d) {
+      if(!object(d)) return false;
+      const {InputKind:kind,Metric:metric,ReportedEvents:reported}=d;
+      const fields=Object.keys(d);
+      if(!Object.hasOwn(d,'InputKind')) return ['Real-time scans','File events','Executable events'].includes(metric)&&
+        !fields.some(k=>/^(Syscall|DeclaredSources|ReportedRate|ReportedSeconds|ListedPct|RemainingEvents|Steps|InputKind)/i.test(k))&&
+        Array.isArray(d.Rows)&&Array.isArray(d.Groups);
+      if(!['Hot JSON','Hot text','RTP JSON','RTP text','eBPF text'].includes(kind)) return false;
+      const ebpf=kind==='eBPF text',scans=kind.startsWith('RTP'),timed=kind==='RTP text',hot=kind.startsWith('Hot');
+      const plain=ebpf||kind==='Hot text';
+      if(hot) {
+        if(!['File events','Executable events'].includes(metric)) return false;
+        if(reported!=null) {
+          if(!int(reported)||!int(d.Count,0,reported)||d.RemainingEvents!==reported-d.Count||
+             !near(d.ListedPct,reported?d.Count*100/reported:null)) return false;
+        } else if(kind==='Hot JSON'||d.ListedPct!=null||d.RemainingEvents!=null) return false;
+        if(plain) {
+          if(!int(d.DeclaredSources,d.Rows?.length??1)) return false;
+          if(reported!=null) {
+            if(!Number.isFinite(d.ReportedRate)||d.ReportedRate<0||d.ReportedRate>1e15||!int(d.ReportedSeconds,0,9999999999)) return false;
+          } else if(d.ReportedRate!=null||d.ReportedSeconds!=null) return false;
+        }
+      } else if(reported!=null||metric!==(ebpf?'eBPF initiators':'Real-time scans')) return false;
+      if(!ebpf&&fields.some(k=>/^Syscall/i.test(k))) return false;
+      if(!hot&&fields.some(k=>/^(ListedPct|RemainingEvents)$/i.test(k))) return false;
+      if(kind!=='Hot text'&&fields.some(k=>/^(DeclaredSources|ReportedSeconds|ReportedRate)$/i.test(k))) return false;
+      if(d.TimedRows!==(timed?d.Rows?.length:0)||(!timed&&d.DurationMs!=null)) return false;
+      let minLine=ebpf?2:reported==null?3:4;
+      function ranking(calls) {
+        const rows=calls?d.SyscallRows:d.Rows,groups=calls?d.SyscallGroups:d.Groups;
+        const count=calls?d.SyscallCount:d.Count,distinct=calls?d.SyscallIdCount:d.SourceCount;
+        const n=calls?d.SyscallRowCount:d.RowCount;
+        if(!Array.isArray(rows)||!Array.isArray(groups)||!int(n,1,50000)||rows.length!==n||!int(count)||
+           !int(distinct,1,n)||groups.length!==Math.min(m.TopN,distinct)) return false;
+        const seen=new Map();
+        let sum=0,ms=0;
+        if(calls) minLine++;
+        for(const [i,row] of rows.entries()) {
+          if(!object(row)||row.Row!==i+1||!int(row.Count)) return false;
+          if(plain) {
+            if(!int(row.Line,minLine,110000)) return false;
+            minLine=row.Line+1;
+          }
+          if(calls) {
+            if(!int(row.Id,0,4294967295)) return false;
+          } else {
+            if(!textValue(row.Source,32768)||!['Name only','Path'].includes(row.Identity)||
+               (row.Identity==='Name only'&&!scans)||(plain&&!row.Source.startsWith('/'))) return false;
+            if(kind==='Hot JSON') {
+              if(!int(row.Auth)||!int(row.Notify)||!int(row.PidCount)||row.Auth+row.Notify!==row.Count) return false;
+            } else if(row.Auth!=null||row.Notify!=null||row.PidCount!=null) return false;
+            if(scans) {
+              if(!textValue(row.Name,4096)||!int(row.Pid,0,4294967295)||(row.Identity==='Name only'&&row.Source!==row.Name)) return false;
+            } else if(row.Name!=null||row.Pid!=null) return false;
+            if(timed) {
+              if(!Number.isFinite(row.DurationMs)||row.DurationMs<0||row.DurationMs>1e12) return false;
+              ms+=row.DurationMs;
+            } else if(row.DurationMs!=null) return false;
+          }
+          const key=calls?row.Id:row.Identity+'|'+row.Source;
+          const item=seen.get(key)||{n:0,count:0,ms:0};
+          item.n++;item.count+=row.Count;
+          if(timed) item.ms+=row.DurationMs;
+          seen.set(key,item);
+          sum+=row.Count;
+          if(sum>count) return false;
+        }
+        if(sum!==count||seen.size!==distinct||(timed&&!matchesTime(d.DurationMs,ms))) return false;
+        let previous=sum;
+        for(const group of groups) {
+          if(!object(group)||(!calls&&(typeof group.Source!=='string'||typeof group.Identity!=='string'))) return false;
+          const key=calls?group.Id:group.Identity+'|'+group.Source,item=seen.get(key);
+          if(!item||item.count>previous||item.count!==group.Count||item.n!==group.Rows||
+             !near(group.SharePct,sum?item.count*100/sum:null)||
+             (!calls&&!matchesTime(group.DurationMs,timed?item.ms:null))) return false;
+          previous=item.count;
+          seen.delete(key);
+        }
+        for(const item of seen.values()) if(item.count>previous) return false;
+        return true;
+      }
+      return ranking(false)&&(!ebpf||ranking(true));
+    }
+    return profile(data);
+  }
+
   function showSyscalls(data,hidden) {
     const source=arr(data.SyscallRows),groups=arr(data.SyscallGroups),details=el('div','');
     function focus(group) {

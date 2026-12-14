@@ -830,7 +830,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -886,6 +886,8 @@
     if(report.SupportBundle?.Inspection?.Journals!==undefined&&!validArchiveJournals(report))throw Error('Invalid journal index.');
     check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
+    if((Object.hasOwn(report,'Mdatp')||report.ReportMetadata.Kind==='Mdatp')&&!validMdatpReport(report))
+      throw Error('Invalid mdatp report. Check row values, totals and rankings.');
     check(report.Mdatp,'Mdatp',['Rows','Groups'],true);
     if((report.WatchHistory!=null||report.ReportMetadata.Kind==='WatchHistory')&&!validWatchHistory(report))
       throw Error('Invalid scan history. Check sample clocks, recording windows and derived totals.');
@@ -935,7 +937,7 @@
         baseline=reports.length;
         reports.push(...added);
         const last=added.at(-1);
-        if(last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        if(last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
           current=reports.length-1;
           baseline=previous.current;
           go(startPage(last));

@@ -7,9 +7,23 @@ function Get-DefenderTextEncoding([IO.Stream]$Stream,[switch]$Strict) {
     try { $bytes=$Stream.Read($buffer,0,$buffer.Length) }
     finally { $Stream.Position=$start }
     $utf8=[Text.UTF8Encoding]::new($false,[bool]$Strict)
-    # StreamReader handles explicit UTF-8/16/32 marks, including byte order.
-    if (($bytes -ge 2 -and (($buffer[0] -eq 255 -and $buffer[1] -eq 254) -or ($buffer[0] -eq 254 -and $buffer[1] -eq 255))) -or
-        ($bytes -ge 3 -and $buffer[0] -eq 239 -and $buffer[1] -eq 187 -and $buffer[2] -eq 191)) {return $utf8}
+    # Retain the requested decoder fallback on files with a preamble.
+    # StreamReader auto-detection can replace it with a permissive decoder.
+    if ($bytes -ge 4) {
+        if ($buffer[0] -eq 255 -and $buffer[1] -eq 254 -and $buffer[2] -eq 0 -and $buffer[3] -eq 0) {
+            return [Text.UTF32Encoding]::new($false,$true,[bool]$Strict)
+        }
+        if ($buffer[0] -eq 0 -and $buffer[1] -eq 0 -and $buffer[2] -eq 254 -and $buffer[3] -eq 255) {
+            return [Text.UTF32Encoding]::new($true,$true,[bool]$Strict)
+        }
+    }
+    if ($bytes -ge 3 -and $buffer[0] -eq 239 -and $buffer[1] -eq 187 -and $buffer[2] -eq 191) {
+        return [Text.UTF8Encoding]::new($true,[bool]$Strict)
+    }
+    if ($bytes -ge 2) {
+        if ($buffer[0] -eq 255 -and $buffer[1] -eq 254) { return [Text.UnicodeEncoding]::new($false,$true,[bool]$Strict) }
+        if ($buffer[0] -eq 254 -and $buffer[1] -eq 255) { return [Text.UnicodeEncoding]::new($true,$true,[bool]$Strict) }
+    }
     $even=0
     $odd=0
     $pairs=[int][math]::Floor($bytes/2)
@@ -21,6 +35,24 @@ function Get-DefenderTextEncoding([IO.Stream]$Stream,[switch]$Strict) {
     if ($odd -ge 0.6*$pairs -and $even -le 0.1*$pairs) {return [Text.UnicodeEncoding]::new($false,$false,[bool]$Strict)}
     if ($even -ge 0.6*$pairs -and $odd -le 0.1*$pairs) {return [Text.UnicodeEncoding]::new($true,$false,[bool]$Strict)}
     return $utf8
+}
+
+# Decode the bounded input in one call. This flushes incomplete final code
+# units even on .NET Framework. Only a detected preamble is skipped.
+function Read-DefenderBoundedText([IO.Stream]$Stream,[int]$Limit) {
+    $size=$Stream.Length-$Stream.Position
+    if ($size -gt $Limit -or $size -lt 0) {throw 'Input exceeds the supported text size.'}
+    $encoding=Get-DefenderTextEncoding $Stream -Strict
+    $mark=$encoding.GetPreamble().Length
+    $Stream.Position+=$mark
+    $bytes=[byte[]]::new($size-$mark)
+    $read=0
+    while ($read -lt $bytes.Length) {
+        $n=$Stream.Read($bytes,$read,($bytes.Length-$read))
+        if (-not $n) {throw 'Truncated input.'}
+        $read+=$n
+    }
+    $encoding.GetString($bytes)
 }
 
 function Get-DefenderFileHint([string]$Path) {
