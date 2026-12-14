@@ -93,6 +93,7 @@ Confirm-Reference ($meta.Rejected -eq 1 -and $meta.Unscored -eq 1 -and $meta.Rev
 Confirm-Reference ($n.Sources.Count -eq 2 -and $n.Sources[0].Records -eq 6 -and $n.Sources[0].MatchedRows -eq 5 -and $n.Sources[0].SourceInput -eq 2) 'input references and filtered count'
 Confirm-Reference ($e.Inputs.Count -eq 3 -and $e.Inputs[1].Sha256 -eq (Get-FileHash $feed).Hash) 'compressed digest'
 Confirm-Reference ($body -notmatch 'private-token|CVE-2099-8888|Other language|Cached advisory|Review supplied|Synthetic|private-feed|cache.json|primary@example.org') 'omit unrelated material, contact details and free text'
+Confirm-Reference ($n.Sources[0].SelectedIds -eq 4 -and $n.Sources[1].SelectedIds -eq 2) 'input attribution and superseded records'
 $one=$rows|Where-Object CVE -eq 'CVE-2099-0011'
 Confirm-Reference ($one.Version -eq '4.0' -and $one.Score -eq 9.2 -and $one.Severity -eq 'Critical' -and $one.Origin -eq 'Primary') 'prefer primary within the highest version'
 Confirm-Reference ($one.Weaknesses -eq 'CWE-20' -and $one.CisaAdded -eq '2026-02-01' -and $one.CisaDue -eq '2026-03-01') 'bounded codes and calendar dates'
@@ -186,11 +187,60 @@ $newer=New-Source 'late.json' ($raw.Replace('2026-02-13T04','2026-02-13T12').Rep
 $revised=Import-MsDefenderExposure @settings -NvdPath $feed,$daily,$newer
 $late=([IO.File]::ReadAllText($revised.JsonReport)|ConvertFrom-Json).Exposure.Nvd.Rows[4]
 Confirm-Reference ($late.State -eq 'Conflict' -and $null -eq $late.Score) 'a matching precise source cannot erase a contradictory daily entry'
+# Reordering a set of weakness codes or equally ranked sources cannot
+# change a result. Multiple contradictory ratings need no second file.
+$codesOne=New-Source 'one-order.json' ($small.Replace('["CWE-20"]','["CWE-20","CWE-79"]'))
+$codesTwo=New-Source 'other-order.json' ($small.Replace('["CWE-20"]','["CWE-79","CWE-20","CWE-79"]'))
+foreach ($order in @(@($codesOne,$codesTwo),@($codesTwo,$codesOne))) {
+    $outcome=Import-MsDefenderExposure @settings -NvdPath $order
+    $resolved=([IO.File]::ReadAllText($outcome.JsonReport)|ConvertFrom-Json).Exposure.Nvd
+    Confirm-Reference ($resolved.Summary.Conflicts -eq 0 -and $resolved.Rows[5].Score -eq 7.1 -and
+        $resolved.Rows[5].Weaknesses -eq 'CWE-20, CWE-79') 'weakness-list set equivalence'
+}
+foreach ($priority in @('Primary','Secondary')) {
+    $duo=$raw.Replace('"Secondary"',('"'+$priority+'"')).Replace('"Primary"',('"'+$priority+'"'))
+    $inverted=$duo.Replace('7.1','TEMP').Replace('9.2','7.1').Replace('TEMP','9.2')
+    foreach ($candidate in $duo,$inverted) {
+        $tie=New-Source 'rating-tie.json' $candidate
+        $outcome=Import-MsDefenderExposure @settings -NvdPath $tie
+        $detail=([IO.File]::ReadAllText($outcome.JsonReport)|ConvertFrom-Json).Exposure.Nvd
+        $rating=$detail.Rows[0]
+        Confirm-Reference ($detail.Summary.Conflicts -eq 1 -and $detail.Summary.MetricConflicts -eq 1 -and
+            $rating.State -eq 'Conflict' -and $rating.SourceInput -eq 2 -and $rating.Version -eq '4.0' -and
+            $null -eq $rating.Score -and $null -eq $rating.Severity -and $null -eq $rating.Vector) 'same-tier rating conflicts'
+    }
+}
+$united=New-Source 'consensus.json' ($duo.Replace('7.1','9.2').Replace('"HIGH"','"CRITICAL"'))
+$agreement=Import-MsDefenderExposure @settings -NvdPath $united
+$agree=([IO.File]::ReadAllText($agreement.JsonReport)|ConvertFrom-Json).Exposure.Nvd
+Confirm-Reference ($agree.Summary.Conflicts -eq 0 -and $agree.Rows[0].Score -eq 9.2) 'matching co-primary ratings'
+$alternative=New-Source 'alternate-text.json' ($small.Replace('Cached advisory','Other text'))
+foreach ($order in @(@($cache,$alternative),@($alternative,$cache))) {
+    $outcomeText=Import-MsDefenderExposure @settings -NvdPath $order -IncludeAdvisoryText
+    $shown=([IO.File]::ReadAllText($outcomeText.JsonReport)|ConvertFrom-Json).Exposure.Nvd
+    $outcomeHidden=Import-MsDefenderExposure @settings -NvdPath $order
+    $hidden=([IO.File]::ReadAllText($outcomeHidden.JsonReport)|ConvertFrom-Json).Exposure.Nvd
+    Confirm-Reference ($shown.Rows[5].Score -eq 7.1 -and $hidden.Rows[5].Score -eq 7.1 -and
+        $shown.Summary.Conflicts -eq 0 -and $hidden.Summary.Conflicts -eq 0) 'text preference must not change ratings'
+    Confirm-Reference ($shown.Rows[5].TextConflict -and $null -eq $shown.Rows[5].Description -and
+        $shown.Summary.TextConflicts -eq 1 -and -not $hidden.Rows[5].TextConflict) 'flag and withhold contradictory optional text'
+}
+$escapes=$small.Replace('Cached advisory','Cached \u00e9 \" \/ \uD834\uDD1E \tX\nY').Replace('7.1','71e-1').Replace('"Weaknesses":null','"Weaknesses":null,"other":[false,true,null,{},[],0.1,-3.45e+2]')
+$escaped=New-Source 'unicode.json' ((' '*32765)+$escapes+"`n  ")
+$unicodeReport=Import-MsDefenderExposure @settings -NvdPath $escaped -IncludeAdvisoryText
+$decodedString=([IO.File]::ReadAllText($unicodeReport.JsonReport)|ConvertFrom-Json).Exposure.Nvd.Rows[5]
+$expectedText='Cached '+[char]233+' " / '+[char]::ConvertFromUtf32(119070)+' '+[char]9+'X'+[char]10+'Y'
+Confirm-Reference ($decodedString.Description -ceq $expectedText -and $decodedString.Score -eq 7.1) 'valid escapes, exponents, whitespace and split buffer'
+Confirm-Reference ($co.Summary.DisputedRows -eq 2 -and $co.Summary.Revisions -eq 1 -and $co.Summary.Duplicates -eq 1) 'complete conflicting input count'
 $default=Import-MsDefenderExposure @settings
 Confirm-Reference ([IO.File]::ReadAllText($default.JsonReport) -notmatch '"NvdScore"|"Nvd"\s*:') 'preserve unenhanced report'
 foreach ($invalid in @(
     $small.Replace('"recordCount":2','"recordCount":1')
     $small.Replace('"recordCount":2','"recordCount":2,"recordCount":2')
+    $small.Replace('7.1','-1e-400')
+    $small.Replace('7.1','10.0000000000000001')
+    $small.Replace('7.1','7.11')
+    $small.Replace('"recordCount":2','"recordCount":2.0000000000000001')
     $small.Replace('7.1','-0.1')
     $small.Replace('7.1','"10"')
     $small.Replace('2026-02-11','2026-02-29')
@@ -201,6 +251,34 @@ foreach ($invalid in @(
     $raw.Replace('"baseScore":9.2','"baseScore":20')
     $raw.Replace('"baseScore":9.2','"baseScore":9.2,"BaseScore":4')
     $raw.Replace('"version":"4.0"','"version":"3.1"')
+    $raw.Substring(0,$raw.Length-1)
+    ($raw+'}')
+    $raw.Replace(',"vulnerabilities":','}{"vulnerabilities":')
+    $small.Replace('7.1','07.1')
+    $small.Replace('7.1','7.')
+    $small.Replace('7.1','+7.1')
+    $small.Replace('7.1','7e')
+    $small.Replace('7.1','NaN')
+    $small.Replace('7.1','7e9999')
+    $small.Replace('7.1','7/*a*/')
+    $small.Replace('7.1','7.1,')
+    $small.Replace('7.1','7.1,"Base\u0053core":8.4')
+    $small.Replace('7.1','7.1,"a":"\uD844"')
+    $small.Replace('7.1','7.1,"a":"\uD844\u0021"')
+    $small.Replace('7.1','7.1,"a":"\uDC01"')
+    $small.Replace('7.1','7.1,"a":"\o"')
+    $small.Replace('7.1','7.1,"a":"\uXYZ0"')
+    $small.Replace('7.1',('7.1,"a":"'+[char]10+'"'))
+    $small.Replace('7.1',('7.1,"a":'+('['*51)+'0'+(']'*51)))
+    $small.Replace('7.1',('7.1,"a":['+('0,'*65536)+'1]'))
+    $small.Replace('7.1',('7.1,"a":"'+('x'*(2MB+1))+'"'))
+    $small.Replace('7.1',('7.1,"'+('k'*257)+'":true'))
+    $small.Replace('7.1','7.1,"a":True')
+    $small.Replace('7.1','7.1,"a":nUll')
+    $small.Replace('7.1','7.1,"a":[1,]')
+    $small.Replace('7.1','7.1,"a":{"foo":true,}')
+    $small.Replace('7.1','7.1,"a":{}{}')
+    ($small+'[]')
     $raw.Substring(0,$raw.Length-2)
     '{"ref":[]}'
 )) {
@@ -208,6 +286,34 @@ foreach ($invalid in @(
     try { Import-MsDefenderExposure @settings -NvdPath (New-Source 'invalid.json' $invalid)|Out-Null }
     catch { $rejected=$_.Exception.Message -like '*NVD*' }
     Confirm-Reference $rejected 'invalid data rejected without a partial report'
+}
+$spaced=New-Source 'space.json' ($raw.Replace('"Rejected"','" Rejected "'))
+$withdrawn=Import-MsDefenderExposure @settings -NvdPath $spaced
+$status=([IO.File]::ReadAllText($withdrawn.JsonReport)|ConvertFrom-Json).Exposure.Nvd.Rows[2]
+Confirm-Reference ($status.State -eq 'Rejected' -and $null -eq $status.Score) 'padded withdrawn status'
+# A valid JSON body is insufficient if gzip integrity could not be established.
+$checkedFeed=[IO.File]::ReadAllBytes($feed)
+$truncated=[byte[]]$checkedFeed.Clone()
+$truncated[$truncated.Length-8]=$truncated[$truncated.Length-8] -bxor 1
+$changedLength=[byte[]]$checkedFeed.Clone()
+$changedLength[$changedLength.Length-4]=$changedLength[$changedLength.Length-4] -bxor 1
+$other=New-Source 'other-data.json.gz' ($raw.Replace('9.2','6.7'))
+$shortPart=New-Source 'short.json.gz' ($raw.Substring(0,50))
+$longPart=New-Source 'long.json.gz' ($raw.Substring(50))
+foreach ($invalidBytes in @(
+    ([byte[]]$checkedFeed[0..($checkedFeed.Length-9)]),
+    ([byte[]]($checkedFeed+$checkedFeed)),
+    ([byte[]]($checkedFeed+[IO.File]::ReadAllBytes($other))),
+    ([byte[]]([IO.File]::ReadAllBytes($shortPart)+[IO.File]::ReadAllBytes($longPart))),
+    ([byte[]]($checkedFeed+@(0,0))),
+    $truncated,$changedLength
+)) {
+    $damaged=Join-Path $dir 'invalid-data.json.gz'
+    [IO.File]::WriteAllBytes($damaged,$invalidBytes)
+    $failed=$false
+    try { Import-MsDefenderExposure @settings -NvdPath $damaged | Out-Null }
+    catch { $failed=$_.Exception.Message -like '*NVD*' }
+    Confirm-Reference $failed 'single complete gzip member with valid trailer required'
 }
 $book=Export-MsDefenderWorkbook -ReportPath $reversed.JsonReport -OutputPath (Join-Path $dir 'enriched.xlsx')
 $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($book.FullName),[IO.Compression.ZipArchiveMode]::Read)
@@ -218,7 +324,7 @@ try {
         Confirm-Reference ($tabs -contains $tab) "worksheet $tab"
     }
 } finally { $zip.Dispose() }
-foreach ($pair in @(@($verified,'nvd-verified'),@($report,'nvd'),@($reversed,'nvd-text'),@($conflicting,'nvd-conflict'))) {
+foreach ($pair in @(@($outcomeText,'nvd-prose'),@($outcome,'nvd-ratings'),@($verified,'nvd-verified'),@($report,'nvd'),@($reversed,'nvd-text'),@($conflicting,'nvd-conflict'))) {
     [IO.File]::Copy($pair[0].HtmlReport,(Join-Path $OutputRoot ($pair[1]+'.html')),$true)
     [IO.File]::Copy($pair[0].JsonReport,(Join-Path $OutputRoot ($pair[1]+'.json')),$true)
 }

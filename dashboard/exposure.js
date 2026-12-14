@@ -59,27 +59,42 @@
     const n=exposure.Nvd,s=n.Summary;
     if(!s||!Array.isArray(exposure.Records)||!Array.isArray(exposure.Inputs)||s.Files!==n.Sources.length||
       !s.Files||typeof s.TextIncluded!=='boolean') return false;
-    const source=new Set(),meta=new Set(),lookup=new Map(),counts=new Map();
+    const source=new Map(),meta=new Set(),lookup=new Map(),counts=new Map();
     const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/i.test(v);
     const count=v=>Number.isSafeInteger(v)&&v>=0;
     const input=(i,kind)=>Number.isInteger(i)&&exposure.Inputs[i-1]?.Kind===kind&&digest(exposure.Inputs[i-1].Sha256);
-    let records=0,matched=0,different=0,later=0;
+    let records=0,matched=0,different=0,later=0,ratingConflicts=0,textConflicts=0;
     for(const f of n.Sources) {
       if(!input(f.SourceInput,'NVD')||source.has(f.SourceInput)||!count(f.Records)||
-        !count(f.MatchedRows)||f.MatchedRows>f.Records||!count(f.DecodedBytes)||!f.DecodedBytes||!digest(f.DecodedSha256)) return false;
+        !count(f.MatchedRows)||f.MatchedRows>f.Records||!count(f.DecodedBytes)||!f.DecodedBytes||!digest(f.DecodedSha256)||
+        !count(f.SelectedIds)||f.SelectedIds>f.MatchedRows) return false;
+      if(f.Format==='NVD CVE 2.0') {
+        if(![f.StartIndex,f.PageSize,f.TotalResults].every(count)||f.StartIndex>f.TotalResults||
+          (f.PageSize===0&&f.TotalResults>f.StartIndex)||f.Records!==Math.min(f.PageSize,f.TotalResults-f.StartIndex)) return false;
+      } else if(f.Format!=='NVD cache v1'||f.StartIndex!=null||f.PageSize!=null||f.TotalResults!=null) return false;
       if(f.VerifiedMetaInput!=null) {
         if(f.Format!=='NVD CVE 2.0'||!input(f.VerifiedMetaInput,'NVD META')||meta.has(f.VerifiedMetaInput)) return false;
         meta.add(f.VerifiedMetaInput);
       }
-      source.add(f.SourceInput);
+      source.set(f.SourceInput,f.SelectedIds);
       records+=f.Records;
       matched+=f.MatchedRows;
     }
+    if(exposure.Inputs.some((x,i)=>x?.Kind==='NVD'?!source.has(i+1):x?.Kind==='NVD META'&&!meta.has(i+1))) return false;
     for(const a of n.Rows) {
       if(typeof a.CVE!=='string'||lookup.has(a.CVE)||!['Scored','Rejected','Conflict','No match','Unscored'].includes(a.State)||
         (a.State==='Scored'?(!Number.isFinite(a.Score)||a.Score<0||a.Score>10):a.Score!=null)||
-        (!s.TextIncluded&&(a.Action!=null||a.Description!=null))||
-        (['Conflict','No match'].includes(a.State)?a.SourceInput!=null:!source.has(a.SourceInput))) return false;
+        typeof a.TextConflict!=='boolean'||(!s.TextIncluded&&a.TextConflict)||
+        ((!s.TextIncluded||a.TextConflict)&&(a.Action!=null||a.Description!=null))) return false;
+      if(a.SourceInput!=null) {
+        if(a.State==='No match'||!(source.get(a.SourceInput)>0)) return false;
+        source.set(a.SourceInput,source.get(a.SourceInput)-1);
+      } else if(!['Conflict','No match'].includes(a.State)) return false;
+      if(a.TextConflict) textConflicts++;
+      if(a.State==='Conflict'&&a.SourceInput!=null) {
+        if(a.Severity!=null||a.Vector!=null) return false;
+        ratingConflicts++;
+      }
       const after=a.Modified&&exposure.AsOf?a.Modified>exposure.AsOf.slice(0,10):null;
       if(a.AfterSnapshot!==after) return false;
       if(after) later++;
@@ -95,8 +110,11 @@
     }
     for(const {a,rows,devices,diffs} of lookup.values())
       if(!rows||a.Findings!==rows||a.Devices!==devices.size||a.ScoreDifferences!==diffs) return false;
-    return s.Records===records&&s.ScoreDifferences===different&&s.AfterSnapshot===later&&
-      count(s.Revisions)&&count(s.Duplicates)&&count(s.Matched)&&s.Revisions+s.Duplicates+s.Matched+s.Conflicts<=matched&&
+    const unresolved=(counts.get('Conflict')||0)-ratingConflicts;
+    return [...source.values()].every(v=>v===0)&&s.Records===records&&s.ScoreDifferences===different&&s.AfterSnapshot===later&&
+      [s.Revisions,s.Duplicates,s.Matched,s.DisputedRows].every(count)&&s.MetricConflicts===ratingConflicts&&s.TextConflicts===textConflicts&&
+      (unresolved?s.DisputedRows>=2*unresolved:s.DisputedRows===0)&&
+      s.Revisions+s.Duplicates+s.Matched-unresolved+s.DisputedRows===matched&&
       s.Matched+s.Missing===n.Rows.length&&s.Missing===(counts.get('No match')||0)&&
       s.Scored===(counts.get('Scored')||0)&&s.Unscored===(counts.get('Unscored')||0)&&
       s.Conflicts===(counts.get('Conflict')||0)&&s.Rejected===(counts.get('Rejected')||0);
@@ -112,15 +130,18 @@
         tag(fmt(s.Rejected)+' rejected'),tag(fmt(s.Conflicts)+' conflicts',s.Conflicts?'bad':'info'),tag(fmt(s.Missing)+' missing')),
         hint(fmt(s.ScoreDifferences)+' inventory rows have different scores. Different versions or assessment dates can give different results. Scores from each source are kept separately.'))));
     if(s.AfterSnapshot) main.append(notice(fmt(s.AfterSnapshot)+' reference records were modified after the inventory date. Check the publication and revision dates before using them in a historical comparison.'));
-    if(s.Conflicts) main.append(notice('Some reference revisions conflict. The report withholds their scores until the inputs agree.','bad'));
+    if(s.Conflicts>s.MetricConflicts) main.append(notice('Some reference revisions conflict. The report withholds their scores until the inputs agree.','bad'));
+    if(s.TextConflicts) main.append(notice('Some entries have conflicting descriptions or actions. Their text was withheld. Rating comparisons remain available.'));
+    if(s.MetricConflicts) main.append(notice('Some equally ranked ratings disagree within an advisory. Scores are withheld for '+fmt(s.MetricConflicts)+' affected identifiers.','bad'));
     function open(x) {
       const file=e.Inputs?.[x.SourceInput-1];
       detail(text(x.CVE),group('Reference evidence',descriptions([
-        ['Status',x.State],['CVSS version',x.Version],['Base score',fmt(x.Score,1)],['Severity',x.Severity],
+        ['Status',x.State==='Conflict'?(x.SourceInput==null?'Revisions disagree':'Ratings disagree'):x.State],['CVSS version',x.Version],['Base score',fmt(x.Score,1)],['Severity',x.Severity],
         ['Metric source',x.Origin],['Vector',x.Vector],['Weakness codes',x.Weaknesses],
         ['Published',x.Published],['Last modified',x.Modified],['Chronology',when(x)],
         ['CISA added',x.CisaAdded],['CISA due',x.CisaDue],['Input SHA-256',file?.Sha256]
-      ])),x.Description?group('Advisory text',el('p','',text(x.Description))):null,
+      ])),x.TextConflict?notice('Advisory text withheld because sources disagree.'):null,
+        x.Description?group('Advisory text',el('p','',text(x.Description))):null,
         x.Action?group('Recorded action',el('p','',text(x.Action))):null,
         grid('Linked inventory',arr(e.Records).filter(item=>item.CVE===x.CVE),columns,{size:6,sort:3}));
     }
@@ -134,7 +155,7 @@
       sub:'Select a CVE to see its device records, original scores and source hash. The reference files only describe identifiers in this inventory.'}),
     grid('NVD inputs',arr(n.Sources),[
       numCol('Input','SourceInput'),col('Format','Format'),col('File date','Published'),numCol('Records','Records'),
-      numCol('Matched rows','MatchedRows'),numCol('Page start','StartIndex'),numCol('Reported total','TotalResults'),
+      numCol('Matched rows','MatchedRows'),numCol('Selected IDs','SelectedIds'),numCol('Page size','PageSize'),numCol('Page start','StartIndex'),numCol('Reported total','TotalResults'),
       col('Metadata',x=>x.VerifiedMetaInput!=null?'META matched':'Not checked'),numCol('META input','VerifiedMetaInput'),
       numCol('Decoded bytes','DecodedBytes'),col('Decoded SHA-256','DecodedSha256'),
       col('File SHA-256',x=>e.Inputs?.[x.SourceInput-1]?.Sha256)

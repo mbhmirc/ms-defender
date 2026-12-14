@@ -5,18 +5,27 @@ function Read-ExposureSource {
     $resolved=Resolve-LocalEvidencePath -Path $Path -InputFile
     $source=Get-Item -LiteralPath $resolved -ErrorAction Stop
     if ($source -isnot [IO.FileInfo]) { throw 'Expected a local input file.' }
-    $stream=$source.OpenRead()
+    $original=$source.OpenRead()
+    $stream=$original
     $reader=$null
     try {
         $hash=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
         $Inputs.Add([pscustomobject]@{Kind=$Kind;Bytes=$stream.Length;Sha256=$hash})
         $stream.Position=0
-        if ($source.Extension -eq '.gz') { $stream=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionMode]::Decompress) }
+        if ($source.Extension -eq '.gz') {
+            if (-not ('DefenderEvidence.SingleGzipStream' -as [type])) {
+                $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SingleGzip.cs'))
+                Add-Type -TypeDefinition $code -ErrorAction Stop
+            }
+            $stream=[DefenderEvidence.SingleGzipStream]::new($original)
+        }
         $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
         & $Read $reader
+        if ($source.Extension -eq '.gz') { $stream.ConfirmEnd() }
     } finally {
         if ($reader) { $reader.Dispose() }
         $stream.Dispose()
+        if ($stream -ne $original) { $original.Dispose() }
     }
 }
 

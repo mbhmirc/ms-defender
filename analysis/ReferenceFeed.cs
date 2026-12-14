@@ -1,8 +1,6 @@
-// Read JSON using the .NET JSON-to-XML reader on both PowerShell editions.
-// The reader is created by the caller so this file needs no third-party assemblies.
+// A bounded, streaming JSON reader for offline reference files on both PowerShell editions.
 using System;
 using System.IO;
-using System.Xml;
 using System.Text;
 using System.Globalization;
 using System.Collections.Generic;
@@ -55,6 +53,38 @@ namespace DefenderEvidence
         public override long Seek(long offset,SeekOrigin origin) { throw new NotSupportedException(); }
     }
 
+    // Keep the numeric token until its use is known. Converting to double
+    // first can silently round a negative exponent to zero or a value above
+    // the maximum down to ten. Counts and tenths both have exact units.
+    internal sealed class JsonNumber
+    {
+        readonly string token;
+        public JsonNumber(string value) { token=value; }
+        public int Units(int places,int limit)
+        {
+            int e=token.IndexOfAny(new[] {'e','E'});
+            int exponent=0;
+            if (e>=0 && (!Int32.TryParse(token.Substring(e+1),NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture,out exponent) || exponent>1000 || exponent< -1000))
+                throw new InvalidDataException("Invalid numeric exponent.");
+            string part=e<0?token:token.Substring(0,e);
+            bool negative=part[0]=='-';
+            if (negative) part=part.Substring(1);
+            int point=part.IndexOf('.');
+            int power=places+exponent-(point<0?0:part.Length-point-1);
+            string digits=part.Replace(".","").TrimStart('0');
+            if (digits.Length==0) return 0;
+            int n=digits.Length;
+            while (n>0 && digits[n-1]=='0') { n--; power++; }
+            if (negative || power<0 || n+power>10) throw new InvalidDataException("Invalid numeric range or precision.");
+            long value=0;
+            for (int i=0;i<n;i++) value=value*10+(digits[i]-'0');
+            while (power-- > 0) value*=10;
+            if (value>limit) throw new InvalidDataException("Reference value out of range.");
+            return (int)value;
+        }
+    }
+
     internal sealed class JsonFields : Dictionary<string,object>
     {
         public JsonFields() : base(StringComparer.OrdinalIgnoreCase) {}
@@ -87,101 +117,238 @@ namespace DefenderEvidence
         public int CountOf(string key)
         {
             object obj=Value(key);
-            if (!(obj is double)) throw new InvalidDataException("Expected an integer count.");
-            double n=(double)obj;
-            if (n<0 || n>Int32.MaxValue || Math.Truncate(n)!=n) throw new InvalidDataException("Invalid count.");
-            return (int)n;
+            if (!(obj is JsonNumber)) throw new InvalidDataException("Expected an integer count.");
+            return ((JsonNumber)obj).Units(0,Int32.MaxValue);
         }
     }
 
-    // Read one bounded record at a time. Repeated keys could allow a score
-    // to change meaning between JSON implementations, so fail closed.
+    // Strict, bounded UTF-8 JSON. The PowerShell 5.1 JSON-to-XML adapter
+    // can repair missing root delimiters and accept multiple top-level values.
+    // Parse exactly one record at a time with the same grammar on both hosts.
     internal sealed class FeedDocument
     {
-        readonly XmlReader xml;
-        int nodes, chars;
-        public FeedDocument(XmlReader source) { xml=source; }
+        readonly TextReader reader;
+        readonly char[] block=new char[32768];
+        int offset,end,nodes,chars;
+        public FeedDocument(TextReader source) { reader=source; }
         public readonly JsonFields Header=new JsonFields();
         public string ArrayName {get; private set;}
         public int Rows {get; private set;}
+
+        static InvalidDataException Invalid()
+        {
+            return new InvalidDataException("Expected a complete, well-formed JSON document.");
+        }
+        int Peek()
+        {
+            if (offset==end)
+            {
+                offset=0;
+                end=reader.Read(block,0,block.Length);
+                if (end==0) return -1;
+            }
+            return block[offset];
+        }
+        int Next()
+        {
+            int ch=Peek();
+            if (ch<0) throw Invalid();
+            offset++;
+            return ch;
+        }
+        bool Take(int ch)
+        {
+            if (Peek()!=ch) return false;
+            offset++;
+            return true;
+        }
+        void Space()
+        {
+            int ch;
+            while ((ch=Peek())==' ' || ch=='\r' || ch=='\n' || ch=='\t') offset++;
+        }
+        void Require(int ch)
+        {
+            Space();
+            if (!Take(ch)) throw Invalid();
+            Space();
+        }
+        // Consume a closing delimiter or require a comma and one more item.
+        bool More(int close)
+        {
+            Space();
+            if (Take(close)) return false;
+            Require(',');
+            if (Peek()==close) throw Invalid();
+            return true;
+        }
+        char Escape()
+        {
+            int c=Next();
+            switch (c)
+            {
+                case '"': case '\\': case '/': return (char)c;
+                case 'b':return '\b'; case 'f':return '\f'; case 'n':return '\n';
+                case 'r':return '\r'; case 't':return '\t';
+                case 'u':
+                    int value=0;
+                    for (int i=0;i<4;i++)
+                    {
+                        int digit=Next();
+                        if (digit>='0' && digit<='9') digit-='0';
+                        else if (digit>='a' && digit<='f') digit-=('a'-10);
+                        else if (digit>='A' && digit<='F') digit-=('A'-10);
+                        else throw Invalid();
+                        value=(value<<4)|digit;
+                    }
+                    return (char)value;
+                default:throw Invalid();
+            }
+        }
+        string Quoted(int max)
+        {
+            if (!Take('"')) throw Invalid();
+            StringBuilder buffer=null;
+            while (true)
+            {
+                if (Peek()<0) throw Invalid();
+                int start=offset;
+                while (offset<end && block[offset]!='"' && block[offset]!='\\' && block[offset]>=32) offset++;
+                int len=offset-start;
+                if (len+(buffer==null?0:buffer.Length)>max)
+                    throw new InvalidDataException("String length exceeds reference budget.");
+                if (offset<end && block[offset]=='"')
+                {
+                    offset++;
+                    if (buffer==null) return new string(block,start,len);
+                    return buffer.Append(block,start,len).ToString();
+                }
+                if (buffer==null) buffer=new StringBuilder();
+                buffer.Append(block,start,len);
+                if (offset<end)
+                {
+                    if (block[offset++]!='\\') throw Invalid();
+                    char ch=Escape();
+                    if (Char.IsLowSurrogate(ch)) throw Invalid();
+                    buffer.Append(ch);
+                    if (Char.IsHighSurrogate(ch))
+                    {
+                        if (Next()!='\\' || Peek()!='u') throw Invalid();
+                        char second=Escape();
+                        if (!Char.IsLowSurrogate(second)) throw Invalid();
+                        buffer.Append(second);
+                    }
+                }
+            }
+        }
         string Field()
         {
-            string key=xml.GetAttribute("item")??xml.LocalName;
-            if (key.Length==0 || key.Length>256) throw new InvalidDataException("Invalid field name.");
+            string key=Quoted(256);
+            if (key.Length==0) throw Invalid();
+            Require(':');
             return key;
         }
 
-        object ReadValue()
+        static bool Digit(int c) { return c>='0' && c<='9'; }
+        void Digits(StringBuilder token)
         {
-            if (++nodes>65536 || xml.Depth>48 || xml.NodeType!=XmlNodeType.Element)
-                throw new InvalidDataException("Record exceeds the structure budget.");
-            string kind=xml.GetAttribute("type");
-            if (kind=="array" || kind=="object")
+            if (!Digit(Peek())) throw Invalid();
+            while (Digit(Peek()))
             {
-                bool empty=xml.IsEmptyElement;
-                xml.ReadStartElement();
-                JsonFields record=kind=="object"?new JsonFields():null;
-                var list=record==null?new List<object>():null;
-                if (!empty)
-                {
-                    while (xml.MoveToContent()==XmlNodeType.Element)
-                    {
-                        if (record==null) list.Add(ReadValue());
-                        else
-                        {
-                            string key=Field();
-                            if (record.ContainsKey(key)) throw new InvalidDataException("Repeated JSON key.");
-                            record.Add(key,ReadValue());
-                        }
-                    }
-                    xml.ReadEndElement();
-                }
-                return record==null?(object)list:record;
+                if (token.Length>=128) throw Invalid();
+                token.Append((char)Next());
             }
-            string text=xml.ReadElementContentAsString();
-            chars+=text.Length;
-            if (chars>4194304) throw new InvalidDataException("Record exceeds the text budget.");
-            if (kind=="null") return null;
-            if (kind=="string") return text;
-            if (kind=="boolean") return Boolean.Parse(text);
-            double n;
-            if (kind=="number" && Double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out n)
-                && !Double.IsNaN(n) && !Double.IsInfinity(n)) return n;
-            throw new InvalidDataException("Unsupported JSON scalar.");
+        }
+        JsonNumber Number()
+        {
+            var token=new StringBuilder();
+            if (Take('-')) token.Append('-');
+            if (Take('0')) token.Append('0');
+            else Digits(token);
+            if (Take('.')) { token.Append('.'); Digits(token); }
+            if (Take('E') || Take('e'))
+            {
+                token.Append('e');
+                if (Take('+')) token.Append('+');
+                else if (Take('-')) token.Append('-');
+                Digits(token);
+            }
+            return new JsonNumber(token.ToString());
+        }
+        void Literal(string word)
+        {
+            foreach (char c in word) if (Next()!=c) throw Invalid();
+        }
+        object ReadValue(int depth)
+        {
+            if (++nodes>65536 || depth>48)
+                throw new InvalidDataException("Record exceeds the structure budget.");
+            if (Take('{'))
+            {
+                var fields=new JsonFields();
+                Space();
+                if (Take('}')) return fields;
+                do
+                {
+                    string key=Field();
+                    if (fields.ContainsKey(key)) throw new InvalidDataException("Repeated JSON key.");
+                    fields.Add(key,ReadValue(depth+1));
+                } while (More('}'));
+                return fields;
+            }
+            if (Take('['))
+            {
+                var list=new List<object>();
+                Space();
+                if (Take(']')) return list;
+                do { list.Add(ReadValue(depth+1)); } while (More(']'));
+                return list;
+            }
+            switch (Peek())
+            {
+                case '"':
+                    string value=Quoted(2097152);
+                    chars+=value.Length;
+                    if (chars>4194304) throw new InvalidDataException("Record exceeds the text budget.");
+                    return value;
+                case 'n':Literal("null"); return null;
+                case 't':Literal("true"); return true;
+                case 'f':Literal("false"); return false;
+                default:return Number();
+            }
         }
 
         public void Read(Action<JsonFields,bool> accept)
         {
-            if (xml.MoveToContent()!=XmlNodeType.Element || xml.GetAttribute("type")!="object")
-                throw new InvalidDataException("Expected a JSON document.");
-            xml.ReadStartElement();
-            while (xml.MoveToContent()==XmlNodeType.Element)
+            Require('{');
+            do
             {
                 string key=Field();
                 if (Header.ContainsKey(key) || Header.Count>=128) throw new InvalidDataException("Invalid document header.");
                 if (key=="records" || key=="vulnerabilities")
                 {
-                    if (ArrayName!=null || xml.GetAttribute("type")!="array")
-                        throw new InvalidDataException("Expected a single records array.");
+                    if (ArrayName!=null) throw new InvalidDataException("Expected a single records array.");
                     ArrayName=key;
                     int priorNodes=nodes, priorChars=chars;
-                    xml.ReadStartElement();
-                    while (xml.MoveToContent()==XmlNodeType.Element)
+                    Require('[');
+                    if (!Take(']'))
                     {
-                        if (++Rows>500000) throw new InvalidDataException("Split the source into smaller files.");
-                        nodes=chars=0;
-                        JsonFields entry=ReadValue() as JsonFields;
-                        if (entry==null) throw new InvalidDataException("Expected a reference object.");
-                        accept(entry,key=="records");
+                        do
+                        {
+                            if (++Rows>500000) throw new InvalidDataException("Split the source into smaller files.");
+                            nodes=chars=0;
+                            var entry=ReadValue(1) as JsonFields;
+                            if (entry==null) throw new InvalidDataException("Expected a reference object.");
+                            accept(entry,key=="records");
+                        } while (More(']'));
                     }
-                    xml.ReadEndElement();
                     nodes=priorNodes; chars=priorChars;
                     Header.Add(key,null);
                 }
-                else Header.Add(key,ReadValue());
-            }
-            xml.ReadEndElement();
-            if (xml.MoveToContent()!=XmlNodeType.None || ArrayName==null)
+                else Header.Add(key,ReadValue(1));
+            } while (More('}'));
+            Space();
+            if (Peek()!=-1 || ArrayName==null)
                 throw new InvalidDataException("Missing records or unexpected trailing data.");
         }
     }

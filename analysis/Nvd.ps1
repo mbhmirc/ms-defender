@@ -27,20 +27,14 @@ function Confirm-NvdMetadata {
 function Read-NvdReferences {
     param([string[]]$Paths,$Inputs,$Cves,$Records,[string]$Snapshot,[bool]$IncludeText,[bool]$VerifyMeta)
     if (-not ('DefenderEvidence.NvdIndex' -as [type])) {
-        Add-Type -AssemblyName System.Runtime.Serialization -ErrorAction Stop
         $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReferenceFeed.cs'))+
             [environment]::NewLine+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NvdReader.cs'))
         $compile=@{}
-        if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core','System.Xml') }
+        if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }
         Add-Type -TypeDefinition $code -ErrorAction Stop @compile
     }
     if ($Paths.Count -gt 128) {throw 'Use at most 128 NVD files per report.'}
     $index=[DefenderEvidence.NvdIndex]::new($Cves,$Snapshot,$IncludeText)
-    $quotas=[Xml.XmlDictionaryReaderQuotas]::new()
-    $quotas.MaxDepth=60
-    $quotas.MaxNameTableCharCount=1MB
-    $quotas.MaxBytesPerRead=64KB
-    $quotas.MaxStringContentLength=2MB
     foreach ($path in $Paths) {
         if ($path -notmatch '\.json(?:\.gz)?$' -or $path -match '^[\\/]{2}|::|^(?![a-z]:[\\/])[^\\/]+:') {
             throw 'Supply a local NVD .json or .json.gz file.'
@@ -55,13 +49,13 @@ function Read-NvdReferences {
                     try {
                         $bounded=[DefenderEvidence.FeedStream]::new($crypto,512MB)
                         try {
-                            $xml=[Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader($bounded,$quotas)
+                            $json=[IO.StreamReader]::new($bounded,[Text.UTF8Encoding]::new($false,$true),$false,32768,$true)
                             try {
-                                $index.Add($xml,$Inputs.Count)
+                                $index.Add($json,$Inputs.Count)
                                 $source=$index.Sources[$index.Sources.Count-1]
                                 $source.DecodedBytes=$bounded.Position
                                 $source.DecodedSha256=[BitConverter]::ToString($hash.Hash).Replace('-','')
-                            } finally { $xml.Close() }
+                            } finally { $json.Dispose() }
                         } finally { $bounded.Dispose() }
                     } finally { $crypto.Dispose() }
                 } finally { $hash.Dispose() }

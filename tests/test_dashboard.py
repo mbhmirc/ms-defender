@@ -739,6 +739,35 @@ def insights(page, root):
     expect(page.locator("dialog")).to_contain_text("Review supplied update")
     expect(page.locator("dialog img")).to_have_count(0)
     page.keyboard.press("Escape")
+    page.goto((root / "nvd-prose.html").as_uri())
+    expect(page.locator("main")).to_contain_text("conflicting descriptions")
+    advisories.get_by_text("CVE-2099-0016", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Advisory text withheld")
+    expect(page.locator("dialog")).not_to_contain_text("Cached advisory")
+    expect(page.locator("dialog")).not_to_contain_text("Other text")
+    page.keyboard.press("Escape")
+    for section, row, field, value in [
+        ("Sources", 0, "StartIndex", 99),
+        ("Sources", 0, "TotalResults", 5),
+        ("Sources", 0, "MatchedRows", 6),
+        ("Sources", 1, "SelectedIds", 3),
+        ("Rows", 0, "SourceInput", 3),
+        ("Rows", 5, "SourceInput", 2),
+    ]:
+        page.reload()
+        invalid_source = json.loads((root / "nvd.json").read_text(encoding="utf-8-sig"))
+        invalid_source["Exposure"]["Nvd"][section][row][field] = value
+        page.locator("#files").set_input_files({"name": "invalid-source.json", "mimeType": "application/json",
+                                               "buffer": json.dumps(invalid_source).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid NVD")
+        expect(page.get_by_label("Active report")).to_have_count(0)
+    page.goto((root / "nvd-ratings.html").as_uri())
+    expect(page.locator("main")).to_contain_text("equally ranked ratings")
+    page.get_by_label("NVD record status", exact=True).select_option("Conflict")
+    expect(advisories.locator("tbody tr")).to_have_count(1)
+    advisories.get_by_text("CVE-2099-0011", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Ratings disagree")
+    page.keyboard.press("Escape")
     page.goto((root / "nvd-conflict.html").as_uri())
     page.get_by_label("NVD record status", exact=True).select_option("Conflict")
     expect(advisories.locator("tbody tr")).to_have_count(1)

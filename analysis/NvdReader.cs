@@ -5,7 +5,7 @@ namespace DefenderEvidence
     using System.Globalization;
     using System.IO;
     using System.Text.RegularExpressions;
-    using System.Xml;
+    using System.Text;
 
     public sealed class Advisory
     {
@@ -14,6 +14,7 @@ namespace DefenderEvidence
         public double? Score;
         public int? SourceInput;
         public bool? AfterSnapshot;
+        public bool TextConflict;
         public int Devices, Findings, ScoreDifferences;
         internal string Revision;
 
@@ -30,8 +31,13 @@ namespace DefenderEvidence
                 Score==other.Score && (mixed || Origin==other.Origin) &&
                 EqualField(Version,other.Version,mixed) && EqualField(Severity,other.Severity,mixed) &&
                 EqualField(Vector,other.Vector,mixed) && EqualField(Weaknesses,other.Weaknesses,mixed) &&
-                EqualField(CisaAdded,other.CisaAdded,mixed) && EqualField(CisaDue,other.CisaDue,mixed) &&
-                EqualField(Action,other.Action,mixed) && EqualField(Description,other.Description,mixed);
+                EqualField(CisaAdded,other.CisaAdded,mixed) && EqualField(CisaDue,other.CisaDue,mixed);
+        }
+        internal bool TextAgrees(Advisory other)
+        {
+            bool mixed=Compact!=other.Compact;
+            return !TextConflict && !other.TextConflict && EqualField(Action,other.Action,mixed) &&
+                EqualField(Description,other.Description,mixed);
         }
     }
 
@@ -59,6 +65,7 @@ namespace DefenderEvidence
                 if (existing!=null)
                 {
                     if (!existing.Same(item)) Conflict=true;
+                    if (!existing.TextAgrees(item)) existing.TextConflict=true;
                 }
                 else if (item.Compact) Cache=item;
                 else Full=item;
@@ -87,17 +94,32 @@ namespace DefenderEvidence
             summary.Revisions+=received-kept;
             var latest=new[] {exact.Full,daily.Full,exact.Cache,daily.Cache};
             Advisory best=null;
-            bool conflict=exact.Conflict || daily.Conflict;
+            bool conflict=exact.Conflict || daily.Conflict, prose=false;
             // Check every pair. A partial cache must not mask a disagreement
             // between two complete entries, or vice versa.
             for (int i=0;i<latest.Length;i++)
             {
                 if (latest[i]==null) continue;
                 if (best==null) best=latest[i];
+                if (latest[i].TextConflict) prose=true;
                 for (int j=0;j<i;j++)
-                    if (latest[j]!=null && !latest[i].Same(latest[j])) conflict=true;
+                {
+                    if (latest[j]==null) continue;
+                    if (!latest[i].Same(latest[j])) conflict=true;
+                    if (!latest[i].TextAgrees(latest[j])) prose=true;
+                }
             }
-            if (conflict) return new Advisory {CVE=best.CVE,State="Conflict",Modified=day};
+            if (conflict)
+            {
+                summary.DisputedRows+=kept;
+                return new Advisory {CVE=best.CVE,State="Conflict",Modified=day};
+            }
+            if (prose)
+            {
+                best.Action=best.Description=null;
+                best.TextConflict=true;
+                summary.TextConflicts++;
+            }
             summary.Duplicates+=kept-1;
             return best;
         }
@@ -106,14 +128,14 @@ namespace DefenderEvidence
     public sealed class ReferenceScope
     {
         public int Files,Records,Matched,Missing,Scored,Rejected,Unscored,Duplicates,Revisions,Conflicts;
-        public int AfterSnapshot,ScoreDifferences;
+        public int AfterSnapshot,ScoreDifferences,MetricConflicts,TextConflicts,DisputedRows;
         public bool TextIncluded;
     }
 
     public sealed class ReferenceSource
     {
-        public int SourceInput,Records,MatchedRows;
-        public int? StartIndex,TotalResults,VerifiedMetaInput;
+        public int SourceInput,Records,MatchedRows,SelectedIds;
+        public int? StartIndex,TotalResults,PageSize,VerifiedMetaInput;
         public long DecodedBytes;
         public string Format,Published,DecodedSha256;
     }
@@ -125,6 +147,7 @@ namespace DefenderEvidence
         readonly string collectionDay;
         public readonly ReferenceScope Summary=new ReferenceScope();
         public readonly List<ReferenceSource> Sources=new List<ReferenceSource>();
+        readonly Dictionary<int,ReferenceSource> sourceById=new Dictionary<int,ReferenceSource>();
         readonly Dictionary<string,RevisionSet> revisions=new Dictionary<string,RevisionSet>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string,Advisory> selected=new Dictionary<string,Advisory>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string,HashSet<string>> devices=new Dictionary<string,HashSet<string>>(StringComparer.OrdinalIgnoreCase);
@@ -189,6 +212,7 @@ namespace DefenderEvidence
                     if (items!=null) foreach (JsonFields x in items) AddCode(codes,x.Text("value"));
                 }
             }
+            codes.Sort(StringComparer.Ordinal);
             return codes.Count==0?null:String.Join(", ",codes.ToArray());
         }
         static void AddCode(List<string> codes,string value)
@@ -202,9 +226,8 @@ namespace DefenderEvidence
         {
             if (score!=null)
             {
-                if (!(score is double) || (double)score<0 || (double)score>10)
-                    throw new InvalidDataException("Invalid base score.");
-                result.Score=(double)score;
+                if (!(score is JsonNumber)) throw new InvalidDataException("Invalid base score.");
+                result.Score=((JsonNumber)score).Units(1,100)/10.0;
             }
             if (!String.IsNullOrWhiteSpace(severity))
             {
@@ -237,21 +260,40 @@ namespace DefenderEvidence
             {
                 var entries=metrics.Array(Fields[i]);
                 if (entries==null || entries.Count==0) continue;
-                JsonFields chosen=null;
+                int priority=-1;
                 foreach (JsonFields m in entries)
                 {
                     if (m==null) continue;
-                    if (chosen==null) chosen=m;
-                    if (m.Text("type")=="Primary") { chosen=m; break; }
+                    string kind=m.Text("type");
+                    if (kind!=null && kind!="Primary" && kind!="Secondary") throw new InvalidDataException("Invalid rating type.");
+                    priority=Math.Max(priority,kind=="Primary"?2:kind=="Secondary"?1:0);
                 }
-                if (chosen==null) continue;
-                var data=chosen.Map("cvssData");
-                if (data==null || data.Text("version")!=Versions[i])
-                    throw new InvalidDataException("Inconsistent CVSS version.");
+                if (priority<0) continue;
                 result.Version=Versions[i];
-                string role=chosen.Text("type");
-                if (role=="Primary" || role=="Secondary") result.Origin=role;
-                Rating(result,data.Value("baseScore"),data.Text("baseSeverity")??chosen.Text("baseSeverity"),data.Text("vectorString"));
+                result.Origin=priority==2?"Primary":priority==1?"Secondary":null;
+                Advisory first=null;
+                bool conflict=false;
+                foreach (JsonFields m in entries)
+                {
+                    if (m==null || m.Text("type")!=result.Origin) continue;
+                    var data=m.Map("cvssData");
+                    if (data==null || data.Text("version")!=Versions[i])
+                        throw new InvalidDataException("Inconsistent CVSS version.");
+                    var candidate=new Advisory {Version=result.Version,State="Unscored"};
+                    Rating(candidate,data.Value("baseScore"),data.Text("baseSeverity")??m.Text("baseSeverity"),data.Text("vectorString"));
+                    if (first==null) first=candidate;
+                    else if (first.Score!=candidate.Score || first.Severity!=candidate.Severity || first.Vector!=candidate.Vector)
+                        conflict=true;
+                }
+                if (first==null) throw new InvalidDataException("Invalid rating type.");
+                if (conflict) result.State="Conflict";
+                else
+                {
+                    result.State=first.State;
+                    result.Score=first.Score;
+                    result.Severity=first.Severity;
+                    result.Vector=first.Vector;
+                }
                 return;
             }
         }
@@ -265,7 +307,7 @@ namespace DefenderEvidence
                 throw new InvalidDataException("Missing or out-of-order publication dates.");
             var rec=new Advisory { CVE=id, Published=Day(published), Modified=Day(changed),
                 Revision=changed, Compact=compact, SourceInput=input, State="Unscored" };
-            string status=item.Text("vulnStatus");
+            string status=(item.Text("vulnStatus")??"").Trim();
             if (String.Equals(status,"Rejected",StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(status,"Withdrawn",StringComparison.OrdinalIgnoreCase))
             { rec.State="Rejected"; return rec; }
@@ -297,9 +339,9 @@ namespace DefenderEvidence
             history.Add(value);
         }
 
-        public void Add(XmlReader xml,int sourceInput)
+        public void Add(TextReader input,int sourceInput)
         {
-            var document=new FeedDocument(xml);
+            var document=new FeedDocument(input);
             var file=new ReferenceSource {SourceInput=sourceInput};
             document.Read(delegate(JsonFields record,bool compact) {
                 var item=compact?record:record.Map("cve");
@@ -327,10 +369,11 @@ namespace DefenderEvidence
                 int page=header.CountOf("resultsPerPage");
                 if (start>total || document.Rows!=Math.Min(page,total-start) ||
                     (page==0 && total>start)) throw new InvalidDataException("Inconsistent NVD page.");
-                file.StartIndex=start;file.TotalResults=total;
+                file.StartIndex=start;file.TotalResults=total;file.PageSize=page;
                 file.Format="NVD CVE 2.0";
                 file.Published=Day(Stamp(header.Text("timestamp")));
             }
+            sourceById.Add(sourceInput,file);
             Sources.Add(file);
             Summary.Files++;
             Summary.Records+=document.Rows;
@@ -344,6 +387,7 @@ namespace DefenderEvidence
                 RevisionSet history;
                 record=revisions.TryGetValue(id,out history)?history.Resolve(Summary):new Advisory {CVE=id,State="No match"};
                 revisions.Remove(id);
+                if (record.SourceInput.HasValue) sourceById[record.SourceInput.Value].SelectedIds++;
                 selected.Add(id,record);
             }
             HashSet<string> affected;
@@ -356,7 +400,10 @@ namespace DefenderEvidence
                 switch (record.State)
                 {
                     case "Scored": Summary.Scored++; break;
-                    case "Conflict": Summary.Conflicts++; break;
+                    case "Conflict":
+                        Summary.Conflicts++;
+                        if (record.SourceInput.HasValue) Summary.MetricConflicts++;
+                        break;
                     case "Rejected": Summary.Rejected++; break;
                     case "Unscored": Summary.Unscored++; break;
                 }
