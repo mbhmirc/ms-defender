@@ -31,6 +31,15 @@ function ConvertFrom-DefenderReportJson {
             throw "Expected an array for $key in $Path"
         }
     }
+    foreach ($section in 'Endpoint','CABIntelligence') {
+        $device=Get-Prop (Get-Prop $report $section) DeviceControlPolicy
+        if ($device -and $device.PSObject.Properties['AccessModel']) {
+            . (Join-Path $PSScriptRoot '../analysis/DeviceControl.ps1')
+            . (Join-Path $PSScriptRoot '../analysis/DevicePolicyValidation.ps1')
+            try { Assert-DevicePolicyEvidence $device $report ($section -eq 'CABIntelligence') }
+            catch { throw "Invalid device policy. $($_.Exception.Message)" }
+        }
+    }
     $inspection=Get-Prop (Get-Prop $report SupportBundle) Inspection
     if ($inspection -and $inspection.PSObject.Properties['Journals']) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')

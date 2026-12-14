@@ -311,7 +311,7 @@ function Add-CabFindings {
                 $line=$raw.Replace("`0",'').Trim()
                 if (-not $line) { continue }
                 if ($parser -in 'MPOperationalEvents','MPDeviceControl' -and
-                    $line -match '(?:<|&(?:amp;)?lt;)(?:PolicyGroups|PolicyRules)\b') { $policyBlock=$true }
+                    $line -match '(?:<|&(?:amp;)?lt;)(?:PolicyGroups|PolicyRules|Groups|Rules)\b') { $policyBlock=$true }
                 if ($line.Length -gt 8192) { $line=$line.Substring(0,8192) }
                 $key=$null
                 $label=$null

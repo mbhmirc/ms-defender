@@ -51,6 +51,7 @@ $model=Get-Content $report.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
 $dc=$model.Endpoint.DeviceControlPolicy
 Confirm-Device ($dc.Sources.Count -eq 2 -and $dc.Rules.Count -eq 2 -and $dc.Groups.Count -eq 4 -and $dc.Descriptors.Count -eq 6 -and $dc.Entries.Count -eq 3) 'rules and groups from separate files'
 Confirm-Device ($dc.Sources[0].SourceHash -eq (Get-FileHash $rulePath).Hash -and $dc.Groups[0].SourceHash -eq (Get-FileHash $groupPath).Hash) 'exact input hashes'
+Confirm-Device ($null -eq $dc.Groups[-1].Name -and $null -eq $dc.Entries[1].Sid -and $null -eq $dc.Entries[2].Options) 'missing optional fields remain null on every PowerShell version'
 Confirm-Device ($dc.Groups[-1].Type -eq 'File' -and $dc.Groups[-1].MatchType -eq 'MatchAny') 'parameter group match attribute'
 Confirm-Device ($dc.Rules[0].Included.Count -eq 2 -and $dc.Rules[0].Excluded.Count -eq 1 -and $dc.Rules[0].Unresolved.Count -eq 0) 'conjunction and exclusion kept distinct'
 Confirm-Device ($dc.Rules[1].Unresolved.Count -eq 1 -and $dc.MissingGroups -eq 1) 'unresolved group remains visible'
@@ -165,4 +166,136 @@ foreach ($invalid in @(
 [IO.File]::WriteAllText($log,$groups+$rules+$groups.Replace('TEST-01','TEST-02'))
 $ambiguous=Get-MsDefenderCabIntelligence -ExtractedDirectory $cab
 Confirm-Device (-not $ambiguous.DeviceControlPolicy -and $ambiguous.Findings.FindingId -contains 'DeviceControl.UnresolvedPolicy') 'ambiguous operational snapshots withheld'
+# One snapshot with ordered entries, overlapping bit masks, different
+# parameter scopes and a recorded default. No user or device lookup.
+$access=@'
+DefaultEnforcement = DefaultDeny
+<Groups>
+  <Group Id="11111111-1111-4111-8111-111111111111"><Name>USB family</Name><MatchType>MatchAll</MatchType>
+    <DescriptorIdList><PrimaryId>RemovableMediaDevices</PrimaryId><VID_PID>0751_</VID_PID></DescriptorIdList></Group>
+  <Group Id="22222222-2222-4222-8222-222222222222"><Name>Product</Name><MatchType>MatchAny</MatchType>
+    <DescriptorIdList><VID_PID>_55E0</VID_PID></DescriptorIdList></Group>
+  <Group Id="33333333-3333-4333-8333-333333333333"><Name>Exception</Name><MatchType>MatchAny</MatchType>
+    <DescriptorIdList><PID>9999</PID></DescriptorIdList></Group>
+  <Group Id="44444444-4444-4444-8444-444444444444" Type="File" MatchType="MatchAny">
+    <Name>Training file</Name><DescriptorIdList><PathId>*.example</PathId></DescriptorIdList></Group>
+  <Group Id="55555555-5555-4555-8555-555555555555" Type="Network" MatchType="MatchAll">
+    <Name>Public training network</Name><DescriptorIdList><NameId>Lab*</NameId><NetworkCategoryId>Public</NetworkCategoryId></DescriptorIdList></Group>
+  <Group Id="66666666-6666-4666-8666-666666666666"><Name>Printer</Name><MatchType>MatchAll</MatchType>
+    <DescriptorIdList><PrimaryId>PrinterDevices</PrimaryId><PrinterConnectionId>Network</PrinterConnectionId></DescriptorIdList></Group>
+  <Group Id="77777777-7777-4777-8777-777777777777" Type="PrintJob" MatchType="MatchAny">
+    <DescriptorIdList><PrintDocumentNameId>*.pdf</PrintDocumentNameId></DescriptorIdList></Group>
+  <Group Id="88888888-8888-4888-8888-888888888888" Type="VPNConnection" MatchType="MatchAll">
+    <DescriptorIdList><NameId>Mock VPN</NameId><VPNConnectionStatusId>Connected</VPNConnectionStatusId></DescriptorIdList></Group>
+  <Group Id="99999999-9999-4999-8999-999999999999"><Name>Encrypted sample</Name><MatchType>MatchAll</MatchType>
+    <DescriptorIdList><VID>0751</VID><DeviceEncryptionStateId>BitlockerEncrypted</DeviceEncryptionStateId></DescriptorIdList></Group>
+</Groups>
+<Rules>
+  <Rule Id="10000000-1111-4111-8111-111111111111"><Name>Example storage</Name>
+    <IncludedIdList><GroupId>{11111111-1111-4111-8111-111111111111}</GroupId></IncludedIdList>
+    <ExcludedIdList><GroupId>{33333333-3333-4333-8333-333333333333}</GroupId></ExcludedIdList>
+    <Entry Id="01000000-1111-4111-8111-111111111111"><Type>Allow</Type><AccessMask>9</AccessMask></Entry>
+    <Entry Id="02000000-1111-4111-8111-111111111111"><Type>Deny</Type><AccessMask>11</AccessMask><Options>4</Options></Entry>
+    <Entry Id="03000000-1111-4111-8111-111111111111"><Type>AuditDenied</Type><AccessMask>2</AccessMask><Options>3</Options></Entry>
+    <Entry Id="04000000-1111-4111-8111-111111111111"><Type>AuditAllowed</Type><AccessMask>9</AccessMask><Options>2</Options></Entry>
+    <Entry Id="05000000-1111-4111-8111-111111111111"><Type>Deny</Type><AccessMask>16</AccessMask>
+      <Sid>S-1-5-21-1-2-3-444</Sid><ComputerSid>aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa</ComputerSid>
+      <Parameters MatchType="MatchAll">
+        <Network MatchType="MatchAny"><GroupId>{ 55555555-5555-4555-8555-555555555555 }</GroupId></Network>
+        <File MatchType="MatchAny"><GroupId>44444444-4444-4444-8444-444444444444</GroupId></File>
+      </Parameters></Entry>
+    <Entry Id="06000000-1111-4111-8111-111111111111"><Type>Allow</Type><AccessMask>16</AccessMask></Entry>
+  </Rule>
+  <Rule Id="20000000-1111-4111-8111-111111111111"><Name>Overlapping rights</Name>
+    <IncludedIdList><GroupId>22222222-2222-4222-8222-222222222222</GroupId></IncludedIdList>
+    <Entry Id="07000000-1111-4111-8111-111111111111"><Type>Allow</Type><AccessMask>6</AccessMask></Entry>
+  </Rule>
+  <Rule Id="30000000-1111-4111-8111-111111111111"><Name>Network printer</Name>
+    <IncludedIdList><GroupId>66666666-6666-4666-8666-666666666666</GroupId></IncludedIdList>
+    <Entry Id="08000000-1111-4111-8111-111111111111"><Type>Allow</Type><AccessMask>64</AccessMask>
+      <Parameters MatchType="MatchAny">
+        <PrintJob MatchType="MatchAny"><GroupId>77777777-7777-4777-8777-777777777777</GroupId></PrintJob>
+        <VPNConnection><GroupId>88888888-8888-4888-8888-888888888888</GroupId></VPNConnection>
+      </Parameters></Entry>
+  </Rule>
+  <Rule Id="40000000-1111-4111-8111-111111111111"><Name>Encrypted media</Name>
+    <IncludedIdList><GroupId>99999999-9999-4999-8999-999999999999</GroupId></IncludedIdList>
+    <Entry Id="09000000-1111-4111-8111-111111111111"><Type>Allow</Type><AccessMask>32</AccessMask></Entry>
+  </Rule>
+</Rules>
+'@
+$accessLog=Join-Path $root 'policy.txt'
+[IO.File]::WriteAllText($accessLog,$access)
+$preview=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+$accessText=[IO.File]::ReadAllText($preview.JsonReport)
+$example=($accessText|ConvertFrom-Json).Endpoint.DeviceControlPolicy
+Confirm-Device ($example.AccessModel -eq 1 -and $example.Rules.Count -eq 4 -and $example.Groups.Count -eq 9 -and $example.Entries.Count -eq 9 -and $example.Unparsed -eq 0) 'alternate container and descriptor families'
+Confirm-Device ($example.Conditions.Count -eq 4 -and $example.Conditions[0].Type -ceq 'Network' -and $example.Conditions[0].GroupIds[0] -ceq '55555555-5555-4555-8555-555555555555') 'typed condition block with padded reference'
+Confirm-Device ($example.Entries[4].ConditionMode -ceq 'MatchAll' -and $example.Entries[4].ConditionCount -eq 2 -and $example.Entries[4].EntryKnown -and $example.Entries[7].ConditionMode -ceq 'MatchAny') 'parameter relationship retained'
+Confirm-Device ($example.Conditions[3].MatchType -ceq 'MatchAny' -and $example.Conditions[3].Type -ceq 'VPNConnection') 'one group does not require connective'
+Confirm-Device ($example.Descriptors[-1].Supported -and $example.Descriptors[-1].Property -ceq 'DeviceEncryptionStateId') 'encryption descriptor'
+foreach($kind in 'Json','Html') {
+    Copy-Item -LiteralPath $preview.($kind+'Report') -Destination (Join-Path $OutputRoot ('device-access.'+$kind.ToLowerInvariant())) -Force
+}
+$module=Get-Module MSDefender
+$null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved device policy' } $accessText
+foreach ($bad in 'order','mask','unknown','operation','entry','identity','parameter','condition','scope','falseMode','wrongType',
+    'extra','references','source','document','digest','descriptor','missing','group','empty','default','known','rows','property','action','badFlag','zero') {
+    $old=ConvertFrom-Json -InputObject $accessText
+    $v=$old.Endpoint.DeviceControlPolicy
+    switch ($bad) {
+        order { $v.Entries[1].Order=1 }
+        mask { $v.Entries[1].AccessMask=4 }
+        unknown { $v.Entries[1].UnknownBits=128 }
+        operation { $v.Entries[1].Operations[0]='Print' }
+        entry { $v.Entries[1].EntryId=$v.Entries[0].EntryId }
+        identity { $v.Entries[4].Restricted=$false }
+        parameter { $v.Conditions[1].GroupIds[0]=$v.Groups[0].GroupId }
+        condition { $v.Conditions=$v.Conditions[0..2] }
+        scope { $v.Rules[1].Included=@() }
+        falseMode { $v.Entries[4].ConditionMode='All' }
+        wrongType { $v.Conditions[0].Type='Unknown' }
+        extra { $v.Entries+=$v.Entries[0] }
+        references { $v.Rules[1].Excluded=@('42') }
+        source { $v.Rules[1].SourceFile='mismatch.txt' }
+        document { $v.Sources[0].Documents=0 }
+        digest { $v.Sources[0].SourceHash='A'*64 }
+        descriptor { $v.Descriptors=$v.Descriptors[0..3] }
+        missing { $v.MissingGroups=10 }
+        group { $v.Descriptors[2].GroupId=$v.Groups[0].GroupId }
+        empty { $v.Descriptors[2].Value='' }
+        default { $v.DefaultEnforcement='DefaultAllow' }
+        known { $v.Groups[1].MatchType='n/a' }
+        rows { $v.Rules[1].Entries=0 }
+        property { $v.Descriptors[-1].Value='invalid' }
+        action { $v.Entries[4].Action='Approve' }
+        badFlag { $v.Entries[0].EntryKnown='true' }
+        zero { $v.Entries[0].AccessMask=0;$v.Entries[0].Operations=@() }
+    }
+    $rejected=$false
+    try { $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved device policy' } ($old|ConvertTo-Json -Depth 20) }
+    catch { $rejected=$_.Exception.Message -like 'Invalid device policy*' }
+    Confirm-Device $rejected "reject altered $bad"
+}
+$unknowns=@(
+    $access.Replace('<VID>0751','<VID>XYZ1')
+    $access.Replace('<Network MatchType="MatchAny">','<Network MatchType="Other">')
+    $access.Replace('<Sid>S-1-5-21-1-2-3-444</Sid>','<Sid/>')
+    $access.Replace('<AccessMask>9</AccessMask>','<AccessMask>129</AccessMask>')
+    $access.Replace('<Options>4</Options>','<Options>7</Options>')
+    $access.Replace('<AccessMask>16</AccessMask>','<AccessMask>16</AccessMask><Unexpected/>')
+    $access.Replace('<AccessMask>6</AccessMask>','<AccessMask Flag="x">6</AccessMask>')
+    $access.Replace('<PrimaryId>RemovableMediaDevices','<PrimaryId>unknown')
+    $access.Replace('<Type>Allow</Type>','<Type>Other</Type>')
+    $access.Replace('<VID_PID>0751_','<VID_PID>075_')
+    $access.Replace('<Rule Id="100','<Rule Action="ignored" Id="100')
+    ('DefaultEnforcement=DefaultAllow'+[Environment]::NewLine+$access)
+)
+foreach ($unknown in $unknowns) {
+    [IO.File]::WriteAllText($accessLog,$unknown)
+    $snapshot=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+    $model=& $module {param($p) Read-DefenderReport $p} $snapshot.JsonReport
+    Confirm-Device ($model.Endpoint.DeviceControlPolicy.Unparsed -gt 0) 'unrecognised or ambiguous fields stay visible'
+}
+$null=Export-MsDefenderWorkbook -ReportPath $preview.JsonReport -OutputPath (Join-Path $root 'conditions.xlsx')
 Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

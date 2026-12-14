@@ -38,20 +38,20 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
     $parts=[Collections.Generic.List[object]]::new()
     $depth=0
     $defaults=@()
+    $ambiguousDefault=$false
     if ($file.Extension -eq '.xml') {
         $parts.Add((Get-DevicePolicyDocument $raw))
     } else {
         # Only unwrap the outer log encoding. Stop before decoding legitimate
         # XML text such as &amp; and escaped user-visible rule names.
-        while ($depth -lt 2 -and $raw -notmatch '<(?:PolicyGroups|PolicyRules|Groups)\b' -and
-            $raw -match '&(?:amp;)?lt;(?:PolicyGroups|PolicyRules|Groups)\b') {
+        while ($depth -lt 2 -and $raw -notmatch '<(?:PolicyGroups|PolicyRules|Groups|Rules)\b' -and
+            $raw -match '&(?:amp;)?lt;(?:PolicyGroups|PolicyRules|Groups|Rules)\b') {
             $raw=[Net.WebUtility]::HtmlDecode($raw)
             $depth++
         }
-        if ($raw -match '<!DOCTYPE|<!ENTITY|&(?:amp;)?lt;(?:PolicyGroups|PolicyRules)\b') { throw 'Unsupported or ambiguous device policy encoding.' }
-        $defaults=@([regex]::Matches($raw,'(?im)^\s*Default\s*Enforcement\s*[:=]\s*(DefaultAllow|DefaultDeny)\s*$') |
-            ForEach-Object {$_.Groups[1].Value} | Sort-Object -Unique)
-        $pattern=[regex]'<(PolicyGroups|PolicyRules|Groups)(?=[\s>])'
+        if ($raw -match '<!DOCTYPE|<!ENTITY|&(?:amp;)?lt;(?:PolicyGroups|PolicyRules|Groups|Rules)\b') { throw 'Unsupported or ambiguous device policy encoding.' }
+        $outside=[Text.StringBuilder]::new()
+        $pattern=[regex]'<(PolicyGroups|PolicyRules|Groups|Rules)(?=[\s>])'
         $pos=0
         $seen=@{}
         $blocks=0
@@ -62,9 +62,10 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
             $last='</'+$name+'>'
             $end=$raw.IndexOf($last,$match.Index,[StringComparison]::Ordinal)
             if ($end -lt 0 -or $end-$match.Index -gt 4MB -or ++$blocks -gt 100) { throw 'Incomplete or excessive device policy fragments.' }
+            [void]$outside.Append($raw,$pos,($match.Index-$pos)).Append(' [policy XML] ')
             $pos=$end+$last.Length
             $block=$raw.Substring($match.Index,$pos-$match.Index)
-            $key=if ($name -eq 'PolicyRules') { 'Rules' } else { 'Groups' }
+            $key=if ($name -in 'PolicyRules','Rules') { 'Rules' } else { 'Groups' }
             if ($seen.ContainsKey($key)) {
                 if ($seen[$key] -cne $block) { throw 'Multiple device policy snapshots. Import each snapshot separately.' }
                 continue
@@ -72,11 +73,26 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
             $seen[$key]=$block
             $parts.Add((Get-DevicePolicyDocument $block))
         }
+        [void]$outside.Append($raw,$pos,($raw.Length-$pos))
+        # Only a standalone statement outside XML can supply the fallback.
+        # Neither text in a policy name nor an incomplete default is evidence.
+        $settings=[Collections.Generic.HashSet[string]]::new()
+        foreach ($item in [regex]::Matches($outside.ToString(),'(?im)^[ \t]*Default[ \t]*Enforcement[ \t]*[:=][ \t]*([^\r\n]*)')) {
+            switch ($item.Groups[1].Value.Trim()) {
+                'DefaultAllow' { [void]$settings.Add('DefaultAllow') }
+                'DefaultDeny' { [void]$settings.Add('DefaultDeny') }
+                default { $ambiguousDefault=$true }
+            }
+        }
+        $defaults=@($settings)
+        if ($defaults.Count -gt 1) { $ambiguousDefault=$true }
     }
     if (-not $parts.Count) { throw 'No supported device policy XML found.' }
     $source=[pscustomobject]@{
         SourceFile=if ($SourceFile) { $SourceFile } else { $file.Name }
         SourceHash=$hash;DecodingLayers=$depth;Documents=$parts.Count
+        ReportedDefault=if ($defaults.Count -eq 1 -and -not $ambiguousDefault) { $defaults[0] } else { $null }
+        DefaultConflict=$ambiguousDefault
     }
     [pscustomobject]@{Source=$source;Parts=$parts.ToArray();Defaults=$defaults}
 }
@@ -93,8 +109,57 @@ function Get-DevicePolicyField($Node,[string]$Name) {
     if ($items.Count -gt 1) { throw 'Repeated device policy field.' }
     if ($items.Count -eq 1) {
         if ($items[0].SelectSingleNode('*') -or $items[0].InnerText.Length -gt 2048) { throw 'Invalid device policy field.' }
-        $items[0].InnerText.Trim()
+        return $items[0].InnerText.Trim()
     }
+    # On Windows PowerShell, an empty pipeline in a property serializes as
+    # {}. An explicit null preserves the distinction from a present field.
+    return $null
+}
+
+function Get-DevicePolicyReference($Node) {
+    if ($Node.SelectSingleNode('*|@*')) { throw 'Invalid policy group reference.' }
+    Get-DevicePolicyId ($Node.InnerText.Trim() -replace '^\{\s*(.*?)\s*\}$','{$1}')
+}
+
+function Test-DevicePolicyDescriptor([string]$Kind,[string]$Property,[string]$Value) {
+    if (-not $Value -or $Value -match '[\x00-\x1f]') { return $false }
+    $fields=switch -CaseSensitive ($Kind) {
+        Device { 'PrimaryId','VID_PID','InstancePathId','SerialNumberId','DeviceId','HardwareId','FriendlyNameId','BusId','PrinterConnectionId','VID','PID','DeviceEncryptionStateId' }
+        File { 'PathId' }
+        Network { 'NameId','NetworkCategoryId','NetworkDomainId' }
+        VPNConnection { 'NameId','VPNConnectionStatusId','VPNServerAddressId','VPNDnsSuffixId' }
+        PrintJob { 'PrintOutputFileNameId','PrintDocumentNameId' }
+    }
+    if ($Property -cnotin $fields) { return $false }
+    switch ($Property) {
+        'PrimaryId' { return $Value -in 'RemovableMediaDevices','CdRomDevices','WpdDevices','PrinterDevices' }
+        'PrinterConnectionId' { return $Value -in 'USB','Network','Corporate','Universal','File','Custom','Local' }
+        'NetworkCategoryId' { return $Value -in 'Public','Private','DomainAuthenticated' }
+        'NetworkDomainId' { return $Value -in 'NonDomain','Domain','DomainAuthenticated' }
+        'VPNConnectionStatusId' { return $Value -in 'Connected','Disconnected' }
+        'DeviceEncryptionStateId' { return $Value -in 'Plain','BitlockerEncrypted' }
+        'VID' { return $Value -match '^[A-F0-9]{4}$' }
+        'PID' { return $Value -match '^[A-F0-9]{4}$' }
+        'VID_PID' {
+            # An omitted half is explicitly unrestricted. Never turn a typo
+            # such as 075_1234 into an exhaustive no-match.
+            if ($Value -eq '_' -or $Value -notmatch '^[A-F0-9*]*_[A-F0-9*]*$') {return $false}
+            foreach ($half in $Value.Split('_')) {
+                if ($half -and ($half.Replace('*','').Length -gt 4 -or ($half.Length -ne 4 -and -not $half.Contains('*')))) {return $false}
+            }
+        }
+    }
+    if ($Value.Contains('?')) {return $false}
+    if ($Value.Contains('*') -and $Property -notin 'VID_PID','InstancePathId','HardwareId','DeviceId','SerialNumberId','PathId',
+        'NameId','VPNServerAddressId','VPNDnsSuffixId','PrintOutputFileNameId','PrintDocumentNameId') {return $false}
+    return $true
+}
+
+function Get-DeviceConditionMode($Node) {
+    $mode=$Node.GetAttribute('MatchType')
+    if (-not $Node.HasAttribute('MatchType') -and $Node.SelectNodes('*').Count -eq 1) {return 'MatchAny'}
+    if ($mode -cin 'MatchAll','MatchAny','MatchExcludeAll','MatchExcludeAny') {return $mode}
+    return $null
 }
 
 function Read-DefenderDevicePolicy {
@@ -112,6 +177,7 @@ function Read-DefenderDevicePolicy {
     $descriptors=[Collections.Generic.List[object]]::new()
     $rules=[Collections.Generic.List[object]]::new()
     $entries=[Collections.Generic.List[object]]::new()
+    $conditions=[Collections.Generic.List[object]]::new()
     $rights='Disk read','Disk write','Disk execute','File read','File write','File execute','Print'
     $groupsCollected=$false
     $rulesCollected=$false
@@ -119,15 +185,16 @@ function Read-DefenderDevicePolicy {
     foreach ($data in $sources) {
         $src=$data.Source
         foreach ($node in $data.Parts) {
-            if ($node.LocalName -cnotin 'Groups','PolicyGroups','Group','PolicyRules','PolicyRule') { throw 'Expected Windows device control XML.' }
+            if ($node.LocalName -cnotin 'Groups','PolicyGroups','Group','PolicyRules','PolicyRule','Rules','Rule') { throw 'Expected Windows device control XML.' }
             if ($node.LocalName -cin 'Groups','PolicyGroups','Group') { $groupsCollected=$true }
             else { $rulesCollected=$true }
-            $single=$node.LocalName -cin 'Group','PolicyRule'
+            $single=$node.LocalName -cin 'Group','PolicyRule','Rule'
+            if (-not $single -and $node.SelectSingleNode('@*|text()[normalize-space()]')) {throw 'Unexpected policy container fields.'}
             $members=if ($single) { ,$node } else { $node.SelectNodes('*') }
             foreach ($member in $members) {
                 $id=Get-DevicePolicyId ($member.GetAttribute('Id'))
                 $name=Get-DevicePolicyField $member 'Name'
-                if ($member.LocalName -ceq 'Group' -and $node.LocalName -cne 'PolicyRules') {
+                if ($member.LocalName -ceq 'Group' -and $node.LocalName -cnotin 'PolicyRules','Rules') {
                     if ($groupMap.ContainsKey($id)) { throw 'Duplicate device group identifier.' }
                     $groupMap[$id]=$true
                     $type=$member.GetAttribute('Type')
@@ -137,14 +204,13 @@ function Read-DefenderDevicePolicy {
                     if ($mode -and $modeAttr -and $mode -ne $modeAttr) { throw 'Conflicting group match modes.' }
                     if (-not $mode) { $mode=$modeAttr }
                     $props=$member.SelectNodes('DescriptorIdList/*')
-                    $known=$mode -in 'MatchAny','MatchAll','MatchExcludeAny','MatchExcludeAll' -and $props.Count -gt 0
+                    $known=$mode -cin 'MatchAny','MatchAll','MatchExcludeAny','MatchExcludeAll' -and $props.Count -gt 0
                     if ($member.SelectNodes('DescriptorIdList').Count -ne 1 -or
-                        $member.SelectNodes('*[not(self::Name or self::MatchType or self::DescriptorIdList)]').Count) { $known=$false }
+                        $member.SelectSingleNode('*[not(self::Name or self::MatchType or self::DescriptorIdList)]|@*[name()!="Id" and name()!="Type" and name()!="MatchType"]|*/@*|text()[normalize-space()]|DescriptorIdList/text()[normalize-space()]')) { $known=$false }
                     foreach ($prop in $props) {
                         $v=$prop.InnerText.Trim()
                         if ($v.Length -gt 1024 -or $descriptors.Count -ge 10000) { throw 'Device descriptor limit reached.' }
-                        $ok=$prop.LocalName -cin 'PrimaryId','VID_PID','InstancePathId','SerialNumberId','DeviceId','HardwareId','FriendlyNameId','BusId','PrinterConnectionId','PathId','VID','PID' -and
-                            $v -and -not $prop.SelectSingleNode('*')
+                        $ok=-not $prop.SelectSingleNode('*|@*') -and (Test-DevicePolicyDescriptor $type $prop.LocalName $v)
                         if (-not $ok) { $known=$false }
                         $descriptors.Add([pscustomobject]@{
                             GroupId=$id;Group=$name;Property=$prop.LocalName
@@ -158,13 +224,13 @@ function Read-DefenderDevicePolicy {
                     })
                     continue
                 }
-                if ($member.LocalName -cne 'PolicyRule' -or $node.LocalName -cin 'Groups','PolicyGroups') { throw 'Unexpected device policy element.' }
+                if ($member.LocalName -cnotin 'PolicyRule','Rule' -or $node.LocalName -cin 'Groups','PolicyGroups') { throw 'Unexpected device policy element.' }
                 if ($ruleMap.ContainsKey($id)) { throw 'Duplicate device rule identifier.' }
                 $ruleMap[$id]=$true
-                $include=@(foreach ($g in $member.SelectNodes('IncludedIdList/GroupId')) { Get-DevicePolicyId $g.InnerText })
-                $exclude=@(foreach ($g in $member.SelectNodes('ExcludedIdList/GroupId')) { Get-DevicePolicyId $g.InnerText })
+                $include=@(foreach ($g in $member.SelectNodes('IncludedIdList/GroupId')) { Get-DevicePolicyReference $g })
+                $exclude=@(foreach ($g in $member.SelectNodes('ExcludedIdList/GroupId')) { Get-DevicePolicyReference $g })
                 $scopeKnown=$include.Count -gt 0 -and $member.SelectNodes('IncludedIdList').Count -eq 1 -and $member.SelectNodes('ExcludedIdList').Count -le 1 -and
-                    -not $member.SelectSingleNode('IncludedIdList/*[not(self::GroupId)]|ExcludedIdList/*[not(self::GroupId)]|*[not(self::Name or self::IncludedIdList or self::ExcludedIdList or self::Entry)]')
+                    -not $member.SelectSingleNode('IncludedIdList/*[not(self::GroupId)]|ExcludedIdList/*[not(self::GroupId)]|*[not(self::Name or self::IncludedIdList or self::ExcludedIdList or self::Entry)]|@*[name()!="Id"]|*[not(self::Entry)]/@*|text()[normalize-space()]|IncludedIdList/text()[normalize-space()]|ExcludedIdList/text()[normalize-space()]')
                 if (-not $scopeKnown) { $unparsed++ }
                 $parameters=[Collections.Generic.HashSet[string]]::new()
                 $order=0
@@ -181,14 +247,45 @@ function Read-DefenderDevicePolicy {
                     $sid=Get-DevicePolicyField $entry Sid
                     $computer=Get-DevicePolicyField $entry ComputerSid
                     $options=Get-DevicePolicyField $entry Options
-                    $refs=@(foreach ($g in $entry.SelectNodes('Parameters//GroupId')) { Get-DevicePolicyId $g.InnerText })
+                    $refs=@(foreach ($g in $entry.SelectNodes('Parameters//GroupId')) { Get-DevicePolicyReference $g })
                     foreach ($ref in $refs) { [void]$parameters.Add($ref) }
-                    $unknown=$entry.SelectSingleNode('*[not(self::Type or self::AccessMask or self::Options or self::Sid or self::ComputerSid or self::Parameters)]')
-                    if ($action -notin 'Allow','Deny','AuditDenied','AuditAllowed' -or $bits -or -not $mask -or $unknown) { $unparsed++ }
+                    $unknown=$entry.SelectSingleNode('*[not(self::Type or self::AccessMask or self::Options or self::Sid or self::ComputerSid or self::Parameters)]|@*[name()!="Id"]|*[not(self::Parameters)]/@*|text()[normalize-space()]')
+                    $known=$action -cin 'Allow','Deny','AuditDenied','AuditAllowed' -and -not ($bits -or -not $mask -or $unknown)
+                    if ($entry.SelectSingleNode('Options') -and
+                        (($action -cin 'Allow','Deny' -and $options -notin '0','4') -or
+                        ($action -ceq 'AuditAllowed' -and $options -notin '0','1','2') -or
+                        ($action -ceq 'AuditDenied' -and $options -notin '0','1','2','3'))) { $known=$false }
+                    foreach ($identity in $entry.SelectNodes('Sid|ComputerSid')) {
+                        if ($identity.InnerText.Trim() -notmatch '^(S-1-[0-9]+(?:-[0-9]+){1,15}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$') { $known=$false }
+                    }
+                    $blocks=$entry.SelectNodes('Parameters')
+                    $conditionMode=$null
+                    $conditionCount=0
+                    if ($blocks.Count) {
+                        $conditionMode=Get-DeviceConditionMode $blocks[0]
+                        if ($blocks.Count -ne 1 -or -not $conditionMode -or $blocks[0].SelectSingleNode('@*[name()!="MatchType"]|text()[normalize-space()]')) { $known=$false }
+                        foreach ($part in $entry.SelectNodes('Parameters/*')) {
+                            $kind=$part.LocalName
+                            $connector=Get-DeviceConditionMode $part
+                            $ids=@(foreach ($g in $part.SelectNodes('GroupId')) { Get-DevicePolicyReference $g })
+                            $ok=$kind -cin 'File','PrintJob','Network','VPNConnection' -and $connector -and $ids.Count -gt 0 -and
+                                -not $part.SelectSingleNode('@*[name()!="MatchType"]|*[not(self::GroupId)]|text()[normalize-space()]')
+                            if (-not $ok) { $known=$false }
+                            $conditionCount++
+                            if ($conditions.Count -ge 10000) {throw 'Device condition limit reached.'}
+                            $conditions.Add([pscustomobject]@{
+                                RuleId=$id;EntryId=$key;Order=$conditionCount;Type=$kind;MatchType=$connector
+                                GroupIds=$ids;Supported=$ok;SourceFile=$src.SourceFile;SourceHash=$src.SourceHash
+                            })
+                        }
+                        if (-not $conditionCount) { $known=$false }
+                    }
+                    if (-not $known) { $unparsed++ }
                     $order++
                     $entries.Add([pscustomobject]@{
                         RuleId=$id;Rule=$name;EntryId=$key;Order=$order;Action=$action;AccessMask=$mask
                         Operations=$operations;UnknownBits=$bits;Options=$options;Sid=$sid;ComputerSid=$computer
+                        EntryKnown=$known;ConditionMode=$conditionMode;ConditionCount=$conditionCount
                         ParameterGroups=$refs;Restricted=[bool]($sid -or $computer -or $entry.SelectSingleNode('Parameters') -or $unknown)
                         SourceFile=$src.SourceFile;SourceHash=$src.SourceHash
                     })
@@ -207,10 +304,10 @@ function Read-DefenderDevicePolicy {
         $rule.Unresolved=@(($rule.Included+$rule.Excluded+$rule.Parameters) | Where-Object { -not $groupMap.ContainsKey($_) } | Sort-Object -Unique)
     }
     $defaults=@(@(foreach ($s in $sources) { $s.Defaults }) | Sort-Object -Unique)
-    if ($defaults.Count -gt 1) { $unparsed++ }
+    if ($defaults.Count -gt 1 -or @($sources|Where-Object {$_.Source.DefaultConflict}).Count) { $unparsed++;$defaults=@() }
     [pscustomobject]@{
         Sources=@($sources | ForEach-Object Source);Groups=$groups.ToArray();Descriptors=$descriptors.ToArray()
-        Rules=$rules.ToArray();Entries=$entries.ToArray();Unparsed=$unparsed
+        AccessModel=1;Rules=$rules.ToArray();Entries=$entries.ToArray();Conditions=$conditions.ToArray();Unparsed=$unparsed
         GroupsCollected=$groupsCollected;RulesCollected=$rulesCollected
         MissingGroups=@($referenced.Keys | Where-Object { -not $groupMap.ContainsKey($_) }).Count
         DefaultEnforcement=if ($defaults.Count -eq 1) { $defaults[0] } else { $null }
