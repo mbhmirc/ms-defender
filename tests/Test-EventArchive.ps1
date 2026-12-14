@@ -8,11 +8,19 @@
 [CmdletBinding(DefaultParameterSetName='Ordinary')]
 param(
     [Parameter(Mandatory,ParameterSetName='Threat')]$Detection,
-    [Parameter(Mandatory,ParameterSetName='Threat')]$Action
+    [Parameter(Mandatory,ParameterSetName='Threat')]$Action,
+    [string]$SaveEventLog
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if ($env:OS -ne 'Windows_NT') { throw 'Windows event logs are required.' }
+if ($SaveEventLog) {
+    $SaveEventLog=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SaveEventLog)
+    if ([IO.Path]::GetExtension($SaveEventLog) -ne '.evtx' -or
+        -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($SaveEventLog)) -or (Test-Path -LiteralPath $SaveEventLog)) {
+        throw 'Choose a new .evtx file in an existing local directory.'
+    }
+}
 Import-Module (Join-Path $PSScriptRoot '..\MSDefender\MSDefender.psd1') -Force
 $channel='Microsoft-Windows-Windows Defender/Operational'
 $provider='Microsoft-Windows-Windows Defender'
@@ -87,6 +95,14 @@ try {
         if ($bundle.Detections.Count -ne 0 -or $single.SupportBundle.Detections.Count -ne 0 -or
             $bundle.Activity.Detections -or $single.SupportBundle.Activity.ProtectiveResponses) { throw 'Unexpected detection from non-threat records.' }
         Write-Host '[PASS] Ordinary Defender events produced no false detection in the imported report.'
+    }
+    if ($SaveEventLog) {
+        $stage='copy selected records'
+        [IO.File]::Copy($file,$SaveEventLog,$false)
+        if ((Get-FileHash -LiteralPath $SaveEventLog).Hash -ne $single.ReportMetadata.SourceSha256) {
+            throw 'The preserved event log digest changed.'
+        }
+        Write-Host '[PASS] Selected EVTX preserved locally with a matching digest.'
     }
 } catch {
     $info=$_.Exception.GetBaseException().GetType().Name

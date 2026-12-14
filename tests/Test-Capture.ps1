@@ -7,7 +7,7 @@
     results directory and never publish it as a CI artifact.
 #>
 [CmdletBinding()]
-param([string]$OutputRoot, [switch]$ProbeOnly, [ValidateSet('Mixed','PowerShell','NativeExe')][string]$Mode='Mixed', [switch]$ScanGeneratedFiles, [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20)
+param([string]$OutputRoot, [switch]$ProbeOnly, [ValidateSet('Mixed','PowerShell','NativeExe')][string]$Mode='Mixed', [switch]$ScanGeneratedFiles, [switch]$RequireAttribution, [ValidateRange(10,120)][int]$RecordingSeconds=20, [switch]$PassThru)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -128,10 +128,12 @@ if ($proof.CustomScan -ne [bool]$ScanGeneratedFiles -or $proof.Mode -ne $Mode -o
     $proof.Children -lt 1 -or $proof.Files -lt 1 -or $proof.Bytes -lt 1 -or
     $proof.NativeHelper -ne ($Mode -ne 'PowerShell')) { throw 'Insufficient generator activity or a missing helper.' }
 Write-Host "[PASS] Generator mode=$Mode files=$($proof.Files) children=$($proof.Children) bytes=$($proof.Bytes) overlapMs=$($proof.OverlapMs) cleaned=$($proof.CleanupVerified)"
+$scanId=$null
+$startRecord=$null
+$endRecord=$null
 if ($ScanGeneratedFiles) {
     $from=[datetimeoffset]::FromUnixTimeMilliseconds($proof.StartMs).LocalDateTime
     $query=@{LogName='Microsoft-Windows-Windows Defender/Operational';ProviderName='Microsoft-Windows-Windows Defender';Id=1000,1001,1002;StartTime=$from}
-    $scanId=$null
     $completed=$false
     $records=@(Get-WinEvent -FilterHashtable $query -MaxEvents 100 -ErrorAction SilentlyContinue | Sort-Object RecordId)
     foreach ($event in $records) {
@@ -142,9 +144,14 @@ if ($ScanGeneratedFiles) {
             $resource=([string]$argsByName['ScanResources']).Trim().TrimEnd('\')
             if ($event.Id -eq 1000 -and $resource.EndsWith("\$($proof.Folder)\project",[StringComparison]::OrdinalIgnoreCase) -and $argsByName['ScanID']) {
                 $scanId=$argsByName['ScanID']
+                $startRecord=[long]$event.RecordId
+                $endRecord=$null
                 $completed=$false
             }
-            if ($scanId -and $event.Id -in 1001,1002 -and $argsByName['ScanID'] -eq $scanId) { $completed=$event.Id -eq 1001 }
+            if ($scanId -and $event.Id -in 1001,1002 -and $argsByName['ScanID'] -eq $scanId) {
+                $endRecord=[long]$event.RecordId
+                $completed=$event.Id -eq 1001 -and $endRecord -gt $startRecord
+            }
         } finally { $event.Dispose() }
     }
     if ($completed) { Write-Host '[PASS] Operational events 1000 and 1001 linked to the generated project by scan ID.' }
@@ -198,4 +205,10 @@ if ($RequireAttribution -and (-not $rankedScans.Count -or -not $aligned.Count -o
 }
 if ($RequireAttribution -and $ScanGeneratedFiles -and -not $completed) {
     throw 'The requested custom scan also needs linked start and completion records.'
+}
+if ($PassThru) {
+    [pscustomobject]@{
+        AuditPath=$reports[0].FullName;Recording=$meta.RecordingFile;RecordingSha256=$meta.RecordingSha256
+        ScanId=$scanId;StartRecord=$startRecord;EndRecord=$endRecord
+    }
 }

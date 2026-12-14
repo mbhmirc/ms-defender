@@ -26,6 +26,7 @@ try {
     .\tests\Test-Mdatp.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1
+    .\tests\Test-WindowsEvidence.ps1
     .\tests\Test-WorkloadReplay.ps1
     .\tests\Test-EventAnalysis.ps1
     .\tests\Test-UpdateHistory.ps1

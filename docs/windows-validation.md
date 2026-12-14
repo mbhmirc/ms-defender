@@ -2,6 +2,46 @@
 
 Use this guide to check whether a real machine records scans of the files created by the workload generator and whether detection and response events survive an archive import.  These checks leave Defender settings, exclusions, quarantine and event history alone.  The optional EICAR test can raise real alerts.
 
+## Run the checks together
+
+Run from the repository root in an elevated Windows PowerShell session with active Defender Antivirus. The probe reads status, preferences and the Defender Operational channel. It makes no recording.
+
+```powershell
+.\tests\Invoke-WindowsValidation.ps1 -ProbeOnly
+$run = .\tests\Invoke-WindowsValidation.ps1 -Mode Mixed,NativeExe,PowerShell -IncludeCustomScan
+Invoke-Item -LiteralPath $run.Report
+```
+
+The default is one 30-second Mixed recording and a replay of ordinary events. The command above runs all three modes separately and adds a fourth Mixed recording of at least 45 seconds with an explicit project scan. Each background run must independently pass the top-100 attribution check. A custom scan cannot substitute for a missed background scan. The deeper replay requests up to 50,000 scan rows and verifies the recording hash and generated path inventory. The ranked scans can also appear in the deeper set. **Never add those two counts.**
+
+A new directory under `%LOCALAPPDATA%\Defender2\runs` contains the summary page, JSON, traces, event files, reports, logs and an integrity manifest. Keep this directory private. Use `-OutputRoot` to choose another private local directory outside the repository and cloud sync. A live test can take several minutes per capture, including Defender's support collection and two trace replays.
+
+- **Passed** requires successful requested tests, active protection at both checks, matching readouts of Defender status and visible preferences, a retained log marker and no selected configuration or protection events in the interval.
+- **Review required** means the test ran but the protection checks disagree or the event window is incomplete. Automatic policy refreshes can occur during a run. Compare the endpoint and management records before assigning a cause.
+- **Incomplete** identifies a failed step. The script keeps a local error log and stops additional recordings after a workload failure. Passed parts remain available for review. A failed prerequisite can stop the run before the directory exists.
+
+The protection check compares field hashes in memory and saves counts, without preference values. It checks events 5000, 5001, 5004, 5007, 5010, 5012 and 5013 between two channel records. The result describes what was observable in that window. It cannot rule out every transient change. The script never writes preferences or exclusions.
+
+### Preserve the result
+
+Keep the manifest digest from the console separately. Check a copied run with the original digest. The verifier walks only the specified directory and rejects links, missing files, additions and changed bytes.
+
+```powershell
+.\tests\Test-ValidationDirectory.ps1 -Path $run.Directory -ExpectedSha256 $run.ManifestSha256
+```
+
+Omit `-ExpectedSha256` for a consistency check against the adjacent manifest only. Someone able to change both the manifest and the files could make them consistent. Hashes alone cannot establish authorship.
+
+### Replay an existing EICAR pair
+
+Pass a filtered Defender Operational EVTX containing exactly the known 1116 and 1117 records. Only a complete, ordered pair with a shared detection ID, successful action and matching elapsed time passes. `-EventsOnly` skips the workload but still checks ordinary events on this PC. Omit it to combine saved replay with the capture tests. The saved pair describes its original test. Replay does not create an EICAR file or prove the current machine would detect one.
+
+```powershell
+$replay = .\tests\Invoke-WindowsValidation.ps1 -EventsOnly -EicarEventLog C:\Evidence\pair.evtx
+```
+
+An explicit `-Eicar` requests a new test alert instead. See the [live test precautions](#3-optional-live-eicar-check) first. The live and saved switches cannot be combined. If a prior stage fails, the combined script skips a fresh EICAR test.
+
 ## Continue in local Codex
 
 Open the `ms-defender` checkout on the Windows computer and choose **This computer** in Codex.  Check `git status -sb` and `git remote -v` locally.  If the checkout is clean on `main`, update with `git pull --ff-only origin main`.  If you need a new copy, use `git clone https://github.com/mbhmirc/ms-defender.git` in a suitable parent folder and open the new folder.
@@ -27,7 +67,8 @@ The archive test reads up to two existing non-threat records from the Defender O
 ## 2. Measure the actual generator
 
 ```powershell
-.\tests\Test-Capture.ps1 -Mode Mixed -RecordingSeconds 30 -RequireAttribution
+$local = Join-Path $env:LOCALAPPDATA 'Defender2\runs'
+.\tests\Test-Capture.ps1 -OutputRoot $local -Mode Mixed -RecordingSeconds 30 -RequireAttribution
 ```
 
 The mixed workload uses PowerShell and a compiled C# helper.  Use `-Mode PowerShell` or `-Mode NativeExe` for separate profiles.  Review the result even if the command exits with an error.  A failed attribution check can still prove that the generator ran, the trace replayed and the temporary files were removed.
@@ -42,7 +83,7 @@ The mixed workload uses PowerShell and a compiled C# helper.  Use `-Mode PowerSh
 A second run can explicitly request an on-demand scan of the new project tree.  This changes the workload.  Report it separately from background scanning.
 
 ```powershell
-.\tests\Test-Capture.ps1 -Mode Mixed -RecordingSeconds 30 -RequireAttribution -ScanGeneratedFiles
+.\tests\Test-Capture.ps1 -OutputRoot $local -Mode Mixed -RecordingSeconds 45 -RequireAttribution -ScanGeneratedFiles
 ```
 
 This control also requires a Defender 1000 start event for the project and a 1001 completion with the same scan ID.  A completed folder scan alone cannot satisfy file attribution.
@@ -54,6 +95,8 @@ This control also requires a Defender 1000 start event for the project and a 100
 ```powershell
 .\tests\Test-Detection.ps1 -Eicar
 ```
+
+Add `-SaveEventLog C:\Evidence\pair.evtx` with a new filename in an existing private local directory to preserve just the verified pair. The checker never exports a full channel. The combined command above saves the filtered pair automatically when a live test succeeds.
 
 A pass requires all of the following.
 

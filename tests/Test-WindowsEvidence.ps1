@@ -1,0 +1,184 @@
+#Requires -Version 5.1
+# Offline tests for the Windows validation report. No antivirus cmdlets or system logs.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+$dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ('windows-'+[guid]::NewGuid().ToString('N')))).FullName
+$checks=[Collections.Generic.List[string]]::new()
+function Check-Window([bool]$Pass,[string]$Test) {
+    if (-not $Pass) {throw "Windows validation check failed for $Test"}
+    $checks.Add($Test)
+}
+function Expect-Rejected([scriptblock]$Block,[string]$Test) {
+    $caught=$false
+    try { & $Block | Out-Null } catch { $caught=$true }
+    Check-Window $caught $Test
+}
+. (Join-Path $PSScriptRoot 'validation/WindowsEvidence.ps1')
+function New-SampleState {
+    [pscustomobject]@{
+        PreferenceHashes=@{Example='a'*64;Other='b'*64}
+        Status=[ordered]@{AntivirusEnabled=$true;RealTimeProtectionEnabled=$true;AMRunningMode='Normal'}
+        LastRecord=700L
+    }
+}
+$before=New-SampleState
+$after=New-SampleState
+$after.LastRecord=714L
+$quiet=Compare-ValidationStates $before $after @() $true
+Check-Window ($quiet.Verified -and $quiet.Checked -eq 2 -and $quiet.Differences -eq 0 -and $quiet.ActiveBoth) 'agreeing preferences and runtime state'
+Check-Window (($quiet|ConvertTo-Json -Compress) -notmatch 'Example|Other|aaaaaa') 'omit names, values and preference fingerprints'
+Check-Window (-not (Compare-ValidationStates $before $after @() $false).Verified) 'missing log window'
+$activity=Compare-ValidationStates $before $after @(5007,5007,5013) $true
+Check-Window (-not $activity.Verified -and $activity.Changes -eq 3 -and $activity.EventCounts.Count -eq 2) 'configuration events block an unqualified pass'
+$after.PreferenceHashes.Example='c'*64
+$after.PreferenceHashes.Remove('Other')
+$after.PreferenceHashes.Add('New','d'*64)
+$delta=Compare-ValidationStates $before $after @() $true
+Check-Window ($delta.Differences -eq 3 -and -not $delta.Verified) 'changed, added and removed entries'
+$after=New-SampleState
+$after.Status.RealTimeProtectionEnabled=$false
+Check-Window (-not (Compare-ValidationStates $before $after @() $true).ActiveBoth) 'changed active state'
+$after=New-SampleState
+$after.LastRecord=1
+Check-Window (-not (Compare-ValidationStates $before $after @() $true).Verified) 'new log sequence'
+$after=New-SampleState
+$after.PreferenceHashes.Clear()
+Check-Window (-not (Compare-ValidationStates $after $after @() $true).Verified) 'an empty read is not proof'
+function New-SampleResponse {
+    $id='d14313bd-7003-433c-a28e-ee3b431a1a1b'
+    $test='Virus:DOS/EICAR_Test_File'
+    $records=@(
+        [pscustomobject]@{Id=1116;Record=200;DetectionId=$id;Threat=$test;Timestamp='2026-03-05T05:30:25.1230001Z';Outcome='Detected'}
+        [pscustomobject]@{Id=1117;Record=205;DetectionId=$id;Threat=$test;Timestamp='2026-03-05T05:30:27.1230002Z';Outcome='Protective action recorded';ActionId='2';ErrorCode='0x00000000'}
+    )
+    $sequence=[pscustomobject]@{Kind='Detection';StartId=1116;EndId=1117;StartRecord=200;EndRecord=205;Link=$id;ElapsedMs=2000.0001;Outcome='Protective action recorded'}
+    [pscustomobject]@{
+        ReportMetadata=[pscustomobject]@{BundleType='EVTX';SourceSha256='a'*64}
+        SupportBundle=[pscustomobject]@{
+            Detections=$records;Events=@($records|ForEach-Object {[pscustomobject]@{Provider='Microsoft-Windows-Windows Defender';Id=$_.Id;Record=$_.Record}})
+            Activity=[pscustomobject]@{Limited=$false;Rejected=0;Incidents=@($sequence)}
+        }
+    }
+}
+$positive=Get-ValidationResponse (New-SampleResponse) ('a'*64)
+Check-Window ($positive.Matched -and $positive.ElapsedMs -eq 2000.0001 -and $positive.ActionId -eq '2') 'exact saved pair'
+Check-Window (($positive|ConvertTo-Json -Compress) -notmatch 'd14313bd|Virus:DOS') 'no raw record identifiers or names in summary'
+foreach ($alter in @(
+    {$s.Detections[0].Threat='other-Eicarish'},
+    {$s.Detections[1].DetectionId='11dab23f-894b-41a3-a427-8413e42ad443'},
+    {$s.Detections[1].ActionId='9'},
+    {$s.Detections[1].ErrorCode='0x80000001'},
+    {$s.Detections[1].Timestamp='2026-03-05T05:30:24Z'},
+    {$s.Events[1].Provider='Unrelated'},
+    {$s.Events[1].Record=99},
+    {$s.Events+=@($s.Events[0])},
+    {$s.Activity.Incidents[0].Link=$null},
+    {$s.Activity.Incidents[0].ElapsedMs=99},
+    {$s.Activity.Limited=$true},
+    {$s.Activity.Rejected=1},
+    {$sample.ReportMetadata.SourceSha256='f'*64}
+)) {
+    $sample=New-SampleResponse
+    $s=$sample.SupportBundle
+    . $alter
+    Expect-Rejected {Get-ValidationResponse $sample ('a'*64)} 'reject mismatched saved response'
+}
+function New-SampleCapture {
+    [pscustomobject]@{
+        ReportMetadata=[pscustomobject]@{SyntheticWorkload=$true;ExclusionValidation=$false;RecordingSha256='f'*64;RecordDuration=30;RealTimeProtection=$true}
+        TraceLink=[pscustomobject]@{Method='Recording SHA-256';RecordingSha256='f'*64;SamplesInTrace=15}
+        ExclusionSuggestions=@()
+        LoadEvidence=[pscustomobject]@{
+            InventorySha256='e'*64;Mode='Mixed';Files=9;Children=2;OverlapMs=28315;CleanupVerified=$true
+            CustomScan=$false;Examined=5;MatchedCount=2;Matches=@(1,2)
+        }
+        LoadReplay=[pscustomobject]@{
+            InventorySha256='e'*64;MatchedCount=3;Examined=10;DistinctFiles=2;HelperScans=1;Matches=@(1,2,3)
+        }
+        ScanProfile=[pscustomobject]@{
+            SourceRows=10;ReportedTotal=10;Measured=7;Skipped=3;Unknown=0;ReportedSkipped=3
+            Coverage='All reported rows';BusyMs=120.75;P95Ms=19.75;PeakParallel=2;TotalMs=150.59
+        }
+    }
+}
+$sample=New-SampleCapture
+$cap=Get-ValidationCapture $sample 'Mixed' $false
+Check-Window ($cap.Generated -eq 9 -and $cap.Ranked -eq 2 -and $cap.Replayed -eq 3 -and $cap.Distinct -eq 2) 'separate generator, ranked, replay and distinct counts'
+Check-Window ($cap.Measurements -eq 7 -and $cap.Skipped -eq 3 -and $cap.BusyMs -eq 120.75) 'trace accounting'
+foreach ($alter in @(
+    {$sample.ReportMetadata.ExclusionValidation=$true},
+    {$sample.ExclusionSuggestions=@(1)},
+    {$sample.LoadEvidence.CleanupVerified=$false},
+    {$sample.LoadEvidence.MatchedCount=0},
+    {$sample.LoadEvidence.Mode='NativeExe'},
+    {$sample.LoadEvidence.CustomScan=$true},
+    {$sample.LoadReplay.MatchedCount=0},
+    {$sample.LoadReplay.DistinctFiles=5},
+    {$sample.LoadReplay.InventorySha256='c'*64},
+    {$sample.ScanProfile.Unknown=1},
+    {$sample.TraceLink.Method='Ranked scan match'},
+    {$sample.TraceLink.RecordingSha256='b'*64}
+)) {
+    $sample=New-SampleCapture
+    . $alter
+    Expect-Rejected {Get-ValidationCapture $sample 'Mixed' $false} 'reject unverified activity'
+}
+$sample=New-SampleCapture
+$sample.LoadEvidence.CustomScan=$true
+$custom=Get-ValidationCapture $sample 'Mixed' $true
+Check-Window ($custom.CustomScan -and $null -eq $custom.ScanElapsedMs) 'custom workload alone gives no completion'
+$area=[IO.Directory]::CreateDirectory((Join-Path $dir 'check-integrity')).FullName
+$leaf=Join-Path $area 'report.json'
+[IO.File]::WriteAllText($leaf,'abc')
+$anchor=Write-ValidationManifest $area
+$clean=Test-ValidationManifest $area $anchor
+Check-Window ($clean.Files -eq 1 -and $clean.Matched -and $clean.AnchorChecked) 'receipt verifies against separate hash'
+Check-Window (-not (Test-ValidationManifest $area '').AnchorChecked) 'local comparison without external anchor is explicit'
+Expect-Rejected {Test-ValidationManifest $area ('e'*64)} 'wrong receipt digest'
+[IO.File]::WriteAllText($leaf,'cba')
+Expect-Rejected {Test-ValidationManifest $area $anchor} 'same-length edit'
+[IO.File]::WriteAllText($leaf,'abc')
+[IO.File]::WriteAllText((Join-Path $area 'extra.json'),'new')
+Expect-Rejected {Test-ValidationManifest $area $anchor} 'added file'
+Expect-Rejected {Write-ValidationManifest $area} 'no overwriting evidence'
+$receipt=Join-Path $area 'integrity.json'
+$copy=Get-Content -LiteralPath $receipt -Raw -Encoding UTF8|ConvertFrom-Json
+$copy.Files[0].File='../outside.json'
+$copy|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $receipt -Encoding UTF8
+Expect-Rejected {Test-ValidationManifest $area ''} 'ignore external paths in untrusted receipts'
+$example=[pscustomobject]@{
+    SchemaVersion=1;Status='Passed';StartedUtc='2026-03-05T05:30:25Z';FinishedUtc='2026-03-05T05:32:17Z'
+    Protection=$quiet;Captures=@($cap,$custom);OrdinaryEvents=2;Eicar=$positive;ResponseSource='Saved replay'
+    Failures=@()
+}
+$custom.ScanElapsedMs=823.1234
+$example.Captures[0].Coverage='Partial <script>testInput=123</script>'
+Write-ValidationPage $example (Join-Path $dir 'validation.html')
+$rendered=[IO.File]::ReadAllText((Join-Path $dir 'validation.html'))
+Check-Window ($rendered -notmatch '<script|https?:|d14313bd|Virus:DOS|@@\w+@@' -and $rendered.Contains('&lt;script&gt;')) 'escape untrusted data and use local assets'
+Check-Window ($rendered.Contains('run-02/scan.html') -and $rendered.Contains('run-01/trace.html') -and $rendered.Contains('eicar/report.html')) 'fixed local report destinations'
+Copy-Item -LiteralPath (Join-Path $dir 'validation.html') -Destination (Join-Path $OutputRoot 'validation.html') -Force
+$example.Status='Incomplete'
+$example.Protection=$null
+$example.Captures=@();$example.OrdinaryEvents=0;$example.Eicar=$null;$example.ResponseSource='Not requested'
+$example.Failures=@('Evidence unavailable')
+Write-ValidationPage $example (Join-Path $dir 'incomplete.html')
+$rendered=[IO.File]::ReadAllText((Join-Path $dir 'incomplete.html'))
+Check-Window ($rendered -notmatch 'run-01/trace|eicar/report|ordinary/report|@@\w+@@' -and $rendered.Contains('Incomplete')) 'no success claim or broken links after failure'
+foreach ($f in 'Test-EventArchive.ps1','Test-Detection.ps1') {
+    Check-Window ((Get-Command (Join-Path $PSScriptRoot $f)).Parameters.ContainsKey('SaveEventLog')) 'optional minimal EVTX preservation'
+}
+Check-Window ((Get-Command (Join-Path $PSScriptRoot 'Test-Capture.ps1')).Parameters.ContainsKey('PassThru')) 'verified capture result'
+$entry=Join-Path $PSScriptRoot 'Invoke-WindowsValidation.ps1'
+$script=Get-Command $entry
+Check-Window (-not @($script.ParameterSets|Where-Object { $_.Parameters.Name -contains 'Eicar' -and $_.Parameters.Name -contains 'EicarEventLog' }).Count) 'live and saved EICAR options cannot be combined'
+Check-Window ($script.Parameters.ContainsKey('IncludeCustomScan') -and $script.Parameters.ContainsKey('EventsOnly')) 'scan control is separate'
+$gates=Get-Content -LiteralPath $entry -Raw -Encoding UTF8
+Check-Window ($gates -notmatch '\b(Add|Remove|Set)-MpPreference\b|ValidateExclusions|defender-test\.ps1|validation-loop') 'no policy mutation or exclusion tests'
+Check-Window ($gates -match 'if \(\$Eicar\)' -and $gates -notmatch '\$Eicar\s*=\s*\$true') 'live test requires opt-in'
+$review=Join-Path $PSScriptRoot 'Test-ValidationDirectory.ps1'
+Expect-Rejected { & $review -Path $area -ExpectedSha256 $anchor } 'verify directory command rejects modified evidence'
+Write-Host "[PASS] $($checks.Count) protection, capture, response, local integrity and validation page checks."
