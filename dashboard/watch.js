@@ -102,6 +102,10 @@
       if(w?.Id!==i+1||!uint(w.SourceId,pending.length,1)||pending[w.SourceId-1]==null||
         !uint(w.RecordSeconds,3600,1)||!uint(w.ScanTicks)||!uint(w.CollectorTicks,day)||
         !uint(w.OffsetTicks,limit)||w.OffsetTicks<=prev||!uint(w.SpanTicks,day,1)) return false;
+      if(w.TraceHash!=null||w.TraceBytes!=null||w.DuplicateStartWarnings!=null) {
+        if(!uint(w.TraceBytes,2147483648,1)||!uint(w.DuplicateStartWarnings,2147483647)||
+          (red?w.TraceHash!=null:typeof w.TraceHash!=='string'||!/^[A-F0-9]{64}$/.test(w.TraceHash))) return false;
+      }
       remaining.push(pending[w.SourceId-1]);pending[w.SourceId-1]=null;
       const start=w.OffsetTicks,end=start+w.SpanTicks;
       if(end>limit||(red?w.StartUtc!==null||w.EndUtc!==null:clock(w.StartUtc)!==start||clock(w.EndUtc)!==end)) return false;
@@ -327,7 +331,7 @@
     return plot;
   }
 
-  function renderWatchHistory(r) {
+  function renderWatchHistory(r,opts={}) {
     if(!validWatchHistory(r)) {main.append(notice('Invalid scan history. Check the source files and recording times.','bad'));return;}
     const h=r.WatchHistory,s=h.Summary,windows=h.Windows,cpu=watchCpuIndex(h.Samples);
     const last=windows.reduce((a,b)=>a.OffsetTicks+a.SpanTicks>b.OffsetTicks+b.SpanTicks?a:b);
@@ -340,13 +344,14 @@
     };
     const stats=el('div','metrics'),timeline=el('div','watch-timeline'),message=el('div'),groups=el('div');
     const capture=el('div'),samples=el('div'),source=el('div');
+    const native=windows.filter(w=>w.TraceBytes!=null),warnings=native.reduce((a,w)=>a+w.DuplicateStartWarnings,0);
     const details=()=>detail('History details',
       group('Observation and coverage',descriptions([['First observation',labelTime(0)],['Last observation',labelTime(limit)],
         ['Requested recording',fmt(s.RecordSeconds)+' s'],['Combined window coverage',watchSeconds(s.CoveredTicks)],
         ['Overlapping time',watchSeconds(s.OverlapTicks)],['Time between windows',watchSeconds(s.GapTicks)],
         ['Root scan time',watchSeconds(s.ScanTicks)],['Reported paths',watchSeconds(s.ListedTicks)],
         ['AMSI memory scans',watchSeconds(s.AmsiTicks)],['Unlabelled records',fmt(s.MissingLabels)],
-        ['Source files',fmt(h.Sources.length)],['Duplicate files skipped',fmt(s.DuplicateSources)],['Repeated samples skipped',fmt(s.DuplicateSamples)]]),
+        ['Duplicate start warnings',native.length?fmt(warnings):null],['Source files',fmt(h.Sources.length)],['Duplicate files skipped',fmt(s.DuplicateSources)],['Repeated samples skipped',fmt(s.DuplicateSamples)]]),
         hint('The window includes collector overhead. Recordings may run together. Each selected window contributes its full reported counters. Rankings show the items returned by each recorder. They may cover only part of the total.')),
       group('Processor pressure',descriptions([['Expected cadence',s.CadenceSeconds+' s'],['Average interval',s.AverageMinutes+' min'],
         ['Threshold',percent(s.ThresholdPct)],['High samples',fmt(s.HighSamples)],['Episodes',fmt(s.Episodes)],
@@ -417,8 +422,13 @@
     if(s.Samples) keys.append(legend('CPU sample','var(--accent)'),legend(s.AverageMinutes+' min mean','var(--ok)'),
       legend('Threshold '+percent(s.ThresholdPct),'var(--warn)'));
     const summary=el('div','watch-summary');
-    main.append(el('div','stream-status',hint('Saved Defender Watch measurements · selected windows contribute all their reported activity.'),
-      button('History details',details,'','diagnostics')),stats,panel(head('Activity over time',
+    const status=el('span'),tools=el('div','actions',button('History details',details,'','diagnostics'));
+    const rate=payload.LiveRefreshSeconds,snapshot=r.ReportMetadata.SnapshotMs,next=r.ReportMetadata.NextUpdateSeconds;
+    if(rate&&reports.length===1&&Number.isSafeInteger(snapshot)&&Number.isSafeInteger(next)&&next>0)
+      enableSnapshotRefresh(rate,snapshot,opts,status,tools,next);
+    const origin=!native.length?'Saved Defender Watch measurements':native.length===windows.length?'Windows recording history':'Windows and imported windows';
+    main.append(el('div','stream-status',el('div','run-times',status,hint(origin+' · selected windows contribute all their reported activity.')),
+      tools),stats,panel(head('Activity over time',
         s.Samples?'Select a recording band or enter seconds from the first observation.':'No CPU journal. Select a recording band or enter a range in seconds.',presets),
         body(keys,timeline,control)),summary,message,groups,capture,samples,source);
     function paint() {
@@ -440,6 +450,8 @@
         el('div','line',hint(labelTime(lo)),hint(labelTime(hi))));
       summary.replaceChildren(hint((selectedId?'Window #'+selectedId+' · ':'')+'CPU statistics cover the selected range. Rolling averages retain prior history. Presets end at the last recording.'));
       message.replaceChildren();
+      if(warnings) message.append(notice(fmt(warnings)+(warnings===1?' duplicate start warning':' duplicate start warnings')+
+        ' in this history. Windows dropped scan events. Coverage may be incomplete.'));
       if(s.OverlapTicks) message.append(notice('Overlapping windows in this history account for '+watchSeconds(s.OverlapTicks)+'. Shared time can appear in more than one recording.'));
       if(s.MissingLabels) message.append(notice(fmt(s.MissingLabels)+(s.MissingLabels===1?' measurement has':' measurements have')+' no path, process or file label. Unlabelled entries retain the counts and scan time.','info'));
       paintGroups();
@@ -448,7 +460,9 @@
         col('Window','Id',id=>button('#'+id,()=>focus(windows[id-1]),'link'),true),col('Start',w=>labelTime(w.OffsetTicks)),
         col('End',w=>labelTime(w.OffsetTicks+w.SpanTicks)),numCol('Recorded (s)','RecordSeconds'),watchDuration('Scan time','ScanTicks'),
         watchDuration('Listed paths','ListedTicks'),watchDuration('Collector','CollectorTicks'),pctCol('CPU mean','MeanCpu'),
-        pctCol('CPU peak','PeakCpu'),numCol('Samples','CpuSamples'),numCol('Source','SourceId')],
+        pctCol('CPU peak','PeakCpu'),numCol('Samples','CpuSamples'),numCol('Source','SourceId'),
+        ...(native.length?[numCol('Duplicate warnings','DuplicateStartWarnings'),numCol('Trace bytes','TraceBytes')]:[]),
+        ...(native.length&&!r.ReportMetadata.Redacted?[col('Trace SHA-256','TraceHash',null,false,'path')]:[])],
         {sub:'Select a window number to focus. CPU includes the full reported envelope.',blank:'No recording intersects this range.'});
       capture.replaceChildren(windowTable);
       if(s.Samples) {

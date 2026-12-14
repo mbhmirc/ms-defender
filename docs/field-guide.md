@@ -137,6 +137,23 @@ Export-MsDefenderWorkbook -ReportPath $history.JsonReport -OutputPath (Join-Path
 - The CPU mean is an arithmetic mean of the samples in range. Rolling history uses prior samples too. The default threshold is strictly above 5% over five minutes at a five-second cadence. Change the interpretation with `-ThresholdPct`, `-AverageMinutes` and `-CadenceSeconds`. A decision needs at least two samples, 70% of the expected count and a span of at least 80% of the requested interval with no more than 30 seconds missing from the span. A gap longer than three expected sample intervals also prevents a decision until it leaves the rolling window. These are local review rules. The reader sends no notifications.
 - Each source has a SHA-256 digest. The redacted view replaces names, removes digests and uses elapsed time. The report retains detailed timing and relative folder structure. Treat it as sensitive. The reader accepts up to 12,000 distinct windows, 200,000 distinct CPU samples, 400,000 sample lines, 100,000 distinct names by category, one million measurements, 13,000 input files and 512 MiB in total over 366 days. Each window is limited to 8 MiB and each CPU file to 32 MiB. Both use UTF-8.
 
+### Record a sequence of scan windows
+
+Run in an elevated 64-bit PowerShell console on Windows. The recorder uses the installed Microsoft performance recording cmdlets and reads local engine process time. It does not install a service, create a scheduled task or change a Defender setting.
+
+```powershell
+$sequence = Watch-MsDefenderScanHistory -OutputPath $out -WindowCount 3 -RecordSeconds 30 -IntervalSeconds 180 -CadenceSeconds 5
+$sequence.HtmlReport
+$copy = Import-MsDefenderWatchHistory -DataDirectory $sequence.DataDirectory -OutputPath $out -CadenceSeconds 5
+```
+
+The interval is measured between starts. A slow recording or report delays the next start. The wall-clock envelope includes the time to stop the trace and obtain rankings. Defender reports up to 60 top paths at depth six, 30 processes, 30 extensions and 60 files for each recording. An additional request for one scan allows the native reader to check warnings. The history includes the warning count and original ETL size and SHA-256. It does not contain individual scan timestamps. Use `-KeepTraces` to retain complete ETLs for subsequent replay. Otherwise the command removes only its verified temporary traces. If recording fails, check the private traces directory for an incomplete file.
+
+Each session creates a new `ScanHistory_<id>` directory. Open `index.html` after the first preview. Searching or inspecting the view pauses refresh. The final dashboard is static. After an interrupted run, reopen the completed window files and CPU journals in the session directory. Keep them on the same machine and use the original sampling cadence. A trace contains private file, registry and process information.
+
+- The engine readings divide the change in MsMpEng processor time by elapsed time and logical processor count. The timestamp is the end of the observation. Activity can include work outside the recordings. Missing or reset process counters stay missing. Use `-NoCounters` to collect only the recording windows.
+- The planned duration is limited to seven days. The source and sample limits above still apply. The session stops when the requested number of recordings completes. Choose `-PreviewEveryWindows` to control how often the page is replaced. The default publishes at most 100 previews. Larger series can take longer to render.
+
 ### Follow Windows stream requests
 
 Use 64-bit PowerShell on Windows. The live reader needs administrator rights. It subscribes to `Microsoft-Antimalware-Engine` for the duration requested. It writes local HTML snapshots and a final JSON report under a new `ScanStream_<id>` directory. No web server or persistent trace is required.

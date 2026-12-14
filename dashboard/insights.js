@@ -42,6 +42,28 @@
     clearTimeout(refreshTimer);refreshTimer=null;
     if(refreshListener) {refreshListener.abort();refreshListener=null;}
   }
+  function enableSnapshotRefresh(rate,snapshot,opts,status,tools,next=rate) {
+    const fresh=Math.abs(Date.now()-snapshot)<Math.max(30000,rate*3000,Math.min(604800,next)*2000);
+    const toggle=button(fresh?'Resume live updates':'Reload',()=>refreshTimer?pause():location.reload());
+    tools.prepend(toggle);
+    function pause() {
+      if(!refreshTimer) return;
+      stopRefresh();
+      status.textContent='Live updates paused';
+      toggle.textContent='Resume live updates';
+    }
+    if(fresh&&!opts.paused) {
+      status.textContent='Live · every '+rate+' s';
+      toggle.textContent='Pause live updates';
+      refreshTimer=setTimeout(()=>location.reload(),rate*1000);
+      // Keep the snapshot still while a reader is filtering, selecting or inspecting it.
+      refreshListener=new AbortController();
+      const halt=e=>{if(e.target!==toggle) pause();};
+      const listeners={signal:refreshListener.signal,capture:true};
+      main.addEventListener('focusin',halt,listeners);
+      main.addEventListener('click',halt,listeners);
+    } else if(!fresh) status.textContent='Live snapshot expired';
+  }
   const metrics=[
     ['DefenderCpu','Defender CPU','%'],['EngineCpu','AV engine CPU','%'],['HostCpu','Host CPU','%'],
     ['DefenderMiB','Defender working set','MiB'],['HostRam','Host RAM used','%'],['DefenderIoMiBs','Defender I/O','MiB/s']

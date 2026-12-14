@@ -68,6 +68,7 @@ Import-Module .\MSDefender\MSDefender.psd1 -Force
 $out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
 Watch-MsDefenderScan -OutputPath $out -DurationSeconds 60
 Watch-MsDefenderEngineTime -DurationSeconds 15 -Chart
+Watch-MsDefenderScanHistory -WindowCount 3 -RecordSeconds 30 -IntervalSeconds 180 -OutputPath $out
 ```
 
 For longer-running counter history, use the local journal.

@@ -30,6 +30,8 @@ namespace DefenderEvidence
                 if (f.FieldType.IsArray) continue;
                 string key=f.Name;
                 object expected=f.GetValue(model);
+                if (model is WatchWindow && (key=="TraceHash" || key=="TraceBytes" || key=="DuplicateStartWarnings") &&
+                    expected==null && saved.Properties[key]==null) continue;
                 if (expected==null)
                 {
                     if (Fields.Get(saved,key)!=null) throw Bad(key);
@@ -78,6 +80,13 @@ namespace DefenderEvidence
                 model.Windows[i]=new WatchWindow {Id=i+1,SourceId=Number(r,"SourceId"),
                     StartUtc=Fields.Utc(r,"StartUtc"),EndUtc=Fields.Utc(r,"EndUtc"),RecordSeconds=Number(r,"RecordSeconds"),
                     ScanTicks=Fields.Integer(r,"ScanTicks",MaxNumber),CollectorTicks=Fields.Integer(r,"CollectorTicks",TimeSpan.TicksPerDay)};
+                if (r.Properties["TraceHash"]!=null && Fields.Get(r,"TraceHash")!=null)
+                {
+                    var w=model.Windows[i];
+                    w.TraceHash=Fields.Str(r,"TraceHash",64,false);
+                    w.TraceBytes=Fields.Integer(r,"TraceBytes",2147483648L);
+                    w.DuplicateStartWarnings=Number(r,"DuplicateStartWarnings");
+                }
             }
             int budget=MaxMeasures;
             for (int i=0;i<series.Length;i++)
@@ -124,7 +133,7 @@ namespace DefenderEvidence
         public void Redact(Hashtable aliases)
         {
             Summary.BaseUtc=null;
-            foreach (var w in Windows) w.StartUtc=w.EndUtc=null;
+            foreach (var w in Windows) w.StartUtc=w.EndUtc=w.TraceHash=null;
             foreach (var s in Sources) s.Sha256=null;
             FoldedNames=new string[Series.Length];
             foreach (var s in Series)

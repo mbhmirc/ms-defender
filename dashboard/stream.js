@@ -77,28 +77,7 @@
     const bar=el('div','stream-status',el('div','run-times',tag(status,live?'info':'ok'),
       el('span','',fmt(rows.length)+' retained · '+fmt(t.Omitted)+' omitted'),redacted?null:el('span','',stamp(t.SnapshotMs))),tools);
     main.append(bar);
-    if(watch) {
-      const fresh=Math.abs(Date.now()-t.SnapshotMs)<Math.max(30000,rate*3000);
-      const toggle=button(fresh?'Resume live updates':'Reload',()=>refreshTimer?pause():location.reload());
-      tools.prepend(toggle);
-      function pause() {
-        if(!refreshTimer) return;
-        stopRefresh();
-        status.textContent='Live updates paused';
-        toggle.textContent='Resume live updates';
-      }
-      if(fresh&&!opts.paused) {
-        status.textContent='Live · every '+rate+' s';
-        toggle.textContent='Pause live updates';
-        refreshTimer=setTimeout(()=>location.reload(),rate*1000);
-        // Keep the snapshot still while a reader is filtering, selecting or inspecting it.
-        refreshListener=new AbortController();
-        const halt=e=>{if(e.target!==toggle) pause();};
-        const listeners={signal:refreshListener.signal,capture:true};
-        main.addEventListener('focusin',halt,listeners);
-        main.addEventListener('click',halt,listeners);
-      } else if(!fresh) status.textContent='Live snapshot expired';
-    }
+    if(watch) enableSnapshotRefresh(rate,t.SnapshotMs,opts,status,tools);
     main.append(el('div','metrics',
       kpi('Completed requests',fmt(t.Pairs),'All pairs · '+scanLabel(t.TotalMs)+' summed','stream'),
       kpi('P95 duration',scanLabel(t.P95Ms),'Median '+scanLabel(t.P50Ms),'clock','purple'),

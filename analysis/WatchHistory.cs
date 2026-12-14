@@ -14,11 +14,15 @@ namespace DefenderEvidence
         public int Id,Rows,Copies;
         public long Bytes;
         public string Kind,Sha256;
+        internal WatchSource Copy() { return (WatchSource)MemberwiseClone(); }
     }
     public sealed class WatchWindow
     {
         public int Id,SourceId,RecordSeconds,CpuSamples;
-        public string StartUtc,EndUtc;
+        public string StartUtc,EndUtc,TraceHash;
+        public long? TraceBytes;
+        public int? DuplicateStartWarnings;
+        internal WatchWindow Copy() { return (WatchWindow)MemberwiseClone(); }
         public long OffsetTicks,SpanTicks,ScanTicks,ListedTicks,CollectorTicks;
         public double? MeanCpu,PeakCpu;
     }
@@ -223,6 +227,12 @@ namespace DefenderEvidence
                 var window=new WatchWindow {Id=windows.Count+1,SourceId=src.Id,StartUtc=Utc(start),EndUtc=Utc(end),
                     RecordSeconds=row.CountOf("recordSeconds"),ScanTicks=Units(row,"totalScanSeconds",7,MaxNumber),
                     CollectorTicks=Units(row,"collectorSeconds",7,TimeSpan.TicksPerDay)};
+                if (row.ContainsKey("traceHash") || row.ContainsKey("traceBytes") || row.ContainsKey("duplicateStartWarnings"))
+                {
+                    window.TraceHash=row.Text("traceHash");
+                    window.TraceBytes=Units(row,"traceBytes",0,2147483648L);
+                    window.DuplicateStartWarnings=row.CountOf("duplicateStartWarnings");
+                }
                 windows.Add(window);
                 for (int t=0;t<Names.Length;t++)
                 {
@@ -259,8 +269,12 @@ namespace DefenderEvidence
             {
                 if (windows.Count==0) throw Bad("no windows");
                 var history=new WatchHistory { Summary=new WatchSummary { AverageMinutes=averageMinutes,ThresholdPct=thresholdPct,
-                    CadenceSeconds=cadenceSeconds },Sources=sources.ToArray(),Windows=windows.ToArray(),
+                    CadenceSeconds=cadenceSeconds },Sources=new WatchSource[sources.Count],Windows=new WatchWindow[windows.Count],
                     Samples=new WatchSample[cpu.Count],Series=new WatchSeries[series.Count] };
+                // A preview owns its window IDs and derived counters even
+                // when the next input changes the order or has the same hash.
+                for (int i=0;i<windows.Count;i++) history.Windows[i]=windows[i].Copy();
+                for (int i=0;i<sources.Count;i++) history.Sources[i]=sources[i].Copy();
                 Array.Sort(history.Windows,(a,b)=>String.CompareOrdinal(a.StartUtc,b.StartUtc));
                 int[] ids=new int[windows.Count+1];
                 for (int i=0;i<history.Windows.Length;i++)
@@ -324,6 +338,13 @@ namespace DefenderEvidence
                 if (w.Id!=i+1 || index<0 || index>=assigned.Length || assigned[index] || start<=previous || end<=start ||
                     end>MaxTime || end-start>TimeSpan.TicksPerDay || w.RecordSeconds<1 || w.RecordSeconds>3600 ||
                     w.CollectorTicks<0 || w.CollectorTicks>TimeSpan.TicksPerDay) throw Bad("window bounds or duplicate start");
+                if (w.TraceHash!=null || w.TraceBytes.HasValue || w.DuplicateStartWarnings.HasValue)
+                {
+                    if (w.TraceHash==null || w.TraceHash.Length!=64 || !w.TraceBytes.HasValue ||
+                        w.TraceBytes.Value<=0 || w.TraceBytes.Value>2147483648L ||
+                        !w.DuplicateStartWarnings.HasValue || w.DuplicateStartWarnings.Value<0) throw Bad("trace evidence");
+                    foreach (char c in w.TraceHash) if ((c<'0'||c>'9')&&(c<'A'||c>'F')) throw Bad("trace digest");
+                }
                 assigned[index]=true;
                 if (i==0) first=last=start;
                 w.OffsetTicks=previous=start; w.SpanTicks=end-start;

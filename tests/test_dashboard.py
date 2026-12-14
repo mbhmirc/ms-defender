@@ -1574,6 +1574,33 @@ def insights(page, root):
     page.goto((root / "watch-recovery.html").as_uri())
     page.get_by_label("Sample state").select_option("High")
     expect(cpu_rows.locator("tbody tr")).to_have_count(1)
+    preview=(root / "watch-preview.html").read_text(encoding="utf-8-sig")
+    # Keep the synthetic preview recent even during a long offline suite.
+    import time as clock
+    now=int(clock.time()*1000)
+    preview=re.sub(r'"SnapshotMs":\d+',f'"SnapshotMs":{now}',preview)
+    local_preview=root / "watch-preview-current.html"
+    local_preview.write_text(preview,encoding="utf-8")
+    page.goto(local_preview.as_uri())
+    expect(page.get_by_role("button",name="Pause live updates")).to_be_visible()
+    page.get_by_label("Search ranked activity").fill("source")
+    expect(page.get_by_role("button",name="Resume live updates")).to_be_visible()
+    page.get_by_role("button",name="History details").click()
+    expect(page.locator("dialog")).to_contain_text("Duplicate start warnings")
+    page.keyboard.press("Escape")
+    page.goto((root / "watch-recorded.html").as_uri())
+    expect(page.get_by_role("button",name="Pause live updates")).to_have_count(0)
+    expect(page.locator("main")).to_contain_text("2 duplicate start warnings")
+    expect(page.locator("main")).to_contain_text("Windows recording")
+    expect(page.get_by_role("table",name="Recording windows",exact=True)).to_contain_text("BBBBBBBBBB")
+    for mode in ("hash","trace","warnings"):
+        bad=json.loads((root / "watch-recorded.json").read_text(encoding="utf-8-sig"))
+        item=bad["WatchHistory"]["Windows"][0]
+        if mode=="hash": item["TraceHash"]="not a digest"
+        if mode=="trace": item["TraceBytes"]=0
+        if mode=="warnings": item["DuplicateStartWarnings"]=-1
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid scan history")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

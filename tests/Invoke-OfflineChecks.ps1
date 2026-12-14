@@ -31,6 +31,7 @@ try {
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1
     .\tests\Test-WatchHistory.ps1
+    .\tests\Test-WatchRecording.ps1
     .\tests\Test-Mdatp.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1

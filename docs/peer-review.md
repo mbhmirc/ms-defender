@@ -75,6 +75,17 @@ A separate generated week comprised 3,360 windows, 561,120 measurements and 120,
 
 These timings exclude file import, collection, browser drawing and interactive details. The reference traverses window lists and checks its exclusion flags against an empty configuration. This reader searches pre-indexed series and calculates the selected rollups. It does not import the peer's exclusion settings. Results apply to this fixture, runtime and machine.
 
+### Live Windows recording series
+
+Two further runs paired the local mixed workload generator with two ten-second Windows recordings each. The native reader and the original window projection read the same four retained ETLs. SHA-256 digests agreed before and after each replay. All 562 source measurements, 71 CPU observations and 2,027 shared ranking rows passed independent checks. The browser paused on search, resumed to the completed dashboard and opened the aliased view offline. Reopening the window and CPU folders reproduced the same series, clocks and totals after matching source IDs by digest.
+
+| PowerShell | Files seen / generated | Matching measured records | Matching skipped records | Distinct files with a measured record | Shared ranking rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5.1 | 286 / 286 | 414 | 79 | 272 | 1,065 |
+| 7 | 290 / 290 | 381 | 204 | 274 | 962 |
+
+Some generated files had only skipped records. The test matched exact file paths within the generator's recorded interval. These observations cannot establish the cost of the same workload without protection. The independent replays checked the window projection. The peer’s scheduler and notifications were outside the comparison.
+
 ## Saved advisory conversion
 
 For a direct comparison, use [the upstream NVD exporter](https://github.com/nathanmcnulty/defender-reporting/blob/2310f8d002d0289453fc9d2860fc120cb6ceac96/src/powershell/Shared/Enrichment/NvdExport.ps1) with its local helper functions. The test isolated the record converter and its five dependencies from the pinned source. It exercised no collector or tenant code. The same 1,200 synthetic advisory records included multiple rating versions, primary and secondary sources, scores of zero, 53 unscored entries, multilingual descriptions and CISA dates. Eleven fields were checked per record.

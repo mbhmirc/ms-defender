@@ -49,13 +49,7 @@ function Import-MsDefenderWatchHistory {
         }
     }
     $history=$builder.Finish($AverageMinutes,$ThresholdPct,$CadenceSeconds)
-    $info=[pscustomobject]@{
-        Kind='WatchHistory';SchemaVersion=1;ComputerName=$SourceHost
-        GeneratedAt=[datetime]::UtcNow.ToString('u');RecordDuration=$history.Summary.RecordSeconds
-    }
-    $report=[pscustomobject]@{
-        ReportMetadata=$info;PerformanceImpactTable=@();WatchHistory=$history
-    }
+    $report=New-RecordedHistoryReport $history $SourceHost
     $dest=Resolve-LocalEvidencePath -Path $dest
     Save-DefenderReport $report $dest 'DefenderPerf_Watch' -Compact
 }

@@ -265,7 +265,7 @@
     if (dialog.open) dialog.close();
     // Opening another analysis view is an explicit inspection action.
     // Only the live toggle may start automatic updates again.
-    if(reports[current]?.TraceStream&&payload.LiveRefreshSeconds) opts={...opts,paused:true};
+    if((reports[current]?.TraceStream||reports[current]?.WatchHistory)&&payload.LiveRefreshSeconds) opts={...opts,paused:true};
     stopRefresh();
     view=page;
     render(opts);
