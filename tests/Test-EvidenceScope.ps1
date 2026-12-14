@@ -30,6 +30,18 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         $large[0].EvidenceMs -eq 6000 -and $small[0].Value -match '\\one$' -and $large[0].Value -match '\\two$') 'keep duplicate normalized suffixes tied to their measured folders'
     Check-Scope ($rankings.Count -eq 2 -and $review.ExtensionHotspots[0].SourceOrdinal -eq $rankings[1].SourceOrdinal -and
         $review.ExtensionHotspots[1].SourceOrdinal -eq $rankings[0].SourceOrdinal) 'ordinals refer to non-null source rows'
+    $repeated.TopScans=@(New-Reading 2500 'D:\Review\one\a.pdb')
+    $repeated.TopExtensions[2].Scans=@()
+    $oneNested=Get-DefenderRecommendationResult $repeated $empty $true $false
+    Check-Scope ($oneNested.ExtensionHotspots[0].ObservedDurationMs -eq 0 -and
+        $null -eq $oneNested.ExtensionHotspots[0].ObservedCoveragePercent -and
+        $oneNested.ExtensionHotspots[0].AttributionSource -eq 'Ambiguous extension' -and
+        $oneNested.ExtensionHotspots[1].ObservedDurationMs -eq 3000 -and
+        $oneNested.Suggestions.Count -eq 1) 'nested evidence retained while an ambiguous fallback is withheld'
+    $repeated.TopExtensions[1].Scans=@()
+    $neither=Get-DefenderRecommendationResult $repeated $empty $true $false
+    Check-Scope ($neither.Suggestions.Count -eq 1 -and $neither.Suggestions[0].Type -eq 'ContextualPath' -and
+        @($neither.ExtensionHotspots|Where-Object ObservedDurationMs -gt 0).Count -eq 0) 'a global context cannot support duplicate extension entries'
     $ext=[pscustomobject]@{Extension='pdb';TotalDuration=10000;Count=12;Scans=@(
         New-Reading 1500
         New-Reading 1400 'D:\Review\obj\b.pdb' 'D:\Tools\other.exe'

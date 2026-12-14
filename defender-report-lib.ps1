@@ -615,13 +615,22 @@ function Get-DefenderExtensionHotspots {
 
     if (-not $TopExtensions) { return @() }
 
+    # A global context cannot identify one of multiple entries that share
+    # a suffix. Only each entry's own nested observations are unambiguous.
+    $suffixes=@{}
+    $names=@(foreach ($entry in $TopExtensions) {
+        if ($null -eq $entry) { continue }
+        $name=[string](Normalize-Extension (Get-Prop $entry Extension))
+        $suffixes[$name]=1+[int]$suffixes[$name]
+        $name
+    })
     $fallbackIndex=$null
     $sourceOrdinal=0
     return @(
         foreach ($extensionEntry in $TopExtensions) {
             if ($null -eq $extensionEntry) { continue }
             $sourceOrdinal++
-            $rawExtension = Normalize-Extension (Get-Prop $extensionEntry 'Extension')
+            $rawExtension = $names[$sourceOrdinal-1]
             if (-not $rawExtension) { continue }
 
             $folderMap = @{}
@@ -644,8 +653,9 @@ function Get-DefenderExtensionHotspots {
 
             # The same scan can appear in both top lists. Use a single source
             # per extension so repeated evidence never inflates coverage.
-            $attribution = if ($folderMap.Count) { 'Extension scans' } else { 'Scan contexts' }
-            if (-not $folderMap.Count -and $TopScanContexts) {
+            $ambiguous=-not $folderMap.Count -and $suffixes[$rawExtension] -gt 1
+            $attribution = if ($folderMap.Count) { 'Extension scans' } elseif ($ambiguous) { 'Ambiguous extension' } else { 'Scan contexts' }
+            if (-not $folderMap.Count -and -not $ambiguous -and $TopScanContexts) {
                 if ($null -eq $fallbackIndex) { $fallbackIndex=Get-DefenderExtensionIndex $TopScanContexts }
                 foreach ($match in $fallbackIndex[$rawExtension]) {
                     $scanContext=$match.Context
@@ -693,7 +703,7 @@ function Get-DefenderExtensionHotspots {
                 Count                   = Get-Prop $extensionEntry 'Count'
                 ObservedDurationMs      = [math]::Round($observedDurationMs, 2)
                 ObservedDuration        = Format-Duration $observedDurationMs
-                ObservedCoveragePercent = if ($totalDurationMs -gt 0 -and $observedDurationMs -le $totalDurationMs) { $observedCoveragePercent } else { $null }
+                ObservedCoveragePercent = if (-not $ambiguous -and $totalDurationMs -gt 0 -and $observedDurationMs -le $totalDurationMs) { $observedCoveragePercent } else { $null }
                 AttributionSource       = $attribution
                 CommentMatchCount       = $commentMatches
                 DominantFolderPath      = if ($dominantFolder.Count -gt 0) { $dominantFolder[0].FolderPath } else { $null }

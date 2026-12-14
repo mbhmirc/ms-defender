@@ -31,6 +31,7 @@ function Get-ReportAlias {
     if (-not $Aliases.ContainsKey($Group)) { $Aliases[$Group] = @{} }
     $map = $Aliases[$Group]
     $key = [string]$Value
+    if ($Group -eq 'Extension') { $key=$key.Trim().TrimStart('.').ToLowerInvariant() }
     if (-not $map.ContainsKey($key)) { $map[$key] = '{0} {1:00}' -f $Group, ($map.Count + 1) }
     return $map[$key]
 }

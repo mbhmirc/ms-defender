@@ -184,12 +184,13 @@ Check-Ranking ($hot[0].SourceOrdinal -eq 2 -and $hot[1].SourceOrdinal -eq 1 -and
 [IO.File]::Copy($unusual.JsonReport,(Join-Path $OutputRoot 'ranks-sparse.json'),$true)
 $original=@{ReportMetadata=@{RecordDuration=60;ComputerName='Sample';GeneratedAt='2026-03-10 12:00:00'}
     ExtensionHotspots=@(
-        @{Extension='.TMP';TotalDurationMs=40;Count=2;DominantFolderPath='D:\Two'}
+        @{Extension='TMP';TotalDurationMs=40;Count=2;DominantFolderPath='D:\Two'}
         @{Extension='.tmp';TotalDurationMs=12.004;DominantFolderPath='D:\One'}
     )
     PerformanceImpactTable=@()
 }
 $before=New-RankFixture $original 'duplicate-before.json'
+$original.ExtensionHotspots[0].Extension='.TMP'
 $original.ExtensionHotspots[0].TotalDurationMs=80
 $after=New-RankFixture $original 'duplicate-after.json'
 $compare=Join-Path $dir 'compare'
