@@ -55,6 +55,8 @@ function Export-MsDefenderWorkbook {
         TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
         LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
         OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream','IntelligenceIndex','UpdateTypeIndex','SourceIndex','StateIndex')
+        MitigationEvents=@('Timestamp','Channel','Id','Version','Record','Mitigation','Outcome','Image','Log')
+        MitigationCoverage=@('Log','Limit','Returned','Rejected','Limited','Unavailable')
         EventCollection=@('Log','Category','Limit','Returned','Rejected','Limited')
         UpdateHistory=@('Area','IntelligenceIndex','Records','Successes','Failures','LastVersion','LastSuccessUtc','MedianGapHours','LongestGapHours','OrderVerified','Log','Stream')
         UpdateFailures=@('Timestamp','Area','IntelligenceIndex','Id','Record','Outcome','ErrorCode','Status','NextRecord','NextUtc','NextVersion','GapHours','SourceIndex','StateIndex','UpdateTypeIndex','Log','Stream')
@@ -150,6 +152,8 @@ function Export-MsDefenderWorkbook {
             SupportMembers { Get-Prop (Get-Prop $cab Manifest) Files }
             LinkedEvents { Get-Prop (Get-Prop $source Activity) Incidents }
             OperationalEvents { Get-Prop (Get-Prop $source Activity) Events }
+            MitigationEvents { Get-Prop (Get-Prop $source MitigationActivity) Rows }
+            MitigationCoverage { Get-Prop (Get-Prop $source MitigationActivity) Selections }
             EventCollection { Get-Prop (Get-Prop $source Activity) Selections }
             UpdateHistory { Get-Prop (Get-Prop (Get-Prop $source Activity) Updates) Families }
             UpdateFailures { Get-Prop (Get-Prop (Get-Prop $source Activity) Updates) Failures }

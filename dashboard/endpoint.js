@@ -82,7 +82,7 @@
     if(arr(e.UnavailableOrEmpty).length) main.append(notice('Unavailable or empty · '+e.UnavailableOrEmpty.map(text).join(', ')));
     showReadiness(e.Readiness);
     showMitigations(e.MitigationPolicy);
-    eventJump(e.Activity);
+    eventJump(e.Activity,e.MitigationActivity);
     showDetectionEvents(e.Detections);
     const facts=flatten({Status:st,Preferences:e.Preferences,OperatingSystem:e.OperatingSystem,Management:e.Management,Proxy:e.Proxy});
     main.append(grid('Endpoint settings',facts,[col('Section','section'),col('Field','field'),col('Value','value')],{filters:[['Sections',r=>r.section]]}));
@@ -97,7 +97,7 @@
     add('Global ASR exceptions',arr(e.ASRExceptions).map(Path=>({Path})),['Path'],'Reported separately from rule-specific entries.');
     add('Controlled folder access',e.ControlledFolders,['Kind','Value'],'Folders and applications visible in Defender preferences.',['Kind']);
     if(!e.Detailed) main.append(notice('Use a detailed endpoint snapshot to include events, proxy, management and firewall evidence.','info'));
-    add('Security events',e.Events,['When','Area','Id','Level','Source','Message'],'Select a message for full text.',['Area','Level','Source']);
+    add('Security events',e.Events,['When','Area','Id','Level','Source','Message'],'Select a message for details. Mitigation records show the result without private command lines.',['Area','Level','Source']);
     add('Firewall profiles',e.Firewall,['Name','Enabled','DefaultInboundAction','DefaultOutboundAction','LogAllowed','LogBlocked','LogFileName']);
     add('Firewall rules',e.FirewallRules,['Name','Direction','Action','Enabled','Profile','Protocol','LocalPort','RemotePort','Program'],e.FirewallRulesTruncated?'Sample limited by the collection cap.':'Active policy store.',['Direction','Action','Enabled']);
     add('Firewall log',e.FirewallLog,['Time','Action','Protocol','Source','Destination','SourcePort','DestinationPort'],'Recent rows of the local default log.',['Action','Protocol']);

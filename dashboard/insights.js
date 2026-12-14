@@ -24,7 +24,7 @@
     if(m.Kind==='Replay' && ['exclusions','diagnostics'].includes(key)) return false;
     if(key==='map') return impacts(r).some(x=>['File','Process','Extension','Path'].includes(x.Category));
     if(key==='endpoint') return !!r.Endpoint && !m.Redacted;
-    if(key==='events') return !!(eventSelection(r)||r.CABIntelligence?.OperationalHistory||r.CABIntelligence?.DetectionLogs) && !m.Redacted;
+    if(key==='events') return !!(eventSelection(r)||mitigationSelection(r)||r.CABIntelligence?.OperationalHistory||r.CABIntelligence?.DetectionLogs) && !m.Redacted;
     if(key==='exposure') return !!r.Exposure && !m.Redacted;
     if(m.Redacted && ['exclusions','activity','diagnostics'].includes(key)) return false;
     if(!impacts(r).length && startPage(r)!=='overview' && !r.FleetErrors) return key==='exclusions' && !!r.ExclusionDiscovery;
@@ -419,7 +419,7 @@
     main.append(cards);
     if(m.SourceSha256) main.append(hint('Original archive SHA-256 · '+m.SourceSha256));
     if(s.ParseWarnings||missing.some(x=>x.Status!=='Inventory only')) main.append(notice('Some sources could not be fully analysed. Review the file inventory for limitations. CAB parser warnings · '+fmt(s.ParseWarnings)));
-    eventJump(s.Activity);
+    eventJump(s.Activity,s.MitigationActivity);
     if(!s.Activity&&!cab.OperationalHistory&&cab.DetectionLogs) main.append(panel(head('Detection log records',
       fmt(cab.DetectionLogs.Markers)+' markers · '+fmt(arr(cab.DetectionLogs.Digests).length)+' unique digests',button('Review events',()=>go('events'),'','next'))));
     if(!s.Activity&&cab.OperationalHistory) main.append(panel(head('CAB operational log',

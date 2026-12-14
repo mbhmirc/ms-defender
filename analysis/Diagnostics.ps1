@@ -1,5 +1,6 @@
 . (Join-Path $PSScriptRoot 'Detections.ps1')
 . (Join-Path $PSScriptRoot 'EventAnalysis.ps1')
+. (Join-Path $PSScriptRoot 'MitigationActivity.ps1')
 . (Join-Path $PSScriptRoot 'Readiness.ps1')
 
 function Select-DefenderFields {
@@ -71,15 +72,24 @@ function Get-DefenderEndpointEvidence {
         $result.Activity=Get-DefenderEventAnalysis -Rows $selected.Rows -Truncated:$selected.Limited -Rejected $selected.Rejected -Selections $selected.Selections
         $result.ASRReview=Get-DefenderAsrEvidence -Preferences $Preferences -Events $result.Activity.Events -Limited:$result.Activity.Limited -IncludeEntries
     } catch { $missing.Add('Defender detection and activity events') }
+    $slices=@(foreach ($mode in 'KernelMode','UserMode') {
+        $selection=Read-MitigationEvents -Log "Microsoft-Windows-Security-Mitigations/$mode" -Limit $Limit
+        if ($selection.Selection.Unavailable) { $missing.Add($mode) }
+        $selection
+    })
+    $result.MitigationActivity=Get-MitigationEventReview $slices
     $channels=[ordered]@{
         Antivirus='Microsoft-Windows-Windows Defender/Operational'
         Sense='Microsoft-Windows-SENSE/Operational'
-        Kernel='Microsoft-Windows-Security-Mitigations/KernelMode'
-        User='Microsoft-Windows-Security-Mitigations/UserMode'
         Win32k='Microsoft-Windows-Win32k/Operational'
         DLP='Microsoft-Windows-EDP-Audit-Regular/Admin'
     }
-    $result.Events=@(foreach ($key in $channels.Keys) {
+    $result.Events=@(foreach ($entry in $result.MitigationActivity.Rows) {
+        [pscustomobject]@{Source=$entry.Channel.Replace('Mode','');Area='Exploit protection';Id=$entry.Id;Level=$null
+            When=([datetimeoffset]$entry.Timestamp).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')
+            Message=$entry.Mitigation+' - '+$entry.Outcome}
+    }
+    foreach ($key in $channels.Keys) {
         try {
             foreach ($e in (Get-WinEvent -LogName $channels[$key] -MaxEvents $Limit -ErrorAction Stop)) {
                 $area=switch ($e.Id) {

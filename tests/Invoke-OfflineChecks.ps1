@@ -29,6 +29,7 @@ try {
     .\tests\Test-WindowsEvidence.ps1
     .\tests\Test-WorkloadReplay.ps1
     .\tests\Test-EventAnalysis.ps1
+    .\tests\Test-MitigationActivity.ps1
     .\tests\Test-UpdateHistory.ps1
     .\tests\Test-OperationalHistory.ps1
     .\tests\Test-EndpointReview.ps1

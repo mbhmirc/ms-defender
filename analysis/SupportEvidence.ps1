@@ -57,6 +57,8 @@ function Get-SupportBundleDetails {
     $rejected=0
     $limited=$false
     $hasLogs=$false
+    $mitigations=[Collections.Generic.List[object]]::new()
+    $mitigationBudget=5000
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
@@ -158,6 +160,11 @@ function Get-SupportBundleDetails {
                             } finally { $event.Dispose() }
                         }
                     } finally { $log.Dispose() }
+                    $slice=Read-MitigationEvents -Log $row.File -FilePath $file -Limit ([math]::Min(1000,$mitigationBudget))
+                    $mitigations.Add($slice)
+                    $mitigationBudget-=($slice.Selection.Returned+$slice.Selection.Rejected)
+                    if ($slice.Selection.Limited) { $row.Status='Truncated' }
+                    if ($slice.Selection.Rejected -or $slice.Selection.Unavailable) { $row.Status='Partial event data' }
                     $threatLimit=[math]::Min(500,1000-$detections.Count)
                     $opLimit=3000-($activity.Count-$detections.Count)
                     $selection=Read-DefenderActivity -FilePath $file -Log $row.File -ThreatLimit $threatLimit -EventLimit 500 -OperationalBudget $opLimit
@@ -287,6 +294,7 @@ function Get-SupportBundleDetails {
         PerformanceRows=$formatted.ToArray()
         TraceIndex=$traceIndex.ToArray()
         Detections=$detections.ToArray()
+        MitigationActivity=if ($mitigations.Count) { Get-MitigationEventReview $mitigations.ToArray() } else { $null }
         Activity=if ($hasLogs -and $env:OS -eq 'Windows_NT') {
             Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected -Selections $selections.ToArray()
         } else { $null }

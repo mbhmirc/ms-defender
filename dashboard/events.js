@@ -1,11 +1,52 @@
   function eventSelection(r) {
     return r.SupportBundle?.Activity||r.Endpoint?.Activity;
   }
-  function eventJump(review) {
-    if(!review) return;
-    main.append(panel(head('Event review',fmt(review.Detections)+' detections · '+fmt(review.CompletedScans)+
-      ' completed scans · '+fmt(review.Unpaired)+' unpaired or ambiguous groups'+
-      (review.UpdateErrors?' · '+fmt(review.UpdateErrors)+' update errors':'')+(review.Limited?' · Limited sample':''),
+  function mitigationSelection(r) {
+    return r.SupportBundle?.MitigationActivity||r.Endpoint?.MitigationActivity;
+  }
+  function showMitigationEvents(r) {
+    const data=mitigationSelection(r);
+    if(!data||(!data.Records&&!data.Limited&&!r.Endpoint)) return;
+    const records=arr(data.Rows),policy=r.SupportBundle?r.CABIntelligence?.MitigationPolicy:r.Endpoint?.MitigationPolicy;
+    const summary=panel(head('Exploit protection',fmt(data.Records)+' events · Windows Security-Mitigations provider'),
+      body(el('div','run-times',tag(fmt(data.Blocked)+(data.Blocked===1?' block':' blocks')),tag(fmt(data.Audited)+(data.Audited===1?' audit':' audits')),
+        tag(fmt(data.Continued)+' continued'),tag(fmt(data.Terminations)+(data.Terminations===1?' termination indicated':' terminations indicated')),
+        tag(fmt(data.Unmapped)+' unmapped',data.Unmapped?'warn':'info')),
+      hint('Counts refer to event records. One application may produce many records. A block can reflect a compatibility issue and does not establish a malware detection.')));
+    summary.setAttribute('aria-label','Mitigation outcomes');
+    main.append(summary);
+    if(data.Limited) main.append(notice('Some mitigation records reached a limit or were unavailable. Rejected records · '+fmt(data.Rejected)+'. Check the collection table for each source.'));
+    function inspect(x) {
+      const flags=arr(policy?.Settings).filter(f=>x.Image&&f.Scope==='Application'&&
+        text(f.Application).toLowerCase()===text(x.Image).toLowerCase());
+      const member=arr(r.SupportBundle?.Files).find(f=>f.File===x.Log);
+      detail(text(x.Mitigation),descriptions([['Recorded result',x.Outcome],['Image name',x.Image],['Time (UTC)',x.Timestamp],['Channel',x.Channel],
+        ['Event ID',x.Id],['Version',x.Version],['Record',x.Record],['Log',x.Log],...(member?[['Log SHA-256',member.Sha256]]:[])]),
+        flags.length?group('Policy flags for the same name',
+          descriptions(flags.slice(0,20).map(f=>[text(f.Mitigation)+' · '+text(f.Setting),text(f.Value)+' · '+text(f.Status)+' · line '+text(f.Line)])),
+          hint('Showing '+fmt(Math.min(20,flags.length))+' of '+fmt(flags.length)+' flags. Name matches exclude path-specific rules. The policy snapshot may be from another time or device.')):
+          hint('No matching name-only XML entry in this report. Windows defaults, path-specific rules and other policy sources can still apply.'),
+        hint('The image name omits directories. No executable, policy assignment or action by antivirus has been verified from this record.'));
+    }
+    if(records.length) main.append(grid('Exploit protection events',records,[
+      openCol('Mitigation','Mitigation',inspect),col('Result','Outcome'),col('Image name','Image'),col('Event ID','Id'),col('Version','Version'),
+      col('Time (UTC)','Timestamp'),col('Channel','Channel'),col('Record','Record'),col('Log','Log')
+    ],{filters:[['Event outcomes',x=>x.Outcome],['Process images',x=>x.Image],['Mitigation channels',x=>x.Channel]],
+      sub:'Select a mitigation to see the event source and any application flags reported under the same name. Separate exports can overlap.'}));
+    main.append(grid('Mitigation collection',arr(data.Selections),[
+      col('Log','Log'),numCol('Returned','Returned'),numCol('Limit','Limit'),numCol('Rejected','Rejected'),
+      col('Coverage',x=>x.Unavailable?'Unavailable':x.Limited?'Limited':x.Rejected?'Partial':'Within limit')
+    ],{sub:'Newest matching records first, with an additional shared limit for archives. The general event index has a separate sample.'}));
+  }
+  function eventJump(review,mitigations) {
+    if(!review&&!mitigations?.Records&&!mitigations?.Limited) return;
+    const counts=[];
+    if(review) counts.push(fmt(review.Detections)+' detections',fmt(review.CompletedScans)+' completed scans',
+      fmt(review.Unpaired)+' unpaired or ambiguous groups');
+    if(review?.UpdateErrors) counts.push(fmt(review.UpdateErrors)+' update errors');
+    if(mitigations?.Records) counts.push(fmt(mitigations.Records)+(mitigations.Records===1?' mitigation event':' mitigation events'));
+    if(review?.Limited||mitigations?.Limited) counts.push('Limited sample');
+    main.append(panel(head('Event review',counts.join(' · '),
       button('Review events',()=>go('events'),'','next'))));
   }
   function showUpdateHistory(data,display) {
@@ -118,7 +159,7 @@
   }
   function eventReview(r) {
     const data=eventSelection(r);
-    if(!data) {showTextEvents(r);showLogDigests(r);return;}
+    if(!data) {showMitigationEvents(r);showTextEvents(r);showLogDigests(r);return;}
     const incidents=arr(data.Incidents),ops=arr(data.Events);
     const detections=arr((r.SupportBundle||r.Endpoint)?.Detections);
     const tone=key=>['Completed','Protective action recorded','Updated'].includes(key)?'ok':
@@ -162,6 +203,7 @@
       sub:'Select an outcome for the event sequence. Elapsed time uses the first and last event timestamps, including any intervening responses.',
       blank:'No detection or scan sequences in the selected evidence.'}));
     showUpdateHistory(data,display);
+    showMitigationEvents(r);
     if(arr(data.Selections).length) main.append(grid('Event collection',arr(data.Selections),[
       col('Category','Category'),numCol('Returned','Returned'),numCol('Limit','Limit'),numCol('Rejected','Rejected'),
       col('Coverage',x=>x.Limited?'Limited':x.Rejected?'Partial':'Within limit'),col('Log','Log')

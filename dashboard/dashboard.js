@@ -748,6 +748,7 @@
     for(const part of ['Endpoint','SupportBundle']) {
       const obj=report[part];
       check(obj,part,['Detections','Events']);
+      check(obj?.MitigationActivity,part+'.MitigationActivity',['Rows','Selections']);
       check(obj?.Activity,part+'.Activity',['Events','Incidents','Selections']);
       check(obj?.Activity?.Updates,part+'.Activity.Updates',['Families','Failures']);
     }
