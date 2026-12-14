@@ -8,5 +8,10 @@
   {"Area":"Rule exceptions","Path":"Endpoint.ASRReview.RuleExceptions","Name":"Value","Keys":["RuleId"],"Detailed":true,"StatePath":"Endpoint.ASRReview.ExceptionState"},
   {"Area":"Global ASR exceptions","Path":"Endpoint.ASRExceptions","Name":"@","Keys":[],"Detailed":true},
   {"Area":"Controlled folders","Path":"Endpoint.ControlledFolders","Name":"Value","Keys":["Kind"],"Detailed":true,"StatePath":"Endpoint.ControlledFolderState"},
-  {"Area":"Exploit protection","Path":"Endpoint.MitigationPolicy.Settings","Fallback":"CABIntelligence.MitigationPolicy.Settings","Name":"Setting","Keys":["Scope","Application","Mitigation"],"Field":"Value"}
+  {"Area":"Exploit protection","Path":"Endpoint.MitigationPolicy.Settings","Fallback":"CABIntelligence.MitigationPolicy.Settings","Name":"Setting","Keys":["Scope","Application","Mitigation"],"Field":"Value"},
+  {"Area":"Device policy","Include":["DefaultEnforcement"],"Path":"Endpoint.DeviceControlPolicy","Fallback":"CABIntelligence.DeviceControlPolicy"},
+  {"Area":"Device groups","Part":"Groups","Keys":["GroupId"],"Fields":["Name","Type","MatchType","Supported"],"Path":"Endpoint.DeviceControlPolicy","Fallback":"CABIntelligence.DeviceControlPolicy","Name":"Setting","Field":"Value"},
+  {"Area":"Device descriptors","Part":"Descriptors","Keys":["GroupId"],"Name":"Property","Field":"Value","Multiple":true,"Path":"Endpoint.DeviceControlPolicy","Fallback":"CABIntelligence.DeviceControlPolicy"},
+  {"Area":"Device rules","Part":"Rules","Keys":["RuleId"],"Fields":["Name","ScopeKnown","Included","Excluded"],"Lists":["Included","Excluded"],"Path":"Endpoint.DeviceControlPolicy","Fallback":"CABIntelligence.DeviceControlPolicy","Name":"Setting","Field":"Value"},
+  {"Area":"Device entries","Part":"Entries","Keys":["RuleId","EntryId"],"Fields":["Order","Action","AccessMask","Options","Sid","ComputerSid","ParameterGroups","Restricted"],"Lists":["ParameterGroups"],"Path":"Endpoint.DeviceControlPolicy","Fallback":"CABIntelligence.DeviceControlPolicy","Name":"Setting","Field":"Value"}
 ]

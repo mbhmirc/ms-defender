@@ -65,6 +65,51 @@ Copy-Item -LiteralPath $report.HtmlReport -Destination (Join-Path $OutputRoot 'd
 [IO.File]::WriteAllText($groupPath,$groups.Replace('MatchAll','MatchExcludeAll'))
 $alternative=Import-MsDefenderPolicy @opts
 Copy-Item -LiteralPath $alternative.HtmlReport -Destination (Join-Path $OutputRoot 'device-exclude.html') -Force
+# Both comparisons use real imports of local synthetic XML. Change a field in
+# each policy section, keep the same identities, and vary the source hashes.
+$newRules=$rules.Replace('<Type>Deny</Type>','<Type>AuditAllowed</Type>').Replace('<AccessMask>19','<AccessMask>17')
+$newRules=$newRules.Replace('<GroupId>{22222222-2222-4222-8222-222222222222}</GroupId>','')
+$newGroups=$groups.Replace('TEST-01','TEST-02').Replace('Review exception','Reviewed exception').Replace('CdRomDevices','WpdDevices')
+[IO.File]::WriteAllText($rulePath,$newRules)
+[IO.File]::WriteAllText($groupPath,$newGroups)
+$changed=Import-MsDefenderPolicy @opts
+$separate=Import-MsDefenderPolicy -Format DeviceControl -Path $rulePath -OutputPath $root
+$compareDir=Join-Path $root 'compare'
+& (Join-Path $PSScriptRoot '../defender-compare.ps1') -BaselineReport $report.JsonReport -CurrentReport $changed.JsonReport -OutputPath $compareDir -NoOpenReport 6>$null
+$comparisonFile=(Get-ChildItem -LiteralPath $compareDir -Filter '*.json').FullName
+$comparison=Get-Content $comparisonFile -Raw -Encoding UTF8|ConvertFrom-Json
+$updates=$comparison.ConfigurationReview.Changes
+Confirm-Device ($updates.Count -eq 6 -and $comparison.CABIntelligenceChanges.Count -eq 0) 'six policy changes without file churn'
+Confirm-Device (($updates|Where-Object Setting -eq 'Action').Current -eq '"AuditAllowed"' -and
+    ($updates|Where-Object Setting -eq 'AccessMask').Baseline -eq '19') 'entry action and access mask'
+Confirm-Device (($updates|Where-Object Setting -eq 'Included').Current -notmatch '22222222' -and
+    ($updates|Where-Object Setting -eq 'Name').Area -eq 'Device groups') 'rule membership and group rename'
+Confirm-Device (($updates|Where-Object Setting -eq 'PrimaryId').State -eq 'Value changed' -and
+    ($updates|Where-Object Setting -eq 'SerialNumberId').Current -eq '"TEST-02"') 'multiple descriptors are set values rather than conflicting assignments'
+[IO.File]::Copy([IO.Path]::ChangeExtension($comparisonFile,'html'),(Join-Path $OutputRoot 'device-compare-saved.html'),$true)
+Export-MsDefenderDashboard -ReportPath $report.JsonReport,$changed.JsonReport -OutputPath (Join-Path $OutputRoot 'device-compare-pair.html') -Force | Out-Null
+& (Get-Module MSDefender) {
+    param($original,$second,$rulesOnly)
+    $right=Read-DefenderReport $second
+    $missing=Get-DefenderConfigurationReview $original (Read-DefenderReport $rulesOnly)
+    if (@($missing.Changes|Where-Object Area -in 'Device groups','Device descriptors').Count -or
+        ($missing.Coverage|Where-Object Area -eq 'Device groups').Status -ne 'Baseline only') {throw 'Never infer absent groups from a rules-only file.'}
+    $leftPolicy=$original.Endpoint.DeviceControlPolicy
+    $dc=$right.Endpoint.DeviceControlPolicy
+    $cab=[pscustomobject]@{CABIntelligence=@{DeviceControlPolicy=$dc}}
+    $fromArchive=Get-DefenderConfigurationReview $original $cab
+    if ($fromArchive.Changes.Count -ne 6) {throw 'CAB comparison must use the same policy fields.'}
+    [array]::Reverse($leftPolicy.Rules[0].Included)
+    [array]::Reverse($leftPolicy.Descriptors)
+    $changed=Get-DefenderConfigurationReview $original $right
+    if ($changed.Changes.Count -ne 6) {throw 'Reordering descriptor values must not produce new policy changes.'}
+    $dc.DefaultEnforcement='DefaultDeny'
+    $leftPolicy.DefaultEnforcement='DefaultAllow'
+    $defaults=Get-DefenderConfigurationReview $original $right
+    if (($defaults.Changes|Where-Object Setting -eq 'DefaultEnforcement').State -ne 'Value changed') {throw 'Missing default enforcement difference.'}
+} $model $changed.JsonReport $separate.JsonReport
+[IO.File]::WriteAllText($rulePath,$rules)
+[IO.File]::WriteAllText($groupPath,$groups.Replace('PolicyGroups','Groups'))
 $joined=$groups+[environment]::NewLine+$rules
 foreach ($level in 0,1,2) {
     $escaped=$joined

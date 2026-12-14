@@ -40,6 +40,35 @@ function Get-ConfigurationSource($Item,[string]$Area) {
     }
 }
 
+# A single rules file says nothing about group presence. A descriptor can
+# legitimately have multiple values. Compare members by ID, never by file order.
+function Get-DeviceConfigurationRows($Policy,$Section) {
+    $part=$Section.Part
+    $owner=if ($part -in 'Groups','Descriptors') {'Groups'} else {'Rules'}
+    $collected=Get-Prop $Policy ($owner+'Collected')
+    $parents=Get-ConfigurationSection $Policy $owner
+    $members=Get-ConfigurationSection $Policy $part
+    if ($members -isnot [array] -or $parents -isnot [array] -or $collected -eq $false -or
+        ($null -eq $collected -and -not $parents.Count)) { return }
+    if ($part -eq 'Descriptors') { return ,$members }
+    $lists=@(Get-Prop $Section Lists)
+    $rows=[Collections.Generic.List[object]]::new()
+    foreach ($member in $members) {
+        foreach ($field in $Section.Fields) {
+            $value=Get-ConfigurationSection $member $field
+            if ($field -in $lists) {
+                if ($value -isnot [array] -or @($value|Where-Object {$_ -isnot [string]}).Count) { $value=$null }
+                elseif ($value.Count) { $value=(@($value|Sort-Object -Unique) -join ', ') }
+                else { $value='No references' }
+            } elseif ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+            $row=@{Setting=$field;Value=$value}
+            foreach ($key in $Section.Keys) { $row[$key]=Get-Prop $member $key }
+            $rows.Add($row)
+        }
+    }
+    return ,$rows.ToArray()
+}
+
 function Get-ConfigurationIndex($Report,$Section) {
     $name=Get-Prop $Section Name
     $field=Get-Prop $Section Field
@@ -48,6 +77,7 @@ function Get-ConfigurationIndex($Report,$Section) {
     $area=$Section.Area
     $data=Get-ConfigurationSection $Report $Section.Path
     if ($null -eq $data -and $alternate) { $data=Get-ConfigurationSection $Report $alternate }
+    if ($null -ne $data -and (Get-Prop $Section Part)) { $data=Get-DeviceConfigurationRows $data $Section }
     if ($null -eq $data -or ((Get-Prop $Section Detailed) -and (Get-Prop (Get-Prop $Report Endpoint) Detailed) -eq $false)) {return}
     if ($name) {
         if ($data -isnot [array]) { return }
@@ -136,7 +166,7 @@ function Get-DefenderConfigurationReview($Baseline,$Current) {
                 elseif (-not $b) { $state='Baseline only' }
                 else {
                     $shared++
-                    $conflict=$a.Values.Count -gt 1 -or $b.Values.Count -gt 1
+                    $conflict=($a.Values.Count -gt 1 -or $b.Values.Count -gt 1) -and -not (Get-Prop $spec Multiple)
                     $unknownValue=$a.Omitted -or $b.Omitted
                     if ($conflict -or $unknownValue) { $unknown++ }
                     $valueChanged=-not $a.Values.SetEquals($b.Values) -or $a.Omitted -ne $b.Omitted

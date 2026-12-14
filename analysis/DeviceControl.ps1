@@ -113,11 +113,15 @@ function Read-DefenderDevicePolicy {
     $rules=[Collections.Generic.List[object]]::new()
     $entries=[Collections.Generic.List[object]]::new()
     $rights='Disk read','Disk write','Disk execute','File read','File write','File execute','Print'
+    $groupsCollected=$false
+    $rulesCollected=$false
     $unparsed=0
     foreach ($data in $sources) {
         $src=$data.Source
         foreach ($node in $data.Parts) {
             if ($node.LocalName -cnotin 'Groups','PolicyGroups','Group','PolicyRules','PolicyRule') { throw 'Expected Windows device control XML.' }
+            if ($node.LocalName -cin 'Groups','PolicyGroups','Group') { $groupsCollected=$true }
+            else { $rulesCollected=$true }
             $single=$node.LocalName -cin 'Group','PolicyRule'
             $members=if ($single) { ,$node } else { $node.SelectNodes('*') }
             foreach ($member in $members) {
@@ -207,6 +211,7 @@ function Read-DefenderDevicePolicy {
     [pscustomobject]@{
         Sources=@($sources | ForEach-Object Source);Groups=$groups.ToArray();Descriptors=$descriptors.ToArray()
         Rules=$rules.ToArray();Entries=$entries.ToArray();Unparsed=$unparsed
+        GroupsCollected=$groupsCollected;RulesCollected=$rulesCollected
         MissingGroups=@($referenced.Keys | Where-Object { -not $groupMap.ContainsKey($_) }).Count
         DefaultEnforcement=if ($defaults.Count -eq 1) { $defaults[0] } else { $null }
     }

@@ -320,6 +320,30 @@ def insights(page, root):
         expect(table).to_contain_text("Source label changed")
         expect(table).not_to_contain_text("digest-")
     assert csv_by_mode[0] == csv_by_mode[1], "Different PowerShell and browser configuration projections"
+    device_csv = []
+    for mode in ("saved", "pair"):
+        page.goto((root / f"device-compare-{mode}.html").as_uri())
+        page.locator("nav").get_by_text("Compare runs").first.click()
+        expect(page.locator("main")).not_to_contain_text("No differences in reported configuration")
+        expect(page.locator("main")).not_to_contain_text("Recording length missing")
+        expect(page.locator("main")).not_to_contain_text("Exclusion visibility is uncertain")
+        view = page.locator(".panel").filter(has=page.get_by_role("table", name="Reported configuration changes"))
+        expect(view.locator("tbody tr")).to_have_count(6)
+        expect(view).to_contain_text("TEST-02")
+        expect(view).to_contain_text("AccessMask")
+        expect(view).not_to_contain_text("SourceHash")
+        with page.expect_download() as info:
+            view.get_by_text("CSV", exact=True).click()
+        with info.value.path().open(encoding="utf-8-sig", newline="") as stream:
+            device_csv.append(sorted(list(csv.reader(stream))[1:]))
+        page.get_by_label("Current", exact=True).select_option("0")
+        page.get_by_label("Configuration areas", exact=True).select_option("Device entries")
+        expect(view.locator("tbody tr")).to_have_count(2)
+        view.get_by_text("AccessMask", exact=True).click()
+        expect(page.locator("dialog")).to_contain_text("17")
+        expect(page.locator("dialog")).to_contain_text("19")
+        page.keyboard.press("Escape")
+    assert device_csv[0] == device_csv[1], "Different PowerShell and browser device observations"
     page.goto((root / "device-policy.html").as_uri())
     main = page.locator("main")
     expect(main).to_contain_text("1 unresolved group")

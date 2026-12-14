@@ -39,13 +39,32 @@
     ],{sub:'Matches use selected fields and preserve repeated rows. The sample may end at a collection limit. A different sample cannot establish when a change happened.'}));
   }
   const configurations=new WeakMap();
+  function deviceConfiguration(policy,spec) {
+    const owner=['Groups','Descriptors'].includes(spec.Part)?'Groups':'Rules';
+    const reported=policy?.[owner+'Collected'],members=policy?.[spec.Part];
+    if(!Array.isArray(members)||!Array.isArray(policy[owner])||reported===false||reported==null&&!policy[owner].length) return;
+    if(spec.Part==='Descriptors') return members;
+    const rows=[];
+    for(const member of members) for(const key of spec.Fields) {
+      let value=member?.[key];
+      if(spec.Lists?.includes(key)) {
+        if(!Array.isArray(value)||value.some(x=>typeof x!=='string')) value=null;
+        else value=value.length?[...new Set(value)].sort().join(', '):'No references';
+      } else if(value==null||value==='') continue;
+      const row={Setting:key,Value:value};
+      for(const identity of spec.Keys) row[identity]=member?.[identity];
+      rows.push(row);
+    }
+    return rows;
+  }
   function configurationIndex(report) {
     if(configurations.has(report)) return configurations.get(report);
     const sections=new Map();
     const at=path=>path?.split('.').reduce((value,k)=>value?.[k],report);
     const source=s=>typeof s==='string'&&s.trim()&&!/^unknown$/i.test(s.trim())?s.trim():null;
     for(const spec of configurationRules) {
-      const area=spec.Area,raw=at(spec.Path)??at(spec.Fallback);
+      const area=spec.Area,sourceData=at(spec.Path)??at(spec.Fallback);
+      const raw=spec.Part?deviceConfiguration(sourceData,spec):sourceData;
       if(raw==null||typeof raw!=='object'||Array.isArray(raw)!==!!spec.Name||
         (spec.Detailed&&report.Endpoint?.Detailed===false)) continue;
       const state=at(spec.StatePath);
@@ -84,7 +103,7 @@
     const left=configurationIndex(a),right=configurationIndex(b);
     const format=set=>set?.size?[...set].sort().join(' / '):null;
     const different=(x,y)=>x.size!==y.size||[...x].some(v=>!y.has(v));
-    for(const {Area} of configurationRules) {
+    for(const {Area,Multiple} of configurationRules) {
       const before=left.get(Area),after=right.get(Area);
       if(!before&&!after) continue;
       const start=Changes.length;
@@ -99,7 +118,7 @@
         else if(!y) State='Baseline only';
         else {
           item.Shared++;
-          const conflict=x.values.size>1||y.values.size>1,unknown=x.omitted||y.omitted;
+          const conflict=!Multiple&&(x.values.size>1||y.values.size>1),unknown=x.omitted||y.omitted;
           if(conflict||unknown) item.Unresolved++;
           const change=different(x.values,y.values)||x.omitted!==y.omitted;
           const source=different(x.sources,y.sources);

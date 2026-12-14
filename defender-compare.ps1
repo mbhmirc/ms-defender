@@ -74,7 +74,7 @@ function Add-CabChangeRows {
         foreach ($name in ($names | Sort-Object -Unique)) {
             # Compare projected settings by identity in ConfigurationReview.
             # File hashes and inventory order identify the capture itself.
-            if (-not $Prefix -and $name -in 'Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','CacheReferences') { continue }
+            if (-not $Prefix -and $name -in 'Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','CacheReferences') { continue }
             # Avoid pipeline unrolling of empty and one-element arrays.
             $before = $null
             $after = $null
@@ -236,7 +236,8 @@ $warnings = @(
         if ($before -ne $after) { "Different $field values ($before vs $after)." }
     }
     foreach ($report in $baseline, $current) {
-        if ([double](Get-Prop $report.ReportMetadata 'RecordDuration') -le 0) { 'Missing recording length. Rates are unavailable.' }
+        if (((Get-Prop $report PerformanceImpactTable) -or (Get-Prop $report ExtensionHotspots)) -and
+            [double](Get-Prop $report.ReportMetadata 'RecordDuration') -le 0) { 'Missing recording length. Rates are unavailable.' }
         if ((Get-Prop (Get-Prop $report 'ExclusionDiscovery') 'Source') -eq 'none') { 'Exclusion visibility is uncertain.' }
         if (Get-Prop (Get-Prop $report.ReportMetadata 'CABSnapshot') 'StaleFallbackUsed') { 'A CAB snapshot is stale.' }
     }

@@ -602,10 +602,10 @@
     for(const [field,name] of [['ComputerName','host'],['SyntheticWorkload','workload type'],['SyntheticWorkloadMode','validation mode'],['CustomScanRequested','custom scan request'],['TopN','top-N limit'],['MinDurationMs','minimum duration'],['RecordDuration','recording length']]) {
       if(lower(left[field])!==lower(right[field])) warnings.push(`Different ${name} (${text(left[field])} vs ${text(right[field])}).`);
     }
-    if(![left,right].every(m=>number(m.RecordDuration)>0)) warnings.push('Recording length missing. Rates may be unavailable.');
+    if([a,b].some(r=>impacts(r).length||hotspots(r).length)&&![left,right].every(m=>number(m.RecordDuration)>0)) warnings.push('Recording length missing. Rates may be unavailable.');
     if([left,right].some(m=>m.SyntheticWorkload===true)) warnings.push('Includes a validation capture.');
     if([left,right].some(m=>m.CABSnapshot?.StaleFallbackUsed)) warnings.push('Includes a stale CAB.');
-    if(!left.Redacted && [a,b].some(r=>!r.ExclusionDiscovery?.Source||r.ExclusionDiscovery.Source==='none')) warnings.push('Exclusion visibility is uncertain.');
+    if(!left.Redacted && [a,b].some(r=>r.ExclusionDiscovery) && [a,b].some(r=>!r.ExclusionDiscovery?.Source||r.ExclusionDiscovery.Source==='none')) warnings.push('Exclusion visibility is uncertain.');
     return warnings;
   }
   function comparisonRows(a,b,category) {
@@ -690,7 +690,7 @@
       const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
       setChanges(area,vals(a),vals(b),stored);
     }
-    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','CacheReferences']);
+    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','CacheReferences']);
     const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
