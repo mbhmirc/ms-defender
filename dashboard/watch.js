@@ -28,6 +28,22 @@
       return {lo,hi,count,mean:(totals[hi]-totals[lo])/(100*count),peak:max/100};
     };
   }
+  // Match the Windows invariant code-point mapping, including legacy
+  // Framework, and the same set of visually blank labels as the reader.
+  function watchTrim(value) {
+    return value.replace(/^[\s\u0085]+|[\s\u0085]+$/g,'');
+  }
+  function watchFold(value) {
+    if(!/[^\x00-\x7f]/.test(value)) return value.toLowerCase();
+    let result='';
+    for(const c of value) {
+      const n=c.codePointAt(0);
+      const newer=n===7305||n===42955||n===42956||n===42958||n===42962||n===42964||
+        n===42970||n===42972||(n>=68944&&n<=68965)||(n>=93856&&n<=93880);
+      result+=newer||n===304?c:c.toLowerCase();
+    }
+    return result;
+  }
   function validWatchHistory(r) {
     const h=r.WatchHistory,s=h?.Summary,m=r.ReportMetadata,red=m.Redacted===true;
     const uint=(n,max=Number.MAX_SAFE_INTEGER,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
@@ -39,6 +55,8 @@
       !bounded(h.Samples,200000)||s.Samples!==h.Samples.length||s.Windows!==h.Windows.length||s.Series!==h.Series.length||
       !uint(s.AverageMinutes,120,1)||!uint(s.ThresholdPct,100,1)||!uint(s.CadenceSeconds,300,1)||
       (red?s.BaseUtc!==null:!base)) return false;
+    if(red?!Array.isArray(h.FoldedNames)||h.FoldedNames.length!==s.Series||h.FoldedNames.some(x=>typeof x!=='string'):
+      h.FoldedNames!=null) return false;
     const clock=value=>{
       const t=ioStamp(value);
       return t?(t[0]-base[0])*10000+t[1]-base[1]:null;
@@ -58,17 +76,17 @@
     }
     if(bytes>536870912||copies>13000||s.DuplicateSources!==copies-h.Sources.length||sampleRows>400000||
       sampleRows<s.Samples||(!s.Samples&&sampleRows)||s.DuplicateSamples!==sampleRows-s.Samples) return false;
-    let left=0,reset=0,sum=0,high=0,episodes=0,sparse=0,prev=-1;
+    let left=0,gapEnd=null,sum=0,high=0,episodes=0,sparse=0,prev=-1;
     const maxSpan=s.AverageMinutes*60*watchSecond,step=s.CadenceSeconds*watchSecond;
     for(const [i,q] of h.Samples.entries()) {
       const t=q?.OffsetTicks;
       if(!uint(t,limit)||t<=prev||(!red&&t>(Date.parse('9999-12-31T23:59:59Z')-base[0])*10000+9999999-base[1])||
         number(q.CpuPct)==null||q.CpuPct<0||q.CpuPct>100||Math.round(q.CpuPct*100)/100!==q.CpuPct) return false;
-      if(i&&t-prev>3*step) reset=i;
+      if(i&&t-prev>3*step) gapEnd=t;
       prev=t; sum+=Math.round(q.CpuPct*100);
       while(t-h.Samples[left].OffsetTicks>maxSpan) sum-=Math.round(h.Samples[left++].CpuPct*100);
       const n=i-left+1,span=t-h.Samples[left].OffsetTicks;
-      const enough=n>=2&&span>=Math.max(maxSpan-30*watchSecond,maxSpan*.8)&&left>=reset&&n*10*step>=maxSpan*7;
+      const enough=n>=2&&span>=Math.max(maxSpan-30*watchSecond,maxSpan*.8)&&(gapEnd==null||t-maxSpan>=gapEnd)&&n*10*step>=maxSpan*7;
       const status=!enough?'Insufficient':sum>s.ThresholdPct*n*100?'High':'Normal';
       if(q.State!==status||q.WindowSamples!==n||q.SpanTicks!==span||!close(q.RollingPct,sum/(n*100))) return false;
       if(status==='High') {high++; if(!i||h.Samples[i-1].State!=='High') episodes++;}
@@ -78,7 +96,7 @@
     if(!close(s.MeanCpu,all.mean)||!close(s.PeakCpu,all.peak)||s.Episodes!==episodes||s.HighSamples!==high||
       s.InsufficientSamples!==sparse) return false;
     const listed=new Array(s.Windows).fill(0),remaining=[];
-    let first=-1,last=-1,overlap=0,covered=0,record=0,scan=0;
+    let first=-1,last=-1,sharedEnd=-1,overlap=0,covered=0,record=0,scan=0;
     prev=-1;
     for(const [i,w] of h.Windows.entries()) {
       if(w?.Id!==i+1||!uint(w.SourceId,pending.length,1)||pending[w.SourceId-1]==null||
@@ -90,7 +108,9 @@
       if(!i) first=last=start;
       const common=Math.max(0,Math.min(last,end)-start),range=cpu(start,end);
       if(range.count!==w.CpuSamples||!close(w.MeanCpu,range.mean)||!close(w.PeakCpu,range.peak)) return false;
-      covered+=w.SpanTicks-common;overlap+=common;last=Math.max(end,last);prev=start;
+      covered+=w.SpanTicks-common;
+      overlap+=Math.max(0,start+common-Math.max(start,sharedEnd));
+      sharedEnd=Math.max(sharedEnd,start+common);last=Math.max(end,last);prev=start;
       record+=w.RecordSeconds;scan+=w.ScanTicks;
     }
     if(pending.some(n=>n!==null)||(first!==0&&h.Samples[0]?.OffsetTicks!==0)||!uint(scan)||s.ScanTicks!==scan||
@@ -117,8 +137,8 @@
         if(v.Category==='Path') listed[a-1]+=b;
       }
       if(!uint(count)||!uint(total)||seen!==v.WindowsSeen||v.Count!==count||v.PeakTicks!==peak||v.TotalTicks!==total) return false;
-      if(v.Category==='Path'&&v.Item.toLowerCase()==='amsi memory scans') amsi+=total;
-      if(v.Category!=='Extension'&&!v.Item.trim()) missing+=n;
+      if(v.Category==='Path'&&watchTrim(v.Item).toLowerCase()==='amsi memory scans') amsi+=total;
+      if(v.Category!=='Extension'&&!watchTrim(v.Item)) missing+=n;
       totals.set(v.Category,(totals.get(v.Category)||0)+total);
       counts.set(v.Category,(counts.get(v.Category)||0)+count);
     }
@@ -155,22 +175,23 @@
       const start=ids[0]>=lo?0:lowerId(ids,lo);
       const end=ids[n-1]<=hi?n:lowerId(ids,hi+1);
       if(start>=end) continue;
-      let name=row.Item.trim();
+      let name=history.FoldedNames&&!strict?history.FoldedNames[row.Id-1]:watchTrim(row.Item);
       const missing=!name;
       if(dimension==='Extension') {
-        if(!strict) name=name.toLowerCase();
+        if(!strict) name=watchFold(name);
         if(!name) name='(none)';
       } else if(!name) name='Unlabelled';
       else {
         name=name.replaceAll('/','\\').replace(/^[a-z]:/,s=>s.toUpperCase());
-        if(name.length>3) name=name.replace(/\\+$/,'');
+        if(name.length>3&&!history.FoldedNames) name=name.replace(/\\+$/,'');
+        if(dimension==='Path'&&/^[a-z]:\\$/i.test(name)) name=name.slice(0,2);
         if(dimension==='Path'&&depth) {
           const segments=name.split('\\').filter(Boolean);
           const prefix=name.startsWith('\\\\')?'\\\\':name.startsWith('\\')?'\\':'';
           if(segments.length>depth) name=prefix+segments.slice(0,depth).join('\\');
         }
       }
-      const key=(missing?'0':'1')+(strict?name:name.toLowerCase());
+      const key=(missing?'0':'1')+(strict?name:watchFold(name));
       let g=groups.get(key);
       if(!g) {
         g={key,name,missing,parts:[],count:0,ticks:0,peak:0,present:0};

@@ -76,6 +76,16 @@ $gap=Join-Path $folder 'gap.jsonl'
 $sparse=Import-MsDefenderWatchHistory -WindowPath $a -CpuPath $gap -OutputPath $folder
 $seen=([IO.File]::ReadAllText($sparse.JsonReport)|ConvertFrom-Json).WatchHistory
 Check-Watch ($seen.Samples[-1].State -eq 'Insufficient' -and $seen.Summary.HighSamples -eq 0) 'a five-minute blind spot is not sustained pressure'
+$recovered=Join-Path $folder 'recovered.jsonl'
+$after=@($lines[0])+@(foreach ($i in 20..80) {
+    [ordered]@{t=$start.AddSeconds($i*5).ToString('o');pct=10}|ConvertTo-Json -Compress
+})
+[IO.File]::WriteAllLines($recovered,[string[]]$after,$utf8)
+$checkGap=Import-MsDefenderWatchHistory -WindowPath $a -CpuPath $recovered -OutputPath $folder
+$recovery=([IO.File]::ReadAllText($checkGap.JsonReport)|ConvertFrom-Json).WatchHistory
+Check-Watch ($recovery.Samples[-7].WindowSamples -eq 55 -and $recovery.Samples[-7].State -eq 'Insufficient' -and
+    $recovery.Samples[-2].State -eq 'Insufficient' -and $recovery.Samples[-1].State -eq 'High') 'hold until the known gap has fully left the averaging interval'
+[IO.File]::Copy($checkGap.HtmlReport,(Join-Path $OutputRoot 'watch-recovery.html'),$true)
 $quiet=Import-MsDefenderWatchHistory -WindowPath $b -OutputPath $folder
 $without=([IO.File]::ReadAllText($quiet.JsonReport)|ConvertFrom-Json).WatchHistory
 Check-Watch ($without.Samples.Count -eq 0 -and $null -eq $without.Summary.MeanCpu -and $null -eq $without.Windows[0].MeanCpu) 'absent CPU is different from zero'
@@ -140,7 +150,7 @@ Reject-Watch 'remote input' {Import-MsDefenderWatchHistory -WindowPath '\\exampl
 Reject-Watch 'remote folder' {Import-MsDefenderWatchHistory -DataDirectory '//example.invalid/test' -OutputPath $folder}
 Reject-Watch 'remote output' {Import-MsDefenderWatchHistory -WindowPath $a -OutputPath '\\example.invalid\test'}
 Reject-Watch 'no windows' {Import-MsDefenderWatchHistory -DataDirectory $journal -OutputPath $folder}
-foreach ($case in 'empty','kind','stamps','clock','counts','id','ids','long','total','cpu','state','peak','span','hash','samples','counters','combined') {
+foreach ($case in 'empty','kind','stamps','clock','counts','id','ids','long','total','cpu','state','peak','span','hash','samples','counters','combined','supplied') {
     $copy=& $module { param($path) Read-DefenderReport $path } $run.JsonReport
     $w=$copy.WatchHistory
     switch ($case) {
@@ -161,6 +171,7 @@ foreach ($case in 'empty','kind','stamps','clock','counts','id','ids','long','to
         samples {$w.Samples[8].WindowSamples=1}
         counters {$w.Summary.DuplicateSamples++}
         combined {$w.Summary.HighSamples--}
+        supplied {$w.FoldedNames=@('forged')}
     }
     Set-WatchFile $bad $copy
     Reject-Watch "altered report $case" { Export-MsDefenderDashboard -ReportPath $bad -OutputPath (Join-Path $folder "bad-$case.html") }
@@ -186,4 +197,41 @@ Export-MsDefenderDashboard -ReportPath $run.JsonReport -Redact -Force -OutputPat
 [IO.File]::Copy($run.JsonReport,(Join-Path $OutputRoot 'watch.json'),$true)
 [IO.File]::Copy($quiet.HtmlReport,(Join-Path $OutputRoot 'watch-quiet.html'),$true)
 [IO.File]::Copy($over.HtmlReport,(Join-Path $OutputRoot 'watch-overlap.html'),$true)
+$variant=Join-Path $folder 'variant'
+$null=[IO.Directory]::CreateDirectory($variant)
+$branch=@(foreach($i in 0..2) {
+    $win=[ordered]@{
+        schema=1;start=$start.AddSeconds($i).ToString('o');end=$start.AddSeconds(30+$i).ToString('o')
+        recordSeconds=30;collectorSeconds=0;totalScanSeconds=6
+        paths=@(
+            @{path='C:\';depth=1;seconds=1;count=1;maxSeconds=1}
+            @{path='c:\Work\lib';depth=3;seconds=2;count=2;maxSeconds=1}
+            @{path='C:\work\lib';depth=3;seconds=3;count=3;maxSeconds=1})
+        files=@(
+            @{path='c:\Work\lib\a.OBJ';seconds=1;count=1;maxSeconds=1}
+            @{path='C:\work\lib\a.obj';seconds=2;count=2;maxSeconds=1})
+        extensions=@(
+            @{extension='.obj';seconds=2;count=2;maxSeconds=1}
+            @{extension='.OBJ';seconds=1;count=1;maxSeconds=1})
+        processes=@(
+            @{path='C:\Tools\Builder.EXE';seconds=1;count=1;maxSeconds=1}
+            @{path='c:/tools/builder.exe';seconds=2;count=2;maxSeconds=1}
+            @{path=[string][char]0x85;seconds=3;count=3;maxSeconds=1}
+            @{path=[string][char]0xfeff;seconds=4;count=4;maxSeconds=1})
+    }
+    $file=Join-Path $variant "$i.json"
+    Set-WatchFile $file $win
+    $file
+})
+$variantRun=Import-MsDefenderWatchHistory -WindowPath $branch -OutputPath $variant
+$mix=& $module { param($path) Read-DefenderReport $path } $variantRun.JsonReport
+$stats=$mix.WatchHistory.Summary
+Check-Watch ($stats.OverlapTicks -eq 300000000 -and $stats.CoveredTicks -eq 320000000 -and $stats.GapTicks -eq 0) 'three-way overlap counted once'
+Check-Watch ($stats.MissingLabels -eq 6) 'count visually empty byte-order marks and next-line characters consistently'
+$mask=& $module {param($report) ConvertTo-RedactedReport $report @{} 1} $mix
+Check-Watch ($mask.WatchHistory.FoldedNames[1] -ceq $mask.WatchHistory.FoldedNames[2] -and
+    $mask.WatchHistory.Series[1].Item -cne $mask.WatchHistory.Series[2].Item) 'both case-sensitive names and case-insensitive identities preserved'
+[IO.File]::Copy($variantRun.HtmlReport,(Join-Path $OutputRoot 'watch-mixed.html'),$true)
+[IO.File]::Copy($variantRun.JsonReport,(Join-Path $OutputRoot 'watch-mixed.json'),$true)
+Export-MsDefenderDashboard -ReportPath $variantRun.JsonReport -Redact -Force -OutputPath (Join-Path $OutputRoot 'watch-mixed-private.html')|Out-Null
 Write-Host "[PASS] $checks window history, pressure, rollup and privacy checks."

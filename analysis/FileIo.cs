@@ -359,7 +359,7 @@ namespace DefenderEvidence
                     map.Add(c,c+ranges[i,3]);
             return map;
         }
-        static string FoldSuffix(string value)
+        internal static string FoldSuffix(string value)
         {
             string folded=value.ToLowerInvariant();
             if (LegacyPairs==null) return folded;

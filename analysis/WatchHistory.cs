@@ -58,6 +58,15 @@ namespace DefenderEvidence
         public WatchSample[] Samples;
         public WatchSource[] Sources;
         public WatchSeries[] Series;
+        // Only the allowlisted redacted view supplies these aliases.
+        public string[] FoldedNames;
+        static string TrimItem(string label)
+        {
+            int a=0,b=label.Length;
+            while (a<b && (Char.IsWhiteSpace(label[a]) || label[a]=='\ufeff')) a++;
+            while (b>a && (Char.IsWhiteSpace(label[b-1]) || label[b-1]=='\ufeff')) b--;
+            return label.Substring(a,b-a);
+        }
 
         static InvalidDataException Bad(string field)
         {
@@ -306,7 +315,7 @@ namespace DefenderEvidence
             }
             s.DuplicateSamples-=Samples.Length;
             if (s.DuplicateSamples<0 || Sources.Length+s.DuplicateSources>MaxSources) throw Bad("source counts");
-            long first=-1,last=-1,previous=-1;
+            long first=-1,last=-1,previous=-1,sharedEnd=-1;
             for (int i=0;i<Windows.Length;i++)
             {
                 var w=Windows[i];
@@ -321,7 +330,11 @@ namespace DefenderEvidence
                 long overlap=Math.Max(0,Math.Min(end,last)-start);
                 s.RecordSeconds+=w.RecordSeconds;
                 s.CoveredTicks+=w.SpanTicks-overlap;
-                s.OverlapTicks=Add(s.OverlapTicks,overlap);
+                // Merge the intersection with the preceding coverage.
+                // Three or more concurrent windows still contribute once.
+                long endShared=start+overlap;
+                s.OverlapTicks+=Math.Max(0,endShared-Math.Max(start,sharedEnd));
+                sharedEnd=Math.Max(sharedEnd,endShared);
                 s.ScanTicks=Add(s.ScanTicks,w.ScanTicks);
                 last=Math.Max(last,end);
             }
@@ -337,8 +350,8 @@ namespace DefenderEvidence
                 if (item.Id!=n+1 || kind<0 || (labels+=CheckItem(item.Item).Length)>16*1024*1024 ||
                     !unique.Add(IdKey(item.Category,item.Item)) || rows==0 || rows!=item.Counts.Length ||
                     rows!=item.Totals.Length || rows!=item.Peaks.Length || (s.Measurements+=rows)>MaxMeasures) throw Bad("series");
-                bool amsi=kind==0 && String.Equals(item.Item,"AMSI memory scans",StringComparison.OrdinalIgnoreCase);
-                if (kind!=2 && String.IsNullOrWhiteSpace(item.Item)) s.MissingLabels+=rows;
+                bool amsi=kind==0 && String.Equals(TrimItem(item.Item),"AMSI memory scans",StringComparison.OrdinalIgnoreCase);
+                if (kind!=2 && TrimItem(item.Item).Length==0) s.MissingLabels+=rows;
                 int prev=0;
                 for (int k=0;k<rows;k++)
                 {
@@ -385,7 +398,8 @@ namespace DefenderEvidence
         void Cpu(long origin)
         {
             var s=Summary;
-            int n=Samples.Length,begin=0,reset=0;
+            int n=Samples.Length,begin=0;
+            long gapEnd=-1;
             var sums=new long[n+1];
             var peaks=new int[n*2];
             long span=s.AverageMinutes*60L*Second;
@@ -398,7 +412,7 @@ namespace DefenderEvidence
                 int basis=(int)Math.Round(q.CpuPct*100);
                 if (time<=last || time>MaxTime || origin+time>DateTime.MaxValue.Ticks ||
                     basis<0 || basis>10000 || q.CpuPct!=basis/100.0) throw Bad("CPU data");
-                if (i>0 && time-last>3*interval) reset=i;
+                if (i>0 && time-last>3*interval) gapEnd=time;
                 last=time;
                 while (time-Samples[begin].OffsetTicks>span) begin++;
                 sums[i+1]=sums[i]+basis;
@@ -407,7 +421,7 @@ namespace DefenderEvidence
                 q.SpanTicks=time-Samples[begin].OffsetTicks;
                 long sum=sums[i+1]-sums[begin];
                 q.RollingPct=sum/(100.0*q.WindowSamples);
-                bool enough=q.WindowSamples>=2 && q.SpanTicks>=minimum && begin>=reset &&
+                bool enough=q.WindowSamples>=2 && q.SpanTicks>=minimum && (gapEnd<0 || time-span>=gapEnd) &&
                     q.WindowSamples*10L*interval>=span*7;
                 if (!enough) { q.State="Insufficient"; s.InsufficientSamples++; }
                 else if (sum>(long)s.ThresholdPct*100*q.WindowSamples)

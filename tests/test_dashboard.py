@@ -1547,6 +1547,33 @@ def insights(page, root):
     expect(chart).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     page.set_viewport_size({"width":1440,"height":920})
+    for mode in ["watch-mixed.html","watch-mixed-private.html"]:
+        page.goto((root / mode).as_uri())
+        expect(ranks.locator("tbody tr")).to_have_count(2)
+        expect(page.locator("main")).to_contain_text("Overlapping windows in this history account for 30 s")
+        page.get_by_label("Folder depth",exact=True).select_option("1")
+        expect(ranks.locator("tbody tr")).to_have_count(1)
+        expect(ranks).to_contain_text("18 s")
+        page.get_by_label("Folder depth",exact=True).select_option("3")
+        for dim,folded,exact in [("Path",2,3),("File",1,2),("Extension",1,2),("Process",2,3)]:
+            page.get_by_label("Rank by source").select_option(dim)
+            page.get_by_label("Name matching").select_option("fold")
+            expect(ranks.locator("tbody tr")).to_have_count(folded)
+            if dim=="Process":
+                expect(ranks).to_contain_text("Unlabelled")
+                expect(ranks).to_contain_text("21 s")
+            if dim=="Path":
+                expect(ranks).to_contain_text("15 s")
+            else:
+                expect(ranks).to_contain_text("9 s")
+            page.get_by_label("Name matching").select_option("exact")
+            expect(ranks.locator("tbody tr")).to_have_count(exact)
+    page.goto((root / "watch-mixed.html").as_uri())
+    page.locator("#files").set_input_files(str(root / "watch-mixed.json"))
+    expect(page.get_by_label("Active report")).to_have_value("1")
+    page.goto((root / "watch-recovery.html").as_uri())
+    page.get_by_label("Sample state").select_option("High")
+    expect(cpu_rows.locator("tbody tr")).to_have_count(1)
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

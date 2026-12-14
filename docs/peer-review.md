@@ -69,9 +69,9 @@ A separate generated week comprised 3,360 windows, 561,120 measurements and 120,
 
 | Range | Shared rows per pass | Reference median | This reader median | Lower elapsed time |
 | --- | ---: | ---: | ---: | ---: |
-| 15 minutes | 217 | 1.94 ms | 0.34 ms | 12 / 12 |
-| 6 hours | 331 | 15.94 ms | 0.78 ms | 12 / 12 |
-| All 7 days | 331 | 485.43 ms | 4.50 ms | 12 / 12 |
+| 15 minutes | 217 | 2.67 ms | 0.54 ms | 12 / 12 |
+| 6 hours | 331 | 15.16 ms | 0.93 ms | 12 / 12 |
+| All 7 days | 331 | 454.75 ms | 3.70 ms | 12 / 12 |
 
 These timings exclude file import, collection, browser drawing and interactive details. The reference traverses window lists and checks its exclusion flags against an empty configuration. This reader searches pre-indexed series and calculates the selected rollups. It does not import the peer's exclusion settings. Results apply to this fixture, runtime and machine.
 

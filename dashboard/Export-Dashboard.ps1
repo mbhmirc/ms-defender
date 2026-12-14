@@ -199,7 +199,10 @@ function ConvertTo-RedactedReport {
         $metadata.Kind='WatchHistory'
         $metadata.SchemaVersion=1
         if (-not $Aliases.ContainsKey('Watch')) {
-            $Aliases.Watch=@{Segment=[hashtable]::new([StringComparer]::Ordinal);Suffix=[hashtable]::new([StringComparer]::Ordinal)}
+            $Aliases.Watch=@{}
+            foreach ($key in 'Segment','FoldedSegment','Suffix','FoldedSuffix') {
+                $Aliases.Watch[$key]=[hashtable]::new([StringComparer]::Ordinal)
+            }
         }
         $projection=[DefenderEvidence.WatchHistory]::ValidateReport($Report)
         $projection.Redact($Aliases.Watch)

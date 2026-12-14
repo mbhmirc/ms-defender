@@ -52,6 +52,7 @@ namespace DefenderEvidence
             var metadata=Fields.Obj(Fields.Get(report,"ReportMetadata"));
             var data=Fields.Obj(Fields.Get(report,"WatchHistory"));
             var summary=Fields.Obj(Fields.Get(data,"Summary"));
+            if (data.Properties["FoldedNames"]!=null && Fields.Get(data,"FoldedNames")!=null) throw Bad("supplied aliases");
             if (Fields.Str(metadata,"Kind",24,false)!="WatchHistory" || Number(metadata,"SchemaVersion")!=1 ||
                 Fields.ArrayOf(report,"PerformanceImpactTable",0).Length!=0) throw Bad("metadata");
             var sources=Fields.ArrayOf(data,"Sources",MaxSources);
@@ -111,25 +112,43 @@ namespace DefenderEvidence
             return model;
         }
 
+        static string EncodePart(Hashtable aliases,string kind,string part,out string folded)
+        {
+            if (part.Length==0) { folded=""; return ""; }
+            var map=(Hashtable)aliases["Folded"+kind];
+            string id=Fields.Alias(aliases,kind,part),key=Fields.FoldSuffix(part);
+            folded=(string)map[key];
+            if (folded==null) { map.Add(key,id); folded=id; }
+            return id;
+        }
         public void Redact(Hashtable aliases)
         {
             Summary.BaseUtc=null;
             foreach (var w in Windows) w.StartUtc=w.EndUtc=null;
             foreach (var s in Sources) s.Sha256=null;
+            FoldedNames=new string[Series.Length];
             foreach (var s in Series)
             {
-                if (String.IsNullOrWhiteSpace(s.Item)) { s.Item=""; continue; }
-                if (s.Category=="Path" && String.Equals(s.Item,"AMSI memory scans",StringComparison.OrdinalIgnoreCase))
-                { s.Item="AMSI memory scans"; continue; }
-                if (s.Category=="Path" || s.Category=="File" || s.Category=="Process")
+                int i=s.Id-1;
+                string name=TrimItem(s.Item);
+                if (name.Length==0) { FoldedNames[i]=s.Item=""; continue; }
+                if (s.Category=="Path" && String.Equals(name,"AMSI memory scans",StringComparison.OrdinalIgnoreCase))
+                { FoldedNames[i]=s.Item="AMSI memory scans"; continue; }
+                if (s.Category=="Extension")
                 {
-                    var path=s.Item.Replace('/','\\');
-                    var pieces=path.Split(new[] {'\\'},StringSplitOptions.RemoveEmptyEntries);
-                    for (int i=0;i<pieces.Length;i++) pieces[i]=Fields.Alias(aliases,"Segment",pieces[i]);
-                    string prefix=path.StartsWith("\\\\",StringComparison.Ordinal)?"\\\\":path.StartsWith("\\",StringComparison.Ordinal)?"\\":"";
-                    s.Item=prefix+String.Join("\\",pieces);
+                    s.Item=EncodePart(aliases,"Suffix",name,out FoldedNames[i]);
+                    continue;
                 }
-                else s.Item=Fields.Alias(aliases,"Suffix",s.Item);
+                string path=name.Replace('/','\\');
+                if (path.Length>1 && path[1]==':' && path[0]>='a' && path[0]<='z')
+                    path=Char.ToUpperInvariant(path[0])+path.Substring(1);
+                if (path.Length>3) path=path.TrimEnd('\\');
+                if (s.Category=="Path" && path.Length==3 && path[1]==':' && path[2]=='\\') path=path.Substring(0,2);
+                var exact=path.Split('\\');
+                var folded=new string[exact.Length];
+                for (int k=0;k<exact.Length;k++) exact[k]=EncodePart(aliases,"Segment",exact[k],out folded[k]);
+                s.Item=String.Join("\\",exact);
+                FoldedNames[i]=String.Join("\\",folded);
             }
         }
     }
