@@ -149,6 +149,37 @@ foreach ($change in 'Duration','StartTime','Overview','Clock','Span') {
     try { Import-MsDefenderPerformanceReport -Path $badPath -Format DefenderRaw -OutputPath $dir.FullName | Out-Null } catch { $rejected=$true }
     Confirm-Trace $rejected "reject inconsistent $change"
 }
+# A pipeline may silently unwrap [value]. An array is not a scalar observation.
+foreach ($field in 'Duration','Path','StartTime','ProcessId','SkipReason','ProcessScans','Overview','RawMetadata') {
+    $record=Get-Content -LiteralPath $rawPath -Raw -Encoding utf8 | ConvertFrom-Json
+    switch ($field) {
+        ProcessScans { $record.Overview.ProcessScans=@(0) }
+        Overview { $record.Overview=@($record.Overview) }
+        RawMetadata { $record | Add-Member NoteProperty meta @() }
+        default { $record.TopScans[0].$field=@($record.TopScans[0].$field) }
+    }
+    $nestedPath=Join-Path $dir.FullName 'nested.json'
+    ConvertTo-Json -InputObject $record -Depth 10 | Set-Content -LiteralPath $nestedPath -Encoding utf8
+    $rejected=$false
+    try { Import-MsDefenderPerformanceReport -Path $nestedPath -Format DefenderRaw -OutputPath $dir.FullName | Out-Null }
+    catch { $rejected=$true }
+    Confirm-Trace $rejected "reject a nested $field instead of a scalar"
+}
+$noClock=Get-Content -LiteralPath $rawPath -Raw -Encoding utf8 | ConvertFrom-Json
+$noClock.Overview.PSObject.Properties.Remove('StartTime')
+$noClock.Overview.PSObject.Properties.Remove('EndTime')
+$noClockPath=Join-Path $dir.FullName 'missing-clock.json'
+ConvertTo-Json -InputObject $noClock -Depth 10 | Set-Content -LiteralPath $noClockPath -Encoding utf8
+$missing=Import-MsDefenderPerformanceReport -Path $noClockPath -Format DefenderRaw -OutputPath $dir.FullName
+$limitedClock=(Get-Content -LiteralPath $missing.JsonReport -Raw -Encoding utf8|ConvertFrom-Json).ScanProfile
+Confirm-Trace ($limitedClock.Clock -eq 'First observed scan' -and $limitedClock.ReportedTotal -eq 5) 'retain count-only overview without a trace clock'
+$invalidLens=Get-Content -LiteralPath $lensPath -Raw -Encoding utf8 | ConvertFrom-Json
+$invalidLens.meta.version=@('1.0')
+$invalidLens | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $nestedPath -Encoding utf8
+$rejected=$false
+try { Import-MsDefenderPerformanceReport -Path $nestedPath -Format DefenderLens -OutputPath $dir.FullName | Out-Null }
+catch { $rejected=$true }
+Confirm-Trace $rejected 'reject nested collector version'
 foreach ($invalidDuration in -100, $true, 'oops', 2.5) {
     $raw.TopScans[0].Duration=$invalidDuration
     $raw | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rawPath -Encoding utf8

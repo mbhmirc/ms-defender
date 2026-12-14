@@ -191,69 +191,97 @@ function Import-MsDefenderPerformanceReport {
     }
     if (-not $text.TrimStart().StartsWith('{')) { throw 'Expected one report object.' }
     $source=ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    $text=$null
     $lens=$Format -eq 'DefenderLens'
-    $meta=Get-Prop $source meta
+    $properties=$source.PSObject.Properties
     if ($lens) {
-        if ((Get-Prop $meta tool) -ne 'DefenderLens' -or (Get-Prop $meta version) -ne '1.0') { throw 'Expected a DefenderLens 1.0 export.' }
-        if (-not $SourceHost) { $SourceHost=[string](Get-Prop $meta hostname) }
-    } elseif ($meta -or (Get-Prop $source ReportMetadata)) { throw 'Use an unmodified Microsoft -Raw report without collector metadata.' }
-    $raw=[ordered]@{}
-    if (-not $lens -and (Get-Prop $source 'Overview')) {
-        $raw.Overview=Select-DefenderFields $source.Overview @('StartTime','EndTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount')
-        foreach ($k in 'StartTime','EndTime') {
-            $v=Get-Prop $raw.Overview $k
-            if ($null -ne $v -and ($v -isnot [long] -or $v -lt 1 -or $v -gt 999999999999999999L)) {
-                throw "Expected a FILETIME for Overview.$k."
-            }
+        if (-not $properties['meta'] -or $source.meta -isnot [pscustomobject] -or $source.meta -is [array]) {
+            throw 'Expected a DefenderLens 1.0 export.'
         }
-        if ($raw.Overview.EndTime -and $raw.Overview.StartTime) {
-            $span=$raw.Overview.EndTime-$raw.Overview.StartTime
+        $meta=$source.meta
+        if ($meta.tool -isnot [string] -or $meta.tool -ne 'DefenderLens' -or
+            $meta.version -isnot [string] -or $meta.version -ne '1.0') { throw 'Expected a DefenderLens 1.0 export.' }
+        if (-not $SourceHost -and $meta.PSObject.Properties['hostname']) {
+            if ($null -ne $meta.hostname -and $meta.hostname -isnot [string]) { throw 'Invalid hostname field.' }
+            $SourceHost=[string]$meta.hostname
+        }
+    } elseif ($properties['meta'] -or $properties['ReportMetadata']) { throw 'Use an unmodified Microsoft -Raw report without collector metadata.' }
+    $raw=[ordered]@{}
+    if (-not $lens -and $properties['Overview'] -and $null -ne $source.Overview) {
+        $summary=$source.Overview
+        if ($summary -isnot [pscustomobject] -or $summary -is [array]) { throw 'Expected one overview object.' }
+        $overview=[ordered]@{}
+        foreach ($k in 'StartTime','EndTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount') {
+            $property=$summary.PSObject.Properties[$k]
+            if (-not $property -or $null -eq $property.Value) { continue }
+            $v=$property.Value
+            if ($k -in 'StartTime','EndTime') {
+                if ($v -isnot [long] -or $v -lt 1 -or $v -gt 999999999999999999L) { throw "Expected a FILETIME for Overview.$k." }
+            } elseif ($v -is [array] -or [string]$v -notmatch '^\d{1,10}$') { throw "Invalid Overview.$k." }
+            $overview[$k]=$v
+        }
+        if ($overview['EndTime'] -and $overview['StartTime']) {
+            $span=$overview['EndTime']-$overview['StartTime']
             if ($span -lt 0 -or $span -gt 8640000000000L) {throw 'Expected an ordered trace window up to ten days.'}
         }
-        foreach ($k in 'RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount') {
-            $v=Get-Prop $raw.Overview $k
-            if ($null -ne $v -and ($v -is [array] -or [string]$v -notmatch '^\d{1,10}$')) { throw "Invalid Overview.$k." }
-        }
+        $raw.Overview=[pscustomobject]$overview
     }
     $entries=0
     foreach ($key in 'TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans') {
         $isScan=$key -eq 'TopScans'
         $durationKey=if ($isScan) { 'Duration' } else { 'TotalDuration' }
-        $raw[$key]=@(foreach ($item in (Get-Prop $source $key)) {
+        $section=$properties[$key]
+        if (-not $section -or $null -eq $section.Value) { $raw[$key]=@();continue }
+        if ($section.Value -is [array] -and $isScan -and $section.Value.Length -gt 100000) {
+            throw 'Expected ranked performance data with at most 100,000 scan rows.'
+        }
+        $raw[$key]=@(foreach ($item in $section.Value) {
             if ($null -eq $item) { continue }
             if (++$entries -gt 110000) {throw 'Too many input rows.'}
-            $d=Get-Prop $item $durationKey
-            if ($null -eq $d -or $d -is [bool] -or $d -is [string] -or $d -is [array] -or
-                $d -lt 0 -or $d -gt 8640000000000L -or ($lens -and $d -gt 864000000) -or [double]::IsNaN([double]$d) -or
-                (-not $lens -and ($d -isnot [long] -and $d -isnot [int]))) { throw "Invalid $durationKey for $Format." }
+            if ($item -is [array] -or $item -isnot [pscustomobject]) { throw "Invalid $key row." }
+            # Read raw property values without pipeline enumeration. This preserves
+            # arrays for rejection and avoids a function call per field per row.
+            $fields=$item.PSObject.Properties
+            $durationField=$fields[$durationKey]
+            if (-not $durationField) { throw "Missing $durationKey for $Format." }
+            $d=$durationField.Value
+            if (($d -isnot [long] -and $d -isnot [int] -and -not ($lens -and ($d -is [double] -or $d -is [decimal]))) -or
+                $d -lt 0 -or $d -gt 8640000000000L -or ($lens -and $d -gt 864000000) -or [double]::IsNaN([double]$d)) {
+                throw "Invalid $durationKey for $Format."
+            }
             $row=[ordered]@{}
             $row[$durationKey]=if ($lens) { [long][math]::Round([double]$d*10000.0) } else { [long]$d }
             foreach ($k in 'Path','File','Process','ProcessPath','ProcessName','Image','Extension','ScanType','Reason','SkipReason') {
-                $value=Get-Prop $item $k
-                if ($null -eq $value) { continue }
+                $property=$fields[$k]
+                if (-not $property -or $null -eq $property.Value) { continue }
+                $value=$property.Value
                 if ($value -isnot [string] -or $value.Length -gt 32768) { throw "Invalid $k field." }
                 $row[$k]=$value
             }
             foreach ($k in 'Count','ProcessId') {
-                $value=Get-Prop $item $k
-                if ($null -ne $value -and [string]$value -match '^\d{1,10}$') { $row[$k]=[long]$value }
+                $property=$fields[$k]
+                if (-not $property -or $null -eq $property.Value) { continue }
+                $value=$property.Value
+                if ($value -is [array] -or [string]$value -notmatch '^\d{1,10}$') { throw "Invalid $k field." }
+                $row[$k]=[long]$value
             }
             if ($isScan -and -not $lens) {
                 foreach ($k in 'StartTime','EndTime') {
-                    $value=Get-Prop $item $k
-                    if ($null -ne $value) {
-                        if ($value -isnot [long] -or $value -lt 1 -or $value -gt 999999999999999999L) { throw "Expected a raw FILETIME for $k." }
-                        $row[$k]=$value
-                    }
+                    $property=$fields[$k]
+                    if (-not $property -or $null -eq $property.Value) { continue }
+                    $value=$property.Value
+                    if ($value -isnot [long] -or $value -lt 1 -or $value -gt 999999999999999999L) { throw "Expected a raw FILETIME for $k." }
+                    $row[$k]=$value
                 }
-                if ($row.StartTime -and $row.EndTime -and ($row.EndTime-$row.StartTime) -ne $row.Duration) {
+                if ($row['StartTime'] -and $row['EndTime'] -and ($row['EndTime']-$row['StartTime']) -ne $row.Duration) {
                     throw 'Scan timestamps do not match the reported duration.'
                 }
             }
             [pscustomobject]$row
         })
     }
-    if (-not $entries -or $raw.TopScans.Count -gt 100000) {throw 'Expected ranked performance data with at most 100,000 scan rows.'}
+    if (-not $entries) { throw 'Expected ranked performance data with at most 100,000 scan rows.' }
+    $source=$properties=$section=$fields=$item=$null
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN 0 $file.Name
     $report.SourceInfo | Add-Member NoteProperty Format $Format
     $report.SourceInfo | Add-Member NoteProperty Sha256 $hash
