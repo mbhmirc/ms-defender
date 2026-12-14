@@ -2,7 +2,7 @@
   // AMProductVersion "DefenderEngine". The core engine has its own field.
   function defenderVersions(report) {
     const m=report.ReportMetadata,status=report.Endpoint?.Status;
-    const info={State:'Unrecorded',Paired:false,Clock:'Unrecorded',StartMs:null,EndMs:null,Rows:[]};
+    const info={State:'Unrecorded',Paired:false,Clock:'Unrecorded',Protection:'Unrecorded',StartMs:null,EndMs:null,Rows:[]};
     if(m.Redacted) return info;
     const fields=[
       ['Platform','DefenderEngine','AMProductVersion'],
@@ -11,6 +11,21 @@
     ];
     const has=(o,k)=>o!=null&&Object.hasOwn(o,k);
     const version=v=>typeof v==='string'&&/^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){3}$/.test(v)?v:null;
+    const alias=(record,keys)=>{
+      if(!record||typeof record!=='object'||Array.isArray(record)) return false;
+      const canonical=new Map(keys.map(k=>[k.toLowerCase(),k]));
+      return Object.keys(record).some(k=>canonical.has(k.toLowerCase())&&canonical.get(k.toLowerCase())!==k);
+    };
+    if(alias(report,['ReportMetadata','WorkloadMeasurement','Endpoint'])||
+       alias(m,['VersionCheck','VersionStartUnixMs','VersionEndUnixMs','RecordingStartUnixMs','RecordDuration',
+         'RealTimeProtection','RealTimeProtectionEnd',...fields.flatMap(([,k])=>[k,k+'End'])])||
+       alias(report.Endpoint,['Status'])||alias(status,['RealTimeProtectionEnabled',...fields.map(([,,s])=>s)])||
+       alias(report.WorkloadMeasurement,['ElapsedMs'])) {
+      info.State='Incomplete';info.Clock='Invalid fields';
+      info.Rows=fields.map(([Component])=>({Component,Start:null,End:null,State:'Invalid',Source:'Unverified',
+        StatusValue:null,Clock:info.Clock,Protection:info.Protection,StartMs:null,EndMs:null}));
+      return info;
+    }
     const paired=['VersionCheck','VersionStartUnixMs','VersionEndUnixMs'].some(k=>has(m,k))||fields.some(([,k])=>has(m,k+'End'));
     if(!paired&&!fields.some(([,k,s])=>has(m,k)||has(status,s))) return info;
     info.Paired=paired;
@@ -22,18 +37,27 @@
       info.Clock=m.VersionCheck===1&&info.StartMs&&info.EndMs>info.StartMs&&ms(at)&&
         Number.isFinite(duration)&&duration>0&&duration<=253402300799&&info.StartMs<=at&&
         info.EndMs>=at+Math.floor(1000*duration)?'Covered':'Incomplete';
+      info.Protection=typeof m.RealTimeProtection!=='boolean'||typeof m.RealTimeProtectionEnd!=='boolean'?'Missing':
+        has(status,'RealTimeProtectionEnabled')&&status.RealTimeProtectionEnabled!==m.RealTimeProtection?'Conflict':
+        !m.RealTimeProtection||!m.RealTimeProtectionEnd?'Disabled':'Enabled';
+      if(info.Clock==='Covered'&&report.WorkloadMeasurement!=null) {
+        const times=report.WorkloadMeasurement.ElapsedMs,span=Math.floor(1000*duration+.5);
+        const sum=Array.isArray(times)&&times.length>=3&&times.length<=100&&times.every(t=>Number.isFinite(t)&&t>0)?
+          times.reduce((a,b)=>a+b,0):null;
+        if(sum==null||sum>span+2) info.Clock='Timing mismatch';
+      }
     }
-    const {StartMs,EndMs,Clock}=info;
+    const {StartMs,EndMs,Clock,Protection}=info;
     info.Rows=fields.map(([Component,k,s])=>{
       const fromEndpoint=!has(m,k)&&!paired;
       const StatusValue=version(status?.[s]);
       const Start=fromEndpoint?StatusValue:version(m[k]),End=version(m[k+'End']);
       const State=Start&&StatusValue&&Start!==StatusValue?'Conflict':!Start||(paired&&!End)?'Missing':
         !paired?'Snapshot':Start===End?'Stable':'Changed';
-      return {Component,Start,End,State,Source:fromEndpoint?'Endpoint status':'Report metadata',StatusValue,Clock,StartMs,EndMs};
+      return {Component,Start,End,State,Source:fromEndpoint?'Endpoint status':'Report metadata',StatusValue,Clock,Protection,StartMs,EndMs};
     });
     info.State=!paired?'Snapshot':info.Rows.some(r=>r.State==='Changed')?'Changed':
-      Clock==='Covered'&&info.Rows.every(r=>r.State==='Stable')?'Stable':'Incomplete';
+      Clock==='Covered'&&Protection==='Enabled'&&info.Rows.every(r=>r.State==='Stable')?'Stable':'Incomplete';
     return info;
   }
 
@@ -61,7 +85,7 @@
     if(result.State==='Incomplete') main.append(notice('The observations do not cover the full window or have missing or conflicting data.'));
     main.append(grid('Defender version observations',result.Rows,[
       col('Component','Component'),col('First reading','Start'),col('Last reading','End'),col('Result','State'),
-      col('Source','Source'),col('Endpoint value','StatusValue'),col('Coverage','Clock'),
+      col('Source','Source'),col('Endpoint value','StatusValue'),col('Coverage','Clock'),col('Protection','Protection'),
       col('First check','StartMs',stamp,true,'','First check (Unix ms)'),col('Last check','EndMs',stamp,true,'','Last check (Unix ms)')
     ],{sub:result.State==='Snapshot'?'A single observation cannot establish stability.':
       'Readings at the boundaries cannot rule out a temporary change between checks.'}));

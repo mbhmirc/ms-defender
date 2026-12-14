@@ -43,7 +43,7 @@ function Write-DefenderWorkbookData {
     }
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
-        VersionChecks=@('Component','Start','End','State','Source','StatusValue','Clock','StartMs','EndMs')
+        VersionChecks=@('Component','Start','End','State','Source','StatusValue','Clock','StartMs','EndMs','Protection')
         VersionChanges=@('BaselineInput','Comparison','Baseline','Current','Component','BaselineStart','BaselineEnd','CurrentStart','CurrentEnd','WithinBaseline','BetweenRuns','WithinCurrent','StartDifference')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact','Rank','RelativeBand','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs','ScanState','SourceOrdinal')

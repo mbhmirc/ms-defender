@@ -844,6 +844,14 @@ def insights(page, root):
                 rows_version = list(csv.DictReader(src))
             assert rows_version[0]["Component"] == "Platform" and rows_version[0]["Current end"] == "4.18.25600.1"
             assert rows_version[0]["During current"] == "true" and rows_version[0]["Between runs"] == "false"
+    for index in range(8, 14):
+        page.get_by_label("Current", exact=True).select_option(str(index))
+        expect(page.locator("main")).to_contain_text("Version check · Incomplete")
+        expect(page.locator("main")).to_contain_text("Workload verification · Inconclusive")
+        expect(page.locator("main")).to_contain_text("Host impact · Inconclusive")
+    page.get_by_label("Active report", exact=True).select_option("10")
+    page.locator("nav").get_by_text("Resources", exact=True).click()
+    expect(page.get_by_role("table", name="Defender version observations")).to_contain_text("Timing mismatch")
     page.goto((root / "version-hidden.html").as_uri())
     expect(page.get_by_role("table", name="Defender version observations", exact=True)).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("4.18.25600.1")

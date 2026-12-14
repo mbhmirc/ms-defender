@@ -47,6 +47,10 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $ok=Get-DefenderVerification $a $b
     Confirm-Version ($ok.Versions.State -eq 'Matched' -and $ok.Verdict -eq 'Faster' -and $ok.ElapsedReductionPct -eq 20) 'matching paired versions'
     Confirm-Version ($ok.HostAssessment.Outcome -eq 'Better') 'matching paired host measurements'
+    $copy=$ok.Versions|ConvertTo-Json -Depth 10|ConvertFrom-Json
+    Confirm-Version ($null -eq $copy.Issue -and $copy.State -eq 'Matched') 'match reason stays null in saved comparisons'
+    $savedCheck=Get-DefenderVersionEvidence $a|ConvertTo-Json -Depth 10|ConvertFrom-Json
+    Confirm-Version ($null -eq $savedCheck.Rows[0].StatusValue) 'absent endpoint value serialises as null'
     $fields='DefenderEngine','DefenderCoreEngine','SignatureVersion'
     $names='Platform','Engine','Intelligence'
     for ($i=0;$i -lt 3;$i++) {
@@ -126,11 +130,46 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $x.ReportMetadata.DefenderEngine=$x.ReportMetadata.DefenderEngineEnd='4.18.25600.1'
     $incomplete=New-VersionTrial 1
     $incomplete.ReportMetadata.VersionStartUnixMs=1750000060001L
-    $inputPaths=@(foreach ($record in $a,$b,$updated,$x,$incomplete,$contradiction,$oldA,$oldB) {
+    $missingEnd=New-VersionTrial 1
+    $missingEnd.ReportMetadata.Remove('RealTimeProtectionEnd')
+    $disabled=New-VersionTrial 1
+    $disabled|Add-Member NoteProperty Endpoint @{Status=@{RealTimeProtectionEnabled=$false}}
+    $short=New-VersionTrial 1
+    $short.ReportMetadata.RecordDuration=1
+    $short.ReportMetadata.VersionEndUnixMs=$short.ReportMetadata.RecordingStartUnixMs+1000
+    $short.ResourceSamples=@()
+    $misnamed=New-VersionTrial 1
+    $misnamed.ReportMetadata.Remove('VersionCheck')
+    $misnamed.ReportMetadata['versionCheck']=1
+    $statusAlias=New-VersionTrial 1
+    $statusAlias|Add-Member NoteProperty Endpoint @{Status=@{amEngineVersion='1.1.1.1'}}
+    $misnamedVersion=New-VersionTrial 1
+    $misnamedVersion.ReportMetadata.Remove('DefenderCoreEngine')
+    $misnamedVersion.ReportMetadata['defenderCoreEngine']='1.1.25500.1'
+    $invalidTrials=@($missingEnd,$disabled,$short,$misnamed,$statusAlias,$misnamedVersion)
+    foreach ($case in $invalidTrials) {
+        $v=Get-DefenderVerification $a $case
+        Confirm-Version ($v.Versions.State -eq 'Incomplete' -and $v.Verdict -eq 'Inconclusive' -and $null -eq $v.ElapsedReductionPct) 'reject contradictory or misnamed boundary evidence'
+        Confirm-Version ($v.HostAssessment.Outcome -eq 'Inconclusive') 'host outcome withheld when protection or timing conflicts'
+    }
+    Confirm-Version ((Get-DefenderVersionEvidence $short).Clock -eq 'Timing mismatch') 'coverage cannot be shorter than the measured task even without raw samples'
+    Confirm-Version ((Get-DefenderVersionEvidence $disabled).Protection -eq 'Conflict') 'retain contradictory protection state'
+    Confirm-Version ((Get-DefenderVersionEvidence $missingEnd).Protection -eq 'Missing') 'require final real-time protection'
+    $inputPaths=@(foreach ($record in (@($a,$b,$updated,$x,$incomplete,$contradiction,$oldA,$oldB)+$invalidTrials)) {
         $path=Join-Path $dir ([guid]::NewGuid().ToString('N')+'.json')
         [IO.File]::WriteAllText($path,($record|ConvertTo-Json -Depth 15))
         $path
     })
+    $reviewOptions=@{
+        Ticket='Synthetic';Owner='Tester';Decision='Keep';Reason='Timing';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1)
+        BaselineReport=$inputPaths[0];OutputPath=$dir;RollbackPlan='Return to the earlier workload.'
+    }
+    foreach ($i in 8..13) {
+        $refused=$false
+        try { $null=New-MsDefenderReview -ReportPath $inputPaths[$i] @reviewOptions }
+        catch { $refused=$_.Exception.Message -like '*faster, matched*' }
+        Confirm-Version $refused "recording $i cannot authorise a keep decision"
+    }
     $html=Export-MsDefenderDashboard -ReportPath $inputPaths -OutputPath (Join-Path $Root 'version-changes.html') -Force
     $safe=Export-MsDefenderDashboard -ReportPath $inputPaths -OutputPath (Join-Path $Root 'version-hidden.html') -Force -Redact
     Confirm-Version ([IO.File]::ReadAllText($safe.FullName) -notmatch '4\.18\.25|1\.300\.12|Version fixture') 'redacted HTML withholds component versions'
@@ -151,7 +190,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
                 $idx=[array]::IndexOf($tabs,$tab)+1
                 Confirm-Version ($idx -gt 0) "include $tab"
                 $rows=(Read-VersionPart "xl/worksheets/sheet$idx.xml").worksheet.sheetData.row
-                Confirm-Version ($rows.Count -eq 22 -and $rows[-1].c[-1].v -eq 8) "preserve all inputs for $tab"
+                Confirm-Version ($rows.Count -eq 40 -and $rows[-1].c[-1].v -eq 14) "preserve all inputs for $tab"
                 if ($tab -eq 'VersionChanges') {
                     Confirm-Version ($rows[1].InnerText -match 'Matched' -and $rows[4].InnerText -match 'Changed' -and $rows[10].InnerText -match 'Incomplete') 'version decisions in workbook'
                 } else {
