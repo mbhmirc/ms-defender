@@ -13,7 +13,7 @@ namespace DefenderEvidence
         public int? EndLine,SuccessLine,FailureLine,DeltaFailure,BddFailure;
         public long? Seconds;
         public string StartUtc,EndUtc,Outcome,StubVersion,PayloadVersion,CommandStub,Administrator;
-        public string Product,ProductId,ProductStatus,EngineVersion,Package,PackageId,UpdateId,ResultPackage,ErrorCode;
+        public string Product,UpdateProduct,ResultProduct,ProductId,ProductStatus,EngineVersion,Package,PackageId,UpdateId,ResultPackage,ErrorCode;
         public bool WindowsUpdateStub,LocationChanged,SignaturesUpdated,ClockIssue,Partial,Conflict;
     }
     public sealed class SignatureComponent
@@ -28,7 +28,7 @@ namespace DefenderEvidence
         public int AttemptId,Line;
         public string Stage,Name,Sha256,Version,FromVersion,ToVersion;
     }
-    public sealed class SignatureHistory : DiagnosticLog
+    public sealed partial class SignatureHistory : DiagnosticLog
     {
         public readonly List<SignatureAttempt> Attempts=new List<SignatureAttempt>();
         public readonly List<SignatureComponent> Components=new List<SignatureComponent>();
@@ -49,6 +49,7 @@ namespace DefenderEvidence
         static readonly Regex stub=Pattern(@"^Version:\s*("+V+")$");
         static readonly Regex command=Pattern(@"^Command:\s*/stub\s+("+V+@")\s+/payload\s+("+V+@")(?:\s+(/MpWUStub))?(?:\s|$)");
         static readonly Regex product=Pattern("^("+Product+"):$");
+        static readonly Regex updateProduct=Pattern(@"^Product name:\s*("+Product+")$");
         static readonly Regex productId=Pattern(@"^ProductGUID:\s*("+Id+")$");
         static readonly Regex status=Pattern(@"^Status:\s*(Active|Inactive|Passive|Disabled|Enabled|Not installed|Unknown)$");
         static readonly Regex inventory=Pattern("^"+Component+@"(?:([0-9a-f]{64})\s+("+V+"))?$");
@@ -106,6 +107,13 @@ namespace DefenderEvidence
             else current.ClockIssue=true;
             End();
         }
+        static bool Mismatch(SignatureComponent c)
+        {
+            if (c.Installed!=null && new Version(c.Installed)!=new Version(c.Original)) return true;
+            if (c.Target==null) return false;
+            if (Same(c.Target,"Not included")) return new Version(c.Original)!=new Version(c.Updated);
+            return new Version(c.Target)!=new Version(c.Updated);
+        }
         protected override void End()
         {
             var a=current;
@@ -117,9 +125,12 @@ namespace DefenderEvidence
                 int cmp=new Version(c.Updated).CompareTo(new Version(c.Original));
                 c.Change=cmp>0?"Upgrade":cmp==0?"Same":"Downgrade";
                 if (cmp<0) a.Downgrades++;
-                c.Mismatch=(c.Installed!=null && c.Installed!=c.Original) || (c.Target!=null && c.Target!=c.Updated);
+                c.Mismatch=Mismatch(c);
                 if (c.Mismatch) a.Mismatches++;
             }
+            if ((a.Product!=null && a.UpdateProduct!=null && !Same(a.Product,a.UpdateProduct)) ||
+                (a.Product!=null && a.ResultProduct!=null && !Same(a.Product,a.ResultProduct)) ||
+                (a.UpdateProduct!=null && a.ResultProduct!=null && !Same(a.UpdateProduct,a.ResultProduct))) a.Conflict=true;
             if (a.Package!=null && a.ResultPackage!=null && !Same(a.Package,a.ResultPackage)) a.Conflict=true;
             if (a.PackageId!=null && a.UpdateId!=null && !Same(a.PackageId,a.UpdateId)) a.Conflict=true;
             if (a.SuccessLine.HasValue && (a.FailureLine.HasValue || a.DeltaFailure>0 || a.BddFailure>0 || a.Mismatches>0))
@@ -153,7 +164,9 @@ namespace DefenderEvidence
             if (text.Length>=20 && text.Trim('-').Length==0) { End();return; }
             Match m=clock.Match(text);
             if (m.Success && Same(m.Groups[1].Value,"Start")) { Start(m.Groups[2].Value);return; }
-            bool flagged=warning.IsMatch(text);
+            bool failed=failure.IsMatch(text);
+            bool opaque=context.IsMatch(text) || (current!=null && stage==2 && !failed);
+            bool flagged=!opaque && (failed || warning.IsMatch(text));
             if (flagged) Warning();
             var a=current;
             if (a==null) { source.Ignored++; return; }
@@ -162,9 +175,9 @@ namespace DefenderEvidence
             if (flagged)
             {
                 a.Warnings++;
-                if (failure.IsMatch(text) && !a.FailureLine.HasValue) a.FailureLine=Line;
+                if (failed && !a.FailureLine.HasValue) a.FailureLine=Line;
                 m=code.Match(text);
-                if (m.Success && a.ErrorCode==null) a.ErrorCode="0x"+m.Value.Substring(2).ToUpperInvariant();
+                if (m.Success && a.ErrorCode==null && (failed || text.StartsWith("Warning",StringComparison.OrdinalIgnoreCase))) a.ErrorCode="0x"+m.Value.Substring(2).ToUpperInvariant();
             }
             if (text.StartsWith("==",StringComparison.Ordinal))
             {
@@ -231,9 +244,11 @@ namespace DefenderEvidence
                 case 5:
                     if (location.IsMatch(text)) a.LocationChanged=true;
                     else if (text.StartsWith("Signatures updated from ",StringComparison.OrdinalIgnoreCase)) a.SignaturesUpdated=true;
-                    else if (text.StartsWith("Product name: ",StringComparison.OrdinalIgnoreCase))
+                    else if (text.StartsWith("Product name:",StringComparison.OrdinalIgnoreCase))
                     {
-                        if (a.Product!=null && !Same(text.Substring(14).Trim(),a.Product)) a.Conflict=true;
+                        m=updateProduct.Match(text);
+                        if (!m.Success) a.Partial=true;
+                        else if (Once("Update product")) a.UpdateProduct=m.Groups[1].Value;
                     }
                     else if (!Same(text,"Package files:") && !context.IsMatch(text)) source.Ignored++;
                     break;
@@ -241,7 +256,7 @@ namespace DefenderEvidence
                     if ((m=result.Match(text)).Success && Once("Result"))
                     {
                         a.SuccessLine=Line; a.ResultPackage=m.Groups[2].Value;
-                        if (a.Product!=null && !Same(m.Groups[1].Value,a.Product)) a.Conflict=true;
+                        a.ResultProduct=m.Groups[1].Value;
                     }
                     else if ((m=validation.Match(text)).Success && Once("Validated "+m.Groups[1].Value))
                     {

@@ -97,7 +97,7 @@ The new history covered 765 component observations, 664 file operations and 173 
 | Windows PowerShell 5.1 | 32.46 ms | 16,797.19 ms | 340.69 / 17,475.92 ms |
 | PowerShell 7 | 15.05 ms | 4,047.78 ms | 678.35 / 7,980.90 ms |
 
-Each shell ran an initial pair and six more pairs in alternating order. Reader calls included the original script's internal work with console output discarded and this reader's source hash check and private context. Every pair agreed on 340 selected fields. The new reader had a lower elapsed time in each measured pair. File caching, runtime compilation and the two implementations' output structures affect the result. HTML, workbook and CAB extraction were outside this timing. Separate browser checks covered filtered CSV exports including focused attempts. Workbook validation covered 97,322 cells across four reports.
+Each shell ran an initial pair and six more pairs in alternating order. Reader calls included the original script's internal work with console output discarded and this reader's source hash check and private context. Every pair agreed on 340 selected fields. The new reader had a lower elapsed time in each measured pair. File caching, runtime compilation and the two implementations' output structures affect the result. HTML, workbook and CAB extraction were outside this timing. Separate browser checks covered filtered CSV exports including focused attempts. Workbook validation covered 98,006 cells across four reports.
 
 ## Saved advisory conversion
 

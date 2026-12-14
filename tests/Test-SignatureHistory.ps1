@@ -137,6 +137,34 @@ function Read-SyntheticSignatures([string]$Text,[bool]$Details=$false,[string]$D
         return $reader
     } finally { $sha.Dispose();$stream.Dispose() }
 }
+foreach ($marker in 'MpSigStub could not update Microsoft Windows Defender.','MpSigStub was unable to load files.','ERROR: package rejected','FAILURE: package rejected') {
+    $fail=Read-SyntheticSignatures ($block.Replace($success,$marker))
+    $both=Read-SyntheticSignatures ($block.Replace($success,"$success`n$marker"))
+    Check-Signature ($fail.Attempts[0].Outcome -eq 'Failed' -and $fail.Sources[0].WarningLines -eq 1 -and $fail.Attempts[0].FailureLine -eq 36) 'explicit failure without an HRESULT'
+    Check-Signature ($both.Attempts[0].Outcome -eq 'Conflict') 'independent failure marker invalidates a reported success'
+}
+$secret=$block.Replace('Process: cafe.f00d','Process: 0xDEADBEEF').Replace('C:\Secret','C:\failed\0xDEADBEEF')
+$noCode=Read-SyntheticSignatures $secret
+Check-Signature ($noCode.Sources[0].WarningLines -eq 0 -and $null -eq $noCode.Attempts[0].ErrorCode -and $noCode.Attempts[0].PayloadVersion -eq '3.4.5.6') 'raw context does not create warnings'
+$realCode=Read-SyntheticSignatures ($secret.Replace($success,$failed))
+Check-Signature ($realCode.Sources[0].WarningLines -eq 1 -and $realCode.Attempts[0].ErrorCode -eq '0x80070005' -and ($realCode|ConvertTo-Json -Depth 10) -notmatch 'DEADBEEF') 'hex command context cannot override a real error code or appear in the report'
+$missing=$block.Replace('Microsoft Windows Defender (RS1+):','')
+$wrong=Read-SyntheticSignatures ($missing.Replace('Product name: Microsoft Windows Defender (RS1+)','Product name: Microsoft Windows Defender (W6+)'))
+Check-Signature ($wrong.Attempts[0].Outcome -eq 'Conflict' -and $wrong.Attempts[0].UpdateProduct -eq 'Microsoft Windows Defender (W6+)' -and $wrong.Attempts[0].ResultProduct -eq 'Microsoft Windows Defender (RS1+)') 'compare result with update product without initial inventory'
+$repeat=Read-SyntheticSignatures ($missing.Replace('Product name: Microsoft Windows Defender (RS1+)',"Product name: Microsoft Windows Defender (RS1+)`nProduct name: Microsoft Windows Defender (W6+)"))
+Check-Signature ($repeat.Attempts[0].Outcome -eq 'Conflict') 'repeated product name cannot hide a different target'
+# Deliberately corrupt a late decoder block after a complete transaction.
+$late=[byte[]]([Text.Encoding]::UTF8.GetBytes($block+("`n"*70000))+[byte]255)
+$stream=[IO.MemoryStream]::new($late)
+$sha=[Security.Cryptography.SHA256]::Create()
+try {
+    $reader=[DefenderEvidence.SignatureHistory]::new($false)
+    $hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')
+    foreach ($name in 'MpSigStub.log','MpSigStub.log.bak') {
+        $null=$reader.Read($stream,[Text.UTF8Encoding]::new($false,$true),$name,$hash)
+    }
+    Check-Signature ($reader.Sources[0].Status -eq 'Failed' -and $reader.Sources[1].DuplicateOf -eq 1 -and $reader.Attempts.Count -eq 1) 'do not double count a valid prefix of duplicate damaged logs'
+} finally { $stream.Dispose();$sha.Dispose() }
 $stale=Read-SyntheticSignatures $block $true ('0'*64)
 Check-Signature ($stale.Sources[0].Status -eq 'Failed' -and -not $stale.Attempts.Count -and -not $stale.Context.Count) 'changed file between inventory and parsing'
 $cr=Read-SyntheticSignatures ($fixture -join "`r")
@@ -161,6 +189,42 @@ foreach ($case in 'package','phase','inventory','wrongProduct','repeat','early')
     $review=Read-SyntheticSignatures $edit
     Check-Signature ($review.Attempts.Count -eq 1 -and $review.Attempts[0].Outcome -ne 'Updated') "conflict for $case"
 }
+$same=Read-SyntheticSignatures ($block.Replace("$digest 1.2.3.9","$digest 1.2.3.09").Replace("Original:    Updated to:","Original:    Updated to:`nEngine: 12.2.3.4 12.2.3.4"))
+Check-Signature ($same.Attempts[0].Outcome -eq 'Updated' -and $same.Attempts[0].Validated -eq 2 -and -not $same.Attempts[0].Mismatches) 'equivalent numerical versions and stable components outside the package'
+$skew=Read-SyntheticSignatures ($block.Replace("Original:    Updated to:","Original:    Updated to:`nEngine: 12.2.3.4 12.2.3.6"))
+Check-Signature ($skew.Attempts[0].Outcome -eq 'Conflict') 'unlisted component changes remain visible'
+$module=Get-Module MSDefender
+$raw=[IO.File]::ReadAllText($single.JsonReport)
+$null=& $module {param($inputText) ConvertFrom-DefenderReportJson $inputText 'synthetic log'} $raw
+foreach ($tamper in 'hidden','mislabel','relink','component','source','stage','line','secret','clock','timer','mismatch','invalidId','range','version','claim','miss') {
+    $old=ConvertFrom-Json -InputObject $raw
+    $log=$old.CABIntelligence.SignatureHistory
+    $a=$log.Attempts[0]
+    switch ($tamper) {
+        hidden {$log.IncludesContext=$false}
+        mislabel {$a.Outcome='Failed'}
+        relink {$a.SourceId=2}
+        component {$log.Components[0].AttemptId=2}
+        source {$log.Sources[0].Sha256='G'*64}
+        stage {$log.Files[0].Stage='Not a phase'}
+        line {$log.Files[0].Line=1}
+        secret {$log.Context[0].Line=0}
+        clock {$a.EndUtc='2026-03-01 08:00:00Z'}
+        timer {$a.Seconds=9}
+        mismatch {$a.Mismatches=1}
+        invalidId {$a.Id=2}
+        range {$a.SuccessLine=122}
+        version {$log.Components[1].Updated='1.2.3.8'}
+        claim {$a.SuccessLine=$null}
+        miss {$log.Context[0].PSObject.Properties.Remove('Text')}
+    }
+    $changed=ConvertTo-Json -InputObject $old -Depth 30 -Compress
+    $rejected=$false
+    try { $null=& $module {param($t) ConvertFrom-DefenderReportJson $t 'synthetic log'} $changed }
+    catch { $rejected=$_.Exception.Message -like '*Invalid signature history*' }
+    Check-Signature $rejected "reject forged history $tamper"
+}
+Copy-Item -LiteralPath $single.JsonReport -Destination (Join-Path $OutputRoot 'signature-details.json') -Force
 Copy-Item -LiteralPath $import.HtmlReport -Destination (Join-Path $OutputRoot 'signature.html') -Force
 Copy-Item -LiteralPath $single.HtmlReport -Destination (Join-Path $OutputRoot 'signature-details.html') -Force
 Write-Host "[PASS] $($checks.Count) signature history, attribution, recovery and privacy checks."

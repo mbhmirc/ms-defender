@@ -14,6 +14,7 @@ namespace DefenderEvidence
     {
         public int Id,Lines,Attempts,LongLines,Malformed,Ignored,WarningLines,FirstWarning,ContextOmitted;
         public int? DuplicateOf;
+        public bool Verified;
         public string File,Sha256,Copy,Status,Limit;
     }
     public sealed class LogContext
@@ -115,15 +116,18 @@ namespace DefenderEvidence
                 string hash;
                 using (var sha=SHA256.Create()) hash=BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
                 if (!String.Equals(hash,expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+                source.Verified=true;
                 int prior;
                 if (seen.TryGetValue(hash,out prior))
                 {
                     source.DuplicateOf=prior; source.Status="Duplicate";
                     return source;
                 }
+                // A failed decode can leave useful complete records in the prefix.
+                // Register once before interpreting those bytes.
+                seen.Add(hash,source.Id);
                 input.Position=0;
                 using (var reader=new StreamReader(input,encoding,true,32768,true)) Parse(reader);
-                seen.Add(hash,source.Id);
             }
             catch (Exception e)
             {

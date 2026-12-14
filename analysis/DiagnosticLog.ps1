@@ -1,7 +1,7 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','SignatureHistory.cs') {
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs') {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
     }) -join [environment]::NewLine
     Add-Type -TypeDefinition $code -ErrorAction Stop

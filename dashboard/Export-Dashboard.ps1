@@ -31,6 +31,13 @@ function ConvertFrom-DefenderReportJson {
             throw "Expected an array for $key in $Path"
         }
     }
+    $signatures=Get-Prop (Get-Prop $report CABIntelligence) SignatureHistory
+    if ($null -ne $signatures) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        Initialize-DefenderDiagnosticLog
+        try { [DefenderEvidence.SignatureHistory]::ValidateReport($signatures) }
+        catch { throw "Invalid signature history. $($_.Exception.Message)" }
+    }
     if ($fields['WatchHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'WatchHistory') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
