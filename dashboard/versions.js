@@ -95,7 +95,7 @@
     const {Origin,Released,ReadUnixMs,Bytes,Sha256}=ref;
     return ['Platform','Engine','Intelligence'].map((Component,i)=>{
       const row=versions.Rows[i],Observation=row?.State??'Unrecorded',Published=ref[Component];
-      const end=['Stable','Changed'].includes(Observation)&&versions.Clock==='Covered';
+      const end=['Stable','Changed','Missing'].includes(Observation)&&row.End&&versions.Clock==='Covered';
       const Reading=Observation==='Snapshot'?'Snapshot':end?'End':'Unavailable';
       const Observed=Reading==='Snapshot'?row.Start:end?row.End:null;
       let Relation='Unknown';

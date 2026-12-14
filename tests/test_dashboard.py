@@ -865,10 +865,14 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("no time zone")
     for pos, result in [(0, ["Newer", "Same", "Older"]), (1, ["Unknown"] * 3),
                         (2, ["Newer", "Unknown", "Unknown"]), (3, ["Unknown"] * 3),
-                        (4, ["Unknown"] * 3), (5, ["Newer", "Same", "Older"])]:
+                        (4, ["Unknown"] * 3), (5, ["Newer", "Unknown", "Unknown"]),
+                        (6, ["Newer", "Same", "Older"])]:
         page.get_by_label("Active report", exact=True).select_option(str(pos))
         for idx, relation in enumerate(result):
             expect(release_rows.locator("tbody tr").nth(idx)).to_contain_text(relation)
+        if pos == 5:
+            expect(release_rows.locator("tbody tr").first).to_contain_text("Missing")
+            expect(release_rows.locator("tbody tr").first).to_contain_text("End")
         if pos == 2:
             expect(release_rows).to_contain_text("Changed")
             expect(release_rows).to_contain_text("End")

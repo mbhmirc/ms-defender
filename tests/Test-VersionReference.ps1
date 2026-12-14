@@ -42,6 +42,13 @@ foreach ($name in 'Get-MsDefenderVersionReference','Compare-MsDefenderVersion') 
     Confirm-Release ($reference.Engine -ceq '1.1.21001.5' -and $reference.Platform -ceq '4.18.23333.9' -and $reference.Intelligence -ceq '1.300.101.0') 'four part versions'
     $invalid=@(
         '', '<li>Engine Version: 9.9.9.9</li>', ($list+$list), "<script>$list</script>", "<style>$list</style>", "<!--$list-->",
+        ($list+$list.Replace('<li>','<li class="alt">').Replace('23333','33333')),
+        "<div data-copy='$list'></div>",$list.Replace('<ul ','<ul-widget '),"<iframe>$list</iframe>",
+        "<xmp>$list</xmp>","<textarea>$list</textarea>","<template>$list</template>","<noscript>$list</noscript>",
+        "<script data-copy='</script>'>$list</script>","<template><template></template>$list</template>",
+        ($list+'<li data-other=">">Engine Version: <span>1.2.3.4</span></li>'),
+        ($list+'<li><strong>Engine Version</strong>: <span>1.2.3.4</span></li>'),
+        ($list+'<li>Platform&#32;Version: <span>1.2.3.4</span></li>'),
         $list.Replace('2/29/2024','2/29/2025'),$list.Replace('7:58','13:58'),$list.Replace(' PM',''),
         $list.Replace('4.18','04.18'),$list.Replace('1.300','x.300'),$list.Replace('21001.5','21001'),$list.Replace('21001.5','21001.5.0'),
         $list.Replace('23333','1234567890'),$list.Replace('Version:','Build:'),$list.Replace('Engine Version','Platform Version'),
@@ -88,6 +95,11 @@ foreach ($name in 'Get-MsDefenderVersionReference','Compare-MsDefenderVersion') 
     $fourth=Save-ReferenceReport $report
     $last=@(Compare-MsDefenderVersion -ReportPath $fourth)
     Confirm-Release ($last[0].Reading -ceq 'End' -and $last[0].Observation -ceq 'Changed' -and $last[0].Relation -ceq 'Newer') 'latest valid end'
+    $report.ReportMetadata.DefenderEngine=$null
+    $partial=Save-ReferenceReport $report
+    $endOnly=@(Compare-MsDefenderVersion -ReportPath $partial)
+    Confirm-Release ($endOnly[0].Relation -ceq 'Newer' -and $endOnly[0].Observation -ceq 'Missing' -and $endOnly[0].Reading -ceq 'End') 'use a valid ending when the start is missing'
+    Confirm-Release ((Get-DefenderVersionEvidence $report).State -ceq 'Incomplete') 'last reading cannot establish stability'
     $report.ReportMetadata.VersionEndUnixMs=500000
     $wrong=Save-ReferenceReport $report
     Confirm-Release ((Compare-MsDefenderVersion -ReportPath $wrong)[0].Relation -ceq 'Unknown') 'no end on invalid clock'
@@ -126,7 +138,7 @@ foreach ($name in 'Get-MsDefenderVersionReference','Compare-MsDefenderVersion') 
         $faulty=Save-ReferenceReport $report
         Confirm-InvalidRelease { Read-DefenderReport $faulty } 'nonconforming object'
     }
-    $reports=@($first,$third,$fourth,$wrong,$empty,$second)
+    $reports=@($first,$third,$fourth,$wrong,$empty,$partial,$second)
     $html=Export-MsDefenderDashboard -ReportPath $reports -OutputPath (Join-Path $Root 'published.html') -Force -VersionReference $reference
     $embedded=Export-MsDefenderDashboard -ReportPath $second -OutputPath (Join-Path $Root 'published-saved.html') -Force
     $hidden=Export-MsDefenderDashboard -ReportPath $reports -VersionReference $reference -Redact -OutputPath (Join-Path $Root 'published-hidden.html') -Force
@@ -149,8 +161,9 @@ foreach ($name in 'Get-MsDefenderVersionReference','Compare-MsDefenderVersion') 
             } else {
                 Confirm-Release ($idx -gt 0) 'version reference sheet'
                 $data=(Read-ReleasePart "xl/worksheets/sheet$idx.xml").worksheet.sheetData.row
-                Confirm-Release ($data.Count -eq 19 -and $data[1].InnerText.Contains($reference.Sha256)) 'complete version rows'
+                Confirm-Release ($data.Count -eq 22 -and $data[1].InnerText.Contains($reference.Sha256)) 'complete version rows'
                 Confirm-Release ($data[1].InnerText.Contains('Newer') -and $data[4].InnerText.Contains('Unknown') -and $data[7].InnerText.Contains('Changed')) 'derived comparison'
+                Confirm-Release ($data[16].InnerText.Contains('Missing') -and $data[16].InnerText.Contains('Newer')) 'partial start is shown'
             }
         } finally { $archive.Dispose() }
     }

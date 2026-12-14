@@ -53,24 +53,78 @@ function Assert-DefenderVersionReference($Reference) {
     }
 }
 
+function Get-DefenderReleaseMarkup([string]$Html) {
+    # Tokenise tags before looking for release text. A list in an attribute,
+    # comment, template or script is not a candidate. Reject unsupported
+    # markup rather than recovering from broken quotes or unterminated blocks.
+    $flags=[Text.RegularExpressions.RegexOptions]'IgnoreCase,Singleline,CultureInvariant'
+    $timeout=[timespan]::FromSeconds(1)
+    $bad='Malformed or unsupported release page markup.'
+    $tag=[regex]::new('\G<(/?)([a-z][a-z0-9:_.-]*)(?:\s+(?>[^<>"'']+|"[^"]*"|''[^'']*'')*)?/?>',$flags,$timeout)
+    $result=[Text.StringBuilder]::new()
+    $pos=0
+    $tokens=0
+    $templates=0
+    while ($pos -lt $Html.Length) {
+        $at=$Html.IndexOf([char]60,$pos)
+        if ($at -lt 0) { $at=$Html.Length }
+        if ($at -gt $pos -and $templates -eq 0) { [void]$result.Append($Html,$pos,($at-$pos)) }
+        if ($at -ge $Html.Length) { break }
+        if (++$tokens -gt 20000) { throw $bad }
+        if ($Html.Length-$at -ge 4 -and $Html.Substring($at,4) -ceq '<!--') {
+            $end=$Html.IndexOf('-->',$at+4,[StringComparison]::Ordinal)
+            if ($end -lt 0) { throw $bad }
+            $pos=$end+3
+            continue
+        }
+        if ($Html.Length-$at -ge 9 -and $Html.Substring($at,9) -ieq '<!DOCTYPE') {
+            $end=$Html.IndexOf([char]62,$at+9)
+            if ($end -lt 0 -or $Html.Substring($at,$end-$at+1) -notmatch '\A<!DOCTYPE\s+html\s*>\z') { throw $bad }
+            $pos=$end+1
+            continue
+        }
+        $token=$tag.Match($Html,$at)
+        if (-not $token.Success) { throw $bad }
+        $pos=$at+$token.Length
+        $name=$token.Groups[2].Value.ToLowerInvariant()
+        $closing=$token.Groups[1].Value
+        if ($name -eq 'template') {
+            if ($closing) { $templates-- } else { $templates++ }
+            if ($templates -lt 0) { throw $bad }
+            continue
+        }
+        if ($name -in 'script','style','title','textarea','xmp','iframe','noscript','noembed','noframes') {
+            if ($closing) { throw $bad }
+            $terminator=[regex]::new('</'+$name+'\s*>',$flags,$timeout)
+            $end=$terminator.Match($Html,$pos)
+            if (-not $end.Success) { throw $bad }
+            $pos=$end.Index+$end.Length
+            continue
+        }
+        if ($name -in 'plaintext','select') { throw $bad }
+        if ($templates -eq 0) { [void]$result.Append('<'+$closing+$name+'>') }
+    }
+    if ($templates -ne 0) { throw $bad }
+    $result.ToString()
+}
+
 function Read-DefenderVersionPage([byte[]]$Bytes,[string]$Origin) {
     if (-not $Bytes.Length -or $Bytes.Length -gt 2097152) { throw 'Expected 1 byte to 2 MiB of UTF-8 release HTML.' }
     $html=[Text.UTF8Encoding]::new($false,$true).GetString($Bytes)
     $flags=[Text.RegularExpressions.RegexOptions]'IgnoreCase,Singleline,CultureInvariant'
     $timeout=[timespan]::FromSeconds(1)
-    # This is a narrow reader for the English WDSI release list, not a browser.
-    # Do not evaluate markup, follow links, or combine fields from different lists.
-    $skip='<!--.*?-->|<(script|style|template|noscript|textarea|title)\b[^>]*>.*?</\1\s*>'
-    $html=[regex]::Replace($html,$skip,' ',$flags,$timeout)
+    $html=Get-DefenderReleaseMarkup $html
     $bad='Expected a single complete Microsoft Defender release list.'
-    if ([regex]::IsMatch($html,'<!--|<(?:script|style|template|noscript|textarea|title)\b',$flags,$timeout)) { throw $bad }
-    $marker='<li\s*>\s*(?:Version|Engine Version|Platform Version|Released)\s*:'
-    if ([regex]::Matches($html,$marker,$flags,$timeout).Count -ne 4) { throw $bad }
-    $pattern='<ul\b[^>]{0,512}>\s*'
+    # Count release labels even in a second list using different attributes,
+    # inline formatting or encoded whitespace. Accept only the expected layout.
+    $text=[Net.WebUtility]::HtmlDecode([regex]::Replace($html,'<(?!li>)[^>]+>','',$flags,$timeout))
+    $marker='<li>\s*(?:Version|Engine\s+Version|Platform\s+Version|Released)\s*:'
+    if ([regex]::Matches($text,$marker,$flags,$timeout).Count -ne 4) { throw $bad }
+    $pattern='<ul>\s*'
     foreach ($label in 'Version','Engine Version','Platform Version','Released') {
-        $pattern+='<li\s*>\s*'+$label+'\s*:\s*<span(?:\s+[^>]{1,256})?>\s*([^<>]{1,64}?)\s*</span>\s*</li>\s*'
+        $pattern+='<li>\s*'+$label+'\s*:\s*<span>\s*([^<>]{1,64}?)\s*</span>\s*</li>\s*'
     }
-    $pattern+='(?:<li\s*>\s*Documentation\s*:\s*<a\b[^>]{1,1024}>[^<]{0,256}</a>\s*</li>\s*)?</ul\s*>'
+    $pattern+='(?:<li>\s*Documentation\s*:\s*<a>[^<]{0,256}</a>\s*</li>\s*)?</ul>'
     $found=[regex]::Match($html,$pattern,$flags,$timeout)
     if (-not $found.Success) { throw $bad }
     $hash=[Security.Cryptography.SHA256]::Create()
@@ -130,7 +184,7 @@ function Get-DefenderVersionRelation($Versions,$Reference) {
         $reading='Unavailable'
         $value=$null
         if ($observation -eq 'Snapshot') { $reading='Snapshot';$value=$source.Start }
-        elseif ($observation -in 'Stable','Changed' -and $Versions.Clock -eq 'Covered') {
+        elseif ($observation -in 'Stable','Changed','Missing' -and $source.End -and $Versions.Clock -eq 'Covered') {
             $reading='End'
             $value=$source.End
         }
