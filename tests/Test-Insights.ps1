@@ -120,7 +120,10 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Set-Content -LiteralPath $source -Value 'fixture'
     function Get-MpPerformanceReport {
         [CmdletBinding()]
-        param($Path,$TopFiles,$TopProcesses,$TopExtensions,$TopScans,$TopScansPerFile,$TopScansPerProcess,$TopScansPerExtension,$TopPaths,$MinDuration,[switch]$Raw)
+        param($Path,$TopFiles,$TopProcesses,$TopExtensions,$TopScans,$TopScansPerFile,$TopScansPerProcess,$TopScansPerExtension,$TopPaths,$TopFilesPerPath,$TopProcessesPerFile,$MinDuration,[switch]$Raw)
+        if ($TopScansPerExtension -ne 3 -or $TopScansPerFile -or $TopScansPerProcess -or $TopFilesPerPath -or $TopProcessesPerFile) {
+            throw 'Request only the nested extension rows used for attribution.'
+        }
         if (-not $Raw -or $MinDuration -ne '0ms' -or $TopPaths -ne 25) { throw 'Incorrect replay options.' }
         [pscustomobject]@{TopFiles=@();TopExtensions=@();TopProcesses=@();TopPaths=@([pscustomobject]@{Path='D:\sample';Count=1;TotalDuration=1234500})
           TopScans=@([pscustomobject]@{Path='D:\sample\file.txt';Duration=1234500;StartTime=$now.ToFileTime();ProcessPath='D:\test.exe'})}

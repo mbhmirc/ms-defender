@@ -79,12 +79,12 @@ function Read-DefenderRecording {
     $digest=(Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
     $params=@{
         Path=$file.FullName;TopFiles=$TopN;TopProcesses=$TopN;TopExtensions=$TopN;TopScans=$ScanLimit
-        TopScansPerFile=$Nested;TopScansPerProcess=$Nested;TopScansPerExtension=$Nested
+        # Only extension attribution uses nested scans. Avoid expanding
+        # per-process, per-file and per-folder tables that replay discards.
+        TopScansPerExtension=$Nested
         MinDuration="$($MinDurationMs)ms";Raw=$true
     }
-    foreach ($k in 'TopPaths','TopFilesPerPath','TopProcessesPerFile') {
-        if ($cmd.Parameters.ContainsKey($k)) { $params[$k]=if ($k -eq 'TopPaths') { $TopN } else { $Nested } }
-    }
+    if ($cmd.Parameters.ContainsKey('TopPaths')) { $params.TopPaths=$TopN }
     if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
     $raw=Get-DefenderNativeReport $params
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit
