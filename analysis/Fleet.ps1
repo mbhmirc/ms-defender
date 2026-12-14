@@ -7,7 +7,10 @@ function ConvertFrom-DefenderTrace {
     foreach ($k in 'TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans') {
         $ranked[$k]=@(Get-Prop $Raw $k | Where-Object { $null -ne $_ } | Select-Object -First $TopN)
     }
-    $analysis=Get-DefenderRecommendationResult -PerfReport $ranked -DiscoveredExclusions @{} -RawTicks -ValidateLoad $true
+    # Replays have no policy or recommendation output. Build the two
+    # descriptive tables directly, using the same functions as a live audit.
+    $contexts=@(Get-DefenderTopScanContexts -TopScans $ranked.TopScans -RawTicks)
+    $hotspots=@(Get-DefenderExtensionHotspots -TopExtensions $ranked.TopExtensions -TopScanContexts $contexts -RawTicks)
     $rows=@(foreach ($category in 'File','Process','Extension','Scan','Path') {
         $key=switch ($category) { 'Process' {'TopProcesses'} 'Path' {'TopPaths'} default {"Top$($category)s"} }
         foreach ($entry in $ranked[$key]) {
@@ -28,7 +31,7 @@ function ConvertFrom-DefenderTrace {
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Replay';ComputerName=$SourceHost
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); RecordDuration=if ($Seconds) { $Seconds } else { $null }
             TopN=$TopN; MinDurationMs=$MinDurationMs; RawDurationUnit='ticks'; RecordingFile=$Name}
-        TopScanContexts=$analysis.TopScanContexts; ExtensionHotspots=$analysis.ExtensionHotspots
+        TopScanContexts=$contexts; ExtensionHotspots=$hotspots
         ScanProfile=$profile
         PerformanceImpactTable=$rows; ExclusionSuggestions=@(); ExclusionDiscovery=@{Source='none'}
         SourceInfo=[pscustomobject]@{Name=$Name;Overview=Get-Prop $Raw 'Overview'}

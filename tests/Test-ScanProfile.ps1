@@ -35,6 +35,29 @@ function Convert-Fixture($InputData) {
     & $module { param($r) ConvertFrom-DefenderTrace $r 'Example' 1 5 0 'test.etl' } $InputData
 }
 $report=Convert-Fixture $raw
+# Replays produce descriptive rankings. They should never need to derive
+# proposed changes or look up a recommendation catalog to render them.
+$rich=[pscustomobject]@{
+    Overview=$raw.Overview;TopProcesses=$raw.TopProcesses;TopScans=$raw.TopScans
+    TopExtensions=@(
+        @{Extension='dll';TotalDuration=200000;Count=2;Scans=@($raw.TopScans[0],$raw.TopScans[1])}
+        @{Extension='obj';TotalDuration=30000;Count=2}
+    )
+}
+$proof=& $module {
+    param($source)
+    $reference=Get-DefenderRecommendationResult -PerfReport $source -DiscoveredExclusions @{} -RawTicks -ValidateLoad $true
+    function Get-DefenderRecommendationResult { throw 'Replay unexpectedly called the recommendation engine.' }
+    $result=ConvertFrom-DefenderTrace $source 'Example' 1 5 0 'test.etl'
+    foreach ($k in 'TopScanContexts','ExtensionHotspots') {
+        if (-not $result.$k.Count -or
+            (ConvertTo-Json $result.$k -Depth 20 -Compress) -cne (ConvertTo-Json $reference.$k -Depth 20 -Compress)) {
+            throw "Replay changed $k"
+        }
+    }
+    $result
+} $rich
+Confirm-Trace ($proof.ExclusionSuggestions.Count -eq 0 -and $proof.ExtensionHotspots.Count -eq 2) 'descriptive replay without policy evaluation'
 $p=$report.ScanProfile
 Confirm-Trace ($p.SourceRows -eq 5 -and $p.Measured -eq 4 -and $p.Skipped -eq 1) 'skips never count as scan cost'
 Confirm-Trace ($p.ReportedTotal -eq 5 -and $p.Coverage -eq 'All reported rows') 'independent overview denominator'
