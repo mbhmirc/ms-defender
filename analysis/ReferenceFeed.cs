@@ -7,14 +7,13 @@ using System.Collections.Generic;
 
 namespace DefenderEvidence
 {
-    // Watch decompressed bytes, even while skipping unused records. The
-    // framework reader on Windows PowerShell needs a BOM-free UTF-8 stream.
+    // Bound the decoded stream, including its optional UTF-8 BOM.
     public sealed class FeedStream : Stream
     {
         readonly Stream input;
         readonly long limit;
         readonly byte[] prefix = new byte[3];
-        int position, pending;
+        int position, pending, last;
         long used;
         public FeedStream(Stream stream, long maxBytes)
         {
@@ -38,6 +37,10 @@ namespace DefenderEvidence
                 position+=read;
             }
             else read=input.Read(data,offset,size);
+            // The .NET Framework reader can drop incomplete UTF-8 sequences
+            // at EOF. A JSON object ends in an ASCII brace or JSON whitespace.
+            if (read>0) last=data[offset+read-1];
+            else if (size>0 && last>=128) throw new InvalidDataException("Invalid UTF-8 document ending.");
             used+=read;
             if (used>limit) throw new InvalidDataException("Reference file exceeds the decoded size budget.");
             return read;

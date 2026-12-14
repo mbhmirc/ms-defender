@@ -291,6 +291,22 @@ $spaced=New-Source 'space.json' ($raw.Replace('"Rejected"','" Rejected "'))
 $withdrawn=Import-MsDefenderExposure @settings -NvdPath $spaced
 $status=([IO.File]::ReadAllText($withdrawn.JsonReport)|ConvertFrom-Json).Exposure.Nvd.Rows[2]
 Confirm-Reference ($status.State -eq 'Rejected' -and $null -eq $status.Score) 'padded withdrawn status'
+# Windows PowerShell may discard an incomplete final multibyte character.
+foreach ($suffix in @([byte[]]@(0xc2),[byte[]]@(0xe2,0x82),[byte[]]@(0xf0,0x90,0x80))) {
+    foreach ($extension in '.json','.json.gz') {
+        $incomplete=Join-Path $dir ('incomplete'+$extension)
+        $sink=[IO.File]::Create($incomplete)
+        if ($extension -eq '.json.gz') { $sink=[IO.Compression.GZipStream]::new($sink,[IO.Compression.CompressionMode]::Compress) }
+        try {
+            $content=[byte[]]([Text.Encoding]::UTF8.GetBytes($raw.PadRight(32768))+$suffix)
+            $sink.Write($content,0,$content.Length)
+        } finally { $sink.Dispose() }
+        $failed=$false
+        try { Import-MsDefenderExposure @settings -NvdPath $incomplete | Out-Null }
+        catch { $failed=$_.Exception.Message -like '*NVD*' }
+        Confirm-Reference $failed 'incomplete UTF-8 suffix'
+    }
+}
 # A valid JSON body is insufficient if gzip integrity could not be established.
 $checkedFeed=[IO.File]::ReadAllBytes($feed)
 $truncated=[byte[]]$checkedFeed.Clone()
