@@ -463,6 +463,33 @@ As a separate option, `Get-MsDefenderVersionReference -FromMicrosoft` sends one 
 
 **Published version comparison** and the `VersionReference` worksheet compare the last covered reading or the single snapshot with each published number. **Older** and **Newer** indicate numeric order only. A missing first reading still permits a covered end reading for this comparison. The observation remains incomplete. An absent end, an invalid time window or conflicting values give **Unknown**. Release channels and rollout dates can differ. The page supplies no time zone for its release time. The separate read time records when the command read the file or response. The SHA-256 digest identifies those bytes. It cannot authenticate a saved page or an edited report. Redaction omits the version details, and endpoint-only reports remain private.
 
+## Windows Firewall traffic
+
+For **Firewall logs**, use saved local files or read existing logs configured in the active policy store. The reader opens files for reading only. It never requests a logging or protection change. Use a private folder outside the repository and OneDrive.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\firewall'
+$report = Import-MsDefenderFirewallLog -Path .\pfirewall.log.old,.\pfirewall.log -OutputPath $out
+Get-MsDefenderFirewallEvent -ReportPath $report.JsonReport -Direction RECEIVE -Protocol UDP -Port 53
+Get-MsDefenderFirewallEvent -ReportPath $report.JsonReport -Address '2001:db8:' -Action DROP
+Export-MsDefenderWorkbook -ReportPath $report.JsonReport -OutputPath (Join-Path $out 'traffic.xlsx')
+Export-MsDefenderDashboard -ReportPath $report.JsonReport -Redact -OutputPath (Join-Path $out 'counts.html')
+
+# Read only files that are already available on this PC
+$local = Import-MsDefenderFirewallLog -FromActiveProfiles -OutputPath $out
+$combined = Export-MsDefenderDiagnostics -OutputPath $out -Detailed -IncludeFirewallLog
+```
+
+Combine the filters. An address matches literal text in either IP field. A port matches either port exactly. `-SourceId` selects a file, and `-ProcessId` selects the recorded PID where available. In the browser, select the recorded time to see the physical line, source file digest and field layout. The clock comes from the source. A local timestamp has no recorded UTC offset. A PID on its own cannot identify the original executable.
+
+The reader accepts 16 standard named fields with optional `path` and `pid`, in any order. It reads through rotations and repeated headers. A version declaration resets both layout and clock. Unsupported field lists block further records until a valid one appears. Lost-event counters and rejected rows are separate from recorded drops. An unterminated active line counts as incomplete. A saved file may end without a newline. **Gaps** and **Unavailable** can indicate missing evidence, even when a group has zero records.
+
+[Windows Firewall logging](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/configure-logging) can use a separate file for each profile. Multiple profiles can also name one shared file. The report lists them together without assigning individual lines to a profile. Exact copies count once by SHA-256. Two different files can overlap. A digest identifies the captured bytes and does not authenticate a report. A live read verifies the captured prefix independently of subsequent appends.
+
+Full imports accept up to 32 files and 64 MiB total, 250,000 physical lines per source, 4,096 recognized headers and 100,000 traffic and issue records combined. A limit stops a saved-file import. Active reads mark affected profiles so other sources remain visible. Without `-IncludeFirewallLog`, detailed diagnostics retain a bounded preview of the last `-Limit` accepted traffic lines from the default log. With the full option, the preview shows the last accepted traffic rows in file order. Reopening checks both its fields and gap flags.
+
+Treat the JSON, HTML, workbook and exported CSV as private. `-Redact` on the standalone dashboard or workbook keeps a host alias, group counts and aggregate coverage only. Unknown protocol names become **Other**. Combined endpoint diagnostics remain private.
+
 ## Fleets and additional data
 
 ```powershell

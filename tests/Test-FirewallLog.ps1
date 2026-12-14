@@ -161,6 +161,14 @@ $tail.Add('live2.log','Domain',('3'*64),($truncated.Length+4),($truncated+'21'+[
 Confirm-Firewall ($tail.Rows.Count -eq 1 -and $tail.Rows[0].Pid -eq 521) 'terminated live PID'
 $tail.Add('saved.log',$null,('4'*64),$truncated.Length,$truncated)
 Confirm-Firewall ($tail.Rows.Count -eq 2 -and $tail.Rows[1].Pid -eq 5) 'allow saved file without final newline'
+foreach ($case in @('loss',$datagram,$loss,1,$false,$true,2),
+    @('invalid',$datagram.Replace('192.0.2.4','192.0.2.770'),$packet,1,$false,$true,3),
+    @('info',$datagram,$packet.Replace(' - SEND 0',' INFO-EVENTS-LOST SEND 0'),1,$true,$false,3)) {
+    $streamFile=Save-Log 'sample-tail.log' (($header,$case[1],$case[2],'' ) -join [environment]::NewLine)
+    $preview=& (Get-Module MSDefender) {param($Path) Get-DefenderFirewallPreview -Path $Path -Limit 1} $streamFile
+    Confirm-Firewall ($preview.Rows.Count -eq $case[3] -and $preview.Rows[0].Line -eq $case[6]) "keep last accepted traffic for $($case[0])"
+    Confirm-Firewall ($preview.Truncated -eq $case[4] -and $preview.Gaps -eq $case[5]) "independent preview flags for $($case[0])"
+}
 $largeHeader=('#Time Format: Local'+[environment]::NewLine+$header+[environment]::NewLine)
 $largeText=$largeHeader+(($datagram+[environment]::NewLine)*100001)+$packet+[environment]::NewLine+$datagram.Substring(0,$datagram.Length-2)
 $large=Save-Log 'large.log' $largeText

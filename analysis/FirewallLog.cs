@@ -198,7 +198,7 @@ namespace DefenderEvidence
             input.Rejected++;
             Issues.Add(new FirewallIssue {SourceId=input.SourceId,Line=input.Lines,Clock=clock,Kind=reason});
         }
-        void ReadData(FirewallInput input,string line,string clock,int layoutLine,int[] indices)
+        void ReadData(FirewallInput input,string line,string clock,int layoutLine,int[] indices,bool group=true)
         {
             if (indices==null) {Reject(input,clock,"No supported fields");return;}
             if (line.Length>4096) {Reject(input,clock,"Oversized record");return;}
@@ -238,7 +238,7 @@ namespace DefenderEvidence
             if (!ValidRecord(row)) {Reject(input,clock,"Invalid record");return;}
             Rows.Add(row);
             input.Records++;
-            AddGroup(row);
+            if (group) AddGroup(row);
         }
         public void Limited(string profiles)
         {

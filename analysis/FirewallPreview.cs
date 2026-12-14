@@ -67,15 +67,11 @@ namespace DefenderEvidence
             }
         }
 
-        sealed class TailLine
-        {
-            internal string Data,Clock;
-            internal int Line,LayoutLine;
-            internal int[] Layout;
-        }
         sealed class TailReader
         {
-            internal readonly Queue<TailLine> Buffer=new Queue<TailLine>();
+            readonly Queue<FirewallSample> buffer=new Queue<FirewallSample>();
+            readonly FirewallInput input=new FirewallInput { SourceId=1 };
+            readonly FirewallLog parser=new FirewallLog();
             internal readonly FirewallPreview Result=new FirewallPreview();
             readonly StringBuilder content=new StringBuilder();
             readonly int limit;
@@ -110,7 +106,7 @@ namespace DefenderEvidence
                 if (content.Length>4096)
                 {
                     Result.Gaps=true;
-                    if (value.Length>0 && value[0]=='#') {layout=null;clock="Unspecified";}
+                    if (value.Length==0 || value[0]=='#') {layout=null;clock="Unspecified";}
                     return;
                 }
                 if (value.Length==0) return;
@@ -124,22 +120,22 @@ namespace DefenderEvidence
                     if (h.Kind!="Version" && h.Value==null) Result.Gaps=true;
                     return;
                 }
-                if (layout==null || value.IndexOf("INFO-EVENTS-LOST",StringComparison.Ordinal)>=0) Result.Gaps=true;
-                if (Buffer.Count==limit) { Buffer.Dequeue();Result.Truncated=true; }
-                Buffer.Enqueue(new TailLine {Data=value,Clock=clock,Line=line,LayoutLine=at,Layout=layout});
+                input.Lines=line;
+                parser.ReadData(input,value,clock,at,layout,false);
+                if (parser.Issues.Count>0)
+                {
+                    Result.Gaps=true;
+                    parser.Issues.Clear();
+                    return;
+                }
+                if (buffer.Count==limit) { buffer.Dequeue();Result.Truncated=true; }
+                buffer.Enqueue(FirewallSample.From(parser.Rows[0]));
+                parser.Rows.Clear();
             }
             internal FirewallPreview Finish()
             {
                 if (content.Length!=0) Result.Gaps=true;
-                var log=new FirewallLog();
-                var input=new FirewallInput { SourceId=1 };
-                foreach (var tail in Buffer)
-                {
-                    input.Lines=tail.Line;
-                    log.ReadData(input,tail.Data,tail.Clock,tail.LayoutLine,tail.Layout);
-                }
-                if (log.Issues.Count>0) Result.Gaps=true;
-                foreach (var row in log.Rows) Result.Rows.Add(FirewallSample.From(row));
+                Result.Rows.AddRange(buffer);
                 return Result;
             }
         }

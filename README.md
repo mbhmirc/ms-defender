@@ -143,6 +143,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 | Resources | Compare CPU, memory and I/O in the recording window.  Select a point to inspect process groups and nearby scans. |
 | Fleet | Compare CPU shares, workload groups, process rankings and coverage. Review host outliers, failed inputs and configuration differences. |
 | Endpoint | Review available settings, ASR policies, event samples, proxy and firewall evidence. |
+| [Firewall logs](docs/field-guide.md#windows-firewall-traffic) | Filter local or saved traffic by both ends of a connection, examine logging gaps and export the selected rows. |
 | Command logs | [Inspect command history](docs/field-guide.md#review-recorded-commands), errors, timing and local source records. |
 | Intelligence updates | [Trace an update](docs/field-guide.md#trace-a-security-intelligence-update) through inventory, package discovery, patching and validation. |
 | Support bundle | Review source evidence, coverage and Client Analyzer findings. |
