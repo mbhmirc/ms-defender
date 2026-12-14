@@ -44,12 +44,12 @@ The offline comparison used the [AvProfiler aggregator](https://github.com/trucu
 
 | Input | Reader median | Reference median | Reader faster | Median bytes allocated here / reference |
 | --- | ---: | ---: | ---: | ---: |
-| 16,000 operations | 36.92 ms | 46.07 ms | 13/16 | 16,079,520 / 35,328,096 |
-| 100,000 operations | 240.90 ms | 285.23 ms | 16/16 | 103,806,544 / 221,411,264 |
+| 16,000 operations | 35.52 ms | 47.19 ms | 14/16 | 16,339,344 / 35,328,320 |
+| 100,000 operations | 271.31 ms | 301.39 ms | 13/16 | 105,410,344 / 221,411,360 |
 
 In a single .NET 8 Release process, four warm-up pairs preceded sixteen measured pairs in alternating order. Each path opened the same JSON, loaded raw events and recalculated the top 25 directories, processes and extensions and the positive latency excess. This reader also checked the supplied summary and computed file and operation rankings. Key, count, sum, integer mean, nearest-rank P95 and weighted ratio matched for all 57 shared groups on every trial. The measurement excluded input generation, hashing, cross-checks, PowerShell and rendering. Allocation figures use the managed bytes allocated on that thread during the operation, which differ from peak memory.
 
-A separate check matched every raw record and 234 aggregate rows per input at a group limit of 100. Fractional means preserved additional precision in all 57 shared groups. The larger fixture totalled 78,879,948 µs and included 1,613 errors, 1,158 warnings and 1,887 missing paths. Offline Chrome exported every operation, all error rows and 16,808 operations for the largest group by summed time. The combined workbook for the 16,000-row inputs from both shells matched 523,366 cells. Redaction preserved all 100,000 operations and used distinct aliases for the 79,721 nonempty file names. These measurements describe the synthetic replay. They do not measure an AV slowdown.
+A separate check matched every raw record and 234 aggregate rows per input at a group limit of 100. Fractional means preserved additional precision in all 57 shared groups. The larger fixture totalled 78,879,948 µs and included 1,613 errors, 1,158 warnings and 1,887 missing paths. Offline Chrome exported every operation, all error rows and 16,808 operations for the largest group by summed time. The combined workbook for the 16,000-row inputs from both shells matched 523,372 cells. Another fixture supplied 10,000 rows per source ranking. Both shells verified all 30,000 groups even when the displayed limit was two per dimension. Redaction preserved all 100,000 operations and used distinct aliases for the 79,721 nonempty file names. These measurements describe the synthetic replay. They do not measure an AV slowdown.
 
 ## Saved advisory conversion
 

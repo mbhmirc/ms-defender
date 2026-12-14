@@ -1181,7 +1181,11 @@ def insights(page, root):
     page.get_by_role("button", name="100–999 µs", exact=False).first.click()
     expect(ops.locator("tbody tr")).to_have_count(1)
     page.get_by_role("button", name="All operations").click()
-    for field in ("total", "duration", "status", "group", "ratio"):
+    page.get_by_role("button", name="Create 0", exact=True).click()
+    expect(ops.locator("tbody tr")).to_have_count(1)
+    expect(ops).to_contain_text("Create")
+    page.get_by_role("button", name="All operations").click()
+    for field in ("total", "duration", "status", "group", "ratio","time","clock","verified","ratioCount","level","filters","path"):
         bad = json.loads((root / "io.json").read_text(encoding="utf-8-sig"))
         t = bad["IoTrace"]
         if field == "total":
@@ -1192,6 +1196,20 @@ def insights(page, root):
             t["Rows"][2]["Status"] = "Success"
         elif field == "group":
             t["Groups"][0]["P95Us"] = 0
+        elif field=="time":
+            t["Rows"][0]["Utc"]="2026-02-29T10:11:12Z"
+        elif field=="clock":
+            t["Summary"]["Clock"]="Exact request start"
+        elif field=="verified":
+            t["Summary"]["ImportedGroups"]=999999
+        elif field=="ratioCount":
+            t["Groups"][0]["SourceRatio"]=None
+        elif field=="level":
+            t["Rows"][0]["StatusCode"]=["0x00000000"]
+        elif field=="filters":
+            t["Filters"][0]["DriverName"]=False
+        elif field=="path":
+            t["Rows"][0]["Directory"]="wrong"
         else:
             t["Groups"][0]["Ratio"] = 100
         page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
@@ -1215,6 +1233,17 @@ def insights(page, root):
     expect(change).not_to_contain_text("sample")
     page.goto((root / "io-empty.html").as_uri())
     expect(page.locator("main")).to_contain_text("No completed file operations")
+    page.locator("#files").set_input_files([str(root/"io.json"),str(root/"io-after.json")])
+    page.get_by_label("Active report").select_option("0")
+    page.get_by_label("File operation baseline").select_option("1")
+    expect(change).to_contain_text("Baseline only")
+    for mode in ("io-names.html","io-names-private.html"):
+        page.goto((root/mode).as_uri())
+        expect(io_groups.locator("tbody tr")).to_have_count(2)
+        io_groups.locator("tbody tr button").nth(1).click()
+        expect(ops.locator("tbody tr")).to_have_count(2)
+        page.get_by_label("Group operations by").select_option("Process")
+        expect(io_groups.locator("tbody tr")).to_have_count(3)
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

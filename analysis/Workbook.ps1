@@ -94,7 +94,7 @@ function Export-MsDefenderWorkbook {
         CertificateChecks=@('Target','Observation','SourceFile','Line','SourceHash')
         SecurityCenter=@('Area','Health','SourceFile','Line','SourceHash')
         EngineTime=@('Status','Source','Cores','SpanMs','KernelMs','UserMs','TotalMs','HostPercent')
-        IoSummary=@('Origin','Clock','SourceHash','CapturedUtc','Description','ProcessFilter','Retained','MissingPaths','MissingNames','AvailableGroups','ImportedGroups','ReportedFraction','BaselineSource','CreateUs','ReadUs','WriteUs','DeleteUs','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio')
+        IoSummary=@('Origin','Clock','SourceHash','CapturedUtc','Description','ProcessFilter','Retained','MissingPaths','MissingNames','AvailableGroups','ImportedGroups','ImportedDirectories','ImportedProcesses','ImportedExtensions','ReportedFraction','BaselineSource','CreateUs','ReadUs','WriteUs','DeleteUs','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio')
         IoGroups=@('Dimension','Rank','Key','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio','SourceRatio')
         IoOperations=@('Ordinal','Utc','ProcessId','ProcessName','Operation','Path','DurationUs','StatusCode','Status','OffsetTicks','DurationTicks','Directory','Extension')
         IoFilters=@('DriverName','Instances','Altitude','VendorProduct')

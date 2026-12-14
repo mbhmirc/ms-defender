@@ -5,7 +5,7 @@ function New-FileIoTrace {
     Initialize-DefenderJsonReader
     $values=$null
     if ($null -ne $BaselineUs) {
-        if ($BaselineUs.Count -ne 4) { throw 'Supply Create, Read, Write and Delete baselines in microseconds.' }
+        if ($BaselineUs.psbase.Count -ne 4) { throw 'Supply Create, Read, Write and Delete baselines in microseconds.' }
         $values=[int[]]@(foreach ($key in 'Create','Read','Write','Delete') {
             $value=$BaselineUs[$key]
             if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0 -or $value -gt [int]::MaxValue) {

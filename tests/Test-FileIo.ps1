@@ -103,6 +103,8 @@ Reject-FileIo ($body.Replace('"DurationMicroseconds":0','"DurationMicroseconds":
 Reject-FileIo ($body.Replace('"DurationMicroseconds":0','"DurationMicroseconds":"0"')) 'string latency'
 Reject-FileIo ($body.Replace($clock,'2026-03-04 10:11:12')) 'missing UTC clock'
 Reject-FileIo ($body.Replace('Build.exe','Build\u0000x')) 'embedded NUL'
+Reject-FileIo ($body.Replace('"EstimatedAvTaxFraction":0.25','"EstimatedAvTaxFraction":1.0000000000000001')) 'exact maximum'
+Reject-FileIo ($body.Replace('"EstimatedAvTaxFraction":0.25','"EstimatedAvTaxFraction":1e-500')) 'fraction underflow'
 Reject-FileIo ($body.Replace('"EstimatedAvTaxFraction":0.25','"EstimatedAvTaxFraction":1.1')) 'out of range reported fraction'
 Reject-FileIo ($body.Replace('"DurationMicroseconds":0','"DurationMicroseconds":-0')) 'integer tokens must be unsigned'
 Reject-FileIo ($body.Replace('"DurationMicroseconds":0','"DurationMicroseconds":00')) 'leading zero'
@@ -140,7 +142,7 @@ $failed=$false
 try { Import-MsDefenderFileIo @options -TopN 1 | Out-Null } catch { $failed=$true }
 Check-FileIo $failed 'corruption beyond the requested rank still rejected'
 [IO.File]::WriteAllText($file,$body,$utf8)
-foreach ($bad in @(@{Create=1;Read=1},@{Create=-1;Read=1;Write=1;Delete=0},@{Create='5';Read=1;Write=1;Delete=0},@{Create=1;Read=1;Write=1;Delete=0;Unknown=0})) {
+foreach ($bad in @(@{Create=1;Read=1;Write=1;Delete=0;Count=4},@{Create=1;Read=1},@{Create=-1;Read=1;Write=1;Delete=0},@{Create='5';Read=1;Write=1;Delete=0},@{Create=1;Read=1;Write=1;Delete=0;Unknown=0})) {
     $failed=$false
     try { Import-MsDefenderFileIo @options -BaselineUs $bad|Out-Null } catch { $failed=$true }
     Check-FileIo $failed 'invalid reference rejected'
@@ -148,6 +150,57 @@ foreach ($bad in @(@{Create=1;Read=1},@{Create=-1;Read=1;Write=1;Delete=0},@{Cre
 $blocked=$false
 try {Import-MsDefenderFileIo -Path '\\invalid\source\file.json' -OutputPath $folder|Out-Null} catch {$blocked=$true}
 Check-FileIo $blocked 'network input rejected'
+Reject-FileIo ($empty.Replace('"RawEvents"','"rawEvents"').Replace('[]','[{}]')) 'wrong-case nonempty events cannot bypass validation'
+Reject-FileIo ($body.Replace('"RawEvents"','"raWEveNts"').Replace('"Write"','"bogus"')) 'wrong-case event key cannot bypass field checks'
+$tricky=@(New-FileIoRow 'Read' 30 0 'Count' 'D:sample.obj'
+    New-FileIoRow 'Read' 20 0 'WorkerA' 'D:\sample\\alpha.obj'
+    New-FileIoRow 'Read' 10 0 'WorkerB' 'D:\sample\\beta.obj'
+)
+$mixedNames=@{SchemaVersion=1;Summary=@{CapturedUtc=$clock;EventsCaptured=3;TotalLatencyMicroseconds=60;RawEvents=$tricky}}
+[IO.File]::WriteAllText($file,($mixedNames|ConvertTo-Json -Depth 10 -Compress),$utf8)
+$names=Import-MsDefenderFileIo @options
+[IO.File]::Copy($names.HtmlReport,(Join-Path $OutputRoot 'io-names.html'),$true)
+$namesData=[IO.File]::ReadAllText($names.JsonReport)|ConvertFrom-Json
+$q=& $module { param($report) ConvertTo-RedactedReport $report @{} 1 } $namesData
+Check-FileIo ((@($q.IoTrace.Rows.ProcessName|Sort-Object -Unique)).Count -eq 3) 'a Count process cannot shadow the alias counter'
+Check-FileIo ($namesData.IoTrace.Rows[0].Directory -eq 'D:' -and $namesData.IoTrace.Rows[1].Directory -eq 'D:\sample' -and
+    $namesData.IoTrace.Rows[1].Directory -eq $namesData.IoTrace.Rows[2].Directory) 'canonical drive-relative path and duplicate separators'
+Export-MsDefenderDashboard -ReportPath $names.JsonReport -Redact -Force -OutputPath (Join-Path $OutputRoot 'io-names-private.html')|Out-Null
+$badBefore=Join-Path $folder 'bad-before.json'
+$corrupt=$document|ConvertFrom-Json
+$corrupt.IoTrace.Groups[0].MeanUs=999999
+[IO.File]::WriteAllText($badBefore,($corrupt|ConvertTo-Json -Depth 16 -Compress),$utf8)
+foreach ($kind in 'view','private','book','privateBook') {
+    $fail=$false
+    try {
+        $params=@{ReportPath=@($badBefore,$render.JsonReport);Redact=$kind.StartsWith('private')}
+        if ($kind -like '*book') { Export-MsDefenderWorkbook @params -OutputPath (Join-Path $folder "$kind.xlsx")|Out-Null }
+        else { Export-MsDefenderDashboard @params -OutputPath (Join-Path $folder "$kind.html")|Out-Null }
+    } catch { $fail=$_.Exception.Message -match 'Invalid|inconsistent|file operation' }
+    Check-FileIo $fail "reject false baseline in $kind"
+}
+foreach ($case in 'groupCount','clock','outcome','time','driver','type','status','imported','rank','date','path') {
+    $bad=$document|ConvertFrom-Json
+    $t=$bad.IoTrace
+    switch ($case) {
+        groupCount {$t.Summary.ImportedGroups=99999}
+        clock {$t.Summary.Clock='Exact start'}
+        outcome {$t.Rows[2].Status='Success'}
+        time {$t.Rows[0].Utc='2026-02-29T04:05:06Z'}
+        driver {$t.Filters[0].Instances=-2}
+        type {$t.Rows[0].ProcessName=@('invalid')}
+        status {$t.Rows[1].StatusCode='0xab'}
+        imported {$t.Groups[0].SourceRatio=$null}
+        rank {$t.Groups[0].Rank=2}
+        date {$t.Summary.CapturedUtc='2026-04-31T12:23:00Z'}
+        path {$t.Rows[0].Directory='wrong'}
+    }
+    [IO.File]::WriteAllText($badBefore,($bad|ConvertTo-Json -Depth 16 -Compress),$utf8)
+    $fail=$false
+    try { Export-MsDefenderDashboard -ReportPath $badBefore -OutputPath (Join-Path $folder "bad-$case.html")|Out-Null }
+    catch { $fail=$true }
+    Check-FileIo $fail "reject corrupt saved $case"
+}
 $book=Export-MsDefenderWorkbook -ReportPath $render.JsonReport -OutputPath (Join-Path $folder 'io.xlsx')
 $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($book.FullName),[IO.Compression.ZipArchiveMode]::Read)
 try {
@@ -169,6 +222,7 @@ $envelope.Summary.TotalLatencyMicroseconds=1260
 $envelope.Summary.HotPaths=@()
 [IO.File]::WriteAllText($file,($envelope|ConvertTo-Json -Depth 10 -Compress),$utf8)
 $second=Import-MsDefenderFileIo @options
+[IO.File]::Copy($emptyRun.JsonReport,(Join-Path $OutputRoot 'io-empty.json'),$true)
 [IO.File]::Copy($second.JsonReport,(Join-Path $OutputRoot 'io-after.json'),$true)
 Export-MsDefenderDashboard -ReportPath $render.JsonReport,$second.JsonReport -Redact -Force -OutputPath (Join-Path $OutputRoot 'io-pair.html')|Out-Null
 [IO.File]::Copy($render.HtmlReport,(Join-Path $OutputRoot 'io.html'),$true)

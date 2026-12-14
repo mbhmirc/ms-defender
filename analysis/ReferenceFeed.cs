@@ -78,6 +78,24 @@ namespace DefenderEvidence
             if (!double.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out value) ||
                 Double.IsNaN(value) || Double.IsInfinity(value) || value<0 || value>max || token.StartsWith("-",StringComparison.Ordinal))
                 throw new InvalidDataException("Expected a finite nonnegative number.");
+            // Detect underflow and test the decimal token before binary
+            // conversion can round a number just above an inclusive limit.
+            int e=token.IndexOf('e');
+            string fraction=e<0?token:token.Substring(0,e);
+            string digits=fraction.Replace(".","").TrimStart('0');
+            if (digits.Length==0) return 0;
+            if (value==0) throw new InvalidDataException("Reference value underflow.");
+            if (max==1 || max==1000000000)
+            {
+                int power=0;
+                if (e>=0 && !Int32.TryParse(token.Substring(e+1),NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture,out power)) throw new InvalidDataException("Invalid exponent.");
+                int dot=fraction.IndexOf('.');
+                long degree=(long)power+digits.Length-1-(dot<0?0:fraction.Length-dot-1);
+                int allowed=max==1?0:9;
+                if (degree>allowed || (degree==allowed && digits.TrimEnd('0')!="1"))
+                    throw new InvalidDataException("Reference value exceeds the maximum.");
+            }
             return value;
         }
         public int Units(int places,int limit)
@@ -338,12 +356,37 @@ namespace DefenderEvidence
             }
         }
 
+        // Large v1 exports can supply more than the default 25 groups.
+        // Bound each list independently of other metadata and raw events.
+        List<object> ReadGroupList()
+        {
+            int headerNodes=nodes,headerChars=chars;
+            int used=0;
+            var list=new List<object>();
+            Require('[');
+            if (!Take(']'))
+            {
+                do
+                {
+                    if (list.Count==10000) throw new InvalidDataException("Too many supplied ranking groups.");
+                    nodes=chars=0;
+                    var value=ReadValue(3) as JsonFields;
+                    used+=nodes;
+                    if (value==null || used>131072) throw new InvalidDataException("Invalid supplied group list.");
+                    list.Add(value);
+                } while (More(']'));
+            }
+            nodes=headerNodes; chars=headerChars;
+            return list;
+        }
+
         // AvProfiler nests its record array in Summary. Stream one raw event
         // at a time and apply a separate bounded budget to header fields.
         public JsonFields ReadCapture(Action<FeedDocument> accept)
         {
             Require('{');
             JsonFields summary=null;
+            bool streamed=false;
             do
             {
                 string key=Field();
@@ -356,7 +399,10 @@ namespace DefenderEvidence
                 {
                     key=Field();
                     if (summary.ContainsKey(key) || summary.Count>=128) throw Invalid();
+                    if (key=="HotPaths" || key=="HotExtensions" || key=="HotProcesses")
+                    { summary.Add(key,ReadGroupList()); continue; }
                     if (key!="RawEvents") { summary.Add(key,ReadValue(2)); continue; }
+                    streamed=true;
                     summary.Add(key,null);
                     int priorNodes=nodes, priorChars=chars;
                     Require('[');
@@ -373,7 +419,7 @@ namespace DefenderEvidence
                 } while (More('}'));
             } while (More('}'));
             Space();
-            if (Peek()!=-1 || Header.CountOf("SchemaVersion")!=1 || summary==null || !summary.ContainsKey("RawEvents"))
+            if (Peek()!=-1 || Header.CountOf("SchemaVersion")!=1 || summary==null || !streamed)
                 throw new InvalidDataException("Expected an AvProfiler v1 summary with raw events.");
             return summary;
         }

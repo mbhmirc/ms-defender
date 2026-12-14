@@ -128,7 +128,7 @@ namespace DefenderEvidence
     public sealed class IoRow
     {
         public int Ordinal,ProcessId;
-        public string Utc,ProcessName,Path,Operation,StatusCode,Status;
+        public string Utc,ProcessName,Path,Directory,Extension,Operation,StatusCode,Status;
         public long DurationUs;
         public long? OffsetTicks,DurationTicks;
         internal int Op;
@@ -203,13 +203,13 @@ namespace DefenderEvidence
     public sealed class IoSummary : IoStats
     {
         public string Origin,Clock,SourceHash,CapturedUtc,Description,ProcessFilter;
-        public int Retained,MissingPaths,MissingNames,AvailableGroups,ImportedGroups;
+        public int Retained,MissingPaths,MissingNames,AvailableGroups,ImportedGroups,ImportedDirectories,ImportedProcesses,ImportedExtensions;
         public double? ReportedFraction;
         public int? CreateUs,ReadUs,WriteUs,DeleteUs;
         public string BaselineSource;
     }
 
-    public sealed class FileIoTrace
+    public sealed partial class FileIoTrace
     {
         static readonly string[] Ops={"Create","Read","Write","Cleanup","Close","Other"};
         static readonly string[] Classes={"Success","Information","Warning","Error"};
@@ -217,6 +217,7 @@ namespace DefenderEvidence
         readonly int limit;
         readonly int[] baseline;
         readonly List<IoRow> rows=new List<IoRow>();
+        readonly Dictionary<string,int> groupCounts=new Dictionary<string,int>();
         public IoSummary Summary=new IoSummary();
         public IoRow[] Rows;
         public List<IoGroup> Groups=new List<IoGroup>();
@@ -265,6 +266,8 @@ namespace DefenderEvidence
             if (row.Op<0) throw Bad("Operation");
             row.StatusCode="0x"+status.ToString("X8",CultureInfo.InvariantCulture);
             row.Status=Classes[status>>30];
+            row.Directory=DirectoryKey(row.Path);
+            row.Extension=ExtensionKey(row.Path);
             if (String.IsNullOrEmpty(row.Path)) Summary.MissingPaths++;
             if (String.IsNullOrEmpty(row.ProcessName)) Summary.MissingNames++;
             rows.Add(row);
@@ -291,32 +294,52 @@ namespace DefenderEvidence
         }
         // Use Windows path syntax even when replaying on another platform.
         // Never resolve or open a path taken from an event.
+        static string DirectoryKey(string input)
+        {
+            if (input.Length==0) return null;
+            string path=input.Replace('/','\\');
+            if (path.IndexOf("\\\\",1,StringComparison.Ordinal)>=0)
+            {
+                string prefix=path.StartsWith("\\\\",StringComparison.Ordinal)?"\\\\":"";
+                string tail=path.Substring(prefix.Length);
+                while (tail.Contains("\\\\")) tail=tail.Replace("\\\\","\\");
+                path=prefix+tail;
+            }
+            int root=0;
+            if (path.StartsWith("\\\\",StringComparison.Ordinal))
+            {
+                // A UNC server and share, or the device prefix and volume.
+                int off=path.StartsWith("\\\\?\\UNC\\",StringComparison.OrdinalIgnoreCase)?8:2;
+                int server=path.IndexOf('\\',off);
+                int volume=server<0?-1:path.IndexOf('\\',server+1);
+                if (volume<0) return input;
+                root=volume;
+                if (server==3 && volume==6 && path[5]==':') root++;
+            }
+            else if (path[0]=='\\') root=1;
+            else if (path.Length>=2 && path[1]==':' && ((path[0]>='A'&&path[0]<='Z') || (path[0]>='a'&&path[0]<='z')))
+                root=path.Length>2 && path[2]=='\\'?3:2;
+            if (path.Length<=root) return input;
+            int slash=path.LastIndexOf('\\');
+            int size=Math.Max(root,slash);
+            return size==0?input:path.Substring(0,size);
+        }
+        static string ExtensionKey(string path)
+        {
+            int slash=Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/'));
+            int dot=path.LastIndexOf('.');
+            return dot<=slash || dot+1>=path.Length ? "(no extension)" : path.Substring(dot).ToLowerInvariant();
+        }
         static string GroupKey(IoRow e,string dimension)
         {
-            if (dimension=="Process") return e.ProcessName;
-            if (dimension=="Operation") return e.Operation;
-            string path=e.Path;
-            if (dimension=="File") return path;
-            int slash=Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/'));
-            if (dimension=="Extension")
+            switch (dimension)
             {
-                int dot=path.LastIndexOf('.');
-                return dot<=slash || dot+1>=path.Length ? "(no extension)" : path.Substring(dot).ToLowerInvariant();
+                case "Process":return e.ProcessName;
+                case "Operation":return e.Operation;
+                case "File":return e.Path;
+                case "Extension":return e.Extension;
+                default:return e.Directory;
             }
-            if (path.Length==0) return null;
-            if (Path.DirectorySeparatorChar=='\\')
-            {
-                try
-                {
-                    string dir=Path.GetDirectoryName(path);
-                    return String.IsNullOrEmpty(dir)?path:dir;
-                }
-                catch (ArgumentException) { return path; }
-                catch (PathTooLongException) { return path; }
-            }
-            if (slash<0) return path;
-            if (slash==0 || (slash==2 && path[1]==':')) slash++;
-            return path.Substring(0,slash).Replace('/','\\');
         }
         // Most files in large captures occur only once. Keep the first
         // observation inline, then allocate a list only when the key repeats.
@@ -352,6 +375,7 @@ namespace DefenderEvidence
                 else buckets.Add(key,new Bucket(key,e));
             }
             Summary.AvailableGroups+=buckets.Count;
+            groupCounts[dimension]=buckets.Count;
             // Keep at least the source table's length so that corrupt rows
             // beyond the requested TopN still fail validation.
             int wanted=Math.Max(limit,imported==null?0:imported.Count);
@@ -379,6 +403,9 @@ namespace DefenderEvidence
             if (imported!=null)
             {
                 if (imported.Count>output.Count) throw Bad(dimension);
+                if (dimension=="Directory") Summary.ImportedDirectories=imported.Count;
+                if (dimension=="Process") Summary.ImportedProcesses=imported.Count;
+                if (dimension=="Extension") Summary.ImportedExtensions=imported.Count;
                 for (int i=0;i<imported.Count;i++)
                 {
                     IoGroup g=output[i];

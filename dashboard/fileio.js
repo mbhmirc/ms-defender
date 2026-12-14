@@ -6,15 +6,37 @@
   const ioTime=x=>number(x)==null?'—':fmt(x,3)+' µs';
   const ioRatio=x=>number(x)==null?'—':fmt(x,3)+'×';
   const ioUs=(label,key)=>col(label,key,ioTime,true,'',label+' (µs)');
-  function ioKey(x,kind,privateView) {
-    if(kind==='Process') return x.ProcessName;
-    if(kind==='Operation') return x.Operation;
-    if(kind==='File') return x.Path;
-    if(privateView) return x[kind];
-    const path=x.Path.replaceAll('/','\\'),slash=path.lastIndexOf('\\');
-    if(kind==='Directory') return slash<0?path:path.slice(0,slash+(slash===0||slash===2&&path[1]===':'?1:0));
-    const dot=path.lastIndexOf('.');
+  function ioKey(x,kind) {
+    return kind==='Process'?x.ProcessName:kind==='File'?x.Path:x[kind];
+  }
+  function ioDirectory(input) {
+    if(!input) return null;
+    let path=input.replaceAll('/','\\');
+    if(path.indexOf('\\\\',1)>=0) {
+      const prefix=path.startsWith('\\\\')?'\\\\':'';
+      path=prefix+path.slice(prefix.length).replace(/\\+/g,'\\');
+    }
+    let root=0;
+    if(path.startsWith('\\\\')) {
+      const start=path.toUpperCase().startsWith('\\\\?\\UNC\\')?8:2;
+      const server=path.indexOf('\\',start),volume=server<0?-1:path.indexOf('\\',server+1);
+      if(volume<0) return input;
+      root=volume+(server===3&&volume===6&&path[5]===':'?1:0);
+    } else if(path[0]==='\\') root=1;
+    else if(/^[a-z]:/i.test(path)) root=path[2]==='\\'?3:2;
+    if(path.length<=root) return input;
+    return path.slice(0,Math.max(root,path.lastIndexOf('\\')))||input;
+  }
+  function ioExtension(path) {
+    const slash=Math.max(path.lastIndexOf('\\'),path.lastIndexOf('/')),dot=path.lastIndexOf('.');
     return dot>slash&&dot<path.length-1?path.slice(dot).toLowerCase():'(no extension)';
+  }
+  function ioStamp(value) {
+    const m=typeof value==='string'&&/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?Z$/.exec(value);
+    if(!m||m[1].startsWith('0000-')) return null;
+    const time=Date.parse(m[1]+'Z');
+    if(!Number.isFinite(time)||new Date(time).toISOString()!==m[1]+'.000Z') return null;
+    return [time,Number((m[2]||'').padEnd(7,'0'))];
   }
   function validFileIo(r) {
     const io=r.IoTrace,s=io?.Summary,rows=io?.Rows,groups=io?.Groups,n=r.ReportMetadata?.TopN;
@@ -26,15 +48,24 @@
     const hasRef=ref.every(v=>uint(v,2147483647));
     if(!hasRef&&ref.some(x=>x!=null)) return false;
     if(s.ReportedFraction!=null&&!(number(s.ReportedFraction)!=null&&s.ReportedFraction>=0&&s.ReportedFraction<=1)) return false;
-    const native=s.Origin==='Windows ETW';
+    const native=s.Origin==='Windows ETW',string=(value,max)=>typeof value==='string'&&value.length<=max&&!/[\x00-\x1f]/.test(value);
+    if(r.ReportMetadata.Kind!=='FileIo'||!ioStamp(s.CapturedUtc)||s.Clock!==(native?'Request start':'Observer time')||
+       (!native&&(typeof s.SourceHash!=='string'||!/^[0-9A-F]{64}$/.test(s.SourceHash)))||
+       (s.Description!=null&&(typeof s.Description!=='string'||s.Description.length>2048))||
+       (s.ProcessFilter!=null&&!string(s.ProcessFilter,2048))||
+       (hasRef?!['Supplied','Local probe'].includes(s.BaselineSource):s.BaselineSource!=null)||
+       io.Filters.some(f=>!string(f?.DriverName,256)||!string(f.VendorProduct,512)||!uint(f.Instances,2147483647)||
+         number(f.Altitude)==null||f.Altitude<0||f.Altitude>1e9)) return false;
+    const supplied={Directory:s.ImportedDirectories,Process:s.ImportedProcesses,Extension:s.ImportedExtensions,Operation:0,File:0};
+    if(Object.values(supplied).some(x=>!uint(x,10000))||s.ImportedGroups!==Object.values(supplied).reduce((a,b)=>a+b,0)) return false;
     let sparse=0,blank=0;
     for(let i=0;i<rows.length;i++) {
       const row=rows[i];
       if(!uint(row.DurationUs,86400000000)||row.Ordinal!==i+1||!uint(row.ProcessId,2147483647)||
-         typeof row.Path!=='string'||row.Path.length>32768||typeof row.ProcessName!=='string'||row.ProcessName.length>2048||
-         !/^0x[0-9A-F]{8}$/.test(row.StatusCode)||ioOutcomes[Number(row.StatusCode)>>>30]!==row.Status||
-         !ioOperations.includes(row.Operation)||typeof row.Utc!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?Z$/.test(row.Utc)||
-         !Number.isFinite(Date.parse(row.Utc))) return false;
+         !string(row.Path,32768)||!string(row.ProcessName,2048)||row.Directory!==ioDirectory(row.Path)||
+         !string(row.Extension,32768)||row.Extension!==ioExtension(row.Path)||
+         typeof row.StatusCode!=='string'||!/^0x[0-9A-F]{8}$/.test(row.StatusCode)||ioOutcomes[Number(row.StatusCode)>>>30]!==row.Status||
+         !ioOperations.includes(row.Operation)||!ioStamp(row.Utc)) return false;
       if(native?(!uint(row.OffsetTicks)||!uint(row.DurationTicks,864000000000)||Math.floor(row.DurationTicks/10)!==row.DurationUs):
          row.OffsetTicks!=null||row.DurationTicks!=null) return false;
       if(!row.Path) sparse++;
@@ -70,18 +101,19 @@
     for(const kind of ioDimensions) {
       const bins=new Map();
       for(const x of rows) {
-        const key=ioKey(x,kind,false);
+        const key=ioKey(x,kind);
         if(!key) continue;
         if(!bins.has(key)) bins.set(key,{key,total:0,entries:[]});
         const entry=bins.get(key);
         entry.total+=x.DurationUs;
         entry.entries.push(x);
       }
+      if(supplied[kind]>bins.size) return false;
       available+=bins.size;
       const ranked=[...bins.values()].sort((a,b)=>b.total-a.total).slice(0,n);
       for(let i=0;i<ranked.length;i++) {
         const g=groups[used++];
-        if(!g||g.Dimension!==kind||g.Key!==ranked[i].key||g.Rank!==i+1||!matches(g,ranked[i].entries)) return false;
+        if(!g||g.Dimension!==kind||g.Key!==ranked[i].key||g.Rank!==i+1||(g.SourceRatio!=null)!==(i<supplied[kind])||!matches(g,ranked[i].entries)) return false;
       }
     }
     return used===groups.length&&s.AvailableGroups===available;
@@ -103,7 +135,7 @@
   }
   function renderFileIo(r) {
     const io=r.IoTrace,s=io.Summary,redacted=!!r.ReportMetadata.Redacted;
-    if(!redacted&&!validFileIo(r)) {
+    if(!redacted&&reports.some(item=>item.IoTrace&&(item.ReportMetadata.Redacted||!validFileIo(item)))) {
       main.append(notice('Invalid file operation data. Check counts, durations, groups and the measurement clock.','bad'));
       return;
     }
@@ -131,26 +163,30 @@
       kpi('95th percentile',ioTime(s.P95Us),'Median '+ioTime(s.P50Us)+' · P99 '+ioTime(s.P99Us),'timing'),
       kpi('Relative to reference',ioRatio(s.Ratio),s.AboveBaselineUs==null?'No calibration supplied':ioTime(s.AboveBaselineUs)+' above reference','activity')));
     if(s.MissingPaths||s.MissingNames) main.append(notice(fmt(s.MissingPaths)+' missing paths · '+fmt(s.MissingNames)+' missing process names. Unnamed operations remain in the totals.','info'));
-    if(!rows.length) { main.append(empty('No completed file operations in this capture.'));return; }
+    if(!rows.length) main.append(empty('No completed file operations in this capture.'));
     const bands=[[0,1,'0 µs'],[1,10,'1–9 µs'],[10,100,'10–99 µs'],[100,1000,'100–999 µs'],[1000,10000,'1–9.99 ms'],[10000,Infinity,'10 ms or more']];
     const bandFor=x=>bands.findIndex(([low,high])=>x.DurationUs>=low&&x.DurationUs<high);
     const dist=el('div','io-bars'),mix=el('div','io-bars');
-    function bars(node,items,choose,selected) {
+    function bars(node,items,choose,selected,events) {
       node.replaceChildren();
       const high=Math.max(1,...items.map(x=>x[1]));
       items.forEach(([key,value],i)=>{
         const b=button(el('span','',key),()=>choose(i),'rank');
-        b.disabled=!value;
+        b.disabled=!(events?events[i]:value);
         b.setAttribute('aria-pressed',selected===i);
         b.append(track(value/high),el('b','',fmt(value)));
         node.append(b);
       });
     }
-    const counts=bands.map(()=>0),totals=ioOperations.map(()=>0);
-    for(const row of rows) {counts[bandFor(row)]++;totals[ioOperations.indexOf(row.Operation)]+=row.DurationUs;}
+    const counts=bands.map(()=>0),totals=ioOperations.map(()=>0),events=ioOperations.map(()=>0);
+    for(const row of rows) {
+      counts[bandFor(row)]++;
+      const index=ioOperations.indexOf(row.Operation);
+      totals[index]+=row.DurationUs;events[index]++;
+    }
     const holder=el('div'),opHolder=el('div'),pair=el('div'),status=el('div','stream-status');
     const selector=select('Group operations by',ioDimensions.map(k=>[k,k]),dimension,v=>{
-      dimension=v;selection=null;bucket=null;paintGroups();paintRows();
+      dimension=v;selection=null;bucket=null;paintGroups();if(rows.length) paintRows();
     });
     function selectGroup(g) { selection=g.Key;bucket=null;paintRows();status.scrollIntoView({block:'nearest'}); }
     function paintGroups() {
@@ -182,9 +218,9 @@
       bars(dist,bands.map((v,i)=>[v[2],counts[i]]),i=>{bucket=bucket===i?null:i;selection=null;paintRows();},bucket);
       bars(mix,ioOperations.map((v,i)=>[v,totals[i]]),i=>{
         dimension='Operation';selector.value=dimension;paintGroups();selectGroup({Key:ioOperations[i]});
-      },dimension==='Operation'?ioOperations.indexOf(selection):-1);
+      },dimension==='Operation'?ioOperations.indexOf(selection):-1,events);
       const data=bucket!=null?rows.filter(x=>bandFor(x)===bucket):
-        selection==null?rows:rows.filter(x=>ioKey(x,dimension,redacted)===selection);
+        selection==null?rows:rows.filter(x=>ioKey(x,dimension)===selection);
       const selected=bucket!=null?bands[bucket][2]:selection==null?'Full capture':dimension+' · '+selection;
       status.replaceChildren(el('div','readings',el('strong','',selected),fmt(data.length)+' operations',ioTime(sum(data,'DurationUs'))+' summed'),
         button('All operations',reset,'','close'));
@@ -198,10 +234,11 @@
         sub:s.Clock==='Observer time'?'UTC is the source observation time. No exact start time is inferred.':'Durations in microseconds. Tick columns retain 100 ns precision where available.'});
       opHolder.replaceChildren(operations);
     }
-    main.append(el('div','graphs',
+    if(rows.length) main.append(el('div','graphs',
       panel(head('Latency distribution','Count by duration · select to filter'),body(dist)),
       panel(head('Operation mix','Summed microseconds · select to inspect'),body(mix))),holder,status,opHolder,pair);
+    else if(history.length) main.append(holder,pair);
     if(io.Filters?.length) main.append(grid('File system filters',io.Filters,[col('Driver','DriverName'),col('Product','VendorProduct'),
       numCol('Instances','Instances'),numCol('Altitude','Altitude')],{sort:3,sub:'Inventory from the capture. Presence alone cannot explain latency.'}));
-    paintGroups();paintRows();
+    paintGroups();if(rows.length) paintRows();
   }

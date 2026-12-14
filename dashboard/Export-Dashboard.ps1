@@ -21,6 +21,12 @@ function Read-DefenderReport {
             throw "Expected an array for $key in $Path"
         }
     }
+    if ($fields['IoTrace'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'FileIo') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { [DefenderEvidence.FileIoTrace]::ValidateReport($report) }
+        catch { throw "Invalid file operation report. $($_.Exception.Message)" }
+    }
     return $report
 }
 
@@ -32,7 +38,7 @@ function Get-ReportAlias {
     $map = $Aliases[$Group]
     $key = [string]$Value
     if ($Group -eq 'Extension') { $key=$key.Trim().TrimStart('.').ToLowerInvariant() }
-    if (-not $map.ContainsKey($key)) { $map[$key] = '{0} {1:00}' -f $Group, ($map.Count + 1) }
+    if (-not $map.ContainsKey($key)) { $map[$key] = '{0} {1:00}' -f $Group, ($map.psbase.Count + 1) }
     return $map[$key]
 }
 
@@ -82,13 +88,8 @@ function ConvertTo-RedactedFileIo {
             $x.Status -cnotin 'Success','Information','Warning','Error' -or $x.ProcessName -isnot [string] -or $x.Path -isnot [string]) {
             throw 'Invalid operation evidence.'
         }
-        $path=$x.Path.Replace('/','\')
-        $split=$path.LastIndexOf('\')
-        $directory=$path
-        if ($split -eq 0 -or ($split -eq 2 -and $path[1] -eq ':')) { $directory=$path.Substring(0,$split+1) }
-        elseif ($split -gt 0) { $directory=$path.Substring(0,$split) }
-        $dot=$path.LastIndexOf('.')
-        $suffix=if ($dot -gt $split -and $dot+1 -lt $path.Length) { $path.Substring($dot).ToLowerInvariant() } else { '(no extension)' }
+        $directory=$x.Directory
+        $suffix=$x.Extension
         [pscustomobject]@{
             Ordinal=Get-ReportNumber $x.Ordinal
             Path=Get-ReportAlias $keys File $x.Path
