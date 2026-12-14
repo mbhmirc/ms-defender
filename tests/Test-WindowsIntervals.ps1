@@ -217,6 +217,16 @@ foreach ($field in 'ProcessPairs','ProcessGaps','InstanceStarts','InstanceStops'
     $w=Measure-Clocks $copy
     Check-Interval ($w.Summary.State -eq 'Invalid' -and $null -eq $w.Summary.CpuSharePct -and $null -eq $w.Summary.DefenderRank) "reject contradictory interval counts $field"
 }
+$copy=$doc|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json
+foreach($tick in $copy.ResourceSamples) {
+    $tick.ProcessPairs=3
+    $tick.ProcessGaps=$tick.CpuResets=4
+    $tick.ObserverCpu=$null
+    foreach($group in $tick.Groups) { if($group.Group -ne 'Defender'){ $group.Cpu=$null } }
+}
+$w=Measure-Clocks $copy
+Check-Interval ($w.Summary.ProcessFrames -eq 0 -and $w.Summary.InvalidProcesses -eq 6 -and $w.Summary.ObservedFrames -eq 0 -and
+    $null -eq $w.Summary.ObservedLeader) 'a partial group must not hide an impossible family count'
 $ended=$doc|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json
 $ended.ResourceSamples=@(for ($i=1;$i -le 6;$i++) {
     $b=@(New-Frame $i)

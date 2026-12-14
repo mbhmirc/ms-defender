@@ -182,8 +182,11 @@ function Write-DefenderWorkbookData {
         $sheets.FleetGroups=@('Group','Readings','CpuReadings','CoveragePct','Cpu','Peak','P95','CpuSharePct','CpuCores','CpuSeconds','MiB',
             'MemorySharePct','PrivateMiB','PrivateSharePct','IoMiBs','IoSharePct','InstancesPeak')
         $sheets.FleetProcesses=@('Name','Rank','ObservedRank','ObservedCpuSeconds','ObservedCoveragePct','ObservedSharePct')+$sheets.FleetGroups
-        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','Observed','OutsideWindow','HasGroups',
+        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','FamilyConflict','Observed','OutsideWindow','HasGroups',
             'HasProcesses','Defender','Office','Citrix','Browsers','Windows','FSLogix','Other')
+        $sheets.FleetMatrix=@('Defender','Citrix','FSLogix','Office','Browsers','Windows','Other')
+        $sheets.FleetMetrics=@('Metric','Label','Unit','Hosts','Mean','Median','P95','Minimum','Maximum')
+        $sheets.FleetDefender=@('Name','Hosts','TopHosts','MeanSharePct','MedianSharePct','P95SharePct','MaxSharePct','MedianCoveragePct')
         $sheets.FleetGroupSummary=@('Group','Hosts','MeanCpuSharePct','MedianCpuSharePct','P95CpuSharePct','MaxCpuSharePct')
         $sheets.FleetFailures=@('Server','Stage')
     }
@@ -199,6 +202,9 @@ function Write-DefenderWorkbookData {
             FleetGroups { $Profile.Workers[$ordinal-1].Groups }
             FleetProcesses { $Profile.Workers[$ordinal-1].Processes }
             FleetTimeline { $Profile.Workers[$ordinal-1].Timeline }
+            FleetMatrix { $Profile.Workers[$ordinal-1].Matrix }
+            FleetMetrics { if ($ordinal -eq 1) { $Profile.Metrics } }
+            FleetDefender { if ($ordinal -eq 1) { $Profile.DefenderFamilies } }
             FleetGroupSummary { if ($ordinal -eq 1) { $Profile.GroupSummary } }
             FleetFailures { if ($ordinal -eq 1) { $Failed } }
             Runs { Get-Prop $Report ReportMetadata }
@@ -466,8 +472,8 @@ function Write-DefenderWorkbookData {
                         }
                         $number++
                         $cells=[object[]]::new($headings.Count)
-                        if ($name -notin 'FleetGroupSummary','FleetFailures') {
-                            $cells[0]=$identity[0]
+                        if ($name -notin 'FleetGroupSummary','FleetFailures','FleetMetrics','FleetDefender') {
+                            $cells[0]=if ($name -like 'Fleet*' -and $Profile) { $Profile.Workers[$ordinal-1].Summary.Host } else { $identity[0] }
                             $cells[1]=$identity[1]
                             $cells[-1]=$ordinal
                         }

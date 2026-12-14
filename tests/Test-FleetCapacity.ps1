@@ -185,6 +185,30 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Assert-FleetValue ($alias1 -eq $alias2) 'redaction uses the fleet identity'
     $idle=Get-DefenderFleetProfile @((New-CapacityReport 'idle' 0 0),(New-CapacityReport 'busy' 10 50)) 20
     Assert-FleetValue ($idle.Measured -eq 2 -and $idle.Eligible -eq 1 -and $idle.Review -eq 1) 'distinguish measured from threshold eligible'
+    foreach ($case in 'tie','tiny','adjacent') {
+        $x=New-CapacityReport 'precise' 0 1 3
+        for ($i=0;$i -lt 3;$i++) {
+            $pt=$x.ResourceSamples[$i]
+            $pt.AtMs-=$i+1
+            $a=@(0,0,.3)[$i]
+            $b=@(0,.1,.2)[$i]
+            if ($case -eq 'tiny') { $pt.HostCpu=.0011;$a=.001;$b=.001 }
+            if ($case -eq 'adjacent' -and $i -eq 1) { $b+=0.000000001 }
+            $pt.DefenderCpu=$pt.EngineCpu=$pt.Groups[0].Cpu=$pt.Processes[0].Cpu=$a
+            $pt.Processes[1].Cpu=0
+            $pt.Groups[1].Cpu=$pt.Processes[2].Cpu=$b
+            $pt.Groups[2].Cpu=$pt.Processes[3].Cpu=0
+        }
+        $w=Read-Capacity $x
+        if ($case -eq 'tiny') {
+            Assert-FleetValue ($w.Summary.GroupConflicts -eq 3 -and $w.Summary.ObservedFrames -eq 0 -and
+                @($w.Groups|Where-Object {$null -ne $_.CpuSharePct}).Count -eq 0 -and
+                @($w.Processes|Where-Object {$null -ne $_.CpuSharePct -or $null -ne $_.ObservedSharePct}).Count -eq 0) 'rounding must not create busy shares above total CPU'
+        } else {
+            $rank=if ($case -eq 'tie') {1} else {2}
+            Assert-FleetValue ($w.Summary.DefenderRank -eq $rank -and $w.Summary.ObservedDefenderRank -eq $rank) "proportionate comparison for $case"
+        }
+    }
     $x=New-CapacityReport 'churn'
     for($i=0;$i -lt 3;$i++) { $x.ResourceSamples[$i].Processes[2].Name='earlier' }
     $w=Read-Capacity $x
@@ -232,6 +256,13 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Assert-FleetValue ($model.Measured -eq 3 -and $model.Review -eq 0 -and $model.ShareWarningPct -eq 20) 'deduplicate before alerts'
     $def=$model.GroupSummary|Where-Object Group -eq Defender
     Assert-FleetValue ($def.Hosts -eq 3 -and $def.MeanCpuSharePct -eq 7 -and $def.MaxCpuSharePct -eq 15) 'per-group fleet distribution'
+    $m=$model.Metrics|Where-Object Metric -eq CpuSharePct
+    Assert-FleetValue ($m.Hosts -eq 3 -and $m.Mean -eq 7 -and $m.Median -eq 4 -and $m.P95 -eq 15 -and $m.Minimum -eq 2 -and $m.Maximum -eq 15 -and $m.Unit -eq '%') 'capacity distribution uses unique eligible hosts'
+    $d=@($model.DefenderFamilies|Where-Object Name -eq MsMpEng)
+    Assert-FleetValue ($model.DefenderFamilies.Count -eq 2 -and $d.Count -eq 1 -and $d[0].Hosts -eq 3 -and
+        [math]::Abs($d[0].MeanSharePct-5.6) -lt .00001 -and $d[0].TopHosts -eq 0 -and $d[0].MedianCoveragePct -eq 100) 'Defender process distribution on observed periods'
+    $row=$model.Workers[3].Matrix
+    Assert-FleetValue ($row.Defender -eq 4 -and [math]::Abs($row.Office-57.6) -lt 1e-10 -and $null -eq $row.Citrix -and [math]::Abs($row.Browsers-38.4) -lt 1e-10) 'pivot group host shares'
     $series[0].ReportMetadata.ComputerName=''
     $series[1].ReportMetadata.ComputerName='  '
     $model=Get-DefenderFleetProfile $series 15
@@ -267,6 +298,9 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $safe=Invoke-MsDefenderFleet -ReportPath $all -OutputPath $folder -IncludeWorkbook -Redact -ShareWarningPct 20
     $private=[IO.File]::ReadAllText($safe.Manifest)+[regex]::Match([IO.File]::ReadAllText($safe.HtmlReport),'<script id="report-data" type="application/json">(.*?)</script>','Singleline').Groups[1].Value
     Assert-FleetValue ($private -notmatch 'office-demo|browser-demo|West\.unit|west\.other|North\.unit|Review\.office|171000000|missing-secret|MpCmdRun') 'redaction covers profile, timeline and failures'
+    $public=[IO.File]::ReadAllText($safe.Manifest)|ConvertFrom-Json
+    Assert-FleetValue (@($public.Profile.Metrics|Where-Object Metric -eq CpuCores).Count -eq 0 -and $public.Profile.DefenderFamilies.Count -eq 0 -and
+        $public.Profile.Workers[4].Matrix.Defender -eq 40) 'redaction covers aggregate names and capacity'
     Assert-FleetValue ($safe.Measured -eq 4 -and $safe.Review -eq 1) 'redaction cannot change measurement eligibility'
     [IO.File]::Copy($safe.HtmlReport,(Join-Path $OutputRoot 'fleet-capacity-safe.html'),$true)
     $single=Export-MsDefenderWorkbook -ReportPath $paths -OutputPath (Join-Path $folder 'separate.xlsx') -IncludeFleet -ShareWarningPct 20
@@ -278,6 +312,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             try { $names=@(([xml]$reader.ReadToEnd()).workbook.sheets.sheet.name) } finally { $reader.Dispose() }
             Assert-FleetValue ($names -contains 'FleetCapacity' -and $names -contains 'FleetGroups' -and $names -contains 'FleetTimeline' -and
                 $names -contains 'FleetGroupSummary' -and ($names -contains 'FleetProcesses') -eq ($path -ne $safe.Workbook)) 'capacity and attributable group tables'
+            Assert-FleetValue ($names -contains 'FleetMatrix' -and $names -contains 'FleetMetrics' -and ($names -contains 'FleetDefender') -eq ($path -ne $safe.Workbook)) 'matrix and distributions'
             Assert-FleetValue (($names -contains 'FleetFailures') -eq ($path -ne $single.FullName)) 'failure list belongs to the collection'
             if ($path -eq $safe.Workbook) {
                 foreach ($entry in $zip.Entries) {

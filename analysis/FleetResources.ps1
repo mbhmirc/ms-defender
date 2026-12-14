@@ -1,6 +1,8 @@
 function Protect-DefenderFleetProfile($Profile,[object[]]$Views) {
     # Carry eligibility from the original observations. Recomputing after
     # editing clocks or dropping private fields could change the decision.
+    $Profile.Metrics=@($Profile.Metrics|Where-Object {$_.Metric -cne 'CpuCores'})
+    $Profile.DefenderFamilies=@()
     foreach ($worker in $Profile.Workers) {
         $summary=$worker.Summary
         $summary.Host=[string]$Views[$summary.Input-1].ReportMetadata.ComputerName
@@ -18,6 +20,67 @@ function Protect-DefenderFleetProfile($Profile,[object[]]$Views) {
         if ($worker.Timeline.Length) {
             $origin=$worker.Timeline[0].AtMs
             foreach ($tick in $worker.Timeline) { $tick.AtMs-=$origin }
+        }
+    }
+}
+
+function Get-DefenderFleetStatistics([object[]]$Measured) {
+    $fields=[ordered]@{
+        CpuSharePct=@('Busy CPU share','%')
+        HostCpu=@('Host CPU','%')
+        DefenderCpu=@('Defender CPU','%')
+        DefenderP95=@('Defender CPU P95','%')
+        DefenderPeak=@('Defender CPU peak','%')
+        CpuCores=@('Equivalent cores','cores')
+        ObserverCpu=@('Sampler CPU','%')
+        UnassignedCpu=@('Unassigned CPU','%')
+        DefenderMiB=@('Defender working set','MiB')
+        MemorySharePct=@('Working set share','%')
+        DefenderPrivateMiB=@('Defender private working set','MiB')
+        PrivateSharePct=@('Private working set share','%')
+        DefenderIoMiBs=@('Defender I/O','MiB/s')
+        IoSharePct=@('I/O share','%')
+    }
+    foreach ($key in $fields.Keys) {
+        $values=[double[]]@(foreach ($worker in $Measured) {
+            $value=$worker.Summary.$key
+            if ($null -ne $value) { $value }
+        })
+        if (-not $values.Length) { continue }
+        [array]::Sort($values)
+        [pscustomobject]@{
+            Metric=$key;Label=$fields[$key][0];Unit=$fields[$key][1];Hosts=$values.Length
+            Mean=($values|Measure-Object -Average).Average;Median=Get-DefenderMedian $values
+            P95=$values[[int][math]::Ceiling(0.95*$values.Length)-1];Minimum=$values[0];Maximum=$values[-1]
+        }
+    }
+}
+
+function Get-DefenderFleetFamilies([object[]]$Measured) {
+    $labels=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($worker in $Measured) {
+        foreach ($row in $worker.Processes) {
+            if ($row.Group -cne 'Defender' -or $null -eq $row.ObservedSharePct) { continue }
+            if (-not $labels.ContainsKey($row.Name)) {
+                $labels[$row.Name]=@{Shares=[Collections.Generic.List[double]]::new();Coverage=[Collections.Generic.List[double]]::new();Leading=0}
+            }
+            $rec=$labels[$row.Name]
+            $rec.Shares.Add($row.ObservedSharePct)
+            $rec.Coverage.Add($row.ObservedCoveragePct)
+            if ($row.ObservedRank -eq 1) { $rec.Leading++ }
+        }
+    }
+    $names=[string[]]@($labels.Keys)
+    [array]::Sort($names,[StringComparer]::Ordinal)
+    foreach ($name in $names) {
+        $rec=$labels[$name]
+        $values=$rec.Shares.ToArray()
+        [array]::Sort($values)
+        [pscustomobject]@{
+            Name=$name;Hosts=$values.Length;TopHosts=$rec.Leading
+            MeanSharePct=($values|Measure-Object -Average).Average;MedianSharePct=Get-DefenderMedian $values
+            P95SharePct=$values[[int][math]::Ceiling(0.95*$values.Length)-1];MaxSharePct=$values[-1]
+            MedianCoveragePct=Get-DefenderMedian ($rec.Coverage.ToArray())
         }
     }
 }
@@ -64,5 +127,7 @@ function Get-DefenderFleetProfile {
     [pscustomobject]@{
         Inputs=$Reports.Count;Hosts=$last.Count+$unassigned;Unassigned=$unassigned;Measured=$measured.Count;Eligible=$eligible.Count
         Review=$flagged.Count;ShareWarningPct=$ShareWarningPct;GroupSummary=$byGroup;Workers=$workers
+        Metrics=@(Get-DefenderFleetStatistics $measured)
+        DefenderFamilies=@(Get-DefenderFleetFamilies $measured)
     }
 }

@@ -85,6 +85,30 @@
     }
 
     function showBreakdown(){
+      if(section==='Fleet statistics'){
+        replace(detailBox,grid('Fleet measurements',arr(profile.Metrics),[
+          col('Metric','Label'),col('Unit','Unit'),numCol('Hosts','Hosts'),numCol('Mean','Mean'),numCol('Median','Median'),
+          numCol('P95','P95'),numCol('Minimum','Minimum'),numCol('Maximum','Maximum')
+        ],{sub:'The latest measured input from each named host contributes once per available metric. P95 uses nearest rank. Host roles and collection periods can differ.'}));
+        return;
+      }
+      if(section==='Defender families'){
+        replace(detailBox,grid('Defender processes across hosts',arr(profile.DefenderFamilies),[
+          col('Process','Name'),numCol('Hosts','Hosts'),numCol('Ranked first','TopHosts'),pctCol('Mean share','MeanSharePct'),
+          pctCol('Median share','MedianSharePct'),pctCol('P95 share','P95SharePct'),pctCol('Maximum share','MaxSharePct'),
+          pctCol('Median coverage','MedianCoveragePct')
+        ],{sort:3,sub:'The latest report per named host contributes an observed share for each exact Defender family label. Tied first places count for every leader. Absent families do not enter the mean.'}));
+        return;
+      }
+      if(section==='Worker matrix'){
+        const rows=workers().map(w=>({...w.Matrix,Host:w.Summary.Host,Input:w.Summary.Input,State:w.Summary.State}));
+        replace(detailBox,grid('Worker share matrix',rows,[
+          ...sourceCols,...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k,k)),
+          col('Evidence','State')
+        ],{sort:2,filters:[['Matrix states',r=>r.State]],
+          sub:'Share of busy CPU by group. Blank cells mean unavailable, inconsistent or incomplete evidence. Open a host to inspect its readings.'}));
+        return;
+      }
       const ticks=section==='Worker readings',families=section==='Process families';
       const source=ticks?'Timeline':families?'Processes':'Groups';
       const rows=workers().flatMap(w=>arr(w[source]).map(row=>({...row,Host:w.Summary.Host,Input:w.Summary.Input})));
@@ -95,7 +119,7 @@
           pctCol('Busy CPU share','CpuSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu'),
           ...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k+' group',k)),
           col('Included in observed work',r=>r.Observed?'Yes':'No'),col('CPU evidence',r=>r.OutsideWindow?'Starts before recording':r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
-          col('Process totals',r=>r.HasProcesses?'Checked':'Unavailable'));
+          col('Process totals',r=>r.FamilyConflict?'CPU conflict':r.HasProcesses?'Checked':'Unavailable'));
         replace(detailBox,grid(section,rows,cols,{filters:[['Reading hosts',r=>r.Host]],
           sub:'The recorded values can cover different intervals. A blank indicates missing or incompatible evidence.'}));
         return;
@@ -118,7 +142,8 @@
     const picker=segments('Fleet chart',hasPrivate?['CPU','Memory','Private','I/O']:['CPU','Memory','I/O'],mode,v=>{mode=v;chart();});
     const views=['Workload groups'];
     if(!redacted)views.push('Process families');
-    views.push('Worker readings');
+    views.push('Worker readings','Worker matrix','Fleet statistics');
+    if(!redacted&&arr(profile.DefenderFamilies).length)views.push('Defender families');
     const choices=segments('Worker detail',views,section,v=>{section=v;showBreakdown();});
     const byInput=segments('Capacity inputs',['Last per host','All inputs'],scope,v=>{scope=v;renderScores();showBreakdown();});
     threshold.oninput=renderScores;
@@ -132,6 +157,6 @@
       col('Group','Group'),numCol('Hosts','Hosts'),pctCol('Mean','MeanCpuSharePct'),
       pctCol('Median','MedianCpuSharePct'),pctCol('P95','P95CpuSharePct'),pctCol('Maximum','MaxCpuSharePct')
     ],{sort:2,sub:'Each named host contributes once per available group. P95 uses nearest rank. Missing groups are excluded.'}));
-    main.append(panel(head('Worker detail','Select a table to examine the data behind the summaries.',choices)),detailBox);
+    main.append(panel(head('Worker detail','Fleet statistics and Defender family summaries always use the latest input per named host.',choices)),detailBox);
     chart();renderScores();showBreakdown();
   }
