@@ -112,7 +112,7 @@ foreach ($saved in $deep,$direct) {
 }
 $null=Export-MsDefenderWorkbook -ReportPath $one.JsonReport,$deep.JsonReport -OutputPath (Join-Path $dir 'registry.xlsx')
 $raw=[IO.File]::ReadAllText($deep.JsonReport)
-foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','order','negative','forged','state','count','hidden','overlong','index','source','fold','keyLine','context','coverage','origin') {
+foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','order','negative','forged','state','count','hidden','overlong','index','source','fold','keyLine','context','coverage','origin','malformed','occupied','limited','budget') {
     $old=ConvertFrom-Json -InputObject $raw
     $model=$old.SupportBundle.Registry
     $v=$model.Values
@@ -138,12 +138,58 @@ foreach ($bad in 'type','hash','match','wrongKey','effective','extra','file','or
         context { $v[10].Key='Absent' }
         coverage { $model.Values=$v[0..5] }
         origin { $old.CABIntelligence.Settings[1].SourceHash='F'*64 }
+        malformed { $model.Sources[0].Malformed=$model.Sources[0].Lines-$model.Sources[0].LongLines }
+        occupied { $model.Sources[0].Ignored=$model.Sources[0].Lines-$model.Sources[0].Attempts }
+        limited { $model.Sources[0].Limit='Index size limit' }
+        budget { $model.Sources[0].Status='Sampled';$model.Sources[0].Limit='Combined line limit';foreach($x in $v){if ($x.Comparison -notin 'Hidden','Outside policy'){$x.Comparison='Multiple logs';$x.SettingIndex=$null;$x.Effective=$null}} }
     }
     $rejected=$false
     try { $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved registry' } ($old|ConvertTo-Json -Depth 24) }
     catch { $rejected=$_.Exception.Message -like 'Invalid registry index*' }
     Check-Registry $rejected "reject altered $bad"
 }
+$absolute=[IO.Directory]::CreateDirectory((Join-Path $dir 'absolute')).FullName
+[IO.File]::WriteAllLines((Join-Path $absolute 'MPRegistry.txt'),@(
+    $lines[1],$lines[2],$lines[3],
+    '[HKEY_USERS\Default\Software\Demo]',$lines[3],
+    $lines[1],'[HKEY_CURRENT_CONFIG\Software\Demo]',$lines[3],
+    $lines[1],'[HKLM\Demo]',$lines[3],
+    $lines[1],'[HKEY_CLASSES_ROOT\Demo]',$lines[3]
+))
+$abs=Read-RegistryTest (Import-MsDefenderSupportBundle $absolute (Join-Path $dir 'hives') -IncludeRegistryIndex)
+Check-Registry ($abs.SupportBundle.Registry.Values.Count -eq 5 -and @($abs.SupportBundle.Registry.Values|Where-Object Comparison -eq 'Outside policy').Count -eq 4) 'absolute registry hives never become relative policy keys'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+foreach($version in 'archive','current','backup') {
+    $package=Join-Path $dir "$version.zip"
+    $zip=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $inputs=if($version -eq 'archive') {'MPRegistry.txt.bak','MPRegistry.txt'} elseif($version -eq 'current') {'MPRegistry.txt','MPRegistry.txt.bak'} else {'MPRegistry.txt.bak'}
+        foreach($f in $inputs){$null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$main,$f)}
+        $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$config,'MPSupportEffectiveConfig.json')
+    } finally { $zip.Dispose() }
+    $test=Import-MsDefenderSupportBundle $package (Join-Path $dir "zipped-$version") -IncludeRegistryIndex
+    $data=(Read-RegistryTest $test).SupportBundle.Registry
+    $expect=if($version -eq 'backup') {'Multiple logs'} else {'Agrees'}
+    Check-Registry ($data.Values.Count -eq 27 -and $data.Values[0].Comparison -eq $expect) "copy order $version"
+    Copy-Item -LiteralPath $test.JsonReport -Destination (Join-Path $OutputRoot "registry-$version.json") -Force
+}
+$bracketRoot=[IO.Directory]::CreateDirectory((Join-Path $dir 'brackets')).FullName
+$bracketFile=Join-Path $bracketRoot 'MPRegistry.txt'
+[IO.File]::WriteAllLines($bracketFile,@(
+    $lines[1],$lines[24],
+    '    [QA] PrivateApp.exe [REG_DWORD] : 0',
+    '    Payroll.exe [REG_DWORD] : 0',
+    '    [.] CloudBlockLevel [REG_DWORD] : 2',
+    '    CloudBlockLevel [REG_DWORD] : 2',
+    '    Current configuration options for location "mdm policy"',
+    '    [Scan] ScanAvgCPULoadFactor [REG_DWORD] : 2',
+    '    Windows Setup keys from "SYSTEM\Setup"',
+    '    [HKEY_CURRENT_USER\Software\Test] Private.exe [REG_DWORD] : 0'
+))
+[IO.File]::Copy($config,(Join-Path $bracketRoot 'MPSupportEffectiveConfig.json'))
+$brackets=Read-RegistryTest (Import-MsDefenderSupportBundle $bracketRoot (Join-Path $dir 'bracket-report') -IncludeRegistryIndex)
+$guard=$brackets.SupportBundle.Registry.Values
+Check-Registry ($guard.Count -eq 6 -and @($guard|Where-Object {$_.KeyLine -ne 2 -or $_.Comparison -ne 'Hidden' -or $_.Name -or $_.SettingIndex}).Count -eq 0) 'indented brackets do not replace the active key or store'
 $otherSource=[IO.Directory]::CreateDirectory((Join-Path $dir 'scopes')).FullName
 [IO.File]::WriteAllLines((Join-Path $otherSource 'MPRegistry.txt'),@(
     $lines[1],$lines[2],

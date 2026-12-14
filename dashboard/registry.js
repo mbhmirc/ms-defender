@@ -23,7 +23,7 @@
     const sensitive=/password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|attacksurfacereductiononlyexclusions)(?:\\|$)/i;
     const ascii=v=>typeof v==='string'&&v.length>0&&v.length<=256&&v.trim()===v&&!/[^\x20-\x7e]/.test(v);
     function validKey(k,outside){
-      if(!ascii(k)||/^HKEY_(?:LOCAL_MACHINE|CURRENT_USER)\\/i.test(k)!==outside)return false;
+      if(!ascii(k)||/^(?:HKEY_|HK(?:LM|CU|CR|CC|U|PD|DD)(?:$|\\|:)|\\)/i.test(k)!==outside)return false;
       if(k==='.'||lower(k)==='exclusions')return true;
       return !sensitive.test(k)&&k.split('\\').every(x=>x===x.trim()&&/^[a-z][a-z0-9 _.-]{0,90}$/i.test(x));
     }
@@ -34,7 +34,7 @@
     }
     const names=new Map(),counts=new Map(),identity=(k,n)=>lower(k)+'\n'+lower(n);
     const id=x=>x.Store+'\n'+identity(x.Key,x.Name);
-    const multiple=s.filter(x=>x.Status!=='Duplicate').length!==1||s.some(x=>x.Status!=='Duplicate'&&(x.Status!=='Parsed'||x.Copy!=='Current'))||
+    const multiple=s.filter(x=>x.Status!=='Duplicate').length!==1||s.some(x=>!['Parsed','Duplicate'].includes(x.Status))||!s.some(x=>x.Verified&&x.Copy==='Current')||
       new Set(files.values()).size>1;
     for(const [i,x] of settings.entries()){
       if(typeof x?.File!=='string'||x.File!==settings[0].File||typeof x.SourceHash!=='string'||!/^[a-f0-9]{64}$/i.test(x.SourceHash)||
@@ -43,7 +43,7 @@
       const key=identity(x.Key,x.Setting);
       names.set(key,names.has(key)?0:i+1);
     }
-    const used=s.map(()=>({n:0,clipped:0,warnings:0,first:0}));
+    const used=s.map(()=>({n:0,markers:0,clipped:0,warnings:0,first:0}));
     let p=null;
     for(const x of rows){
       const o=x.Store==='Additional',file=s[x.SourceId-1];
@@ -62,6 +62,8 @@
       }else if(x.Value!==null||x.State!=='Clipped'&&(x.Name===null?x.State!=='Withheld':!num&&!other?x.State!=='Unsupported':
           !['Empty','Unset'].includes(x.State)&&(num?!['Invalid','Conflict'].includes(x.State):x.State!=='Withheld')))return false;
       const u=used[x.SourceId-1];
+      if((!p||p.SourceId!==x.SourceId||p.StoreLine!==x.StoreLine)&&x.StoreLine!==x.KeyLine)u.markers++;
+      if((!p||p.SourceId!==x.SourceId||p.KeyLine!==x.KeyLine)&&x.KeyLine!==x.Line)u.markers++;
       u.n++;
       if(x.State==='Clipped')u.clipped++;
       if(['Conflict','Invalid','Unsupported','Clipped'].includes(x.State)){u.first||=x.Line;u.warnings++;}
@@ -88,8 +90,15 @@
       }
       if(comparison!==x.Comparison||index!==x.SettingIndex||effective!==x.Effective)return false;
     }
-    return s.every((f,i)=>f.Attempts===used[i].n&&f.WarningLines===used[i].warnings&&f.FirstWarning===used[i].first&&
-      f.LongLines>=used[i].clipped&&f.Lines>=used[i].n+f.Ignored&&!f.ContextOmitted);
+    let lines=0,prefix=0;
+    return s.every((f,i)=>{
+      const u=used[i];
+      lines+=f.Lines;prefix+=u.n;
+      return f.Attempts===u.n&&f.WarningLines===u.warnings&&f.FirstWarning===u.first&&
+        f.LongLines>=u.clipped&&f.Malformed<=f.Ignored&&f.Lines>=u.n+f.Ignored+u.markers&&!f.ContextOmitted&&
+        (f.Status!=='Sampled'?f.Limit===null:(f.Limit==='Member line limit'&&f.Lines===125000||
+          f.Limit==='Combined line limit'&&lines===250000||f.Limit==='Index size limit'&&prefix===50000));
+    });
   }
   function registrySummary(rows){
     const grouped=new Map();

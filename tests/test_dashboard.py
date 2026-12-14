@@ -1075,7 +1075,11 @@ def insights(page, root):
         old["SupportBundle"]["Registry"]["Values"][i][k]=v
         page.locator("#files").set_input_files({"name":"altered.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid registry index")
-    for item in ("source","issues","hash","path","removed","limit"):
+    for version in ("archive","current","backup"):
+        page.reload()
+        page.locator("#files").set_input_files(str(root / ("registry-"+version+".json")))
+        expect(page.get_by_label("Active report",exact=True)).to_be_visible()
+    for item in ("source","issues","hash","path","removed","limit","broken","markers","hive","budget"):
         page.reload()
         old=json.loads((root / "registry.json").read_text(encoding="utf-8-sig"))
         new=old["SupportBundle"]["Registry"]
@@ -1085,6 +1089,13 @@ def insights(page, root):
         if item=="path": old["CABIntelligence"]["Settings"][0]["File"]="other"
         if item=="removed": new["Values"].pop()
         if item=="limit": new["Sources"][0]["LongLines"]=0
+        if item=="broken": new["Sources"][0]["Malformed"]=new["Sources"][0]["Lines"]-1
+        if item=="markers": new["Sources"][0]["Ignored"]=new["Sources"][0]["Lines"]-new["Sources"][0]["Attempts"]
+        if item=="hive": new["Values"][-2]["Key"]=r"Software\Demo"
+        if item=="budget":
+            new["Sources"][0].update(Status="Sampled",Limit="Combined line limit")
+            for x in new["Values"]:
+                if x["Comparison"] not in ("Hidden","Outside policy"): x.update(Comparison="Multiple logs",SettingIndex=None,Effective=None)
         page.locator("#files").set_input_files({"name":"altered.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid registry index")
     page.goto((root / "service-logs.html").as_uri())

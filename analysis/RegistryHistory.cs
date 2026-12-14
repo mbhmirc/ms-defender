@@ -39,11 +39,8 @@ namespace DefenderEvidence
             foreach (char c in text) if (c<32 || c>126) return false;
             return true;
         }
-        static bool Hive(string path)
-        {
-            return path.StartsWith(@"HKEY_LOCAL_MACHINE\",StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith(@"HKEY_CURRENT_USER\",StringComparison.OrdinalIgnoreCase);
-        }
+        static readonly Regex absolute=Pattern(@"^(?:HKEY_|HK(?:LM|CU|CR|CC|U|PD|DD)(?:$|\\|:)|\\)");
+        static bool Hive(string path) {return absolute.IsMatch(path);}
         static bool KeyAllowed(string path,bool outside)
         {
             if (!Ascii(path) || Hive(path)!=outside) return false;
@@ -115,7 +112,7 @@ namespace DefenderEvidence
             {
                 End();source.Ignored++;return;
             }
-            if (text.StartsWith("Current configuration",StringComparison.OrdinalIgnoreCase))
+            if (!Indented && text.StartsWith("Current configuration",StringComparison.OrdinalIgnoreCase))
             {
                 End();
                 var header=location.Match(text);
@@ -125,12 +122,12 @@ namespace DefenderEvidence
                         { store=known;storeLine=Line;return; }
                 source.Ignored++;return;
             }
-            if (text.StartsWith("Windows Setup keys from ",StringComparison.OrdinalIgnoreCase))
+            if (!Indented && text.StartsWith("Windows Setup keys from ",StringComparison.OrdinalIgnoreCase))
             {
                 End();store=Outside;storeLine=Line;return;
             }
             bool inline=false;
-            if (text.StartsWith("[",StringComparison.Ordinal))
+            if (!Indented && text.StartsWith("[",StringComparison.Ordinal))
             {
                 key=null;keyLine=0;
                 int close=text.IndexOf(']');

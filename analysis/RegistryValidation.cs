@@ -24,13 +24,14 @@ namespace DefenderEvidence
             var duplicate=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var observed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var hashes=new HashSet<string>(StringComparer.Ordinal);
-            bool multiple=false;
+            bool multiple=false,current=false;
             foreach (var s in sources)
             {
+                if (s.Verified && s.Copy=="Current") current=true;
                 if (s.Status=="Duplicate") continue;
-                if (s.Status!="Parsed" || s.Copy!="Current" || !hashes.Add(s.Sha256)) multiple=true;
+                if (s.Status!="Parsed" || !hashes.Add(s.Sha256)) multiple=true;
             }
-            if (hashes.Count!=1) multiple=true;
+            if (!current || hashes.Count!=1) multiple=true;
             var files=SavedLog.Members(bundle,"Defender state",@"MPSupportEffectiveConfig\.json");
             if (new HashSet<string>(files.Values,StringComparer.Ordinal).Count>1) multiple=true;
             object[] settings=new object[0];
@@ -113,6 +114,7 @@ namespace DefenderEvidence
             SavedLog.BindAll(sources,report,"Defender state",pattern);
             var rows=SavedLog.Rows<RegistryEntry>(data,"Values",Maximum);
             var used=new int[sources.Length];
+            var markers=new int[sources.Length];
             var clipped=new int[sources.Length];
             var warnings=new int[sources.Length];
             var first=new int[sources.Length];
@@ -136,6 +138,10 @@ namespace DefenderEvidence
                 Check((row.Key==null || KeyAllowed(row.Key,row.Store==Outside)) &&
                     (row.Name==null || (row.Key!=null && NameAllowed(row.Name,row.Key))),"label");
                 VerifyState(row);
+                if ((prev==null || prev.SourceId!=row.SourceId || row.StoreLine!=prev.StoreLine) &&
+                    row.StoreLine!=row.KeyLine) markers[i]++;
+                if ((prev==null || prev.SourceId!=row.SourceId || row.KeyLine!=prev.KeyLine) &&
+                    row.KeyLine!=row.Line) markers[i]++;
                 used[i]++;
                 if (row.State=="Clipped") clipped[i]++;
                 if (row.State=="Invalid" || row.State=="Conflict" || row.State=="Clipped" || row.State=="Unsupported")
@@ -144,11 +150,18 @@ namespace DefenderEvidence
                 }
                 prev=row;
             }
+            int prefix=0,lines=0;
             for (int i=0;i<sources.Length;i++)
             {
                 var s=sources[i];
-                Check(s.Attempts==used[i] && clipped[i]<=s.LongLines && s.Lines>=used[i]+s.Ignored && s.ContextOmitted==0 &&
+                lines+=s.Lines;prefix+=used[i];
+                Check(s.Attempts==used[i] && clipped[i]<=s.LongLines && s.Malformed<=s.Ignored &&
+                    s.Lines>=used[i]+s.Ignored+markers[i] && s.ContextOmitted==0 &&
                     s.WarningLines==warnings[i] && s.FirstWarning==first[i],"counts");
+                Check(s.Status!="Sampled"?s.Limit==null:
+                    (s.Limit=="Member line limit" && s.Lines==PerFile ||
+                     s.Limit=="Combined line limit" && lines==Total ||
+                     s.Limit=="Index size limit" && prefix==Maximum),"sampling");
             }
             Compare(rows,sources,SavedLog.Value(report,"CABIntelligence") as PSObject,SavedLog.Value(report,"SupportBundle") as PSObject,true);
         }
