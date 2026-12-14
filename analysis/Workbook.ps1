@@ -96,7 +96,7 @@ function Export-MsDefenderWorkbook {
         EngineTime=@('Status','Source','Cores','SpanMs','KernelMs','UserMs','TotalMs','HostPercent')
         WatchSummary=@('BaseUtc','RecordSeconds','Windows','Samples','Series','Measurements','DuplicateSources','DuplicateSamples','MissingLabels','CadenceSeconds','ThresholdPct','AverageMinutes','HighSamples','Episodes','InsufficientSamples','ScanTicks','ListedTicks','AmsiTicks','CoveredTicks','OverlapTicks','GapTicks','MeanCpu','PeakCpu')
         WatchSources=@('Id','Kind','Sha256','Bytes','Rows','Copies')
-        WatchWindows=@('Id','SourceId','StartUtc','EndUtc','OffsetTicks','SpanTicks','RecordSeconds','ScanTicks','ListedTicks','CollectorTicks','CpuSamples','MeanCpu','PeakCpu','DuplicateStartWarnings','TraceBytes','TraceHash')
+        WatchWindows=@('Id','SourceId','StartUtc','EndUtc','OffsetTicks','SpanTicks','RecordSeconds','ScanTicks','ListedTicks','CollectorTicks','CpuSamples','MeanCpu','PeakCpu','DuplicateStartWarnings','TraceBytes','TraceHash','CpuStatus','CpuDrops','CpuTailTicks')
         WatchSeries=@('Id','Category','Item','WindowsSeen','Count','TotalTicks','PeakTicks')
         WatchMeasurements=@('SeriesId','WindowId','Count','TotalTicks','PeakTicks')
         WatchSamples=@('OffsetTicks','CpuPct','WindowSamples','SpanTicks','RollingPct','State')

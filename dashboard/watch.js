@@ -95,7 +95,7 @@
     const cpu=watchCpuIndex(h.Samples),all=cpu(0,limit);
     if(!close(s.MeanCpu,all.mean)||!close(s.PeakCpu,all.peak)||s.Episodes!==episodes||s.HighSamples!==high||
       s.InsufficientSamples!==sparse) return false;
-    const listed=new Array(s.Windows).fill(0),remaining=[];
+    const listed=new Array(s.Windows).fill(0),remaining=[],traces=new Set();
     let first=-1,last=-1,sharedEnd=-1,overlap=0,covered=0,record=0,scan=0;
     prev=-1;
     for(const [i,w] of h.Windows.entries()) {
@@ -104,13 +104,20 @@
         !uint(w.OffsetTicks,limit)||w.OffsetTicks<=prev||!uint(w.SpanTicks,day,1)) return false;
       if(w.TraceHash!=null||w.TraceBytes!=null||w.DuplicateStartWarnings!=null) {
         if(!uint(w.TraceBytes,2147483648,1)||!uint(w.DuplicateStartWarnings,2147483647)||
-          (red?w.TraceHash!=null:typeof w.TraceHash!=='string'||!/^[A-F0-9]{64}$/.test(w.TraceHash))) return false;
+          (red?w.TraceHash!=null:typeof w.TraceHash!=='string'||!/^[A-F0-9]{64}$/.test(w.TraceHash)||traces.has(w.TraceHash))) return false;
+        if(!red) traces.add(w.TraceHash);
       }
       remaining.push(pending[w.SourceId-1]);pending[w.SourceId-1]=null;
       const start=w.OffsetTicks,end=start+w.SpanTicks;
       if(end>limit||(red?w.StartUtc!==null||w.EndUtc!==null:clock(w.StartUtc)!==start||clock(w.EndUtc)!==end)) return false;
       if(!i) first=last=start;
       const common=Math.max(0,Math.min(last,end)-start),range=cpu(start,end);
+      if(w.CpuStatus!=null||w.CpuDrops!=null||w.CpuTailTicks!=null) {
+        if(w.TraceBytes==null||!uint(w.CpuDrops,200000)||
+          !['Running','Stopped','Budget exhausted','Disabled'].includes(w.CpuStatus)) return false;
+        const tail=range.count?end-h.Samples[range.hi-1].OffsetTicks:w.SpanTicks;
+        if(w.CpuStatus==='Disabled'?(w.CpuDrops!==0||w.CpuTailTicks!=null):tail!==w.CpuTailTicks) return false;
+      }
       if(range.count!==w.CpuSamples||!close(w.MeanCpu,range.mean)||!close(w.PeakCpu,range.peak)) return false;
       covered+=w.SpanTicks-common;
       overlap+=Math.max(0,start+common-Math.max(start,sharedEnd));
@@ -450,6 +457,10 @@
         el('div','line',hint(labelTime(lo)),hint(labelTime(hi))));
       summary.replaceChildren(hint((selectedId?'Window #'+selectedId+' · ':'')+'CPU statistics cover the selected range. Rolling averages retain prior history. Presets end at the last recording.'));
       message.replaceChildren();
+      if(windows.some(w=>w.CpuStatus==='Budget exhausted'))
+        message.append(notice('CPU sample limit reached. Later activity is unobserved. See the time after the last sample in each window.'));
+      const drops=windows.reduce((a,w)=>a+(w.CpuDrops||0),0);
+      if(drops) message.append(notice('Unavailable CPU readings omitted · '+fmt(drops)+'. Gaps can prevent a pressure decision.'));
       if(warnings) message.append(notice(fmt(warnings)+(warnings===1?' duplicate start warning':' duplicate start warnings')+
         ' in this history. Windows dropped scan events. Coverage may be incomplete.'));
       if(s.OverlapTicks) message.append(notice('Overlapping windows in this history account for '+watchSeconds(s.OverlapTicks)+'. Shared time can appear in more than one recording.'));
@@ -459,9 +470,11 @@
       windowTable=grid('Recording windows',selected,[
         col('Window','Id',id=>button('#'+id,()=>focus(windows[id-1]),'link'),true),col('Start',w=>labelTime(w.OffsetTicks)),
         col('End',w=>labelTime(w.OffsetTicks+w.SpanTicks)),numCol('Recorded (s)','RecordSeconds'),watchDuration('Scan time','ScanTicks'),
-        watchDuration('Listed paths','ListedTicks'),watchDuration('Collector','CollectorTicks'),pctCol('CPU mean','MeanCpu'),
+        watchDuration('Listed paths','ListedTicks'),watchDuration('Projection','CollectorTicks'),pctCol('CPU mean','MeanCpu'),
         pctCol('CPU peak','PeakCpu'),numCol('Samples','CpuSamples'),numCol('Source','SourceId'),
         ...(native.length?[numCol('Duplicate warnings','DuplicateStartWarnings'),numCol('Trace bytes','TraceBytes')]:[]),
+        ...(native.some(w=>w.CpuStatus!=null)?[col('Sampler','CpuStatus'),numCol('Omitted','CpuDrops'),
+          col('After last sample',w=>w.CpuTailTicks==null?null:w.CpuTailTicks/watchSecond,v=>v==null?'—':fmt(v,7)+' s',true,'','After last sample (s)')]:[]),
         ...(native.length&&!r.ReportMetadata.Redacted?[col('Trace SHA-256','TraceHash',null,false,'path')]:[])],
         {sub:'Select a window number to focus. CPU includes the full reported envelope.',blank:'No recording intersects this range.'});
       capture.replaceChildren(windowTable);

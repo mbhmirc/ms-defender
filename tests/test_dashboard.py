@@ -1593,14 +1593,20 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("2 duplicate start warnings")
     expect(page.locator("main")).to_contain_text("Windows recording")
     expect(page.get_by_role("table",name="Recording windows",exact=True)).to_contain_text("BBBBBBBBBB")
-    for mode in ("hash","trace","warnings"):
+    for mode in ("hash","trace","warnings","repeat","status","tail"):
         bad=json.loads((root / "watch-recorded.json").read_text(encoding="utf-8-sig"))
         item=bad["WatchHistory"]["Windows"][0]
         if mode=="hash": item["TraceHash"]="not a digest"
         if mode=="trace": item["TraceBytes"]=0
         if mode=="warnings": item["DuplicateStartWarnings"]=-1
+        if mode=="repeat": item["TraceHash"]=bad["WatchHistory"]["Windows"][1]["TraceHash"]
+        if mode=="status": item["CpuStatus"]="Forged"
+        if mode=="tail": item["CpuTailTicks"]=3
         page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid scan history")
+    page.goto((root / "watch-budget.html").as_uri())
+    expect(page.locator("main")).to_contain_text("CPU sample limit reached")
+    expect(page.get_by_role("table",name="Recording windows",exact=True)).to_contain_text("Budget exhausted")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

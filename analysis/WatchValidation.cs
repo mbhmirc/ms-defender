@@ -30,7 +30,8 @@ namespace DefenderEvidence
                 if (f.FieldType.IsArray) continue;
                 string key=f.Name;
                 object expected=f.GetValue(model);
-                if (model is WatchWindow && (key=="TraceHash" || key=="TraceBytes" || key=="DuplicateStartWarnings") &&
+                if (model is WatchWindow && (key=="TraceHash" || key=="TraceBytes" || key=="DuplicateStartWarnings" ||
+                    key=="CpuStatus" || key=="CpuDrops" || key=="CpuTailTicks") &&
                     expected==null && saved.Properties[key]==null) continue;
                 if (expected==null)
                 {
@@ -86,6 +87,11 @@ namespace DefenderEvidence
                     w.TraceHash=Fields.Str(r,"TraceHash",64,false);
                     w.TraceBytes=Fields.Integer(r,"TraceBytes",2147483648L);
                     w.DuplicateStartWarnings=Number(r,"DuplicateStartWarnings");
+                    if (r.Properties["CpuStatus"]!=null && Fields.Get(r,"CpuStatus")!=null)
+                    {
+                        w.CpuStatus=Fields.Str(r,"CpuStatus",32,false);
+                        w.CpuDrops=Number(r,"CpuDrops");
+                    }
                 }
             }
             int budget=MaxMeasures;

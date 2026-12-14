@@ -119,5 +119,84 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
     $report.ReportMetadata|Add-Member NoteProperty NextUpdateSeconds 180
     Write-DefenderDashboard -Reports @($report) -OutputPath (Join-Path $Root 'watch-preview.html') -LiveRefreshSeconds 12 -Force|Out-Null
     [IO.File]::Copy($json,(Join-Path $Root 'watch-recorded.json'),$true)
+    foreach ($matchLength in $true,$false) {
+        $repeat=Read-DefenderReport $json
+        $repeat.WatchHistory.Windows[1].TraceHash=$repeat.WatchHistory.Windows[0].TraceHash
+        if ($matchLength) { $repeat.WatchHistory.Windows[1].TraceBytes=$repeat.WatchHistory.Windows[0].TraceBytes }
+        Reject-Recorded "repeated source trace even with matching size $matchLength" {ConvertFrom-DefenderReportJson ($repeat|ConvertTo-Json -Depth 25 -Compress) 'duplicate'}
+    }
+    # Force a known budget exhaustion without creating a real CPU sampler.
+    $fake=[pscustomobject]@{Queue=[Collections.Concurrent.ConcurrentQueue[string]]::new();Lines=0;Dropped=0
+        Closed=$true;State=@{BudgetHit=$true};Warned=$false}
+    $fake.Queue.Enqueue($line)
+    $fake.Queue.Enqueue('')
+    $folderBase=[IO.Directory]::CreateDirectory((Join-Path $Folder 'partial')).FullName
+    $first=[IO.Directory]::CreateDirectory((Join-Path $folderBase 'windows')).FullName
+    $cpu=[IO.Directory]::CreateDirectory((Join-Path $folderBase 'cpu')).FullName
+    # The test accepts synthetic fixtures in the checkout. Live checks below
+    # exercise the production output guard before switching to test paths.
+    if ($env:OS -eq 'Windows_NT') {
+        Reject-Recorded 'checkout for live output' { Write-RecordedText $script:RepositoryRoot 'never.json' '{}' }
+        Reject-Recorded 'remote output for live recording' { Write-RecordedText '\\example.invalid\evidence' 'never.json' '{}' }
+    }
+    $scriptRoot=$script:RepositoryRoot
+    try {
+        $script:RepositoryRoot=Join-Path $Folder 'test-blocked'
+        $batch=[DefenderEvidence.WatchHistory+Builder]::new()
+        $observed=@(Save-RecordedCpuSamples $fake $batch $cpu '001' 3>&1)
+        Check-Recorded ($fake.Dropped -eq 1 -and $fake.Lines -eq 1 -and $fake.Warned -and
+            @($observed|Where-Object {$_ -is [Management.Automation.WarningRecord]}).Count -eq 1) 'signal a final exhausted worker'
+        $one=New-RecordedWatchWindow -Native $raw @argsWindow
+        Add-RecordedCpuStatus $one $fake 0
+        $null=Write-RecordedText $first '001.json' ($one|ConvertTo-Json -Depth 15 -Compress) -Builder $batch
+        $review=$batch.Finish(5,5,5)
+        Check-Recorded ($review.Windows[0].CpuStatus -eq 'Budget exhausted' -and $review.Windows[0].CpuDrops -eq 1 -and
+            $review.Windows[0].CpuTailTicks -eq 350000000) 'persist unavailable time and reading loss separately'
+        $fixture=New-RecordedHistoryReport $review 'Budget test'
+        Write-DefenderDashboard -Reports @($fixture) -OutputPath (Join-Path $Root 'watch-budget.html') -Force | Out-Null
+        $before=[IO.File]::ReadAllText((Join-Path $first '001.json'))
+        Reject-Recorded 'interrupted window JSON' {Write-RecordedText $first '002.json' '{"schema":' -Builder $batch}
+        Reject-Recorded 'interrupted CPU journal' {Write-RecordedText $cpu '002.jsonl' '{"t":' -Builder $batch -Journal}
+        Reject-Recorded 'existing window' {Write-RecordedText $first '001.json' '{}' }
+        [IO.File]::WriteAllText((Join-Path $first 'interrupted.tmp'),'{"schema":',$utf)
+        Check-Recorded ($before -ceq [IO.File]::ReadAllText((Join-Path $first '001.json')) -and
+            -not (Test-Path -LiteralPath (Join-Path $first '002.json')) -and
+            -not (Test-Path -LiteralPath (Join-Path $cpu '002.jsonl'))) 'no partial inputs published'
+        $old=Import-MsDefenderWatchHistory -DataDirectory $folderBase -OutputPath $Folder
+        $recovered=Read-DefenderReport $old.JsonReport
+        Check-Recorded ($recovered.WatchHistory.Summary.Windows -eq 1 -and $recovered.WatchHistory.Summary.Samples -eq 1 -and
+            $recovered.WatchHistory.Windows[0].CpuStatus -eq 'Budget exhausted') 'recover the last complete observation'
+        $again=New-RecordedWatchWindow -Native $raw @options
+        $again.traceHash=$one.traceHash
+        $fresh=[DefenderEvidence.WatchHistory+Builder]::new()
+        $fresh.Read((Join-Path $first '001.json'),$false)
+        Reject-Recorded 'duplicate ETL during collection' { Write-RecordedText $first '003.json' ($again|ConvertTo-Json -Depth 15 -Compress) -Builder $fresh }
+        Check-Recorded (-not (Test-Path -LiteralPath (Join-Path $first '003.json'))) 'invalid source kept outside committed windows'
+        foreach ($case in 'journal date','future window','scan sum','category count','category ticks') {
+            $fresh=[DefenderEvidence.WatchHistory+Builder]::new()
+            $fresh.Read((Join-Path $first '001.json'),$false)
+            $candidate=New-RecordedWatchWindow -Native $raw @options
+            switch ($case) {
+                'journal date' {
+                    Reject-Recorded $case {Write-RecordedText $cpu '004.jsonl' '{"t":"2024-01-03T10:00:00Z","pct":2}' -Builder $fresh -Journal}
+                    Check-Recorded (-not (Test-Path -LiteralPath (Join-Path $cpu '004.jsonl'))) 'no orphan out-of-span readings'
+                }
+                'future window' {
+                    $candidate.start=$start.AddDays(366).ToString('o')
+                    $candidate.end=$start.AddDays(366).AddSeconds(30).ToString('o')
+                }
+                'scan sum' { $candidate.totalScanSeconds=900719925.4740991d }
+                'category count' { $candidate.files[0].count=9007199254740991L }
+                'category ticks' {
+                    $candidate.files[0].seconds=900719925.4740991d
+                    $candidate.files[0].maxSeconds=900719925.4740991d
+                }
+            }
+            if ($case -ne 'journal date') {
+                Reject-Recorded $case {Write-RecordedText $first '004.json' ($candidate|ConvertTo-Json -Depth 15 -Compress) -Builder $fresh}
+                Check-Recorded (-not (Test-Path -LiteralPath (Join-Path $first '004.json'))) "no invalid $case published"
+            }
+        }
+    } finally { $script:RepositoryRoot=$scriptRoot }
     Write-Host "[PASS] $($checks.Count) recording, preview and clock checks."
 } $dir $OutputRoot

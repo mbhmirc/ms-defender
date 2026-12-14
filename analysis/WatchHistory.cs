@@ -21,7 +21,9 @@ namespace DefenderEvidence
         public int Id,SourceId,RecordSeconds,CpuSamples;
         public string StartUtc,EndUtc,TraceHash;
         public long? TraceBytes;
-        public int? DuplicateStartWarnings;
+        public int? DuplicateStartWarnings,CpuDrops;
+        public string CpuStatus;
+        public long? CpuTailTicks;
         internal WatchWindow Copy() { return (WatchWindow)MemberwiseClone(); }
         public long OffsetTicks,SpanTicks,ScanTicks,ListedTicks,CollectorTicks;
         public double? MeanCpu,PeakCpu;
@@ -108,6 +110,22 @@ namespace DefenderEvidence
             foreach (char c in name) if (c<32) throw Bad("label");
             return name;
         }
+        static void ValidateTrace(WatchWindow w,HashSet<string> traces)
+        {
+            if (w.TraceHash!=null || w.TraceBytes.HasValue || w.DuplicateStartWarnings.HasValue)
+            {
+                if (w.TraceHash==null || !traces.Add(w.TraceHash) || w.TraceHash.Length!=64 || !w.TraceBytes.HasValue ||
+                    w.TraceBytes.Value<=0 || w.TraceBytes.Value>2147483648L ||
+                    !w.DuplicateStartWarnings.HasValue || w.DuplicateStartWarnings.Value<0) throw Bad("trace evidence");
+                foreach (char c in w.TraceHash) if ((c<'0'||c>'9')&&(c<'A'||c>'F')) throw Bad("trace digest");
+            }
+            if (w.CpuStatus!=null || w.CpuDrops.HasValue)
+            {
+                if (w.TraceHash==null || !w.CpuDrops.HasValue || w.CpuDrops<0 || w.CpuDrops>MaxSamples ||
+                    (w.CpuStatus!="Running" && w.CpuStatus!="Stopped" && w.CpuStatus!="Budget exhausted" &&
+                    !(w.CpuStatus=="Disabled" && w.CpuDrops==0))) throw Bad("sampler coverage");
+            }
+        }
         static void CheckMeasurement(long count,long ticks,long peak)
         {
             if (count<=0 || count>MaxNumber || ticks<0 || ticks>MaxNumber || peak<0 || peak>ticks ||
@@ -159,13 +177,24 @@ namespace DefenderEvidence
         {
             readonly List<WatchSource> sources=new List<WatchSource>();
             readonly Dictionary<string,WatchSource> byHash=new Dictionary<string,WatchSource>(StringComparer.Ordinal);
+            readonly HashSet<string> traces=new HashSet<string>(StringComparer.Ordinal);
+            readonly HashSet<long> starts=new HashSet<long>();
             readonly List<WatchWindow> windows=new List<WatchWindow>();
             readonly SortedDictionary<long,int> cpu=new SortedDictionary<long,int>();
             readonly List<Parts> series=new List<Parts>();
             readonly Dictionary<string,Parts> byKey=new Dictionary<string,Parts>(StringComparer.Ordinal);
             readonly char[] block=new char[32768];
-            long bytes,labels;
+            readonly long[] counts=new long[4],totals=new long[4];
+            long bytes,labels,rootTicks,earliest=long.MaxValue,latest;
             int rows,files,sampleRows;
+            // A live writer publishes the source immediately after Read.
+            // Check cumulative limits here too, before that publication.
+            void CheckClock(long value)
+            {
+                earliest=Math.Min(value,earliest);
+                latest=Math.Max(value,latest);
+                if (latest-earliest>MaxTime) throw Bad("combined time range");
+            }
             public void Read(string path,bool journal)
             {
                 if (++files>MaxSources) throw Bad("source count");
@@ -209,6 +238,7 @@ namespace DefenderEvidence
                         if (++sampleRows>2*MaxSamples) throw Bad("CPU source rows");
                         var row=new FeedDocument(new StringReader(line.ToString()),block).Descriptor();
                         long tick=Clock(row.Text("t"));
+                        CheckClock(tick);
                         int value=(int)Units(row,"pct",2,10000),prior;
                         if (cpu.TryGetValue(tick,out prior) && prior!=value) throw Bad("conflicting CPU samples");
                         cpu[tick]=value;
@@ -233,6 +263,17 @@ namespace DefenderEvidence
                     window.TraceBytes=Units(row,"traceBytes",0,2147483648L);
                     window.DuplicateStartWarnings=row.CountOf("duplicateStartWarnings");
                 }
+                if (row.ContainsKey("cpuStatus") || row.ContainsKey("cpuDrops"))
+                {
+                    window.CpuStatus=row.Text("cpuStatus");
+                    window.CpuDrops=row.CountOf("cpuDrops");
+                }
+                ValidateTrace(window,traces);
+                if (!starts.Add(start) || end<=start || end-start>TimeSpan.TicksPerDay ||
+                    window.RecordSeconds<1 || window.RecordSeconds>3600) throw Bad("window bounds or duplicate start");
+                CheckClock(start);
+                CheckClock(end);
+                rootTicks=Add(rootTicks,window.ScanTicks);
                 windows.Add(window);
                 for (int t=0;t<Names.Length;t++)
                 {
@@ -262,6 +303,9 @@ namespace DefenderEvidence
                 }
                 long count=Units(row,"count",0,MaxNumber),ticks=Units(row,"seconds",7,MaxNumber),peak=Units(row,"maxSeconds",7,MaxNumber);
                 CheckMeasurement(count,ticks,peak);
+                if (src.Rows>=65536) throw Bad("window rows");
+                counts[t]=Add(counts[t],count);
+                totals[t]=Add(totals[t],ticks);
                 parts.Ids.Add(id); parts.Counts.Add(count); parts.Totals.Add(ticks); parts.Peaks.Add(peak);
                 src.Rows++;
             }
@@ -310,6 +354,7 @@ namespace DefenderEvidence
             int[] used=new int[Sources.Length];
             bool[] assigned=new bool[Sources.Length];
             var hashes=new HashSet<string>(StringComparer.Ordinal);
+            var traces=new HashSet<string>(StringComparer.Ordinal);
             for (int i=0;i<Sources.Length;i++)
             {
                 var src=Sources[i];
@@ -338,16 +383,11 @@ namespace DefenderEvidence
                 if (w.Id!=i+1 || index<0 || index>=assigned.Length || assigned[index] || start<=previous || end<=start ||
                     end>MaxTime || end-start>TimeSpan.TicksPerDay || w.RecordSeconds<1 || w.RecordSeconds>3600 ||
                     w.CollectorTicks<0 || w.CollectorTicks>TimeSpan.TicksPerDay) throw Bad("window bounds or duplicate start");
-                if (w.TraceHash!=null || w.TraceBytes.HasValue || w.DuplicateStartWarnings.HasValue)
-                {
-                    if (w.TraceHash==null || w.TraceHash.Length!=64 || !w.TraceBytes.HasValue ||
-                        w.TraceBytes.Value<=0 || w.TraceBytes.Value>2147483648L ||
-                        !w.DuplicateStartWarnings.HasValue || w.DuplicateStartWarnings.Value<0) throw Bad("trace evidence");
-                    foreach (char c in w.TraceHash) if ((c<'0'||c>'9')&&(c<'A'||c>'F')) throw Bad("trace digest");
-                }
+                ValidateTrace(w,traces);
                 assigned[index]=true;
                 if (i==0) first=last=start;
                 w.OffsetTicks=previous=start; w.SpanTicks=end-start;
+                if (w.CpuStatus!=null && w.CpuStatus!="Disabled") w.CpuTailTicks=w.SpanTicks;
                 long overlap=Math.Max(0,Math.Min(end,last)-start);
                 s.RecordSeconds+=w.RecordSeconds;
                 s.CoveredTicks+=w.SpanTicks-overlap;
@@ -460,6 +500,7 @@ namespace DefenderEvidence
                 int lo=Bound(w.OffsetTicks,false),hi=Bound(w.OffsetTicks+w.SpanTicks,true);
                 w.CpuSamples=hi-lo;
                 if (hi==lo) continue;
+                if (w.CpuTailTicks.HasValue) w.CpuTailTicks=w.OffsetTicks+w.SpanTicks-Samples[hi-1].OffsetTicks;
                 w.MeanCpu=(sums[hi]-sums[lo])/(100.0*(hi-lo));
                 int peak=0;
                 for (lo+=n,hi+=n;lo<hi;lo/=2,hi/=2)

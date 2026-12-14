@@ -121,9 +121,10 @@ function Start-RecordedCpuSession([int]$CadenceSeconds) {
     $cancel=[Threading.ManualResetEventSlim]::new($false)
     $ready=[Threading.ManualResetEventSlim]::new($false)
     $queue=[Collections.Concurrent.ConcurrentQueue[string]]::new()
+    $state=[hashtable]::Synchronized(@{BudgetHit=$false})
     $shell=[powershell]::Create()
     $worker={
-        param($EngineScript,$HistoryScript,$Queue,$Cancel,$Ready,$Cadence)
+        param($EngineScript,$HistoryScript,$Queue,$Cancel,$Ready,$Cadence,$State)
         $ErrorActionPreference='Stop'
         try {
             . $EngineScript
@@ -145,14 +146,15 @@ function Start-RecordedCpuSession([int]$CadenceSeconds) {
                 $last=$now
                 if ($next -le $timer.ElapsedMilliseconds) { $next=$timer.ElapsedMilliseconds+$tick }
             }
+            if ($n -eq 200000) { $State.BudgetHit=$true }
         } finally { $Ready.Set() }
     }
     try {
         $null=$shell.AddScript($worker.ToString()).AddArgument((Join-Path $PSScriptRoot 'EngineTime.ps1')).AddArgument(
-            (Join-Path $PSScriptRoot 'WatchRecording.ps1')).AddArgument($queue).AddArgument($cancel).AddArgument($ready).AddArgument($CadenceSeconds)
+            (Join-Path $PSScriptRoot 'WatchRecording.ps1')).AddArgument($queue).AddArgument($cancel).AddArgument($ready).AddArgument($CadenceSeconds).AddArgument($state)
         $async=$shell.BeginInvoke()
         if (-not $ready.Wait(12000) -or $async.IsCompleted) { throw 'Unable to start the local CPU sampler.' }
-        [pscustomobject]@{Queue=$queue;Cancel=$cancel;Shell=$shell;Async=$async;Ready=$ready;Dropped=0;Lines=0;Closed=$false}
+        [pscustomobject]@{Queue=$queue;Cancel=$cancel;Shell=$shell;Async=$async;Ready=$ready;Dropped=0;Lines=0;Closed=$false;State=$state;Warned=$false}
     } catch {
         $cancel.Set()
         try { $shell.Dispose() } finally { $cancel.Dispose();$ready.Dispose() }
@@ -172,21 +174,54 @@ function Stop-RecordedCpuSession($Session) {
     }
 }
 
-function Write-RecordedText([string]$Folder,[string]$FileName,[string]$Text) {
-    # Never overwrite an earlier observation. Confirm the parent again
-    # after blocking calls and before writing private observations.
+function Write-RecordedText {
+    param([string]$Folder,[string]$FileName,[string]$Text,$Builder,[switch]$Journal)
+    # A crash can leave a .tmp file, never a partial .json or .jsonl input.
+    # Publish a closed, checked file only by a same-directory, no-clobber move.
     $checked=Resolve-ValidationOutput $Folder $script:RepositoryRoot
-    $path=Join-Path $checked $FileName
-    $file=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    if ($FileName -cnotmatch '\A(?:[0-9]+\.jsonl?|history\.json)\z') {throw 'Expected a recording file name.'}
+    $dest=Join-Path $checked $FileName
+    if ([IO.File]::Exists($dest)) { throw 'Refusing to overwrite an existing observation.' }
+    $stage=Join-Path $checked ([guid]::NewGuid().ToString('N')+'.tmp')
+    $file=[IO.File]::Open($stage,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    $published=$false
     try {
-        $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($Text)
-        $file.Write($bytes,0,$bytes.Length)
-    } finally { $file.Dispose() }
-    Resolve-LocalEvidencePath -Path $path -InputFile
+        try {
+            $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($Text)
+            $file.Write($bytes,0,$bytes.Length)
+            $file.Flush($true)
+        } finally { $file.Dispose() }
+        $null=Resolve-LocalEvidencePath -Path $stage -InputFile
+        if ($Builder) { $Builder.Read($stage,$Journal.IsPresent) }
+        $null=Resolve-ValidationOutput $checked $script:RepositoryRoot
+        [IO.File]::Move($stage,$dest)
+        $published=$true
+        $dest
+    } finally {
+        if (-not $published -and [IO.File]::Exists($stage)) {
+            $null=Resolve-ValidationOutput $checked $script:RepositoryRoot
+            $null=Resolve-LocalEvidencePath $stage -InputFile
+            Remove-Item -LiteralPath $stage -ErrorAction Stop
+        }
+    }
+}
+
+function Add-RecordedCpuStatus($Entry,$Session,[int]$PreviousDrops) {
+    $state=if (-not $Session) {'Disabled'}
+        elseif ($Session.State.BudgetHit) {'Budget exhausted'}
+        elseif ($Session.Closed) {'Stopped'}
+        else {'Running'}
+    $drops=if ($Session) { $Session.Dropped-$PreviousDrops } else {0}
+    $Entry | Add-Member NoteProperty cpuStatus $state
+    $Entry | Add-Member NoteProperty cpuDrops $drops
 }
 
 function Save-RecordedCpuSamples($Session,$Builder,[string]$Folder,[string]$Id) {
     if (-not $Session) {return}
+    if ($Session.State.BudgetHit -and -not $Session.Warned) {
+        Write-Warning 'The CPU sampler reached the observation limit. Later activity is unobserved.'
+        $Session.Warned=$true
+    }
     $lines=[Text.StringBuilder]::new()
     $line=$null
     while ($Session.Queue.TryDequeue([ref]$line)) {
@@ -195,8 +230,7 @@ function Save-RecordedCpuSamples($Session,$Builder,[string]$Folder,[string]$Id) 
         $Session.Lines++
     }
     if ($lines.Length) {
-        $path=Write-RecordedText $Folder ($Id+'.jsonl') $lines.ToString()
-        $Builder.Read($path,$true)
+        $null=Write-RecordedText $Folder ($Id+'.jsonl') $lines.ToString() -Builder $Builder -Journal
     }
 }
 
@@ -210,7 +244,7 @@ function Get-RecordedTraceDigest([string]$Path) {
 }
 
 function Get-RecordedWatchWindow {
-    param([string]$Folder,[int]$Seconds,[switch]$KeepTraces)
+    param([string]$Folder,[int]$Seconds)
     $dir=Resolve-ValidationOutput $Folder $script:RepositoryRoot
     $trace=Join-Path $dir ('window-'+[guid]::NewGuid().ToString('N')+'.etl')
     if ([IO.File]::Exists($trace)) {throw 'Expected a new recording path.'}
@@ -229,18 +263,24 @@ function Get-RecordedWatchWindow {
         $end=[datetime]::UtcNow
         $null=Resolve-LocalEvidencePath $trace -InputFile
         if ((Get-RecordedTraceDigest $trace) -cne $digest) {throw 'The trace changed during analysis.'}
-        New-RecordedWatchWindow -Native $native -StartUtc $started -EndUtc $end -RecordSeconds $Seconds -TraceBytes $bytes -TraceHash $digest
-    } finally {
-        # The unique trace belongs to this invocation. Do not remove any
-        # path whose contents or parent changed while reading it.
-        if (-not $KeepTraces -and [IO.File]::Exists($trace)) {
-            $null=Resolve-ValidationOutput $dir $script:RepositoryRoot
-            $null=Resolve-LocalEvidencePath $trace -InputFile
-            if ($digest -and (Get-RecordedTraceDigest $trace) -ceq $digest) {
-                Remove-Item -LiteralPath $trace -ErrorAction Stop
-            } else {Write-Warning 'An incomplete or changed trace was left in the private run directory.'}
-        }
+        $entry=New-RecordedWatchWindow -Native $native -StartUtc $started -EndUtc $end -RecordSeconds $Seconds -TraceBytes $bytes -TraceHash $digest
+        [pscustomobject]@{Trace=$trace;Window=$entry}
+    } catch {
+        Write-Warning 'Recording or conversion failed. Check the private traces directory for an incomplete ETL.'
+        throw
     }
+}
+
+function Complete-RecordedTrace($Capture,[string]$Folder) {
+    # Release the original only after the window has been durably published.
+    $dir=Resolve-ValidationOutput $Folder $script:RepositoryRoot
+    $trace=Resolve-LocalEvidencePath $Capture.Trace -InputFile
+    if ([IO.Path]::GetDirectoryName($trace) -cne $dir -or
+        [IO.Path]::GetFileName($trace) -cnotmatch '\Awindow-[a-f0-9]{32}\.etl\z' -or
+        (Get-RecordedTraceDigest $trace) -cne $Capture.Window.traceHash) {
+        throw 'Trace ownership or contents changed. The file was preserved.'
+    }
+    Remove-Item -LiteralPath $trace -ErrorAction Stop
 }
 
 function Watch-MsDefenderScanHistory {
@@ -301,15 +341,17 @@ function Watch-MsDefenderScanHistory {
         Write-Information "Window history at $html" -InformationAction Continue
         for ($i=1;$i -le $WindowCount;$i++) {
             $timer=[Diagnostics.Stopwatch]::StartNew()
-            $entry=Get-RecordedWatchWindow $traceDir $RecordSeconds -KeepTraces:$KeepTraces
+            $capture=Get-RecordedWatchWindow $traceDir $RecordSeconds
+            $entry=$capture.Window
             $id=$i.ToString('00000',[cultureinfo]::InvariantCulture)
-            $file=Write-RecordedText $windowDir ($id+'.json') (ConvertTo-Json -InputObject $entry -Depth 16 -Compress)
-            $builder.Read($file,$false)
             $warnings+=$entry.duplicateStartWarnings
             $final=$i -eq $WindowCount
-            if ($final) {Stop-RecordedCpuSession $sample}
-            elseif ($sample -and $sample.Async.IsCompleted) {Write-Warning 'The CPU sampler stopped or reached its reading budget.'}
+            $dropped=if ($sample) { $sample.Dropped } else {0}
+            if ($final -or ($sample -and $sample.Async.IsCompleted)) {Stop-RecordedCpuSession $sample}
             Save-RecordedCpuSamples $sample $builder $cpuDir $id
+            Add-RecordedCpuStatus $entry $sample $dropped
+            $null=Write-RecordedText $windowDir ($id+'.json') (ConvertTo-Json -InputObject $entry -Depth 16 -Compress) -Builder $builder
+            if (-not $KeepTraces) { Complete-RecordedTrace $capture $traceDir }
             if ($final -or $i % $PreviewEveryWindows -eq 0) {
                 $history=$builder.Finish($AverageMinutes,$ThresholdPct,$CadenceSeconds)
                 $report=New-RecordedHistoryReport $history $machine
@@ -334,7 +376,7 @@ function Watch-MsDefenderScanHistory {
         [pscustomobject]@{
             DataDirectory=$folder;JsonReport=$json;HtmlReport=$html;Windows=$history.Summary.Windows;Samples=$history.Summary.Samples
             DuplicateStartWarnings=$warnings;DroppedSamples=$(if ($sample) {$sample.Dropped} else {0})
-            TracesRetained=$KeepTraces.IsPresent;SamplerClosed=($null -eq $sample -or $sample.Closed)
+            CpuStatus=$entry.cpuStatus;TracesRetained=$KeepTraces.IsPresent;SamplerClosed=($null -eq $sample -or $sample.Closed)
         }
     } finally { Stop-RecordedCpuSession $sample }
 }
