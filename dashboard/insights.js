@@ -266,21 +266,30 @@
   }
   function fleet() {
     const machines=new Map(),errors=reports.flatMap(r=>arr(r.FleetErrors));
+    const workers=payload.FleetProfile?.Inputs===reports.length?arr(payload.FleetProfile.Workers):[];
+    let reference;
     reports.forEach((r,i)=>{
-      const m=r.ReportMetadata,key=m.ComputerName?lower(m.ComputerName):'#'+i;
+      const m=r.ReportMetadata,summary=workers[i]?.Summary;
+      const name=typeof m.ComputerName==='string'?m.ComputerName.trim():'';
+      const assigned=summary?summary.Assigned:!!name;
+      const key=assigned?'host:'+lower(name):'input:'+i;
+      const measured=summary?.State==='Measured';
       const leader=impacts(r).filter(x=>x.Category==='Process').sort((a,b)=>b.DurationMs-a.DurationMs)[0];
       const prev=machines.get(key);
-      machines.set(key,{i,name:m.ComputerName||'Unassigned '+(i+1),count:(prev?.count||0)+1,
-        start:m.GeneratedAt,mean:number(r.ResourceSummary?.DefenderCpuMean),peak:number(r.ResourceSummary?.DefenderCpuPeak),
-        ram:r.ResourceSummary?.DefenderMiBMean,io:r.ResourceSummary?.DefenderIoMiBsMean,
+      const row={i,name:summary?.Host||name||'Unassigned '+(i+1),assigned,count:(prev?.count||0)+1,
+        start:m.GeneratedAt,mean:summary?(measured?number(summary.DefenderCpu):null):number(r.ResourceSummary?.DefenderCpuMean),
+        peak:summary?number(summary.DefenderPeak):number(r.ResourceSummary?.DefenderCpuPeak),
+        ram:summary?summary.DefenderMiB:r.ResourceSummary?.DefenderMiBMean,io:summary?summary.DefenderIoMiBs:r.ResourceSummary?.DefenderIoMiBsMean,
         top:leader?.Item,rate:rate(leader?.DurationMs,m.RecordDuration),mode:r.Endpoint?.Status?.AMRunningMode,
-        protection:m.RealTimeProtection==null?'Unknown':m.RealTimeProtection?'On':'Off',settings:settings(r)});
+        protection:m.RealTimeProtection===true?'On':m.RealTimeProtection===false?'Off':'Unknown',settings:settings(r)};
+      machines.set(key,row);
+      if(i===current)reference=row;
     });
-    const hosts=[...machines.values()],mid=median(hosts.map(x=>x.mean)),reference=machines.get(reports[current].ReportMetadata.ComputerName?lower(reports[current].ReportMetadata.ComputerName):'#'+current);
+    const hosts=[...machines.values()],means=hosts.filter(x=>x.assigned&&x.mean!=null).map(x=>x.mean),mid=median(means);
     const drift=[];
     for(const row of hosts) {
-      row.delta=row.mean!=null&&mid!=null?row.mean-mid:null;
-      row.flag=hosts.filter(x=>x.mean!=null).length<3||row.delta==null?'Insufficient data':row.delta>=10?'Investigate':'Within 10 pp or below';
+      row.delta=row.assigned&&row.mean!=null&&mid!=null?row.mean-mid:null;
+      row.flag=means.length<3||row.delta==null?'Insufficient data':row.delta>=10?'Investigate':'Within 10 pp or below';
       if(row===reference) continue;
       const review=reviewConfiguration(reports[reference.i],reports[row.i]);
       const evidence=(value,source)=>[value,source].filter(Boolean).join(' · ');
@@ -296,7 +305,7 @@
     function open(row) {
       if(row.i!==current) {baseline=current;current=row.i;}
       const page=startPage(reports[current]);
-      go(page==='fleet'?'overview':page);
+      go(page==='fleet'?(arr(reports[current].ResourceSamples).length?'resources':'overview'):page);
     }
     main.append(el('div','metrics',
       kpi('Hosts',fmt(hosts.length),fmt(reports.length)+' reports loaded','fleet'),
@@ -304,6 +313,7 @@
       kpi('Investigate',fmt(hosts.filter(x=>x.flag==='Investigate').length),'≥10 points above median','alert','warn'),
       kpi('Failed inputs',fmt(errors.length),'Excluded from totals','diagnostics',errors.length?'bad':'ok')));
     if(errors.length) main.append(grid('Collection failures',errors,[col('Input','Server'),col('Stage','Stage')]));
+    showFleetCapacity(payload.FleetProfile);
     main.append(grid('Host comparison',hosts,[
       openCol('Host','name',open),numCol('Runs','count'),col('Last loaded','start'),pctCol('Mean CPU','mean'),pctCol('Peak CPU','peak'),
       numCol('Δ pp','delta'),col('Outlier','flag'),numCol('MiB','ram'),numCol('I/O MiB/s','io'),col('Leading process','top'),timeCol('Per minute','rate'),

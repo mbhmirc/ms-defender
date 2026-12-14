@@ -8,19 +8,33 @@ function Export-MsDefenderWorkbook {
         [switch]$Redact,
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
-        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5,
+        [switch]$IncludeFleet,
+        [ValidateRange(0.1,100)][double]$ShareWarningPct=15
     )
     $ErrorActionPreference='Stop'
     $dest=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
     if ([IO.Path]::GetExtension($dest) -ne '.xlsx') { throw 'OutputPath must end in .xlsx' }
     if ([IO.File]::Exists($dest)) { throw 'Workbook already exists.' }
-    $aliases=@{}
-    $index=0
-    $reports=@(foreach ($path in $ReportPath) {
-        $index++
-        $report=Read-DefenderReport $path
-        if ($Redact) { ConvertTo-RedactedReport $report $aliases $index } else { $report }
-    })
+    $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
+    $profile=if ($IncludeFleet) { Get-DefenderFleetProfile $original $ShareWarningPct }
+    $reports=$original
+    if ($Redact) {
+        $aliases=@{}
+        $index=0
+        $reports=@(foreach ($report in $original) {
+            $index++
+            ConvertTo-RedactedReport $report $aliases $index
+        })
+        if ($profile) { Protect-DefenderFleetProfile $profile $reports }
+    }
+    Write-DefenderWorkbookData $reports $dest -Redact:$Redact -Profile $profile -MinCpuImprovementPoints $MinCpuImprovementPoints -MinCpuImprovementPct $MinCpuImprovementPct -MaxRamIncreasePoints $MaxRamIncreasePoints
+}
+
+function Write-DefenderWorkbookData {
+    param([object[]]$Reports,[string]$Dest,[switch]$Redact,$Profile,[object[]]$Failed,
+          [double]$MinCpuImprovementPoints=5,[double]$MinCpuImprovementPct=15,[double]$MaxRamIncreasePoints=5)
+    $ErrorActionPreference='Stop'
     $windowsByInput=@{}
     if (-not $Redact) {
         for ($i=0;$i -lt $reports.Count;$i++) {
@@ -159,6 +173,19 @@ function Export-MsDefenderWorkbook {
             'BeforeP95','AfterP95','BeforePeak','AfterPeak','MinCpuImprovementPoints','MinCpuImprovementPct','MaxRamIncreasePoints','Reasons')
         ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
     }
+    if ($Profile) {
+        $sheets.FleetCapacity=@('Latest','Assigned','State','Attention','ShareWarningPct','Cores','DurationMs','Readings','Pairs','CoveragePct',
+            'LongestGapMs','HostCpu','DefenderCpu','DefenderP95','DefenderPeak','CpuCores','CpuSharePct','RestPerDefender',
+            'DefenderMiB','MemorySharePct','DefenderIoMiBs','IoSharePct','ObserverCpu','UnassignedCpu','Leader','LeaderCpu','DefenderRank',
+            'Incompatible','GroupFrames','InvalidGroups','ProcessFrames','InvalidProcesses')
+        $sheets.FleetGroups=@('Group','Readings','CpuReadings','CoveragePct','Cpu','Peak','P95','CpuSharePct','CpuCores','CpuSeconds','MiB',
+            'MemorySharePct','IoMiBs','IoSharePct','InstancesPeak')
+        $sheets.FleetProcesses=@('Name','Rank')+$sheets.FleetGroups
+        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','HasGroups',
+            'HasProcesses','Defender','Office','Citrix','Browsers','Windows','FSLogix','Other')
+        $sheets.FleetGroupSummary=@('Group','Hosts','MeanCpuSharePct','MedianCpuSharePct','P95CpuSharePct','MaxCpuSharePct')
+        $sheets.FleetFailures=@('Server','Stage')
+    }
     # Bind only trusted, fixed columns. No report string is ever a sheet name,
     # relationship, formula, hyperlink or cell reference.
     function Get-SheetRows([string]$Name,$Report) {
@@ -167,6 +194,12 @@ function Export-MsDefenderWorkbook {
         $source=if ($bundle) { $bundle } else { $endpoint }
         $cab=Get-Prop $Report CABIntelligence
         switch ($Name) {
+            FleetCapacity { $Profile.Workers[$ordinal-1].Summary }
+            FleetGroups { $Profile.Workers[$ordinal-1].Groups }
+            FleetProcesses { $Profile.Workers[$ordinal-1].Processes }
+            FleetTimeline { $Profile.Workers[$ordinal-1].Timeline }
+            FleetGroupSummary { if ($ordinal -eq 1) { $Profile.GroupSummary } }
+            FleetFailures { if ($ordinal -eq 1) { $Failed } }
             Runs { Get-Prop $Report ReportMetadata }
             ImportContext { Get-Prop (Get-Prop $Report SourceInfo) Context }
             MdatpSummary { Get-Prop $Report Mdatp }
@@ -432,9 +465,11 @@ function Export-MsDefenderWorkbook {
                         }
                         $number++
                         $cells=[object[]]::new($headings.Count)
-                        $cells[0]=$identity[0]
-                        $cells[1]=$identity[1]
-                        $cells[-1]=$ordinal
+                        if ($name -notin 'FleetGroupSummary','FleetFailures') {
+                            $cells[0]=$identity[0]
+                            $cells[1]=$identity[1]
+                            $cells[-1]=$ordinal
+                        }
                         for ($f=0;$f -lt $fields.Count;$f++) {
                             $field=$fields[$f]
                             if ($field -eq 'AsOf' -and $name -in 'Runs','ExposureSummary') {

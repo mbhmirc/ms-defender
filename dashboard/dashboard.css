@@ -97,6 +97,11 @@ h3 {font-size:15px}
 .link .ico {width:15px}
 .link:hover,.sort:hover {color:var(--accent);background:none;text-decoration:underline}
 .bars,.distribution {min-height:215px}
+.fleet-controls {display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:15px 0}
+.fleet-controls input {width:125px;max-width:100%}
+.fleet-decision {display:grid;gap:5px}
+.panel-head:has([aria-label="Worker detail"]),.panel-head:has([aria-label="Fleet chart"]) {flex-wrap:wrap}
+[aria-label="Worker detail"].segments,[aria-label="Fleet chart"].segments {flex-wrap:wrap}
 .bars {display:flex;flex-direction:column;justify-content:center;gap:8px}
 .rank {width:100%;display:grid;grid-template-columns:minmax(90px,31%) minmax(50px,1fr) 65px;gap:14px;text-align:left;min-height:29px;font-size:13px}
 .rank>span:first-child {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:500}

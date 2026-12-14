@@ -346,6 +346,7 @@
   }
 
   /*@@INSIGHTS@@*/
+  /*@@FLEET@@*/
   /*@@TIMING@@*/
   /*@@STREAM@@*/
   /*@@FILEIO@@*/

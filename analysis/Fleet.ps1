@@ -87,6 +87,8 @@ function Read-DefenderRecording {
     $report
 }
 
+. (Join-Path $PSScriptRoot 'FleetResources.ps1')
+
 function Invoke-MsDefenderFleet {
     <#
     .SYNOPSIS
@@ -104,13 +106,15 @@ function Invoke-MsDefenderFleet {
         [Parameter(ParameterSetName='Remote')][switch]$IncludeDiagnostics,
         [Parameter(ParameterSetName='Remote')][switch]$IncludeProcesses,
         [Parameter(Mandatory)][string]$OutputPath,
-        [switch]$Redact
+        [switch]$Redact,
+        [switch]$IncludeWorkbook,
+        [switch]$Compact,
+        [ValidateRange(0.1,100)][double]$ShareWarningPct=15
     )
     $ErrorActionPreference='Stop'
     $out=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
     $success=[Collections.Generic.List[object]]::new()
     $failures=[Collections.Generic.List[object]]::new()
-    $sources=@()
     if ($PSCmdlet.ParameterSetName -eq 'Remote') {
         if (@($Session.ComputerName | Sort-Object -Unique).Count -ne $Session.Count) { throw 'Specify one session per server.' }
         $collect={
@@ -139,10 +143,10 @@ function Invoke-MsDefenderFleet {
         foreach ($s in $Session) {
             $r=$results | Where-Object { $_.PSComputerName -eq $s.ComputerName } | Select-Object -First 1
             if (-not $r -or -not $r.Body) {
-                $failures.Add([pscustomobject]@{Server=$s.ComputerName;Stage=if ($r) { $r.Stage } else { 'Connection' }})
+                $failures.Add([pscustomobject]@{Server=$s.ComputerName;Stage=if (-not $r) { 'Connection' } elseif ($r.Stage -is [string] -and $r.Stage -cin @('Preflight','Capture','Read report')) { $r.Stage } else { 'Invalid response' }})
             } else {
                 try {
-                    $data=ConvertFrom-Json -InputObject $r.Body -ErrorAction Stop
+                    $data=ConvertFrom-DefenderReportJson $r.Body 'Worker report'
                     if (-not $data.ReportMetadata.ComputerName -or $data.PerformanceImpactTable -isnot [array]) { throw 'Invalid report' }
                     $success.Add($data)
                 } catch { $failures.Add([pscustomobject]@{Server=$s.ComputerName;Stage='Invalid response'}) }
@@ -165,9 +169,31 @@ function Invoke-MsDefenderFleet {
         if ($Redact) { [pscustomobject]@{Server=Get-ReportAlias $aliases 'Host' $errorRow.Server;Stage=$errorRow.Stage} } else { $errorRow }
     })
     $manifest=Join-Path $out.FullName "$name.json"
-    [ordered]@{Received=$reports.Count;Failed=$failed} | ConvertTo-Json -Depth 6 | Out-File -LiteralPath $manifest -Encoding utf8 -NoClobber
+    $profile=$null
+    if ($reports.Count) {
+        $profile=Get-DefenderFleetProfile $success.ToArray() $ShareWarningPct
+        if ($Redact) { Protect-DefenderFleetProfile $profile $reports }
+    }
+    [ordered]@{Received=$reports.Count;Failed=$failed;Profile=$profile} | ConvertTo-Json -Depth 10 -Compress |
+        Out-File -LiteralPath $manifest -Encoding utf8 -NoClobber
     if (-not $reports.Count) { throw "No reports received. Review $manifest" }
     $reports[0] | Add-Member NoteProperty FleetErrors $failed -Force
-    $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html")
-    [pscustomobject]@{HtmlReport=$page.FullName;Manifest=$manifest;Received=$reports.Count;Failed=$failed.Count}
+    $book=$null
+    if ($IncludeWorkbook) {
+        $book=Write-DefenderWorkbookData -Reports $reports -Dest (Join-Path $out.FullName "$name.xlsx") -Redact:$Redact -Profile $profile -Failed $failed
+    }
+    if ($Compact) {
+        # Only the in-memory copies are trimmed. Individual input files
+        # and the per-process rankings in the manifest stay intact.
+        foreach ($report in $reports) {
+            foreach ($sample in (Get-Prop $report ResourceSamples)) {
+                if ($null -ne $sample) { $sample.PSObject.Properties.Remove('Processes') }
+            }
+        }
+    }
+    $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html") -FleetProfile $profile
+    [pscustomobject]@{
+        HtmlReport=$page.FullName;Manifest=$manifest;Received=$reports.Count;Failed=$failed.Count
+        Measured=$profile.Measured;Review=$profile.Review;Workbook=if ($book) { $book.FullName } else { $null }
+    }
 }

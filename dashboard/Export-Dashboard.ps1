@@ -380,7 +380,8 @@ function Write-DefenderDashboard {
         [Parameter(Mandatory)][string]$OutputPath,
         $Comparison,
         [int]$LiveRefreshSeconds=0,
-        [switch]$Force
+        [switch]$Force,
+        $FleetProfile
     )
 
     $ErrorActionPreference = 'Stop'
@@ -401,6 +402,7 @@ function Write-DefenderDashboard {
         }
     )
     $model = [ordered]@{ Reports = $views; Comparison = $Comparison }
+    if ($null -ne $FleetProfile) { $model.FleetProfile=$FleetProfile }
     if ($LiveRefreshSeconds -ge 5 -and $LiveRefreshSeconds -le 300) { $model.LiveRefreshSeconds=$LiveRefreshSeconds }
     $json = ConvertTo-Json -InputObject $model -Depth 30 -Compress -ErrorAction Stop
     # HTML parses end tags even in a non-executable JSON script element.
@@ -408,7 +410,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }
