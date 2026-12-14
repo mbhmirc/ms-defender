@@ -442,6 +442,18 @@ function ConvertTo-RedactedReport {
     return [PSCustomObject]$view
 }
 
+function Test-PrivateFirewallOutput($Reports) {
+    foreach ($report in $Reports) {
+        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog)) { return $true }
+    }
+    return $false
+}
+
+function Resolve-PrivateFirewallFile([string]$Path) {
+    . (Join-Path $PSScriptRoot '../analysis/LocalOutput.ps1')
+    Resolve-LocalEvidencePath -Path $Path -OutputFile
+}
+
 function Write-DefenderDashboard {
     [CmdletBinding()]
     param(
@@ -454,7 +466,9 @@ function Write-DefenderDashboard {
     )
 
     $ErrorActionPreference = 'Stop'
-    $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+    $privateNetwork=Test-PrivateFirewallOutput $Reports
+    $destination=if ($privateNetwork) { Resolve-PrivateFirewallFile $OutputPath }
+                 else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($destination) -ne '.html') { throw 'OutputPath must end in .html' }
     # Leave raw ETW structures in the original JSON. The dashboard needs only
     # derived evidence. Do not copy unknown top-level properties to the HTML.
@@ -517,17 +531,25 @@ function Write-DefenderDashboard {
         return $fallback -join "`n"
     })
 
+    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $destination }
     $directory = [IO.Path]::GetDirectoryName($destination)
     [void][IO.Directory]::CreateDirectory($directory)
-    $temp = Join-Path $directory ([IO.Path]::GetRandomFileName())
+    $temp = [IO.Path]::Combine($directory,[IO.Path]::GetRandomFileName())
+    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $temp }
+    $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
     try {
-        [IO.File]::WriteAllText($temp, $html, [Text.UTF8Encoding]::new($false))
+        try {
+            $writer=[IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
+            try { $writer.Write($html) } finally { $writer.Dispose() }
+        } finally { $stream.Dispose() }
+        if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $destination }
         if ($Force -and [IO.File]::Exists($destination)) {
             # A browser or an indexer can hold the live view during refresh.
             # Keep the old page in place and retry the same atomic replacement.
             $attempt=0
             while ($true) {
                 try {
+                    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $destination }
                     [IO.File]::Replace($temp, $destination, [NullString]::Value)
                     break
                 } catch [IO.IOException] {

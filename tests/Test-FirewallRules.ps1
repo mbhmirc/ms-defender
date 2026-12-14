@@ -42,7 +42,8 @@ $sample=& (Get-Module MSDefender) {
                     RemotePort=if ($id -eq 'idB' -and $live) { '53' } else { 'Any' }
                     Program=if ($id -eq 'idA') { 'C:\Apps\sample.exe' } else { 'Any' }
                     Package=$null;IcmpType='Any';DynamicTarget='Any'
-                    LocalAddress='Any';RemoteAddress='192.0.2.0/24';Service='Any';InterfaceType='Any';InterfaceAlias='Any'
+                    LocalAddress='Any';RemoteAddress=if ($live -or $id -ne 'idG') { '192.0.2.0/24' } else { $null }
+                    Service='Any';InterfaceType='Any';InterfaceAlias=if ($id -ne 'idA') { 'Any' } elseif ($live) { @('Wi-Fi','Lab') } else { ,@('Wi-Fi, Lab') }
                 }
                 $rule
                 if ($live -and $id -eq 'idF' -and $Kind -eq 'PortFilter') { $rule }
@@ -102,6 +103,56 @@ Confirm-Rules ($beta.Conditions -ceq 'RemotePort' -and $beta.ActiveOrdinal -eq 2
 Confirm-Rules (@($view.Comparisons | Where-Object Relation -eq 'Active only').Count -eq 1) 'active only'
 Confirm-Rules (@($view.Comparisons | Where-Object Relation -eq 'Persistent only').Count -eq 1) 'persistent only'
 Confirm-Rules (@($view.Comparisons | Where-Object Relation -eq 'Ambiguous').Count -eq 1) 'ambiguous pair'
+if ($env:OS -eq 'Windows_NT') {
+    $oldSync=$env:OneDrive
+    $blockedDir=Join-Path $dir 'simulated-sync'
+    $emptyFile=Join-Path $dir 'ordinary.json'
+    '{"ReportMetadata":{"Kind":"Replay","ComputerName":"example"},"PerformanceImpactTable":[]}'|Out-File -LiteralPath $emptyFile -Encoding utf8
+    try {
+        $env:OneDrive=$blockedDir
+        foreach ($kind in 'html','xlsx') {
+            foreach ($mixed in $true,$false) {
+                $sources=if ($mixed) { @($emptyFile,$json) } else { @($json) }
+                $destination=Join-Path $blockedDir "dest-$mixed.$kind"
+                $blocked=$false
+                try {
+                    if ($kind -eq 'html') { Export-MsDefenderDashboard -ReportPath $sources -OutputPath $destination -Force|Out-Null }
+                    else { Export-MsDefenderWorkbook -ReportPath $sources -OutputPath $destination|Out-Null }
+                } catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+                Confirm-Rules ($blocked -and -not [IO.Directory]::Exists($blockedDir)) "block synced $kind before any write, mixed $mixed"
+            }
+        }
+    } finally { $env:OneDrive=$oldSync }
+}
+$lists=$policy.Tables[5].Rows
+$aliases=@($lists|Where-Object InstanceId -eq 'idA')
+Confirm-Rules ($aliases[0].InterfaceAlias -ceq 'Wi-Fi, Lab') 'two independent interface names'
+$aliases=@($policy.Tables[12].Rows|Where-Object InstanceId -eq 'idA')
+Confirm-Rules ($aliases[0].InterfaceAlias -ceq '"Wi-Fi, Lab"') 'single interface name with a comma'
+Confirm-Rules ($alpha.Conditions -eq 'InterfaceAlias') 'do not flatten distinct alias restrictions'
+$gamma=$view.Comparisons | Where-Object InstanceId -eq 'idG'
+Confirm-Rules ($gamma.Unobserved -ceq 'RemoteAddress' -and $null -eq $gamma.Conditions -and $gamma.Coverage -ceq 'Partial') 'one-sided value missing from comparison'
+$readIssue=Join-Path $dir 'incomplete.json'
+foreach ($state in 'Unavailable','Captured','Missing port','No value') {
+    $changed=$raw|ConvertFrom-Json
+    $tables=$changed.FirewallPolicy.Tables
+    $data=$tables[0]
+    if ($state -eq 'No value') {
+        $data=$tables[8]
+        $data.Rows[0].Protocol=$null
+    } elseif ($state -eq 'Missing port') {
+        $data=$tables[8]
+        $data.Rows=@();$data.Count=0
+    } else {
+        $data.State=$state;$data.Rows=@();$data.Count=0
+    }
+    $changed|ConvertTo-Json -Depth 20 -Compress|Out-File -LiteralPath $readIssue -Encoding utf8 -Force
+    $store=if ($state -in 'Missing port','No value') { 'PersistentStore' } else { 'ActiveStore' }
+    $issues=@()
+    $subset=@(Get-MsDefenderFirewallRule -ReportPath $readIssue -Store $store -Protocol TCP -WarningAction SilentlyContinue -WarningVariable issues)
+    Confirm-Rules (($issues.Count -gt 0) -eq ($state -ne 'Captured')) "distinguish filtered unknown, empty and missing for $state"
+    if ($state -ne 'No value') { Confirm-Rules ($subset.Count -eq 0) "warnings remain separate for $state" }
+}
 foreach ($case in @(@{},14),@(@{Store='ActiveStore'},8),@(@{Action='Block';Profile='Private'},1),
     @(@{Profile='Public'},0),@(@{Profile='Public';IncludeAnyProfile=$true},12),
     @(@{Enabled='False'},2),@(@{Direction='Outbound';Store='ActiveStore';Protocol='TCP'},1),

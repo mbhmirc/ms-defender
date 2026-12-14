@@ -20,6 +20,7 @@ function Read-DefenderFirewallPolicyTable {
 function Get-DefenderFirewallPolicy {
     $schema=@(Get-DefenderFirewallRuleSchema)
     $remaining=16777216
+    $lists='LocalPort','RemotePort','IcmpType','LocalAddress','RemoteAddress','EnforcementStatus','InterfaceAlias'
     $tables=@(foreach ($store in 'ActiveStore','PersistentStore') {
         foreach ($definition in $schema) {
             $at=[datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
@@ -37,7 +38,17 @@ function Get-DefenderFirewallPolicy {
                             $p=$row.PSObject.Properties[$key]
                             $value=$null
                             if ($null -ne $p -and $null -ne $p.Value) {
-                                $value=$p.Value -join ', '
+                                if ($p.Value -is [array] -or $key -in $lists) {
+                                    # Preserve boundaries and any literal quote or comma in
+                                    # a name. A single named interface can contain commas.
+                                    $parts=[Collections.Generic.List[string]]::new()
+                                    foreach ($element in $p.Value) {
+                                        $piece=[string]$element
+                                        if ($piece -match '[",]' -or $piece.Length -eq 0) { $piece='"'+$piece.Replace('"','""')+'"' }
+                                        $parts.Add($piece)
+                                    }
+                                    $value=$parts -join ', '
+                                } else { $value=[string]$p.Value }
                                 if ([string]::IsNullOrWhiteSpace($value)) { $value=$null }
                                 elseif ($value.Length -gt 4096 -or $value -match '[\x00-\x1f]') { $state='Unsupported';break }
                                 else { $chars+=$value.Length }
@@ -112,6 +123,40 @@ function Get-MsDefenderFirewallRule {
     foreach ($name in 'Store','Search','Action','Direction','Enabled','Profile','IncludeAnyProfile','Protocol','Coverage') {
         if ($PSBoundParameters.ContainsKey($name)) { $params[$name]=$PSBoundParameters[$name] }
     }
+    # Keep warnings out of the result stream. A failed rule table or an
+    # unknown field required by a predicate can hide otherwise matching rows.
+    $unknownStore=$false
+    foreach ($t in $views.Sources) {
+        if ($Store -and $Store -ine $t.Store) {continue}
+        if ($t.Kind -eq 'Rule' -and $t.State -ne 'Captured') { $unknownStore=$true }
+    }
+    if ($unknownStore) { Write-Warning 'Incomplete search. A selected rule store could not be read.' }
+    $unknown=0
+    foreach ($r in $views.Rows) {
+        if ($Store -and $Store -ine $r.Store) {continue}
+        if ($Coverage -and $r.Coverage -ine $Coverage) {continue}
+        $missing=$false
+        $excluded=$false
+        foreach ($field in 'Action','Direction','Enabled','Protocol') {
+            if (-not $params[$field]) {continue}
+            if ($null -eq $r[$field]) { $missing=$true }
+            elseif ($r[$field] -ine $params[$field]) { $excluded=$true;break }
+        }
+        if ($excluded) {continue}
+        if ($Profile) {
+            if ($null -eq $r.Profile) { $missing=$true }
+            elseif (-not ($IncludeAnyProfile -and $r.Profile -ieq 'Any') -and $Profile -notin ($r.Profile -split '\s*,\s*')) {continue}
+        }
+        if ($Search) {
+            if (([string]$r.DisplayName).IndexOf($Search,[StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                ([string]$r.Program).IndexOf($Search,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+                if ($null -ne $r.DisplayName -and $null -ne $r.Program) {continue}
+                $missing=$true
+            }
+        }
+        if ($missing) { $unknown++ }
+    }
+    if ($unknown) { Write-Warning "Incomplete search. Required filter fields were unavailable for $unknown potentially matching rules." }
     # A generic dictionary exposes Count and Keys instead of rule properties
     # to Select-Object and Export-Csv in Windows PowerShell.
     foreach ($row in (Select-DefenderFirewallRules -Rows $views.Rows @params)) {

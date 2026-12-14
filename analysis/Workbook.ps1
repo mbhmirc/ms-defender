@@ -14,10 +14,11 @@ function Export-MsDefenderWorkbook {
         [ValidateNotNull()]$VersionReference
     )
     $ErrorActionPreference='Stop'
-    $dest=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+    $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
+    $dest=if (Test-PrivateFirewallOutput $original) { Resolve-PrivateFirewallFile $OutputPath }
+          else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($dest) -ne '.xlsx') { throw 'OutputPath must end in .xlsx' }
     if ([IO.File]::Exists($dest)) { throw 'Workbook already exists.' }
-    $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
     if ($PSBoundParameters.ContainsKey('VersionReference')) {
         foreach ($item in $original) { Add-DefenderVersionReference $item $VersionReference }
     }
@@ -49,7 +50,7 @@ function Write-DefenderWorkbookData {
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         FirewallRuleSources=@('Store','Kind','State','ReadUtc','ElapsedMs','Count','MissingId','Ambiguous','Linked','Unmatched','Unresolved')
         FirewallRules=@('Store','Ordinal','InstanceId','Name','DisplayName','Enabled','Direction','Action','Profile','Protocol','LocalPort','RemotePort','Program','Coverage','DisplayGroup','PrimaryStatus','EnforcementStatus','EdgeTraversalPolicy','PolicyStoreSource','PolicyStoreSourceType','StatusCode','IcmpType','DynamicTarget','Package','LocalAddress','RemoteAddress','Service','InterfaceAlias','InterfaceType','RuleStatus','PortStatus','ApplicationStatus','AddressStatus','ServiceStatus','InterfaceStatus','InterfaceTypeStatus')
-        FirewallRulePairs=@('InstanceId','Relation','ActiveOrdinal','PersistentOrdinal','Coverage','Controls','Conditions','Program','Labels','Runtime')
+        FirewallRulePairs=@('InstanceId','Relation','ActiveOrdinal','PersistentOrdinal','Coverage','Controls','Conditions','Program','Labels','Runtime','Unobserved')
         FirewallSources=@('SourceId','File','Profiles','Status','DuplicateOf','Bytes','Sha256','Lines','Comments','BlankLines','Records','Rejected','LossMarkers')
         FirewallHeaders=@('SourceId','Line','Kind','Value')
         FirewallRecords=@('SourceId','Line','LayoutLine','Timestamp','Clock','Action','Protocol','SourceIp','DestinationIp','SourcePort','DestinationPort','PacketBytes','TcpFlags','TcpSyn','TcpAck','TcpWin','IcmpType','IcmpCode','Info','Direction','Pid')
@@ -546,8 +547,11 @@ function Write-DefenderWorkbookData {
         $xml.Write('</row>')
     }
     Add-Type -AssemblyName System.IO.Compression
+    $privateNetwork=Test-PrivateFirewallOutput $Reports
+    if ($privateNetwork) { $dest=Resolve-PrivateFirewallFile $dest }
     $target=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
-    $temp=Join-Path $target.FullName ([IO.Path]::GetRandomFileName())
+    $temp=[IO.Path]::Combine($target.FullName,[IO.Path]::GetRandomFileName())
+    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $temp }
     $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
     $zip=$null
     try {
@@ -647,6 +651,7 @@ function Write-DefenderWorkbookData {
         Write-Part '[Content_Types].xml' ($types+'</Types>')
         $zip.Dispose()
         $stream.Dispose()
+        if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $dest }
         [IO.File]::Move($temp,$dest)
     } finally {
         if ($zip) { $zip.Dispose() }

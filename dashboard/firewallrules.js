@@ -74,10 +74,15 @@
       const pair={InstanceId:row.InstanceId,Relation:relation,
         ActiveOrdinal:a>0?a:k===null&&row.Store===stores[0]?row.Ordinal:null,
         PersistentOrdinal:b>0?b:k===null&&row.Store===stores[1]?row.Ordinal:null,
-        Coverage:'Partial',Controls:null,Conditions:null,Program:null,Labels:null,Runtime:null};
+        Coverage:'Partial',Controls:null,Conditions:null,Program:null,Labels:null,Runtime:null,Unobserved:null};
       if(relation==='Paired'){
         const x=active.joined[a-1],y=local.joined[b-1];
-        const diff=fields=>fields.filter(f=>x[f]!==y[f]).join(', ')||null;
+        const unknown=[];
+        const diff=fields=>fields.filter(f=>{
+          if(x[f]===y[f])return false;
+          if(x[f]===null||y[f]===null){unknown.push(f);return false;}
+          return true;
+        }).join(', ')||null;
         if(x.Coverage==='Complete'&&y.Coverage==='Complete')pair.Coverage='Complete';
         const conditions=[];
         for(const d of policyTables.slice(1)){
@@ -90,6 +95,7 @@
         pair.Controls=diff(controls);pair.Conditions=diff(conditions);
         pair.Labels=diff(['Name','DisplayName','DisplayGroup']);
         pair.Runtime=diff(['PrimaryStatus','EnforcementStatus','StatusCode']);
+        if(unknown.length){pair.Unobserved=unknown.join(', ');pair.Coverage='Partial';}
       }
       comparisons.push(pair);
     }
@@ -140,7 +146,7 @@
         sub:'Select a name for all rule and filter details. Listed profiles match explicit labels. Choose a + Any option to include every-profile rules.'});
     main.append(listing,grid('Store comparison',comparisons,[
       pick('InstanceId','Instance ID',compare),field('Relation'),field('Coverage'),field('Controls'),field('Conditions'),
-      field('Program','Program text'),field('Labels'),field('Runtime','Runtime status'),
+      field('Program','Program text'),field('Labels'),field('Runtime','Runtime status'),field('Unobserved','Missing on one side'),
       col('Active row','ActiveOrdinal',null,true,'','ActiveOrdinal'),col('Persistent row','PersistentOrdinal',null,true,'','PersistentOrdinal')],{
         filters:[['Relation',r=>r.Relation],['Comparison coverage',r=>r.Coverage]],
         sub:'Select an ID to compare recorded fields side by side. Reads occur separately. Labels, program paths and status text may differ between stores. These differences alone cannot establish a policy change or predict a packet decision.'}),

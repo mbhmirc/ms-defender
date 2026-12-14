@@ -180,10 +180,15 @@ namespace DefenderEvidence
             return result;
         }
 
-        static string Difference(Entry a,Entry b,IEnumerable<string> fields)
+        static string Difference(Entry a,Entry b,IEnumerable<string> fields,List<string> unknown)
         {
             var names=new List<string>();
-            foreach (var k in fields) if (!Object.Equals(a[k],b[k])) names.Add(k);
+            foreach (var k in fields)
+            {
+                if (Object.Equals(a[k],b[k])) continue;
+                if (a[k]==null || b[k]==null) unknown.Add(k);
+                else names.Add(k);
+            }
             return names.Count>0?String.Join(", ",names):null;
         }
         void Compare(Table[][] data,List<Entry>[] joined)
@@ -211,12 +216,13 @@ namespace DefenderEvidence
                 item["ActiveOrdinal"]=a>0?(object)a:id==null && j==0?rule["Ordinal"]:null;
                 item["PersistentOrdinal"]=b>0?(object)b:id==null && j==1?rule["Ordinal"]:null;
                 item["Coverage"]="Partial";
-                foreach (var key in new[]{"Controls","Conditions","Program","Labels","Runtime"}) item[key]=null;
+                foreach (var key in new[]{"Controls","Conditions","Program","Labels","Runtime","Unobserved"}) item[key]=null;
                 if (relation=="Paired")
                 {
                     var x=joined[0][a-1];var y=joined[1][b-1];
                     if ((string)x["Coverage"]=="Complete" && (string)y["Coverage"]=="Complete") item["Coverage"]="Complete";
                     var conditions=new List<string>();
+                    var unknown=new List<string>();
                     for (int k=1;k<data[0].Length;k++)
                     {
                         var table=data[0][k];
@@ -225,14 +231,19 @@ namespace DefenderEvidence
                         foreach (var field in table.Fields)
                         {
                             if (field=="InstanceId") continue;
-                            if (field=="Program") item["Program"]=Difference(x,y,new[]{"Program"});
+                            if (field=="Program") item["Program"]=Difference(x,y,new[]{"Program"},unknown);
                             else conditions.Add(field);
                         }
                     }
-                    item["Controls"]=Difference(x,y,controls);
-                    item["Conditions"]=Difference(x,y,conditions);
-                    item["Labels"]=Difference(x,y,display);
-                    item["Runtime"]=Difference(x,y,status);
+                    item["Controls"]=Difference(x,y,controls,unknown);
+                    item["Conditions"]=Difference(x,y,conditions,unknown);
+                    item["Labels"]=Difference(x,y,display,unknown);
+                    item["Runtime"]=Difference(x,y,status,unknown);
+                    if (unknown.Count>0)
+                    {
+                        item["Unobserved"]=String.Join(", ",unknown);
+                        item["Coverage"]="Partial";
+                    }
                 }
                 Comparisons.Add(item);
             }
