@@ -12,6 +12,30 @@ function Get-ReportedPreferenceList($Preferences,[string]$Name) {
     return ,@($items)
 }
 
+function Get-DefenderExclusionDiscovery([string]$Source,$Lists,$Preferences,$CabSections) {
+    $result=[ordered]@{Source=$Source;ListSources=[ordered]@{}}
+    $preference=@{Paths='ExclusionPath';Processes='ExclusionProcess';Extensions='ExclusionExtension';IpAddresses='ExclusionIpAddress'}
+    foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
+        $origin=$Source
+        $list=Get-ConfigurationSection $Lists $key
+        if ($key -eq 'IpAddresses' -or $Source -eq 'Get-MpPreference') {
+            # IP exclusions always come from the preference object, including
+            # when the other lists came from a registry or log fallback.
+            $observed=Get-ReportedPreferenceList $Preferences $preference[$key]
+            if ($null -eq $Lists -or $key -eq 'IpAddresses' -or $null -eq $observed) { $list=$observed }
+            $origin='Get-MpPreference'
+        } elseif ($Source -eq 'CAB-MpRegistry.txt') {
+            $section=Get-Prop $CabSections $key
+            if ($section -and $section.Status -eq 'Reported') { $origin=$Source+' / '+$section.Stores }
+            else { $origin=$null }
+        } elseif ($Source -in 'none','CAB-MPLog') { $origin=$null }
+        if ($null -eq $list) { $origin=$null }
+        $result[$key]=$list
+        $result.ListSources[$key]=$origin
+    }
+    $result
+}
+
 function Get-EndpointPreferenceLists($Preferences) {
     $reported=0
     $folders=@(foreach ($slot in 'DefaultProtectedFolders','ProtectedFolders','AllowedApplications') {
@@ -178,12 +202,7 @@ function Export-MsDefenderDiagnostics {
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Diagnostics';ComputerName=[Environment]::MachineName
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss');RealTimeProtection=Get-Prop $status 'RealTimeProtectionEnabled'}
         PerformanceImpactTable=@()
-        ExclusionDiscovery=@{
-            Source='Get-MpPreference';Paths=Get-ReportedPreferenceList $prefs ExclusionPath
-            Processes=Get-ReportedPreferenceList $prefs ExclusionProcess
-            Extensions=Get-ReportedPreferenceList $prefs ExclusionExtension
-            IpAddresses=Get-ReportedPreferenceList $prefs ExclusionIpAddress
-        }
+        ExclusionDiscovery=Get-DefenderExclusionDiscovery 'Get-MpPreference' $null $prefs $null
         Endpoint=$evidence
     }
     Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics'

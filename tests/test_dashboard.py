@@ -322,6 +322,24 @@ def insights(page, root):
         expect(table).to_contain_text("Source label changed")
         expect(table).not_to_contain_text("digest-")
     assert csv_by_mode[0] == csv_by_mode[1], "Different PowerShell and browser configuration projections"
+    for mode in ("1", "browser", "2"):
+        page.goto((root / f"coverage-{mode}.html").as_uri())
+        page.locator("nav").get_by_text("Compare runs").first.click()
+        proc_row = page.get_by_role("table", name="Exclusion list coverage").locator("tbody tr").filter(has_text="Processes")
+        membership = page.get_by_role("table", name="Report list coverage")
+        changes = page.get_by_role("table", name="Evidence changes")
+        if mode == "2":
+            expect(proc_row).to_contain_text("Both")
+            expect(changes.locator("tbody tr")).to_have_count(4)
+            expect(membership.locator("tbody tr").filter(has_text="Both")).to_have_count(3)
+        else:
+            expect(proc_row).to_contain_text("Baseline only")
+            expect(membership.locator("tbody tr").filter(has_text="Baseline only")).to_have_count(3)
+            expect(changes).to_have_count(0)
+            page.get_by_label("Current", exact=True).select_option("0")
+            expect(proc_row).to_contain_text("Current only")
+            expect(membership.locator("tbody tr").filter(has_text="Current only")).to_have_count(3)
+            expect(changes).to_have_count(0)
     device_csv = []
     for mode in ("saved", "pair"):
         page.goto((root / f"device-compare-{mode}.html").as_uri())

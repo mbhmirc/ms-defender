@@ -143,4 +143,59 @@ $pair=@($before,$after|ForEach-Object {Get-Content -LiteralPath $_ -Raw -Encodin
 $target=Join-Path $OutputRoot 'configuration-saved.html'
 [IO.File]::Copy([IO.Path]::ChangeExtension($path,'html'),$target,$true)
 Export-MsDefenderDashboard -ReportPath $before,$after -OutputPath (Join-Path $OutputRoot 'configuration-pair.html') -Force|Out-Null
+# Preserve category coverage even when another registry key had entries.
+$sampleData=& (Get-Module MSDefender) {
+    $base='HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\'
+    $paths=$base+'Paths'
+    $processes=$base+'Processes'
+    $lines=@($paths,'   C:\Example REG_DWORD 0x0',$processes,'   Example.exe REG_DWORD 0x0')
+    $a=Get-DefenderCabExclusions ($lines -join [Environment]::NewLine)
+    $b=Get-DefenderCabExclusions ($lines[0..1] -join [Environment]::NewLine)
+    $empty=Get-DefenderCabExclusions ($lines[0..2] -join [Environment]::NewLine)
+    $broken=Get-DefenderCabExclusions (($lines[0..2]+@('unreadable value')) -join [Environment]::NewLine)
+    $prefs=@{ExclusionIpAddress=@('192.0.2.2')}
+    $left=Get-DefenderExclusionDiscovery 'CAB-MpRegistry.txt' $a $prefs $a.Sections
+    $partial=Get-DefenderExclusionDiscovery 'CAB-MpRegistry.txt' $b $prefs $b.Sections
+    $seenEmpty=Get-DefenderExclusionDiscovery 'CAB-MpRegistry.txt' $empty $prefs $empty.Sections
+    $unreadable=Get-DefenderExclusionDiscovery 'CAB-MpRegistry.txt' $broken $prefs $broken.Sections
+    if ($left.ListSources.IpAddresses -ne 'Get-MpPreference' -or $left.ListSources.Processes -notmatch 'Local registry') {throw 'Expected independent list sources.'}
+    if ($partial.ListSources.Processes -or $unreadable.ListSources.Processes -or -not $seenEmpty.ListSources.Processes) {throw 'Missing, unreadable and empty registry sections must be distinct.'}
+    $ip=Get-DefenderExclusionDiscovery 'none' @{} $prefs $null
+    if ((Get-ComparableExclusions @{ExclusionDiscovery=$ip} IpAddresses).Count -ne 1) {throw 'IP entries depend only on the preference source.'}
+    $legacy=@{ExclusionDiscovery=@{Source='CAB-MpRegistry.txt';Paths=@('Test');Processes=@();IpAddresses=@()}}
+    if ($null -ne (Get-ComparableExclusions $legacy Processes) -or $null -ne (Get-ComparableExclusions $legacy IpAddresses)) { throw 'Legacy CAB does not prove empty coverage.' }
+    $left,$partial,$seenEmpty
+}
+$sampleFiles=@(foreach ($i in 0..2) {
+    $sample=[ordered]@{
+        ReportMetadata=@{Kind='Audit';Demo=$true;ComputerName='Sample';GeneratedAt='2026-03-05 10:11:12'}
+        PerformanceImpactTable=@()
+        ExclusionDiscovery=$sampleData[$i]
+    }
+    if ($i -eq 0) {
+        $sample.ExclusionSuggestions=@(@{Type='Extension';Value='example'})
+        $sample.SuppressedCandidates=@(@{Type='Extension';Value='suppressed'})
+        $sample.TopScanContexts=@(@{TargetPath='D:\sample\request.example';ProcessPath='test.exe';ScanType='Real-time'})
+    } elseif ($i -eq 2) {
+        $sample.ExclusionSuggestions=@()
+        $sample.SuppressedCandidates=@()
+        $sample.TopScanContexts=@()
+    }
+    $file=Join-Path $runDir "registry-$i.json"
+    [IO.File]::WriteAllText($file,($sample|ConvertTo-Json -Depth 10))
+    $file
+})
+foreach ($i in 1,2) {
+    $out=Join-Path $runDir "pair-$i"
+    & (Join-Path $PSScriptRoot '../defender-compare.ps1') -BaselineReport $sampleFiles[0] -CurrentReport $sampleFiles[$i] -OutputPath $out -NoOpenReport 6>$null
+    $deltaPath=(Get-ChildItem -LiteralPath $out -Filter '*.json').FullName
+    $delta=Get-Content -LiteralPath $deltaPath -Raw -Encoding UTF8|ConvertFrom-Json
+    $status=if ($i -eq 1) {'Baseline only'} else {'Both'}
+    foreach ($list in $delta.ExclusionDiscoveryChanges.Processes,$delta.RecommendationChanges,$delta.SuppressedCandidateChanges,$delta.ScanContextChanges) {
+        Confirm-Difference ($list.Coverage -eq $status -and $list.Removed.Count -eq ($i-1)) 'compare only a shared list'
+    }
+    Confirm-Difference ($delta.ExclusionDiscoveryChanges.Paths.Coverage -eq 'Both' -and $delta.ExclusionDiscoveryChanges.IpAddresses.Coverage -eq 'Both') 'other observed lists stay comparable'
+    [IO.File]::Copy([IO.Path]::ChangeExtension($deltaPath,'html'),(Join-Path $OutputRoot "coverage-$i.html"),$true)
+}
+Export-MsDefenderDashboard -ReportPath $sampleFiles[0],$sampleFiles[1] -OutputPath (Join-Path $OutputRoot 'coverage-browser.html') -Force | Out-Null
 Write-Host "[PASS] $($checks.Count) structured configuration, attribution scope and evidence coverage checks."

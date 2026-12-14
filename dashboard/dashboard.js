@@ -532,12 +532,23 @@
     ],{sort:2,filters:[['Scan types',r=>r.ScanType],['Impact levels',r=>r.EstimatedImpact],['Evidence origins',r=>r.EvidenceSource]],query:opts.query,sub:'Select a target for related folders, skip reasons and trace comments.'}));
   }
 
+  function exclusionSource(d,key) {
+    if(!d) return null;
+    const raw=d.ListSources==null?d.Source:d.ListSources[key];
+    const source=typeof raw==='string'?raw.trim():'';
+    if(!source||/^(none|CAB-MPLog|hidden|unknown|unavailable|redacted|not reported)$/i.test(source)) return null;
+    if(d.ListSources==null) {
+      if(key==='IpAddresses'&&lower(source)!=='get-mppreference') return null;
+      if(lower(source)==='cab-mpregistry.txt'&&!arr(d[key]).length) return null;
+    }
+    return source;
+  }
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
     showOrigins(report.CABIntelligence?.ExclusionEvidence);
     const suppressed=arr(report.SuppressedCandidates);
-    const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v})));
+    const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v,source:exclusionSource(d,k)||'Unconfirmed'})));
     const validation=report.ReportMetadata.SyntheticWorkload===true;
     main.append(notice('These are review candidates. Exclusions reduce coverage. Confirm the workload, file permissions and policy owner before any change. This dashboard cannot change Defender settings.','info'));
     if(!d.Source || d.Source==='none'||d.Source==='CAB-MPLog') main.append(notice('Current exclusions could not be verified. Log mentions can be historical and policy may hide entries.'));
@@ -555,7 +566,7 @@
     ],{blank:held?'No validation candidates recorded.':'No exclusion change recommended from this sample.'});
     main.append(candidateGrid('Review candidates',validation?[]:pending,false),
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
-      grid('Discovered exclusions',found,[col('Category','category'),col('Value','value')],{filters:[['Categories',r=>r.category]],sub:'Source · '+text(d.Source),blank:'No entries visible to this report.'}));
+      grid('Discovered exclusions',found,[col('Category','category'),col('Value','value'),col('Reported source','source')],{filters:[['Categories',r=>r.category]],sub:'An unconfirmed source can indicate a historical mention or incomplete list.',blank:'No entries visible to this report.'}));
     if(arr(report.WithheldEvidence).length) main.append(grid('Insufficient performance evidence',report.WithheldEvidence,[
       openCol('Item','Item',x=>detail(text(x.Item),group('Evidence for this scope',descriptions([
         ['Origin',x.EvidenceSource],['Measurement',x.EvidenceBasis],['Scoped time',duration(x.DurationMs)],['Category total',duration(x.CategoryMs)],
@@ -680,29 +691,43 @@
     const saved=baseline===0&&current===1&&delta?.CABIntelligenceChanges?delta:null;
     const section=document.createDocumentFragment(),coverage=[];
     const observed=(report,key)=>{
-      const d=report.ExclusionDiscovery,src=typeof d?.Source==='string'?d.Source.trim():'',v=d?.[key];
-      if(!src||/^(none|CAB-MPLog|hidden|unknown|unavailable|redacted|not reported)$/i.test(src)||!Array.isArray(v)||
+      const d=report.ExclusionDiscovery,v=d?.[key];
+      if(!exclusionSource(d,key)||!Array.isArray(v)||
         v.some(x=>typeof x!=='string'||!x.trim()||key==='Extensions'&&!x.trim().replace(/^\.+/,''))) return null;
       return v.map(x=>key==='Extensions'?'.'+x.trim().replace(/^\.+/,'').toLowerCase():x);
     };
     for(const key of ['Paths','Processes','Extensions','IpAddresses']) {
       const l=observed(a,key),r=observed(b,key),stored=saved?.ExclusionDiscoveryChanges?.[key];
-      const status=!l&&!r?'Unavailable':!l?'Current only':!r?'Baseline only':
-        lower(a.ExclusionDiscovery.Source.trim())!==lower(b.ExclusionDiscovery.Source.trim())?'Different sources':'Both';
+      const from=exclusionSource(a.ExclusionDiscovery,key),to=exclusionSource(b.ExclusionDiscovery,key);
+      const status=!l&&!r?'Unavailable':!l?'Current only':!r?'Baseline only':lower(from)!==lower(to)?'Different sources':'Both';
       const index=result.length;
       if(status==='Both') setChanges('Exclusions · '+key,l,r,stored?.Coverage==='Both'?stored:null);
-      coverage.push({key,status,before:l?.length,after:r?.length,changes:status==='Both'?result.length-index:null});
+      coverage.push({key,status,from,to,before:l?.length,after:r?.length,changes:status==='Both'?result.length-index:null});
     }
     if(a.ExclusionDiscovery||b.ExclusionDiscovery) section.append(grid('Exclusion list coverage',coverage,[
-      col('List','key'),col('Reports','status'),numCol('Baseline','before'),numCol('Current','after'),numCol('Differences','changes')
+      col('List','key'),col('Reports','status'),numCol('Baseline','before'),numCol('Current','after'),numCol('Differences','changes'),
+      col('Baseline source','from'),col('Current source','to')
     ],{sub:'Only shared lists from the same source are compared. A missing list may be hidden or uncollected.'}));
+    const membership=[];
     for(const [area,key,fields,stored] of [
       ['Recommendations','ExclusionSuggestions',['Type','Value','Command'],saved?.RecommendationChanges],
       ['Suppressed','SuppressedCandidates',['Type','Value'],saved?.SuppressedCandidateChanges],
       ['Scan contexts','TopScanContexts',['TargetPath','ProcessPath','ScanType'],saved?.ScanContextChanges]]) {
-      const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
-      setChanges(area,vals(a),vals(b),stored);
+      const vals=r=>{
+        if(!Array.isArray(r[key])||key!=='TopScanContexts'&&['Replay','Support'].includes(r.ReportMetadata.Kind)) return null;
+        const identity=key==='TopScanContexts'?'TargetPath':'Value';
+        if(r[key].some(row=>typeof row[identity]!=='string'||!row[identity].trim())) return null;
+        return r[key].map(row=>fields.map(k=>row[k]??'').join('|'));
+      };
+      const l=vals(a),r=vals(b);
+      if(!l&&!r) continue;
+      const status=!l?'Current only':!r?'Baseline only':'Both',start=result.length;
+      if(l&&r) setChanges(area,l,r,stored?.Coverage==='Both'?stored:null);
+      membership.push({area,status,before:l?.length,after:r?.length,changes:l&&r?result.length-start:null});
     }
+    if(membership.length) section.append(grid('Report list coverage',membership,[
+      col('List','area'),col('Reports','status'),numCol('Baseline','before'),numCol('Current','after'),numCol('Differences','changes')
+    ],{sub:'Differences compare membership in the two reported lists. Top-ranked records represent a sample.'}));
     const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','CacheReferences']);
     const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {

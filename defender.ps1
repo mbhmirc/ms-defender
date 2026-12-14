@@ -838,6 +838,7 @@ catch {
 Write-Section "2b - Discovering Exclusions (Hidden-Exclusion Aware)"
 
 $exclusionSource = 'none'
+$cabListCoverage = $null
 $discoveredExcl = [ordered]@{
     Paths      = @()
     Processes  = @()
@@ -955,6 +956,7 @@ if ($exclusionSource -eq 'none') {
                         $discoveredExcl.Paths = $entries.Paths
                         $discoveredExcl.Processes = $entries.Processes
                         $discoveredExcl.Extensions = $entries.Extensions
+                        $cabListCoverage = $entries.Sections
                         $exclusionSource = 'CAB-MpRegistry.txt'
                         Write-OK  "Extracted exclusions from CAB ($($entries.Paths.Count) paths, $($entries.Processes.Count) procs, $($entries.Extensions.Count) exts)"
                     }
@@ -1227,15 +1229,6 @@ $resourceSummary = $resourceReview.Summary
 $pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds
 Write-Info "Defender CPU evidence: $($pressure.Status). Samples: $($resourceSummary.DefenderCpuSamples)."
 $endpoint = Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$IncludeDiagnostics
-# Preserve the difference between unavailable preferences and a reported empty list.
-$visibleLists=@{}
-foreach ($slot in 'Paths','Processes','Extensions') {
-    $name=@{Paths='ExclusionPath';Processes='ExclusionProcess';Extensions='ExclusionExtension'}[$slot]
-    $visibleLists[$slot]=$discoveredExcl[$slot]
-    if ($exclusionSource -eq 'Get-MpPreference' -and $null -eq (Get-ReportedPreferenceList $prefs $name)) {
-        $visibleLists[$slot]=$null
-    }
-}
 $jsonData = [ordered]@{
     ResourceSamples = $resourceSamples
     ResourceSummary = $resourceSummary
@@ -1285,13 +1278,7 @@ $jsonData = [ordered]@{
         DisableLocalAdminMerge = $disableLocalAdminMerge
     }
     ExclusionValidationDetails = $exclusionValidationDetails
-    ExclusionDiscovery = [ordered]@{
-        Source     = $exclusionSource
-        Paths      = $visibleLists.Paths
-        Processes  = $visibleLists.Processes
-        Extensions = $visibleLists.Extensions
-        IpAddresses = Get-ReportedPreferenceList $prefs ExclusionIpAddress
-    }
+    ExclusionDiscovery = Get-DefenderExclusionDiscovery $exclusionSource $discoveredExcl $prefs $cabListCoverage
     ExclusionGuidance  = $exclusionGuidance
     CABIntelligence    = $cabIntel
     TopFiles           = $perfReport.TopFiles

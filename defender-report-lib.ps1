@@ -85,6 +85,8 @@ function Get-DefenderCabExclusions {
         Extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     }
     $records = [Collections.Generic.List[object]]::new()
+    $sections = @{}
+    $stores = @{}
     $section = $null
     $store = $null
     foreach ($line in ($Content -split '\r?\n')) {
@@ -94,6 +96,12 @@ function Get-DefenderCabExclusions {
             if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?<policy>Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(?<section>Paths|Processes|Extensions|IpAddresses)\]?$') {
                 $section = $Matches['section']
                 $store = if ($Matches['policy']) { 'Policy registry' } else { 'Local registry' }
+                if (-not $sections.ContainsKey($section)) {
+                    $sections[$section]=[pscustomobject]@{Status='Reported';Stores=$null}
+                    $stores[$section]=@{}
+                }
+                $stores[$section][$store]=$true
+                $sections[$section].Stores=($stores[$section].Keys|Sort-Object) -join ' + '
             }
             continue
         }
@@ -104,7 +112,9 @@ function Get-DefenderCabExclusions {
         elseif ($entry -match '^"(.+)"\s*=\s*dword:0+$') {
             $value = $Matches[1].Replace('\\','\').Replace('\"','"')
         }
-        else { continue }
+        elseif (-not $entry -or $entry -match '^(?:;|#|\(Default\)\s)' -or
+            $entry -match '^.+?\s+REG_DWORD\s+(?:0x)?[0-9a-f]+$|^".+"\s*=\s*dword:[0-9a-f]+$') { continue }
+        else { $sections[$section].Status='Partial';continue }
         if (-not $value -or $value -eq '(Default)') { continue }
         if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
         if ($value) {
@@ -114,6 +124,7 @@ function Get-DefenderCabExclusions {
     }
     [pscustomobject]@{
         Evidence=$records.ToArray()
+        Sections=$sections
         IpAddresses=@($found.IpAddresses | Sort-Object)
         Paths = @($found.Paths | Sort-Object)
         Processes = @($found.Processes | Sort-Object)

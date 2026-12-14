@@ -29,7 +29,29 @@ if (-not (Test-Path -LiteralPath $reportLib)) {
 
 . (Join-Path $scriptDir 'dashboard\Export-Dashboard.ps1')
 
-function Get-StringSetDelta([object[]]$BaselineItems, [object[]]$CurrentItems, [ScriptBlock]$Selector) {
+function Get-ComparableReportList($Report,[string]$Name) {
+    $metadata=Get-Prop $Report ReportMetadata
+    if ((Get-Prop $metadata Redacted) -or ($Name -ne 'TopScanContexts' -and (Get-Prop $metadata Kind) -in 'Replay','Support')) { return }
+    $list=Get-ConfigurationSection $Report $Name
+    if ($list -isnot [array]) { return }
+    foreach ($row in $list) {
+        $key=if ($Name -eq 'TopScanContexts') {Get-Prop $row TargetPath} else {Get-Prop $row Value}
+        if ($key -isnot [string] -or -not $key.Trim()) { return }
+    }
+    return ,$list
+}
+
+function Get-StringSetDelta($BaselineItems,$CurrentItems,[ScriptBlock]$Selector,[switch]$DifferentSources) {
+    $status = if ($null -eq $BaselineItems -and $null -eq $CurrentItems) { 'Unavailable' }
+        elseif ($null -eq $BaselineItems) { 'Current only' } elseif ($null -eq $CurrentItems) { 'Baseline only' }
+        elseif ($DifferentSources) { 'Different sources' } else { 'Both' }
+    $entry=[pscustomobject]@{
+        Coverage=$status
+        BaselineCount=if ($null -ne $BaselineItems) { $BaselineItems.Count } else { $null }
+        CurrentCount=if ($null -ne $CurrentItems) { $CurrentItems.Count } else { $null }
+        Added=@();Removed=@()
+    }
+    if ($status -ne 'Both') { return $entry }
     $baseline = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $current = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
@@ -42,10 +64,9 @@ function Get-StringSetDelta([object[]]$BaselineItems, [object[]]$CurrentItems, [
         if (-not [string]::IsNullOrWhiteSpace($value)) { [void]$current.Add($value) }
     }
 
-    return [PSCustomObject]@{
-        Added   = @($current | Where-Object { -not $baseline.Contains($_) } | Sort-Object)
-        Removed = @($baseline | Where-Object { -not $current.Contains($_) } | Sort-Object)
-    }
+    $entry.Added=@($current | Where-Object { -not $baseline.Contains($_) } | Sort-Object)
+    $entry.Removed=@($baseline | Where-Object { -not $current.Contains($_) } | Sort-Object)
+    $entry
 }
 
 function Convert-ComparableArray([object[]]$Items) {
@@ -197,32 +218,27 @@ $exclusionDiscovery = [ordered]@{}
 foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
     $left = Get-ComparableExclusions $baseline $key
     $right = Get-ComparableExclusions $current $key
-    $status = if ($null -eq $left -and $null -eq $right) { 'Unavailable' }
-        elseif ($null -eq $left) { 'Current only' } elseif ($null -eq $right) { 'Baseline only' }
-        elseif ($baseline.ExclusionDiscovery.Source.Trim() -ne $current.ExclusionDiscovery.Source.Trim()) { 'Different sources' }
-        else { 'Both' }
-    $entry=if ($status -eq 'Both') {
-        Get-StringSetDelta -BaselineItems $left -CurrentItems $right -Selector {
-            param($item)
-            if ($key -eq 'Extensions') { Format-ExtensionDisplay $item } else { $item }
-        }
-    } else { [pscustomobject]@{Added=@();Removed=@()} }
-    $entry | Add-Member NoteProperty Coverage $status
-    $entry | Add-Member NoteProperty BaselineCount $(if ($null -ne $left) {$left.Count})
-    $entry | Add-Member NoteProperty CurrentCount $(if ($null -ne $right) {$right.Count})
+    $a=Get-ExclusionListSource $baseline $key
+    $b=Get-ExclusionListSource $current $key
+    $entry=Get-StringSetDelta $left $right -DifferentSources:($a -ne $b) -Selector {
+        param($item)
+        if ($key -eq 'Extensions') { Format-ExtensionDisplay $item } else { $item }
+    }
+    $entry | Add-Member NoteProperty BaselineSource $a
+    $entry | Add-Member NoteProperty CurrentSource $b
     $exclusionDiscovery[$key]=$entry
 }
 
-$suggestionChanges = Get-StringSetDelta -BaselineItems @(Get-Prop $baseline 'ExclusionSuggestions') -CurrentItems @(Get-Prop $current 'ExclusionSuggestions') -Selector {
+$suggestionChanges = Get-StringSetDelta -BaselineItems (Get-ComparableReportList $baseline 'ExclusionSuggestions') -CurrentItems (Get-ComparableReportList $current 'ExclusionSuggestions') -Selector {
     param($item)
     if ($item) { '{0}|{1}|{2}' -f (Get-Prop $item 'Type'), (Get-Prop $item 'Value'), (Get-Prop $item 'Command') }
 }
-$suppressedChanges = Get-StringSetDelta -BaselineItems @(Get-Prop $baseline 'SuppressedCandidates') -CurrentItems @(Get-Prop $current 'SuppressedCandidates') -Selector {
+$suppressedChanges = Get-StringSetDelta -BaselineItems (Get-ComparableReportList $baseline 'SuppressedCandidates') -CurrentItems (Get-ComparableReportList $current 'SuppressedCandidates') -Selector {
     param($item)
     if ($item) { '{0}|{1}' -f (Get-Prop $item 'Type'), (Get-Prop $item 'Value') }
 }
 $hotspotChanges = @(Get-HotspotChanges $baseline $current)
-$scanContextChanges = Get-ScanContextChanges -BaselineContexts @(Get-Prop $baseline 'TopScanContexts') -CurrentContexts @(Get-Prop $current 'TopScanContexts')
+$scanContextChanges = Get-ScanContextChanges -BaselineContexts (Get-ComparableReportList $baseline 'TopScanContexts') -CurrentContexts (Get-ComparableReportList $current 'TopScanContexts')
 $cabRows = [System.Collections.Generic.List[object]]::new()
 $recordRules=Get-Content -LiteralPath (Join-Path $scriptDir 'analysis/EvidenceSets.json') -Raw -Encoding UTF8|ConvertFrom-Json
 Add-CabChangeRows -Rows $cabRows -Prefix '' -BaselineValue (Get-Prop $baseline 'CABIntelligence') -CurrentValue (Get-Prop $current 'CABIntelligence')
@@ -269,19 +285,10 @@ $compareResult = [ordered]@{
     Baseline                   = Get-SummaryBlock -Report $baseline -Path $BaselineReport
     Current                    = Get-SummaryBlock -Report $current -Path $CurrentReport
     ExclusionDiscoveryChanges  = $exclusionDiscovery
-    RecommendationChanges      = [ordered]@{
-        Added   = @($suggestionChanges.Added)
-        Removed = @($suggestionChanges.Removed)
-    }
-    SuppressedCandidateChanges = [ordered]@{
-        Added   = @($suppressedChanges.Added)
-        Removed = @($suppressedChanges.Removed)
-    }
+    RecommendationChanges      = $suggestionChanges
+    SuppressedCandidateChanges = $suppressedChanges
     ExtensionHotspotChanges    = @($hotspotChanges)
-    ScanContextChanges         = [ordered]@{
-        Added   = @($scanContextChanges.Added)
-        Removed = @($scanContextChanges.Removed)
-    }
+    ScanContextChanges         = $scanContextChanges
     CABIntelligenceChanges     = @($cabChanges)
     ConfigurationReview        = $configuration
     EvidenceSets               = @(Compare-DefenderEvidenceSets $baseline $current $recordRules)
