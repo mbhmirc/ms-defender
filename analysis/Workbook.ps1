@@ -15,7 +15,7 @@ function Export-MsDefenderWorkbook {
     )
     $ErrorActionPreference='Stop'
     $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
-    $dest=if (Test-PrivateFirewallOutput $original) { Resolve-PrivateFirewallFile $OutputPath }
+    $dest=if (Test-PrivateEvidenceOutput $original) { Resolve-PrivateEvidenceFile $OutputPath }
           else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($dest) -ne '.xlsx') { throw 'OutputPath must end in .xlsx' }
     if ([IO.File]::Exists($dest)) { throw 'Workbook already exists.' }
@@ -49,6 +49,9 @@ function Write-DefenderWorkbookData {
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         FirewallRuleSources=@('Store','Kind','State','ReadUtc','ElapsedMs','Count','MissingId','Ambiguous','Linked','Unmatched','Unresolved')
+        PreferenceSamples=@('Sample','ObservedUtc','FinishedUtc','ComputerName','Format','Identity','Settings','Platform','Engine','Signature','Mode','Antivirus','Service','RealTime','OnAccess','Behavior','Ioav','Tamper','HashObserved','HashPolicy','HashProduct','HashComparison','PromptEvidence','MarkerId','MarkerTicks','SourceSha256')
+        PreferenceFields=@('Sample','Name','Type','Shape','Count','Value','Digest','ContentDigest')
+        PreferenceChanges=@('From','To','Name','Change','BeforeValue','AfterValue','BeforeType','AfterType','BeforeShape','AfterShape','BeforeCount','AfterCount','BeforeDigest','AfterDigest')
         FirewallRules=@('Store','Ordinal','InstanceId','Name','DisplayName','Enabled','Direction','Action','Profile','Protocol','LocalPort','RemotePort','Program','Coverage','DisplayGroup','PrimaryStatus','EnforcementStatus','EdgeTraversalPolicy','PolicyStoreSource','PolicyStoreSourceType','StatusCode','IcmpType','DynamicTarget','Package','LocalAddress','RemoteAddress','Service','InterfaceAlias','InterfaceType','RuleStatus','PortStatus','ApplicationStatus','AddressStatus','ServiceStatus','InterfaceStatus','InterfaceTypeStatus')
         FirewallRulePairs=@('InstanceId','Relation','ActiveOrdinal','PersistentOrdinal','Coverage','Controls','Conditions','Program','Labels','Runtime','Unobserved')
         FirewallSources=@('SourceId','File','Profiles','Status','DuplicateOf','Bytes','Sha256','Lines','Comments','BlankLines','Records','Rejected','LossMarkers')
@@ -332,6 +335,7 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
+        PreferenceSamples='Preferences';PreferenceFields='Preferences';PreferenceChanges='Preferences'
         FirewallRuleSources='PolicyStores';FirewallRules='PolicyStores';FirewallRulePairs='PolicyStores'
         VersionChecks='Versions';VersionChanges='Versions';VersionReference='Release'
         BuildSummary='Build';BuildFolders='Build';BuildProcesses='Build';BuildMembers='Build';BuildOmissions='Build'
@@ -361,6 +365,7 @@ function Write-DefenderWorkbookData {
         }
         @{
             Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
+            Preferences=if ((Get-Prop $report PreferenceHistory) -and -not $Redact) { [DefenderEvidence.Preferences]::Read($report) } else { $null }
             PolicyStores=if ((Get-Prop $report FirewallPolicy) -and -not $Redact) { Get-DefenderFirewallRuleViews $report } else { $null }
             Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build;Versions=$versions
             Session=if ((Get-Prop $activity Metric) -ceq 'Session') { $activity } else { $null }
@@ -397,6 +402,9 @@ function Write-DefenderWorkbookData {
         $cab=$Context.Cab
         switch ($Name) {
             FirewallRuleSources { $Context.PolicyStores.Sources }
+            PreferenceSamples { $Context.Preferences.Samples }
+            PreferenceFields { $Context.Preferences.Fields }
+            PreferenceChanges { $Context.Preferences.Changes }
             FirewallRules { $Context.PolicyStores.Rows }
             FirewallRulePairs { $Context.PolicyStores.Comparisons }
             VersionChecks { $Context.Versions.Rows }
@@ -547,11 +555,11 @@ function Write-DefenderWorkbookData {
         $xml.Write('</row>')
     }
     Add-Type -AssemblyName System.IO.Compression
-    $privateNetwork=Test-PrivateFirewallOutput $Reports
-    if ($privateNetwork) { $dest=Resolve-PrivateFirewallFile $dest }
+    $privateEvidence=Test-PrivateEvidenceOutput $Reports
+    if ($privateEvidence) { $dest=Resolve-PrivateEvidenceFile $dest }
     $target=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
     $temp=[IO.Path]::Combine($target.FullName,[IO.Path]::GetRandomFileName())
-    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $temp }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $temp }
     $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
     $zip=$null
     try {
@@ -651,7 +659,7 @@ function Write-DefenderWorkbookData {
         Write-Part '[Content_Types].xml' ($types+'</Types>')
         $zip.Dispose()
         $stream.Dispose()
-        if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $dest }
+        if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $dest }
         [IO.File]::Move($temp,$dest)
     } finally {
         if ($zip) { $zip.Dispose() }

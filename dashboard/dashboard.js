@@ -16,6 +16,7 @@
   }
   const paths = {
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    preferences:'M3 5h4m4 0h10 M3 12h10m4 0h4 M3 19h2m4 0h12 M7 3h4v4H7z M13 10h4v4h-4z M5 17h4v4H5z',
     firewallrules:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h4',
     firewall:'M3 4h18v16H3z M3 9h18 M3 15h18 M10 4v5 M15 9v6 M9 15v5',
     mdatp:'M3 5h14 M3 11h10 M3 17h6 M20 4v2 M16 10v2 M12 16v2',
@@ -271,7 +272,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',firewallrules:'Firewall rules',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',preferences:'Preference history',firewallrules:'Firewall rules',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -300,7 +301,7 @@
     let lastSection;
     for(const [key,value] of Object.entries(pages)) {
       if(!visible(key,report)) continue;
-      const section=['exclusions','exposure','endpoint','events','updates'].includes(key)?'Security':
+      const section=['exclusions','exposure','endpoint','preferences','firewallrules','firewall','events','updates'].includes(key)?'Security':
         ['support','commands','service','registry','operational','diagnostics'].includes(key)?'Evidence':'Analysis';
       if(section!==lastSection) nav.append(el('h2','',section));
       lastSection=section;
@@ -352,7 +353,7 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,firewallrules:showFirewallRules,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,preferences:showPreferences,firewallrules:showFirewallRules,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -379,6 +380,7 @@
   /*@@OPERATIONALLOG@@*/
   /*@@JOURNAL@@*/
   /*@@FIREWALLRULES@@*/
+  /*@@PREFERENCES@@*/
   /*@@FIREWALL@@*/
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
@@ -841,7 +843,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp','FirewallLog','FirewallPolicy'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -897,6 +899,8 @@
     if(report.SupportBundle?.Inspection?.Journals!==undefined&&!validArchiveJournals(report))throw Error('Invalid journal index.');
     check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
+    if((Object.hasOwn(report,'PreferenceHistory')||String(report.ReportMetadata.Kind).toLowerCase()==='preferences')&&
+        !preferenceHistory(report))throw Error('Invalid preference history. Check the observations and field values.');
     if((Object.hasOwn(report,'FirewallPolicy')||Object.keys(report.ReportMetadata).some(k=>k.toLowerCase()==='firewallrules'))&&
         !firewallRules(report))throw Error('Invalid firewall policy. Check the store labels and source records.');
     if((Object.hasOwn(report,'FirewallLog')||String(report.ReportMetadata.Kind).toLowerCase()==='firewall'||
@@ -945,7 +949,9 @@
       const added=[];
       for(const f of files) {
         if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
-        added.push(validate(JSON.parse((await f.text()).replace(/^\uFEFF/,''))));
+        const source=(await f.text()).replace(/^\uFEFF/,''),report=validate(JSON.parse(source));
+        if(report.PreferenceHistory&&!uniquePreferenceKeys(source))throw Error('Invalid preference history. Check the JSON keys and numbers.');
+        added.push(report);
       }
       const previous={size:reports.length,current,baseline,view,paused:!refreshTimer};
       try {
@@ -953,7 +959,7 @@
         baseline=reports.length;
         reports.push(...added);
         const last=added.at(-1);
-        if(last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        if(last.PreferenceHistory||reports[current].PreferenceHistory||last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
           current=reports.length-1;
           baseline=previous.current;
           go(startPage(last));

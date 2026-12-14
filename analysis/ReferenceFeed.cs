@@ -56,6 +56,23 @@ namespace DefenderEvidence
         public override long Seek(long offset,SeekOrigin origin) { throw new NotSupportedException(); }
     }
 
+    public static class PreferenceJson
+    {
+        public static string Verify(string text,bool legacy)
+        {
+            if (text==null || text.Length>8388608)
+                throw new InvalidDataException("Preference input exceeds the text limit.");
+            var doc=new FeedDocument(new StringReader(text)).PreferenceDocument();
+            if (!legacy) return null;
+            var fields=doc.Map("PreferenceHashes");
+            if (doc.Count!=4 || fields==null || fields.Count==0 || fields.Count>512 ||
+                doc.Map("Defender")==null || doc.Map("Defender").Count!=8 || !(doc.Value("LastRecord") is JsonNumber))
+                throw new InvalidDataException("Expected a complete local guard snapshot.");
+            ((JsonNumber)doc.Value("LastRecord")).Unsigned(long.MaxValue);
+            return doc.Text("When");
+        }
+    }
+
     // Keep the numeric token until its use is known. Converting to double
     // first can silently round a negative exponent to zero or a value above
     // the maximum down to ten. Counts and tenths both have exact units.
@@ -190,6 +207,15 @@ namespace DefenderEvidence
         readonly TextReader reader;
         readonly char[] block;
         int offset,end,nodes,chars;
+        int maxNodes=65536;
+        // A combined preference report can hold 32 x 512 small field records.
+        // Validate the grammar before PowerShell can coerce strings or collapse
+        // repeated property names. Keep the smaller default for all other feeds.
+        internal JsonFields PreferenceDocument()
+        {
+            maxNodes=262144;
+            return Descriptor();
+        }
         public FeedDocument(TextReader source) : this(source,new char[32768]) {}
         internal FeedDocument(TextReader source,char[] buffer) { reader=source; block=buffer; }
         internal JsonFields Descriptor()
@@ -350,7 +376,7 @@ namespace DefenderEvidence
         }
         object ReadValue(int depth)
         {
-            if (++nodes>65536 || depth>48)
+            if (++nodes>maxNodes || depth>48)
                 throw new InvalidDataException("Record exceeds the structure budget.");
             if (Take('{'))
             {

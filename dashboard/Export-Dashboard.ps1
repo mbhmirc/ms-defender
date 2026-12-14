@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -72,6 +72,16 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['PreferenceHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Preferences') {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderDiagnosticLog
+        Initialize-DefenderJsonReader
+        try {
+            $null=[DefenderEvidence.PreferenceJson]::Verify($text,$false)
+            $null=[DefenderEvidence.Preferences]::Read($report)
+        } catch { throw "Invalid preference history. $($_.Exception.Message)" }
     }
     if ($fields['FirewallPolicy'] -or (Test-VersionField $report.ReportMetadata FirewallRules)) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
@@ -228,6 +238,9 @@ function ConvertTo-RedactedReport {
     # serialized evidence could leak names in comments, commands or new fields.
     param($Report, [hashtable]$Aliases, [int]$Index)
     $source = $Report.ReportMetadata
+    if ((Get-Prop $Report PreferenceHistory) -or (Get-Prop $source Kind) -eq 'Preferences') {
+        throw 'Preference digests are private. Omit these reports from shared exports.'
+    }
     $metadata = [ordered]@{
         Redacted     = $true
         ComputerName = Get-ReportAlias $Aliases 'Host' (Get-Prop $source 'ComputerName')
@@ -442,14 +455,14 @@ function ConvertTo-RedactedReport {
     return [PSCustomObject]$view
 }
 
-function Test-PrivateFirewallOutput($Reports) {
+function Test-PrivateEvidenceOutput($Reports) {
     foreach ($report in $Reports) {
-        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog)) { return $true }
+        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory)) { return $true }
     }
     return $false
 }
 
-function Resolve-PrivateFirewallFile([string]$Path) {
+function Resolve-PrivateEvidenceFile([string]$Path) {
     . (Join-Path $PSScriptRoot '../analysis/LocalOutput.ps1')
     Resolve-LocalEvidencePath -Path $Path -OutputFile
 }
@@ -466,8 +479,8 @@ function Write-DefenderDashboard {
     )
 
     $ErrorActionPreference = 'Stop'
-    $privateNetwork=Test-PrivateFirewallOutput $Reports
-    $destination=if ($privateNetwork) { Resolve-PrivateFirewallFile $OutputPath }
+    $privateEvidence=Test-PrivateEvidenceOutput $Reports
+    $destination=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath }
                  else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($destination) -ne '.html') { throw 'OutputPath must end in .html' }
     # Leave raw ETW structures in the original JSON. The dashboard needs only
@@ -479,7 +492,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
@@ -494,7 +507,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }
@@ -531,25 +544,25 @@ function Write-DefenderDashboard {
         return $fallback -join "`n"
     })
 
-    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $destination }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }
     $directory = [IO.Path]::GetDirectoryName($destination)
     [void][IO.Directory]::CreateDirectory($directory)
     $temp = [IO.Path]::Combine($directory,[IO.Path]::GetRandomFileName())
-    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $temp }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $temp }
     $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
     try {
         try {
             $writer=[IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
             try { $writer.Write($html) } finally { $writer.Dispose() }
         } finally { $stream.Dispose() }
-        if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $destination }
+        if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }
         if ($Force -and [IO.File]::Exists($destination)) {
             # A browser or an indexer can hold the live view during refresh.
             # Keep the old page in place and retry the same atomic replacement.
             $attempt=0
             while ($true) {
                 try {
-                    if ($privateNetwork) { $null=Resolve-PrivateFirewallFile $destination }
+                    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }
                     [IO.File]::Replace($temp, $destination, [NullString]::Value)
                     break
                 } catch [IO.IOException] {

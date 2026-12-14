@@ -2227,6 +2227,71 @@ def insights(page, root):
     expect(page.get_by_label("Active report")).to_have_value("1")
     expect(page.locator("h1")).to_have_text("Endpoint")
     expect(page.locator("#message")).to_be_hidden()
+    page.goto((root / "preferences.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Preference history")
+    expect(page.locator("main")).to_contain_text("Registry conflict")
+    expect(page.locator("main")).to_contain_text("Private")
+    preference_changes=page.get_by_role("table",name="Preference comparison",exact=True)
+    expect(preference_changes.locator("tbody tr")).to_have_count(6)
+    expect(preference_changes).to_contain_text("Order changed")
+    expect(preference_changes).to_contain_text("Type changed")
+    expect(preference_changes).to_contain_text("Unobserved")
+    expect(page.get_by_role("table",name="Observations",exact=True)).to_contain_text("Matches preference")
+    preference_changes.get_by_role("button",name="PromptEvidenceCollection",exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Enabled")
+    expect(page.locator("dialog")).to_contain_text("Disabled")
+    page.keyboard.press("Escape")
+    section=preference_changes.locator("xpath=ancestor::section[1]")
+    section.get_by_label("Change type",exact=True).select_option("Changed")
+    expect(preference_changes.locator("tbody tr")).to_have_count(1)
+    with page.expect_download() as downloaded_preferences:
+        section.get_by_role("button",name="CSV",exact=True).click()
+    with open(downloaded_preferences.value.path(),encoding="utf-8-sig",newline="") as src:
+        changes=list(csv.DictReader(src))
+    assert len(changes)==1 and changes[0]["Name"]=="PromptEvidenceCollection"
+    assert changes[0]["BeforeValue"]=="false" and changes[0]["AfterValue"]=="true"
+    section.get_by_role("button",name="Reset",exact=True).click()
+    expect(section).to_contain_text("of 15")
+    section.get_by_label("Search preference comparison").fill("bytes")
+    expect(preference_changes.locator("tbody tr")).to_have_count(1)
+    expect(preference_changes).to_contain_text("Unchanged")
+    field_table=page.get_by_role("table",name="Preference fields",exact=True)
+    expect(field_table.locator("xpath=ancestor::section[1]")).to_contain_text("of 28")
+    for fault in ["alias","blank","digest","sha","shape","null","name","machine","source","count","version","time","marker","policy","legacy","copy","duplicate"]:
+        pref=json.loads((root / "preferences.json").read_text(encoding="utf-8-sig"))
+        sample=pref["PreferenceHistory"]["Samples"][1]
+        fields={f["Name"]:f for f in sample["Fields"]}
+        if fault=="alias":fields["FileList"]["Total"]=3
+        if fault=="blank":sample["Fields"]=[]
+        if fault=="digest":fields["PromptEvidenceCollection"]["Value"]=False
+        if fault=="sha":fields["Zero"]["Digest"]="z"*64
+        if fault=="shape":fields["Hidden"]["Shape"]="Array"
+        if fault=="null":fields["Hidden"]["Digest"]=fields["Zero"]["Digest"]
+        if fault=="name":fields["Empty"]["Name"]="ZEro"
+        if fault=="machine":sample["ComputerName"]="SomethingElse"
+        if fault=="source":sample["SourceSha256"]=None
+        if fault=="count":fields["Bytes"]["Count"]=0
+        if fault=="version":pref["PreferenceHistory"]["Version"]=True
+        if fault=="time":sample["StartedMs"]=-1
+        if fault=="marker":sample["MarkerTicks"]="01"
+        if fault=="policy":sample["HashPolicy"]="True"
+        if fault=="legacy":pref["PreferenceHistory"]["Format"]="PowerShell7Guard"
+        if fault=="copy":pref["PreferenceHistory"]["Changes"]=[1]
+        source=json.dumps(pref)
+        if fault=="duplicate":source=source.replace('"HashPolicy":','"hashpolicy":"Absent","HashPolicy":')
+        page.locator("#files").set_input_files({"name":"fault.json","mimeType":"application/json","buffer":source.encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid preference history")
+    page.locator("#files").set_input_files(str(root / "preferences-legacy.json"))
+    expect(page.get_by_label("Active report")).to_have_value("1")
+    expect(page.locator("main")).to_contain_text("Supplied")
+    expect(preference_changes.locator("tbody tr")).to_have_count(1)
+    page.locator("#files").set_input_files(str(root / "preferences-single.json"))
+    expect(page.get_by_label("Active report")).to_have_value("2")
+    expect(preference_changes).to_have_count(0)
+    expect(page.locator("main")).to_contain_text("second observation")
+    expect(page.locator("#message")).to_be_hidden()
+    assert page.evaluate("window.injected===undefined")
     page.goto((root / "stream.html").as_uri())
     expect(page.locator("h1")).to_have_text("Scan stream")
     expect(page.locator(".metrics")).to_contain_text("43.75 ms")

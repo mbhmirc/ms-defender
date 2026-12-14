@@ -19,7 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
-foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Mdatp','TraceProfile','EngineTime','ScanStream','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
 
@@ -285,6 +285,9 @@ Export-ModuleMember -Function `
     Import-MsDefenderFirewallLog, `
     Get-MsDefenderFirewallEvent, `
     Get-MsDefenderFirewallRule, `
+    Export-MsDefenderPreferenceSnapshot, `
+    Compare-MsDefenderPreference, `
+    Get-MsDefenderPreferenceChange, `
     Invoke-MsDefenderFleet, `
     Import-MsDefenderRecording, `
     Import-MsDefenderPerformanceReport, `
