@@ -300,7 +300,7 @@ def insights(page, root):
             panel.get_by_text("CSV", exact=True).click()
         with info.value.path().open(encoding="utf-8-sig", newline="") as stream:
             csv_by_mode.append(sorted(list(csv.reader(stream))[1:]))
-        assert len(csv_by_mode[-1]) == 16
+        assert len(csv_by_mode[-1]) == 17
         expect(panel).not_to_contain_text("digest-")
         page.get_by_label("Change types", exact=True).select_option("Source label changed")
         expect(panel.locator("tbody tr")).to_have_count(2)

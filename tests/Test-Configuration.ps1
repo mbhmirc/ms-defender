@@ -44,7 +44,8 @@ function Save-Example([bool]$New,[string]$Label) {
             @{Source='Get-MpPreference';Paths=@('C:\Observed');Processes=@('C:\Tools\unreported.exe');Extensions=@();IpAddresses=@('192.0.2.1')}
         }
         Endpoint=@{
-            Detailed=$true;Preferences=@{EnableNetworkProtection=([int]$New);DisableBehaviorMonitoring=$false}
+            Detailed=$true;Preferences=@{EnableNetworkProtection=([int]$New);DisableBehaviorMonitoring=$false
+                ProjectPath=if ($New) {'C:\u0026\R&D''s <project>'} else {'C:\u0026\project'}}
             Status=@{AMRunningMode='Normal';AntivirusSignatureVersion="1.0.$([int]$New)";QuickScanAge=([int]$New)}
             ASR=@(@{RuleId='Example rule';Action=$(if ($New){'Block'}else{'Audit'})})
             ASRReview=@{
@@ -93,6 +94,7 @@ function Change-For([string]$Setting) {
 }
 Confirm-Difference ($comparison.Summary.ConfigurationDifferences -eq $changes.Count -and $comparison.Summary.CABFieldChanges -eq 0) 'file names and hashes are not configuration'
 Confirm-Difference (@($changes | Where-Object Setting -in 'Unchanged','Sensitive','Collection','Alias|key','QuickScanAge').Count -eq 0) 'order, redacted values, collection counts, key boundaries and age'
+Confirm-Difference ((Change-For 'ProjectPath').Current -ceq '"C:\\u0026\\R&D''s <project>"') 'literal escape sequences and punctuation match the browser'
 Confirm-Difference ((Change-For 'Move').State -eq 'Source label changed' -and (Change-For 'Move').CurrentSource -eq 'Policy') 'reported list source'
 Confirm-Difference ((Change-For 'Both').State -eq 'Value and source changed') 'value and source'
 Confirm-Difference ((Change-For 'Counter').Baseline -ceq '0' -and (Change-For 'Counter').Current -ceq '1') 'zero and one'

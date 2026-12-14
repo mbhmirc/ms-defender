@@ -141,7 +141,17 @@ function Get-ConfigurationIndex($Report,$Section) {
                 ($area -eq 'CAB settings' -and $raw -notmatch '^(true|false|-?[0-9]{1,14}|0x[0-9a-f]{1,16})$')))) {
             $entry.Omitted=$true
         } else {
-            [void]$entry.Values.Add((ConvertTo-Json -InputObject $raw -Compress))
+            $encoded=ConvertTo-Json -InputObject $raw -Compress
+            # Match JSON.stringify for text. Consume escaped backslashes in pairs
+            # so a literal path component like \u0026 cannot turn into an ampersand.
+            if ($raw -is [string] -and $encoded.Contains('\u')) {
+                $encoded=[regex]::Replace($encoded,'\\\\|\\u(002[67]|003[cCeE]|0085|202[89])',{
+                    param($m)
+                    if ($m.Groups[1].Success) {return [char][Convert]::ToInt32($m.Groups[1].Value,16)}
+                    return $m.Value
+                })
+            }
+            [void]$entry.Values.Add($encoded)
         }
     }
     return $values
