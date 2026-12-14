@@ -100,7 +100,8 @@ function Get-DefenderScanProfile {
     $clock=if ($null -ne $origin) { 'Trace start' } elseif ($null -ne $first) { 'First observed scan' } else { 'Unavailable' }
     if ($null -eq $origin -and $null -ne $first) { $origin=$first;$window=($last-$first)/10000.0 }
     foreach ($row in $rows) {
-        if ($null -ne $row.OffsetMs) { $row.OffsetMs=([long]$row.OffsetMs-$origin)/10000.0 }
+        if ($null -eq $origin) { $row.OffsetMs=$null }
+        elseif ($null -ne $row.OffsetMs) { $row.OffsetMs=([long]$row.OffsetMs-$origin)/10000.0 }
     }
     $busy=0L
     $concurrent=0L
@@ -143,6 +144,14 @@ function Get-DefenderScanProfile {
         P95Ms=$(if ($n) { $durations[[int][math]::Ceiling($n*0.95)-1]/10000.0 } else { $null })
         P99Ms=$(if ($n) { $durations[[int][math]::Ceiling($n*0.99)-1]/10000.0 } else { $null })
     }
+}
+
+function ConvertTo-DefenderTraceCount($Value,[string]$Field) {
+    # The same JSON number can be a Decimal on 5.1 and a Double on 7.
+    if ($Value -is [string] -and $Value -cmatch '\A[0-9]{1,10}\z') { return [long]$Value }
+    if (($Value -is [int] -or $Value -is [long] -or $Value -is [decimal] -or $Value -is [double]) -and
+        $Value -ge 0 -and $Value -le 9999999999L -and $Value -eq [long]$Value) { return [long]$Value }
+    throw "Invalid $Field field."
 }
 
 # External formats have different duration units. Require an explicit format,
@@ -211,17 +220,17 @@ function Import-MsDefenderPerformanceReport {
         }
     } elseif ($properties['meta'] -or $properties['ReportMetadata']) { throw 'Use an unmodified Microsoft -Raw report without collector metadata.' }
     $raw=[ordered]@{}
+    $overview=[ordered]@{}
     if (-not $lens -and $properties['Overview'] -and $null -ne $source.Overview) {
         $summary=$source.Overview
         if ($summary -isnot [pscustomobject] -or $summary -is [array]) { throw 'Expected one overview object.' }
-        $overview=[ordered]@{}
         foreach ($k in 'StartTime','EndTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount') {
             $property=$summary.PSObject.Properties[$k]
             if (-not $property -or $null -eq $property.Value) { continue }
             $v=$property.Value
             if ($k -in 'StartTime','EndTime') {
                 if ($v -isnot [long] -or $v -lt 1 -or $v -gt 999999999999999999L) { throw "Expected a FILETIME for Overview.$k." }
-            } elseif ($v -is [array] -or [string]$v -notmatch '^\d{1,10}$') { throw "Invalid Overview.$k." }
+            } else { $v=ConvertTo-DefenderTraceCount $v "Overview.$k" }
             $overview[$k]=$v
         }
         if ($overview['EndTime'] -and $overview['StartTime']) {
@@ -244,6 +253,8 @@ function Import-MsDefenderPerformanceReport {
         $supplied+=$size
         if ($supplied -gt 110000) {throw 'Too many input rows.'}
     }
+    $earliest=$overview['StartTime']
+    $latest=$overview['EndTime']
     $entries=0
     foreach ($key in $sections) {
         $isScan=$key -eq 'TopScans'
@@ -277,8 +288,9 @@ function Import-MsDefenderPerformanceReport {
                 $property=$fields[$k]
                 if (-not $property -or $null -eq $property.Value) { continue }
                 $value=$property.Value
-                if ($value -is [array] -or [string]$value -notmatch '^\d{1,10}$') { throw "Invalid $k field." }
-                $row[$k]=[long]$value
+                if (($value -is [int] -or $value -is [long]) -and $value -ge 0 -and $value -le 9999999999L) {
+                    $row[$k]=[long]$value
+                } else { $row[$k]=ConvertTo-DefenderTraceCount $value $k }
             }
             if ($isScan -and -not $lens) {
                 foreach ($k in 'StartTime','EndTime') {
@@ -288,8 +300,23 @@ function Import-MsDefenderPerformanceReport {
                     if ($value -isnot [long] -or $value -lt 1 -or $value -gt 999999999999999999L) { throw "Expected a raw FILETIME for $k." }
                     $row[$k]=$value
                 }
-                if ($row['StartTime'] -and $row['EndTime'] -and ($row['EndTime']-$row['StartTime']) -ne $row.Duration) {
-                    throw 'Scan timestamps do not match the reported duration.'
+                # Bound the union of supplied and observed windows. A lone end
+                # is useful for validation but cannot supply an observed start.
+                if ($row['StartTime'] -or $row['EndTime']) {
+                    $from=$row['StartTime']
+                    if ($null -eq $from) { $from=$row['EndTime']-$row.Duration }
+                    $to=$from+$row.Duration
+                    if ($row['EndTime'] -and $row['EndTime'] -ne $to) {
+                        throw 'Scan timestamps do not match the reported duration.'
+                    }
+                    if ($from -lt 1 -or $to -gt 999999999999999999L -or
+                        ($overview['StartTime'] -and $from -lt $overview['StartTime']) -or
+                        ($overview['EndTime'] -and $to -gt $overview['EndTime'])) {
+                        throw 'Scan timing falls outside the declared recording window.'
+                    }
+                    if ($null -eq $earliest -or $from -lt $earliest) { $earliest=$from }
+                    if ($null -eq $latest -or $to -gt $latest) { $latest=$to }
+                    if ($latest-$earliest -gt 8640000000000L) {throw 'Observed scan span exceeds ten days.'}
                 }
             }
             [pscustomobject]$row

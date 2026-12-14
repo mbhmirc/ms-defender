@@ -72,6 +72,8 @@ Confirm-Trace ($precise.Coverage -eq 'Ranked sample' -and $null -eq $precise.Rep
 Confirm-Trace ($precise.Rows[0].DurationMs -eq 0.0111 -and $precise.BusyMs -eq 0.0211) 'preserve 100 ns precision after removing FILETIME epoch'
 Confirm-Trace ($precise.PeakParallel -eq 1 -and $precise.OverlapMs -eq 0) 'half-open adjacent intervals'
 Confirm-Trace ($precise.Timed -eq 2 -and $precise.Untimed -eq 1 -and $precise.Unknown -eq 1 -and $precise.TotalMs -eq 2.0211) 'missing skip state or clock is explicit'
+$clockOnly=& $module { param($stamp) Get-DefenderScanProfile -Scans @(@{StartTime=$stamp;SkipReason='0'}) } $epoch
+Confirm-Trace ($clockOnly.Clock -eq 'Unavailable' -and $clockOnly.Unknown -eq 1 -and $null -eq $clockOnly.Rows[0].OffsetMs) 'no epoch-sized offset when a clock has no origin'
 $odd=(Convert-Fixture ([pscustomobject]@{TopScans=@(
     New-TestScan 100 200 'mystery.txt' 'writer' 'Unsure'
     New-TestScan 100 200 'excluded.txt' 'writer' 'Excluded'
@@ -189,6 +191,38 @@ $rejected=$false
 try { Import-MsDefenderPerformanceReport -Path $nestedPath -Format DefenderLens -OutputPath $dir.FullName | Out-Null }
 catch { $rejected=$true }
 Confirm-Trace $rejected 'reject nested collector version'
+foreach ($shape in 'ShortOverview','BeforeTrace','Unbounded','UnboundedTail','InvalidCount','InvalidPid','FractionalCount','LateOverview') {
+    $case=Get-Content -LiteralPath $rawPath -Raw -Encoding utf8 | ConvertFrom-Json
+    switch ($shape) {
+        ShortOverview { $case.Overview.EndTime=$epoch+10000 }
+        BeforeTrace { $case.Overview.StartTime=$epoch+1 }
+        Unbounded {
+            $case.PSObject.Properties.Remove('Overview')
+            $case.TopScans[0].StartTime+=8640000000000L
+            $case.TopScans[0].EndTime+=8640000000000L
+        }
+        UnboundedTail {
+            $case.PSObject.Properties.Remove('Overview')
+            $case.TopScans[0].StartTime=$epoch+8640000000000L
+            $case.TopScans[0].PSObject.Properties.Remove('EndTime')
+        }
+        InvalidCount { $case.Overview.FileScans='0'+[char]10 }
+        InvalidPid { $case.TopScans[0].ProcessId='3'+[char]10 }
+        FractionalCount { $case.TopProcesses[0].Count=2.5 }
+        LateOverview { $case.Overview.PSObject.Properties.Remove('EndTime'); $case.Overview.StartTime=$epoch+80000 }
+    }
+    $t=Join-Path $dir.FullName 'incompatible.json'
+    ConvertTo-Json -InputObject $case -Depth 10 | Set-Content -LiteralPath $t -Encoding utf8
+    $blocked=$false
+    try { Import-MsDefenderPerformanceReport -Path $t -Format DefenderRaw -OutputPath $dir.FullName | Out-Null }
+    catch { $blocked=$_.Exception.Message -match 'Invalid|Expected|outside|exceeds' }
+    Confirm-Trace $blocked "reject $shape"
+}
+$whole=Join-Path $dir.FullName 'whole.json'
+[IO.File]::WriteAllText($whole,'{"Overview":{"RealTimeScans":1.0,"OnDemandScans":0,"ProcessScans":0,"FileScans":"0"},"TopScans":[{"Duration":1,"SkipReason":"0","ProcessId":3.0}],"TopFiles":[{"Path":"a","TotalDuration":1,"Count":1.0}]}')
+$wholeOut=Import-MsDefenderPerformanceReport -Path $whole -Format DefenderRaw -OutputPath $dir.FullName
+$integers=Get-Content -LiteralPath $wholeOut.JsonReport -Raw -Encoding utf8|ConvertFrom-Json
+Confirm-Trace ($integers.ScanProfile.ReportedTotal -eq 1 -and $integers.ScanProfile.Rows[0].Pid -eq 3 -and $integers.PerformanceImpactTable[0].Count -eq 1) 'whole numeric values and legacy decimal digit strings'
 $flood=Join-Path $dir.FullName 'too-many-rows.json'
 # Null slots still count against both limits. Use compact data to keep this a small fixture.
 foreach ($excess in @(
