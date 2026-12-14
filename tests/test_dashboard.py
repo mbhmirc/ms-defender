@@ -852,6 +852,10 @@ def insights(page, root):
     page.get_by_label("Active report", exact=True).select_option("10")
     page.locator("nav").get_by_text("Resources", exact=True).click()
     expect(page.get_by_role("table", name="Defender version observations")).to_contain_text("Timing mismatch")
+    for field in ("workloadMeasurement", "endpoint", "versionReference", "reportMetadata"):
+        mixed = {"ReportMetadata": {"Kind":"Audit"}, "PerformanceImpactTable": [], field: {}}
+        page.locator("#files").set_input_files({"name":"alias.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
+        expect(page.locator("#message")).to_contain_text("field casing")
     page.goto((root / "version-hidden.html").as_uri())
     expect(page.get_by_role("table", name="Defender version observations", exact=True)).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("4.18.25600.1")

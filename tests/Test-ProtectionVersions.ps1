@@ -130,6 +130,19 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $x.ReportMetadata.DefenderEngine=$x.ReportMetadata.DefenderEngineEnd='4.18.25600.1'
     $incomplete=New-VersionTrial 1
     $incomplete.ReportMetadata.VersionStartUnixMs=1750000060001L
+    foreach ($field in 'WorkloadMeasurement','Endpoint','ReportMetadata','VersionReference') {
+        $raw=New-VersionTrial 1
+        if ($field -in 'Endpoint','VersionReference') { $raw|Add-Member NoteProperty $field @{} }
+        $json=($raw|ConvertTo-Json -Depth 10).Replace('"'+$field+'"','"'+$field.ToLowerInvariant()+'"')
+        $failed=$false
+        try { $null=ConvertFrom-DefenderReportJson $json 'mixed.json' } catch { $failed=$_.Exception.Message -like '*field casing*' }
+        Confirm-Version $failed "reject mixed case $field before report projection"
+        $rejected=Join-Path $dir ($field+'.html')
+        $failed=$false
+        try { $null=Write-DefenderDashboard -Reports @((ConvertFrom-Json $json)) -OutputPath $rejected }
+        catch { $failed=$_.Exception.Message -like '*field casing*' }
+        Confirm-Version ($failed -and !(Test-Path -LiteralPath $rejected)) "reject mixed case $field before HTML normalisation"
+    }
     $missingEnd=New-VersionTrial 1
     $missingEnd.ReportMetadata.Remove('RealTimeProtectionEnd')
     $disabled=New-VersionTrial 1

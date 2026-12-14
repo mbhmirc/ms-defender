@@ -830,6 +830,9 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference'];
+    if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
+      throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
     const check=(parent,name,fields,required=false)=>{

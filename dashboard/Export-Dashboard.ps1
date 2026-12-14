@@ -1,5 +1,13 @@
 #Requires -Version 5.1
 # Shared by live capture, report comparison and the offline module command.
+# A case-insensitive property projection would turn an ambiguous header
+# into apparently canonical evidence before the browser can check it.
+function Assert-DefenderVersionHeader($Report) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference')) {
+        throw 'Invalid Defender evidence field casing.'
+    }
+}
+
 function Read-DefenderReport {
     param([Parameter(Mandatory)][string]$Path)
 
@@ -16,6 +24,7 @@ function ConvertFrom-DefenderReportJson {
     $options=@{}
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind='String' }
     $report = ConvertFrom-Json -InputObject $text -ErrorAction Stop @options
+    Assert-DefenderVersionHeader $report
     $fields = $report.PSObject.Properties
     if (-not $fields['ReportMetadata'] -or -not $report.ReportMetadata -or $fields['HandoffVersion'] -or
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
@@ -400,6 +409,7 @@ function Write-DefenderDashboard {
     # derived evidence. Do not copy unknown top-level properties to the HTML.
     $views = @(
         foreach ($report in $Reports) {
+            Assert-DefenderVersionHeader $report
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
