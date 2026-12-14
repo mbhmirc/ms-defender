@@ -18,11 +18,12 @@ namespace DefenderEvidence
             return rows[id-1];
         }
         static bool Agree(string a,string b) {return a==null || b==null || Same(a,b);}
-        public static void ValidateReport(PSObject data)
+        public static void ValidateReport(PSObject data,PSObject report)
         {
             var include=SavedLog.Value(data,"IncludesContext");
             Check(include is bool,"private context setting");
             var sources=SavedLog.Sources(data,100000,250000,@"MpSigStub\.log(?:\.bak)?");
+            SavedLog.Bind(sources,report);
             var rows=SavedLog.Rows<SignatureAttempt>(data,"Attempts",4000);
             var anchors=new HashSet<long>();
             int[] used=new int[sources.Length],last=new int[sources.Length];
@@ -35,6 +36,9 @@ namespace DefenderEvidence
                     (!a.SuccessLine.HasValue || Inside(a,a.SuccessLine)) && (!a.FailureLine.HasValue || Inside(a,a.FailureLine)) &&
                     (!a.SuccessLine.HasValue || a.SuccessLine!=a.FailureLine) && a.PhaseCount<=a.LastLine-a.StartLine &&
                     a.Warnings<=a.LastLine-a.StartLine && (!a.FailureLine.HasValue || a.Warnings>0),"attempt lines");
+                if (a.SuccessLine.HasValue)
+                    Check(a.SuccessLine>a.StartLine+1 && anchors.Add(100001L*a.Id+a.SuccessLine.Value),"success evidence");
+                if (a.FailureLine.HasValue) anchors.Add(100001L*a.Id+a.FailureLine.Value);
                 used[n]++; last[n]=a.LastLine;
                 var begin=Time(a.StartUtc);
                 var finish=Time(a.EndUtc);
@@ -106,7 +110,8 @@ namespace DefenderEvidence
             foreach (var c in SavedLog.Rows<LogContext>(data,"Context",(bool)include?20000:0))
             {
                 var a=Link(rows,c.AttemptId);
-                Check(Inside(a,c.Line) && anchors.Add(100001L*a.Id+c.Line) && Array.IndexOf(stages,c.Stage)>=0 &&
+                Check(Inside(a,c.Line) && (anchors.Add(100001L*a.Id+c.Line) || (a.FailureLine==c.Line && c.Stage=="AccumulatePackages" && failure.IsMatch(c.Text))) &&
+                    Array.IndexOf(stages,c.Stage)>=0 &&
                     !String.IsNullOrEmpty(c.Text) && (chars+=c.Text.Length)<=8388608,"context bounds");
             }
         }

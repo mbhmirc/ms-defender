@@ -13,10 +13,25 @@
       return s.DuplicateOf===null&&['Parsed','Failed','Sampled'].includes(s.Status)&&(s.Status==='Sampled')===!!s.Limit;
     });
   }
-  function validSignatureHistory(h) {
+  function validSourceMembers(rows,report) {
+    if(new Set(rows.map(r=>lower(r.File))).size!==rows.length) return false;
+    for(const dict of [report.CABIntelligence?.Manifest,report.SupportBundle]) {
+      if(dict==null) continue;
+      if(!Array.isArray(dict.Files)||dict.Files.length>4096) return false;
+      const map=new Map();
+      for(const row of dict.Files) {
+        if(typeof row?.File!=='string'||map.has(row.File)) return false;
+        map.set(row.File,row.Sha256);
+      }
+      if(!rows.every(row=>map.get(row.File)===row.Sha256)) return false;
+    }
+    const meta=report.ReportMetadata;
+    return lower(meta.BundleType)!=='log'||rows.length===1&&rows[0].Sha256===meta.SourceSha256;
+  }
+  function validSignatureHistory(h,report) {
     const {Sources:s,Attempts:a,Components:v,Files:f,Context:ctx}=h;
     if(typeof h.IncludesContext!=='boolean'||!validLogSources(s,100000,250000,/^(?:[^\\/]+\/)*MpSigStub\.log(?:\.bak)?$/i)||
-        a.length>4000||v.length>36000||f.length>50000||ctx.length>(h.IncludesContext?20000:0)) return false;
+        !validSourceMembers(s,report)||a.length>4000||v.length>36000||f.length>50000||ctx.length>(h.IncludesContext?20000:0)) return false;
     const integer=x=>Number.isSafeInteger(x)&&x>=0;
     const optional=(x,rx)=>x===null||typeof x==='string'&&x.length<=256&&!/[\r\n\0]/.test(x)&&rx.test(x);
     const ver=/^[0-9]{1,9}(?:\.[0-9]{1,9}){3}$/,hash=/^[0-9a-f]{64}$/i;
@@ -48,6 +63,8 @@
           (x.SuccessLine!==null&&(!inside(x,x.SuccessLine)||!x.PhaseCount||x.SuccessLine===x.FailureLine))||
           (x.FailureLine!==null&&(!inside(x,x.FailureLine)||!x.Warnings))||
           Math.max(x.Warnings,x.PhaseCount)>x.LastLine-x.StartLine) return false;
+      if(x.SuccessLine!==null&&(x.SuccessLine<=x.StartLine+1||!anchor(x,x.SuccessLine))) return false;
+      if(x.FailureLine!==null&&!anchor(x,x.FailureLine)) return false;
       last[n]=x.LastLine;used[n]++;
       const t=date(x.StartUtc),e=date(x.EndUtc),clock=t===null||x.EndLine!==null&&(e===null||e<t);
       if(Number.isNaN(t)||Number.isNaN(e)||(x.EndLine===null&&e!==null)||x.ClockIssue!==clock||
@@ -100,7 +117,8 @@
       }
     }
     let size=0;
-    return ctx.every(z=>integer(z.AttemptId)&&a[z.AttemptId-1]&&anchor(a[z.AttemptId-1],z.Line)&&
+    return ctx.every(z=>integer(z.AttemptId)&&a[z.AttemptId-1]&&(anchor(a[z.AttemptId-1],z.Line)||
+      z.Line===a[z.AttemptId-1].FailureLine&&z.Stage==='AccumulatePackages'&&/^(?:MpSigStub\s+(?:failed|could not|was unable)\b|(?:ERROR|FAILURE)\s*:)/i.test(z.Text))&&
       ['Header','ProductSearch','AccumulatePackages','PackageDiscovery','PatchApplication','Update','ValidateUpdate'].includes(z.Stage)&&
       typeof z.Text==='string'&&z.Text.length&&z.Text.length<=4096&&!/[\r\n\0]/.test(z.Text)&&(size+=z.Text.length)<=8388608);
   }

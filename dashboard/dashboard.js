@@ -845,7 +845,7 @@
     check(report.CABIntelligence?.ScanSkips,'CABIntelligence.ScanSkips',['Groups','Sources']);
     check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
     check(report.CABIntelligence?.SignatureHistory,'CABIntelligence.SignatureHistory',['Sources','Attempts','Components','Files','Context'],true);
-    if(report.CABIntelligence?.SignatureHistory&&!validSignatureHistory(report.CABIntelligence.SignatureHistory)) throw Error('Invalid signature history.');
+    if(report.CABIntelligence?.SignatureHistory&&!validSignatureHistory(report.CABIntelligence.SignatureHistory,report)) throw Error('Invalid signature history.');
     check(report.CABIntelligence?.MpCmdRunLogs,'CABIntelligence.MpCmdRunLogs',['Operations']);
     check(report.CABIntelligence?.DetectionLogs,'CABIntelligence.DetectionLogs',['Rows','Digests']);
     check(report.CABIntelligence?.OperationalHistory,'CABIntelligence.OperationalHistory',['Summary','Rows','Scans','Sources']);

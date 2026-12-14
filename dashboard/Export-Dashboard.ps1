@@ -35,7 +35,7 @@ function ConvertFrom-DefenderReportJson {
     if ($null -ne $signatures) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
         Initialize-DefenderDiagnosticLog
-        try { [DefenderEvidence.SignatureHistory]::ValidateReport($signatures) }
+        try { [DefenderEvidence.SignatureHistory]::ValidateReport($signatures,$report) }
         catch { throw "Invalid signature history. $($_.Exception.Message)" }
     }
     if ($fields['WatchHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'WatchHistory') {

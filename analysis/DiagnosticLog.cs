@@ -105,6 +105,11 @@ namespace DefenderEvidence
             }
             if (buffer.Length>0) Accept(buffer,over);
         }
+        public void Unavailable(string file,string expected)
+        {
+            Sources.Add(new LogSource { Id=Sources.Count+1,File=file,Sha256=expected,Status="Failed",
+                Copy=file.EndsWith(".bak",StringComparison.OrdinalIgnoreCase)?"Backup":"Current" });
+        }
         public LogSource Read(Stream input,Encoding encoding,string file,string expected)
         {
             source=new LogSource { Id=Sources.Count+1,File=file,Sha256=expected,Status="Parsed",

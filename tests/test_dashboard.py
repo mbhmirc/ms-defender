@@ -1015,16 +1015,20 @@ def insights(page, root):
     expect(stable("Private update context")).to_contain_text("Secret")
     expect(page.locator("main")).to_contain_text("sensitive")
     for part, key, wrong in (("Attempts","SuccessLine",None), ("Attempts","Id",12),
+                             ("Attempts","SuccessLine",3), ("Attempts","SuccessLine",4),
+                             ("Attempts","SuccessLine",11),
                              ("Attempts","Outcome","Failed"), ("Context","Line",1),
                              ("Components","AttemptId",0), ("Components","Updated","123"),
-                             ("Sources","Lines",0), ("Files","Line",0), ("Files","Stage","None"),
+                             ("Sources","Lines",0), ("Sources","Sha256","A"*64), ("Files","Line",0), ("Files","Stage","None"),
                              ("Attempts","EndUtc","2025-01-01 00:00:00Z"), ("Attempts","Mismatches",10),
                              (None,"IncludesContext",False)):
+        page.reload()
         old = json.loads((root / "signature-details.json").read_text(encoding="utf-8-sig"))
         log = old["CABIntelligence"]["SignatureHistory"]
         source = log[part][0] if part else log
         source[key] = wrong
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_be_visible()
         expect(page.locator("#message")).to_contain_text("Invalid signature history")
     page.goto((root / "cmd-history.html").as_uri())
     commands = page.get_by_role("table", name="Defender command history")

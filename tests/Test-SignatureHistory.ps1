@@ -194,9 +194,13 @@ Check-Signature ($same.Attempts[0].Outcome -eq 'Updated' -and $same.Attempts[0].
 $skew=Read-SyntheticSignatures ($block.Replace("Original:    Updated to:","Original:    Updated to:`nEngine: 12.2.3.4 12.2.3.6"))
 Check-Signature ($skew.Attempts[0].Outcome -eq 'Conflict') 'unlisted component changes remain visible'
 $module=Get-Module MSDefender
+$reader=[DefenderEvidence.SignatureHistory]::new($false)
+$absent=[pscustomobject]@{File='MpSigStub.log';Sha256='A'*64;Location=(Join-Path $dir 'missing.txt')}
+$null=& $module { param($r,$item) try { Read-DefenderDiagnosticLog $r $item } catch {} } $reader $absent
+Check-Signature ($reader.Sources.Count -eq 1 -and $reader.Sources[0].Status -eq 'Failed' -and -not $reader.Sources[0].Verified) 'unavailable file retains a failed unverified source'
 $raw=[IO.File]::ReadAllText($single.JsonReport)
 $null=& $module {param($inputText) ConvertFrom-DefenderReportJson $inputText 'synthetic log'} $raw
-foreach ($tamper in 'hidden','mislabel','relink','component','source','stage','line','secret','clock','timer','mismatch','invalidId','range','version','claim','miss') {
+foreach ($tamper in 'hidden','mislabel','relink','component','source','stage','line','secret','clock','timer','mismatch','invalidId','range','version','claim','miss','phaseGap','contextCollision','inventoryCollision','wrongHash','outerDigest','manifestDigest') {
     $old=ConvertFrom-Json -InputObject $raw
     $log=$old.CABIntelligence.SignatureHistory
     $a=$log.Attempts[0]
@@ -216,6 +220,12 @@ foreach ($tamper in 'hidden','mislabel','relink','component','source','stage','l
         range {$a.SuccessLine=122}
         version {$log.Components[1].Updated='1.2.3.8'}
         claim {$a.SuccessLine=$null}
+        wrongHash {$log.Sources[0].Sha256='A'*64}
+        outerDigest {$old.ReportMetadata.SourceSha256='A'*64}
+        manifestDigest {$old.CABIntelligence.Manifest.Files[0].Sha256='A'*64}
+        phaseGap {$a.SuccessLine=$a.StartLine+1}
+        contextCollision {$a.SuccessLine=$log.Context[1].Line}
+        inventoryCollision {$a.SuccessLine=$log.Components[0].InventoryLine}
         miss {$log.Context[0].PSObject.Properties.Remove('Text')}
     }
     $changed=ConvertTo-Json -InputObject $old -Depth 30 -Compress

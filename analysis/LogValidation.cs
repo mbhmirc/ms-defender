@@ -59,6 +59,37 @@ namespace DefenderEvidence
         {
             return value!=null && Regex.IsMatch(value,@"\A(?:"+pattern+@")\z",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
         }
+        static void CompareFiles(LogSource[] rows,PSObject manifest)
+        {
+            if (manifest==null) return;
+            var files=Value(manifest,"Files") as object[];
+            Require(files!=null && files.Length<=4096,"manifest");
+            var expected=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach (object record in files)
+            {
+                var item=record as PSObject;
+                string file=Value(item,"File") as string;
+                Require(file!=null && !expected.ContainsKey(file),"member identity");
+                expected.Add(file,Value(item,"Sha256") as string);
+            }
+            foreach (var row in rows)
+            {
+                string hash;
+                Require(expected.TryGetValue(row.File,out hash) && row.Sha256==hash,"manifest digest");
+            }
+        }
+        internal static void Bind(LogSource[] rows,PSObject report)
+        {
+            var cab=Value(report,"CABIntelligence") as PSObject;
+            var metadata=Value(report,"ReportMetadata") as PSObject;
+            Require(cab!=null && metadata!=null,"log metadata");
+            var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows) Require(names.Add(row.File),"repeated member");
+            if (cab.Properties["Manifest"]!=null) CompareFiles(rows,Value(cab,"Manifest") as PSObject);
+            if (report.Properties["SupportBundle"]!=null) CompareFiles(rows,Value(report,"SupportBundle") as PSObject);
+            if (metadata.Properties["BundleType"]!=null && String.Equals(Value(metadata,"BundleType") as string,"Log",StringComparison.OrdinalIgnoreCase))
+                Require(rows.Length==1 && rows[0].Sha256==(Value(metadata,"SourceSha256") as string),"single log digest");
+        }
         internal static LogSource[] Sources(PSObject root,int maxLines,int total,string file)
         {
             var sources=Rows<LogSource>(root,"Sources",4096);

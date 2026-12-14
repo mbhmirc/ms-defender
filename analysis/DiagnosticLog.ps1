@@ -8,11 +8,16 @@ function Initialize-DefenderDiagnosticLog {
 }
 
 function Read-DefenderDiagnosticLog($Reader,$Entry) {
-    $stream=[IO.File]::Open($Entry.Location,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $before=$Reader.Sources.Count
+    $stream=$null
     try {
+        $stream=[IO.File]::Open($Entry.Location,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         $encoding=Get-DefenderTextEncoding $stream -Strict
         $Reader.Read($stream,$encoding,$Entry.File,$Entry.Sha256)
-    } finally { $stream.Dispose() }
+    } catch {
+        if ($Reader.Sources.Count -eq $before) { $Reader.Unavailable($Entry.File,$Entry.Sha256) }
+        throw
+    } finally { if ($stream) { $stream.Dispose() } }
 }
 
 function Set-SignatureSummary($Intel,$History) {
