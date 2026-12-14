@@ -45,6 +45,11 @@ function Write-DefenderWorkbookData {
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact','Rank','RelativeBand','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs','ScanState','SourceOrdinal')
+        BuildSummary=@('Kind','InputRows','Accepted','Omitted','UnknownTime','Groups','Labelled','LiteralMatches','ListSource','UnresolvedEntries','DurationMs','UnassignedMs','LabelledMs')
+        BuildFolders=@('Rank','Target','Style','Label','Pattern','DurationMs','SharePct','CumulativePct','Scans','MissingCounts','MeanMs','Rows','FirstRow','Match','Entry','ExactFiles','ExactFileMs')
+        BuildProcesses=@('Rank','Target','Style','Label','Pattern','DurationMs','SharePct','CumulativePct','Scans','MissingCounts','MeanMs','Rows','FirstRow','Match','Entry')
+        BuildMembers=@('Kind','Row','FirstRow','Item','DurationMs','Scans','ExactFile')
+        BuildOmissions=@('Kind','Row','Reason','DurationMs','Item','Scans','Rank','SharePct')
         ImportContext=@('Application','Description','OS','Version','ReportedAt')
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs','CounterSource','CounterElapsedMs','ProcessPairs','ProcessGaps','ObserverCpu','DefenderPrivateMiB','CpuConflict','UnassignedCpu','InstanceStarts','InstanceStops','ReusedIds','CpuResets','IoResets')
         ResourceActivity=@('FirstMs','LastMs','PeakAtMs','Threshold','Readings','CpuReadings','AboveCount','CpuP50','CpuP95','Sessions','Gaps','OutOfOrder','MissingCpu','Malformed','UnknownCadence','WindowCount','RepeatedWindows','OmittedWindows')
@@ -297,6 +302,7 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
+        BuildSummary='Build';BuildFolders='Build';BuildProcesses='Build';BuildMembers='Build';BuildOmissions='Build'
         MitigationPolicy='HasPolicy';MitigationSettings='HasPolicy'
         DeviceSources='HasPolicy';DeviceGroups='HasPolicy';DeviceDescriptors='HasPolicy'
         DeviceRules='HasPolicy';DeviceEntries='HasPolicy';DeviceConditions='HasPolicy'
@@ -314,9 +320,14 @@ function Write-DefenderWorkbookData {
         $endpoint=Get-Prop $report Endpoint
         $bundle=Get-Prop $report SupportBundle
         $cab=Get-Prop $report CABIntelligence
+        $build=$null
+        if (-not $Redact) {
+            $ranked=Get-MeasurementField $report PerformanceImpactTable
+            if ($ranked -is [array] -and $ranked.Length) { $build=Get-DefenderBuildCosts $report }
+        }
         @{
             Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
-            Endpoint=$endpoint;Bundle=$bundle;Cab=$cab
+            Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build
             Evidence=if ($bundle) { $bundle } else { $endpoint }
             HasPolicy=$null -ne $endpoint -or $null -ne $cab
             Benchmark=$windowsByInput.ContainsKey($pos+1);Timed=$null -ne (Get-Prop $report WorkloadMeasurement)
@@ -328,6 +339,11 @@ function Write-DefenderWorkbookData {
         $bundle=$Context.Bundle
         $cab=$Context.Cab
         switch ($Name) {
+            BuildSummary { $Context.Build.Summary }
+            BuildFolders { $Context.Build.Folders }
+            BuildProcesses { $Context.Build.Processes }
+            BuildMembers { $Context.Build.Members }
+            BuildOmissions { $Context.Build.Omitted }
             FleetCapacity { $Profile.Workers[$ordinal-1].Summary }
             FleetGroups { $Profile.Workers[$ordinal-1].Groups }
             FleetProcesses { $Profile.Workers[$ordinal-1].Processes }

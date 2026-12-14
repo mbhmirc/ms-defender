@@ -39,6 +39,7 @@
     if(key==='resources') return !!(r.ResourceSamples?.length || r.WorkloadMeasurement);
     if(key==='timing') return !m.Redacted && !!r.ScanProfile?.Rows?.length;
     if(m.Kind==='Replay' && ['exclusions','diagnostics'].includes(key)) return false;
+    if(key==='build') return !m.Redacted&&arr(r.PerformanceImpactTable).some(x=>x?.Category==='File'||x?.Category==='Process');
     if(key==='map') return impacts(r).some(x=>['File','Process','Extension','Path'].includes(x.Category));
     if(key==='endpoint') return !!r.Endpoint && !m.Redacted;
     if(key==='events') return !!(eventSelection(r)||mitigationSelection(r)||r.CABIntelligence?.OperationalHistory||r.CABIntelligence?.DetectionLogs) && !m.Redacted;

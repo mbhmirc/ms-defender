@@ -29,6 +29,7 @@
         'Import-MsDefenderPolicy'
         'Join-MsDefenderTrace'
         'Import-MsDefenderExposure'
+        'Get-MsDefenderBuildProfile'
         'Export-MsDefenderWorkbook'
         'New-MsDefenderReview'
         'Import-MsDefenderSupportBundle'

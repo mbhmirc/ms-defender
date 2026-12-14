@@ -33,6 +33,7 @@
     endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
     exposure:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M12 7v5m0 4v.2',
     overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    build:'M3 8h6l2-3h10v15H3z M7 12h8 M7 16h5',
     impact:'M3 3v18h18 M8 16v-6 M13 16V4 M18 16v-4',
     activity:'M2 12h5l3-9 4 18 3-9h5',
     compare:'M3 6h16m-4-4 4 4-4 4 M21 18H5m4-4-4 4 4 4',
@@ -261,7 +262,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -342,12 +343,13 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
   /*@@FLEET@@*/
   /*@@TIMING@@*/
+  /*@@BUILD@@*/
   /*@@STREAM@@*/
   /*@@FILEIO@@*/
   /*@@WATCH@@*/

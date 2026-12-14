@@ -419,10 +419,12 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }
+    $markers=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/BuildPatterns.json'))
+    $code=$code.Replace('/*@@BUILD_RULES@@*/{}',$markers.Trim().Replace("`r`n","`n"))
     $rules=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/Configuration.json'))
     $code=$code.Replace('/*@@CONFIGURATION_RULES@@*/[]',$rules.Trim().Replace("`r`n","`n"))
     $records=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/EvidenceSets.json'))

@@ -33,6 +33,7 @@ try {
     .\tests\Test-DashboardReplace.ps1
     .\tests\Test-ScanProfile.ps1
     .\tests\Test-RankEvidence.ps1
+    .\tests\Test-BuildProfile.ps1
     .\tests\Test-ScanStream.ps1
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1

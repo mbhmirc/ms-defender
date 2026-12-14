@@ -1,5 +1,5 @@
 function Initialize-DefenderCounterReader {
-    param([ValidateSet('FleetResources','WindowsInterval')][string]$Name)
+    param([ValidateSet('FleetResources','WindowsInterval','BuildCosts')][string]$Name)
     if ("DefenderEvidence.$Name" -as [type]) { return }
     $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "$Name.cs"))
     if ($PSVersionTable.PSVersion.Major -ge 7) {
