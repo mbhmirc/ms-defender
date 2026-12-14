@@ -104,6 +104,8 @@
   }
   function verification(a,b) {
     const x=a.ReportMetadata,y=b.ReportMetadata,issues=[];
+    const versions=compareDefenderVersions(a,b);
+    if(versions.Issue) issues.push(versions.Issue);
     const string=v=>typeof v==='string'&&v.trim().length>0;
     const positive=v=>Number.isSafeInteger(v)&&v>0;
     const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/i.test(v);

@@ -74,6 +74,7 @@
           hint('Open a baseline in Compare runs for verification.'))));
       else main.append(notice('Invalid elapsed times. A workload report requires 3 to 100 positive, finite measurements.','bad'));
     }
+    showDefenderVersions(r);
     if(!all.length){main.append(empty('No readings fell inside this recording. Short workloads can finish between samples.'));return;}
     const mac=all.some(p=>p.CounterSource==='macOS top / ps');
     const windows=all.some(p=>p.CounterSource==='Windows process deltas');

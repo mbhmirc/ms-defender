@@ -350,6 +350,7 @@
   /*@@FLEET@@*/
   /*@@TIMING@@*/
   /*@@BUILD@@*/
+  /*@@VERSIONS@@*/
   /*@@STREAM@@*/
   /*@@FILEIO@@*/
   /*@@WATCH@@*/
@@ -394,6 +395,7 @@
       kpi('Reported scans',fmt(scans),avg==null?'Count unavailable':duration(avg)+' per scan on average','scan','purple'),
       kpi('High impact',known?fmt(high):'—',known?`Of ${fmt(known)} rated rows · ≥ ${duration(m.HighThresholdMs??5000)}`:'No rated rows','alert','warn'),
       kpi('Real-time protection',real===true?'Enabled':real===false?'Disabled':'Unknown',m.DefenderEngine && m.DefenderEngine!=='N/A'?'Platform '+text(m.DefenderEngine):'Platform unavailable','shield',real===true?'ok':real===false?'bad':'')));
+    showDefenderVersions(report);
     if(report.ResourceSummary?.Count) {
       const s=report.ResourceSummary;
       main.append(panel(head('Defender CPU · '+percent(s.DefenderCpuMean)+' mean · '+percent(s.DefenderCpuPeak)+' peak',
@@ -794,6 +796,7 @@
     const warnings=runWarnings(a,b);
     if(warnings.length) main.append(notice(warnings.join(' ')));
     verifyRuns(a,b);
+    showVersionComparison(a,b);
     const tabs=el('div'),target=el('div'),history=el('div','trend');
     function switchCategory(category) {
       target.replaceChildren(changeGrid(a,b,category));

@@ -419,7 +419,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

@@ -69,6 +69,7 @@
       blank:'The file contains no reported Boolean mitigation flags.'}));
   }
   function endpoint(r) {
+    showDefenderVersions(r);
     const e=r.Endpoint,st=e.Status||{},age=number(st.AntivirusSignatureAge);
     if(e.PolicyOnly===true) {
       showMitigations(e.MitigationPolicy);

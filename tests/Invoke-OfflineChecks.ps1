@@ -17,6 +17,7 @@ try {
     .\tests\Test-WorkloadIsolation.ps1
     .\tests\Test-Insights.ps1
     .\tests\Test-Measurement.ps1
+    .\tests\Test-ProtectionVersions.ps1
     .\tests\Test-HostComparison.ps1
     .\tests\Test-MacCounters.ps1
     .\tests\Test-ProcessTotals.ps1

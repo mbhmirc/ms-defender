@@ -819,6 +819,34 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("macOS counter sources")
     expect(page.get_by_role("table",name="Top active processes")).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("Background Worker")
+    page.goto((root / "version-changes.html").as_uri())
+    page.get_by_label("Active report", exact=True).select_option("2")
+    vrows = page.get_by_role("table", name="Defender version observations", exact=True)
+    expect(vrows.locator("tbody tr")).to_have_count(3)
+    expect(vrows).to_contain_text("4.18.25600.1")
+    expect(vrows).to_contain_text("Changed")
+    page.locator("nav").get_by_text("Compare runs").first.click()
+    page.get_by_label("Baseline", exact=True).select_option("0")
+    checks = page.get_by_role("table", name="Defender version comparison", exact=True)
+    expect(checks.locator("tbody tr")).to_have_count(3)
+    for i, status in [(1, "Matched"), (2, "Changed"), (3, "Changed"), (4, "Incomplete"), (5, "Incomplete"), (6, "Incomplete"), (7, "Incomplete")]:
+        page.get_by_label("Current", exact=True).select_option(str(i))
+        expect(page.locator("main")).to_contain_text("Version check · " + status)
+        expect(page.locator("main")).to_contain_text("Workload verification · " + ("Faster" if i == 1 else "Inconclusive"))
+        expect(page.locator("main")).to_contain_text("Host impact · " + ("Better" if i == 1 else "Inconclusive"))
+        if i in (2, 3):
+            expect(checks).to_contain_text("4.18.25600.1")
+            expect(page.locator("main")).to_contain_text("versions changed")
+        if i == 2:
+            with page.expect_download() as downloaded_version:
+                checks.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+            with open(downloaded_version.value.path(), encoding="utf-8-sig", newline="") as src:
+                rows_version = list(csv.DictReader(src))
+            assert rows_version[0]["Component"] == "Platform" and rows_version[0]["Current end"] == "4.18.25600.1"
+            assert rows_version[0]["During current"] == "true" and rows_version[0]["Between runs"] == "false"
+    page.goto((root / "version-hidden.html").as_uri())
+    expect(page.get_by_role("table", name="Defender version observations", exact=True)).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("4.18.25600.1")
     page.goto((root / "host-outcomes.html").as_uri())
     page.locator("nav").get_by_text("Compare runs").first.click()
     main=page.locator("main")

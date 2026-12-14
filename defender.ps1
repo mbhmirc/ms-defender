@@ -514,6 +514,7 @@ if (-not (Get-Command New-MpPerformanceRecording -ErrorAction SilentlyContinue))
 }
 
 $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+$versionStart = New-DefenderStatusPoint $status
 $prefs = Get-MpPreference     -ErrorAction SilentlyContinue
 
 $contextualMinPlatformVersion = '4.18.2205.7'
@@ -1185,6 +1186,7 @@ finally {
 # ===============================================================================
 #  STEP 4 - GENERATE PERFORMANCE REPORT FROM RECORDING
 # ===============================================================================
+$versionEnd = Read-DefenderStatusPoint
 Write-Section "4 - Generating Performance Report"
 Write-Info "Minimum scan duration: $MinDurationMs ms. Top items per category: $TopN."
 
@@ -1283,6 +1285,7 @@ $jsonData = [ordered]@{
     ScanProfile        = Get-DefenderScanProfile -Scans @(Get-Prop $perfReport TopScans) -Overview (Get-Prop $perfReport Overview) -Limit $TopN -MinDurationMs $MinDurationMs
 }
 
+Add-DefenderVersionFields $jsonData.ReportMetadata $versionStart $versionEnd
 $jsonFile = Join-Path $ReportPath "DefenderPerf_$runId.json"
 Write-OK "JSON data prepared (will be saved after analysis)"
 

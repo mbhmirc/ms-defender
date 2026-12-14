@@ -92,6 +92,8 @@ function Get-DefenderVerification {
     $issues=[Collections.Generic.List[string]]::new()
     $left=Get-MeasurementField $Baseline WorkloadMeasurement
     $right=Get-MeasurementField $Current WorkloadMeasurement
+    $versions=Compare-DefenderVersionEvidence (Get-DefenderVersionEvidence $Baseline) (Get-DefenderVersionEvidence $Current)
+    if ($versions.Issue) { $issues.Add($versions.Issue) }
     if ($left -is [array] -or $right -is [array]) { $issues.Add('Expected a single workload measurement per report.') }
     foreach ($field in 'ComputerName','WorkloadId','WorkloadHash','Platform') {
         $x=Get-MeasurementField $a $field
@@ -176,7 +178,7 @@ function Get-DefenderVerification {
         [pscustomobject]@{Metric=$key;Before=$old;After=$new;Delta=if ($null -ne $old -and $null -ne $new) { [math]::Round([double]$new-[double]$old,3) } else { $null }}
     })
     [pscustomobject]@{
-        Verdict=$status; Reasons=@($issues | Select-Object -Unique)
+        Verdict=$status; Reasons=@($issues | Select-Object -Unique); Versions=$versions
         Before=$before;After=$after;InputStatus=$inputState
         BeforeMedianMs=Get-Prop $before MedianMs; AfterMedianMs=Get-Prop $after MedianMs
         ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) } else { $null }
@@ -184,17 +186,14 @@ function Get-DefenderVerification {
     }
 }
 
-function Get-MeasurementProtection([bool]$Windows,[bool]$Mac) {
-    if ($Windows) {
-        try {
-            $value=(Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled
-            if ($value -is [bool]) { return $value }
-        } catch { Write-Verbose $_ }
-    }
+function Get-MeasurementProtectionPoint([bool]$Windows,[bool]$Mac) {
+    if ($Windows) { return Read-DefenderStatusPoint }
+    $value=$null
     if ($Mac -and (Test-Path -LiteralPath '/usr/local/bin/mdatp' -PathType Leaf)) {
         $mode=& /usr/local/bin/mdatp health --field real_time_protection_enabled 2>$null
-        if ($LASTEXITCODE -eq 0 -and $mode -in 'true','false') { return [bool]::Parse($mode) }
+        if ($LASTEXITCODE -eq 0 -and $mode -in 'true','false') { $value=[bool]::Parse($mode) }
     }
+    [pscustomobject]@{RealTimeProtection=$value}
 }
 
 function Measure-MsDefenderWorkload {
@@ -232,7 +231,7 @@ function Measure-MsDefenderWorkload {
     } finally { $hash.Dispose() }
     $windows=$env:OS -eq 'Windows_NT'
     $mac=$PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS
-    $rtp=Get-MeasurementProtection $windows $mac
+    $initial=Get-MeasurementProtectionPoint $windows $mac
     $job=$null
     $samples=@()
     $durations=[Collections.Generic.List[double]]::new()
@@ -255,7 +254,7 @@ function Measure-MsDefenderWorkload {
         $end=[datetimeoffset]::UtcNow
         if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
     }
-    $rtpEnd=Get-MeasurementProtection $windows $mac
+    $final=Get-MeasurementProtectionPoint $windows $mac
     if ($inputs) {
         $current=try { Get-DefenderInputFingerprint $InputPath } catch { $null }
         if (-not $current -or $current.Sha256 -ne $inputs.Sha256) { throw 'Workload inputs changed during measurement.' }
@@ -273,14 +272,15 @@ function Measure-MsDefenderWorkload {
             SchemaVersion=3; Kind='Benchmark'; ComputerName=[Environment]::MachineName
             GeneratedAt=$end.UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss UTC'); RecordingStartUnixMs=$start.ToUnixTimeMilliseconds()
             RecordDuration=($end-$start).TotalSeconds; SampleIntervalSeconds=1
-            WorkloadId=$WorkloadId; WorkloadHash=$digest; RealTimeProtection=$rtp; SyntheticWorkload=$false
+            WorkloadId=$WorkloadId; WorkloadHash=$digest; RealTimeProtection=$initial.RealTimeProtection; SyntheticWorkload=$false
             Platform=[Environment]::OSVersion.VersionString; LogicalProcessors=[Environment]::ProcessorCount
-            PowerShellVersion=$PSVersionTable.PSVersion.ToString();RealTimeProtectionEnd=$rtpEnd
+            PowerShellVersion=$PSVersionTable.PSVersion.ToString();RealTimeProtectionEnd=$final.RealTimeProtection
         }
         WorkloadMeasurement=$measurement
         PerformanceImpactTable=@(); ResourceSamples=$samples; ResourceSummary=$resourceReview.Summary
         ResourceActivity=$resourceReview.Activity
     }
+    if ($windows) { Add-DefenderVersionFields $report.ReportMetadata $initial $final }
     if ($inputs) {
         $report.ReportMetadata | Add-Member NoteProperty InputCount $inputs.Files
         $report.ReportMetadata | Add-Member NoteProperty InputSha256 $inputs.Sha256

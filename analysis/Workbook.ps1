@@ -43,6 +43,8 @@ function Write-DefenderWorkbookData {
     }
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
+        VersionChecks=@('Component','Start','End','State','Source','StatusValue','Clock','StartMs','EndMs')
+        VersionChanges=@('BaselineInput','Comparison','Baseline','Current','Component','BaselineStart','BaselineEnd','CurrentStart','CurrentEnd','WithinBaseline','BetweenRuns','WithinCurrent','StartDifference')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact','Rank','RelativeBand','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs','ScanState','SourceOrdinal')
         BuildSummary=@('Kind','InputRows','Accepted','Omitted','UnknownTime','Groups','Labelled','LiteralMatches','ListSource','UnresolvedEntries','DurationMs','UnassignedMs','LabelledMs')
@@ -302,6 +304,7 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
+        VersionChecks='Versions';VersionChanges='Versions'
         BuildSummary='Build';BuildFolders='Build';BuildProcesses='Build';BuildMembers='Build';BuildOmissions='Build'
         MitigationPolicy='HasPolicy';MitigationSettings='HasPolicy'
         DeviceSources='HasPolicy';DeviceGroups='HasPolicy';DeviceDescriptors='HasPolicy'
@@ -320,14 +323,15 @@ function Write-DefenderWorkbookData {
         $endpoint=Get-Prop $report Endpoint
         $bundle=Get-Prop $report SupportBundle
         $cab=Get-Prop $report CABIntelligence
-        $build=$null
+        $build=$versions=$null
         if (-not $Redact) {
+            $versions=Get-DefenderVersionEvidence $report
             $ranked=Get-MeasurementField $report PerformanceImpactTable
             if ($ranked -is [array] -and $ranked.Length) { $build=Get-DefenderBuildCosts $report }
         }
         @{
             Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
-            Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build
+            Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build;Versions=$versions
             Evidence=if ($bundle) { $bundle } else { $endpoint }
             HasPolicy=$null -ne $endpoint -or $null -ne $cab
             Benchmark=$windowsByInput.ContainsKey($pos+1);Timed=$null -ne (Get-Prop $report WorkloadMeasurement)
@@ -339,6 +343,17 @@ function Write-DefenderWorkbookData {
         $bundle=$Context.Bundle
         $cab=$Context.Cab
         switch ($Name) {
+            VersionChecks { $Context.Versions.Rows }
+            VersionChanges {
+                if ($ordinal -gt 1) {
+                    $pair=Compare-DefenderVersionEvidence $contexts[0].Versions $Context.Versions
+                    foreach ($item in $pair.Rows) {
+                        $v=@{BaselineInput=1;Comparison=$pair.State;Baseline=$pair.Baseline;Current=$pair.Current}
+                        foreach ($field in $item.PSObject.Properties) { $v[$field.Name]=$field.Value }
+                        $v
+                    }
+                }
+            }
             BuildSummary { $Context.Build.Summary }
             BuildFolders { $Context.Build.Folders }
             BuildProcesses { $Context.Build.Processes }
