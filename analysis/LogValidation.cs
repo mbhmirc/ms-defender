@@ -90,6 +90,28 @@ namespace DefenderEvidence
             if (metadata.Properties["BundleType"]!=null && String.Equals(Value(metadata,"BundleType") as string,"Log",StringComparison.OrdinalIgnoreCase))
                 Require(rows.Length==1 && rows[0].Sha256==(Value(metadata,"SourceSha256") as string),"single log digest");
         }
+        internal static Dictionary<string,string> Members(PSObject table,string parser,string pattern)
+        {
+            var files=Value(table,"Files") as object[];
+            Require(files!=null && files.Length<=4096,"staged files");
+            var eligible=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach (var item in files)
+            {
+                var member=item as PSObject;
+                if (!String.Equals(Value(member,"Parser") as string,parser,StringComparison.OrdinalIgnoreCase)) continue;
+                string file=Value(member,"File") as string;
+                string hash=Value(member,"Sha256") as string;
+                if (!String.IsNullOrEmpty(hash) && Matches(file,@"(?:[^\\/]+/)*"+pattern)) eligible.Add(file,hash);
+            }
+            return eligible;
+        }
+        internal static void BindAll(LogSource[] rows,PSObject report,string parser,string pattern)
+        {
+            Bind(rows,report);
+            var eligible=Members(Value(report,"SupportBundle") as PSObject,parser,pattern);
+            Require(eligible.Count==rows.Length,"all staged members");
+            foreach (var row in rows) Require(eligible.ContainsKey(row.File),"eligible member");
+        }
         internal static LogSource[] Sources(PSObject root,int maxLines,int total,string file)
         {
             var sources=Rows<LogSource>(root,"Sources",4096);

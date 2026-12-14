@@ -38,6 +38,21 @@ The inventory still shows what the default reader did. Use the extra tables and 
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
 
+### Compare registry stores
+
+Open a saved `MPRegistry.txt` or `MPRegistry.txt.bak` directly. For a support cabinet or an extracted directory use `-IncludeRegistryIndex` or `-DeepArchive`. Neither reads the live registry.
+
+```powershell
+$review = Import-MsDefenderSupportBundle -Path .\MPRegistry.txt -OutputPath $out
+$bundle = Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out -IncludeRegistryIndex
+```
+
+Open **Registry stores** and select a store in the summary. **Differs** shows numerical differences from the effective configuration in the same import. Open a row to compare both sources, their SHA-256 digests and the reported configuration source. **Setting row** is the one-based index in `CABIntelligence.Settings`. Only a unique label and key within a store can link to a unique configuration row. An explicit `.` is the policy root. An absent key has no scope. A matching label on its own does not prove that the values agree. The comparison cannot attribute a setting to an actor, infer precedence or determine the current policy.
+
+The index retains the recorded type, line and readable numeric values. Integers use decimal strings to preserve 64-bit precision. A pair of decimal and hexadecimal values must agree. Sensitive labels, text payloads and binary data stay out of this index. Other sections of the same private report can still contain paths. For a readable number, choose the original file in the detail panel to verify the digest and original notation locally. No file is opened automatically.
+
+A backup on its own, distinct registry exports, conflicting configuration snapshots and incomplete reads withhold links. Byte-identical files count once. The additional Windows keys are never treated as policy. The limits are 125,000 lines per export, 250,000 combined, 8,192 characters per line and 50,000 typed values. Check the source table for clipped lines and parsing limits.
+
 ### Inspect Defender service logs
 
 Open a saved `MPLog`, `MPDetection`, `MPScanSkip` or `MPDeviceControl` file with a `.log` or `.log.bak` extension. Dated names also work. A single supported service log opens in **Service logs**. For a cabinet, directory or ZIP, add `-IncludeServiceLogs`. The wider `-DeepArchive` pass also includes the index.

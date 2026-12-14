@@ -1030,6 +1030,63 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_be_visible()
         expect(page.locator("#message")).to_contain_text("Invalid signature history")
+    page.goto((root / "registry-single.html").as_uri())
+    registry=page.get_by_role("table",name="Registry values",exact=True)
+    expect(registry).to_be_visible()
+    expect(registry).to_contain_text("18446744073709551615")
+    expect(page.locator("main")).not_to_contain_text("956705")
+    page.goto((root / "registry.html").as_uri())
+    page.get_by_role("button",name="Registry stores",exact=True).click()
+    expect(registry.locator("tbody tr")).to_have_count(15)
+    page.get_by_label("Value comparison",exact=True).select_option("Differs")
+    expect(registry.locator("tbody tr")).to_have_count(1)
+    registry.get_by_text("ScanAvgCPULoadFactor",exact=True).click()
+    dialog=page.locator("dialog")
+    expect(dialog).to_contain_text("Origin_Policy")
+    expect(dialog).to_contain_text("MPSupportEffectiveConfig.json")
+    expect(dialog).to_contain_text("30")
+    expect(dialog).to_contain_text("40")
+    picker=page.get_by_label("Choose matching registry export",exact=True)
+    picker.set_input_files({"name":"wrong.txt","mimeType":"text/plain","buffer":b"wrong log"})
+    expect(dialog).to_contain_text("Digest mismatch")
+    picker.set_input_files(str(root / "registry-example.txt"))
+    expect(dialog).to_contain_text("Source digest matches.")
+    expect(dialog.locator("pre")).to_contain_text("30 (0X1e)")
+    expect(dialog.locator("pre")).not_to_contain_text("Interval")
+    page.keyboard.press("Escape")
+    page.get_by_role("table",name="Registry summary",exact=True).get_by_text("MDM policy",exact=True).click()
+    expect(page.get_by_label("Value comparison",exact=True)).to_have_value("")
+    expect(page.get_by_label("Registry store",exact=True)).to_have_value("MDM policy")
+    expect(registry.locator("tbody tr")).to_have_count(1)
+    expect(registry).to_contain_text("Agrees")
+    page.get_by_label("Registry store",exact=True).select_option("")
+    page.get_by_label("Value state",exact=True).select_option("Withheld")
+    registry.get_by_text("Network",exact=True).click()
+    expect(dialog).not_to_contain_text("credential.pem")
+    expect(dialog.locator("input[type=file]")).to_have_count(0)
+    page.keyboard.press("Escape")
+    page.locator("#files").set_input_files(str(root / "registry.json"))
+    expect(page.get_by_label("Active report",exact=True)).to_be_visible()
+    for i,k,v in [(0,"SettingIndex",2),(0,"Effective","3"),(0,"Name","Password"),(0,"Comparison","Differs"),
+                    (14,"Key","Another key"),(1,"Line",4),(6,"Value","18446744073709551616"),(14,"Value",30),
+                    (2,"Value","secret"),(10,"Type","unknown"),(2,"SourceId",0),(19,"Name","Value")]:
+        page.reload()
+        old=json.loads((root / "registry.json").read_text(encoding="utf-8-sig"))
+        old["SupportBundle"]["Registry"]["Values"][i][k]=v
+        page.locator("#files").set_input_files({"name":"altered.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid registry index")
+    for item in ("source","issues","hash","path","removed","limit"):
+        page.reload()
+        old=json.loads((root / "registry.json").read_text(encoding="utf-8-sig"))
+        new=old["SupportBundle"]["Registry"]
+        if item=="source": new["Sources"][0]["Sha256"]="0"*64
+        if item=="issues": new["Sources"][0]["WarningLines"]=1
+        if item=="hash": old["CABIntelligence"]["Settings"][0]["SourceHash"]="1"*64
+        if item=="path": old["CABIntelligence"]["Settings"][0]["File"]="other"
+        if item=="removed": new["Values"].pop()
+        if item=="limit": new["Sources"][0]["LongLines"]=0
+        page.locator("#files").set_input_files({"name":"altered.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid registry index")
     page.goto((root / "service-logs.html").as_uri())
     page.get_by_role("button", name="Service logs", exact=True).click()
     services=page.get_by_role("table", name="Service records", exact=True)

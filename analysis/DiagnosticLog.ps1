@@ -1,7 +1,7 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs') {
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs') {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
     }) -join [environment]::NewLine
     if ($PSVersionTable.PSVersion.Major -ge 7) {
@@ -26,6 +26,35 @@ function Read-DefenderDiagnosticLog($Reader,$Entry) {
         if ($Reader.Sources.Count -eq $before) { $Reader.Unavailable($Entry.File,$Entry.Sha256) }
         throw
     } finally { if ($stream) { $stream.Dispose() } }
+}
+
+function Get-DefenderStateReader($Inventory,$Pattern,$ReaderType) {
+    $reader=$null
+    foreach ($entry in $Inventory) {
+        if ($entry.Nested -or -not $entry.Location -or $entry.Parser -ne 'Defender state' -or
+            $entry.File -notmatch $Pattern) {continue}
+        if ($null -eq $reader) {
+            Initialize-DefenderDiagnosticLog
+            $reader=([type]$ReaderType)::new()
+        }
+        try { $null=Read-DefenderDiagnosticLog $reader $entry }
+        catch {
+            if ($reader.Sources.Count -eq 0 -or $reader.Sources[-1].File -cne $entry.File -or $reader.Sources[-1].Status -ne 'Failed') {throw}
+        }
+    }
+    $reader
+}
+
+function Get-DefenderRegistryIndex($Inventory,$Cab,$Bundle) {
+    $reader=Get-DefenderStateReader $Inventory '(?:^|/)MPRegistry\.txt(?:\.bak)?$' 'DefenderEvidence.RegistryHistory'
+    if ($reader) {
+        $reader.Link($Cab,$Bundle)
+        [pscustomobject]@{
+            Format='RegistryIndex/1'
+            Sources=$reader.Sources.ToArray()
+            Values=$reader.Values.ToArray()
+        }
+    }
 }
 
 function Get-DefenderServiceIndex($Inventory) {

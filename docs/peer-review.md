@@ -17,7 +17,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | Reference | Local implementation and scope |
 | --- | --- |
 | [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. Directory-scoped live file recording, a local reference workload, AvProfiler v1 file-operation imports, percentile and failure tables, excess above a supplied reference and comparison of shared groups. File operation latency and antivirus scan duration measure different things. |
-| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Detailed command and signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
+| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Scoped registry values, command and signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
 | [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
 | [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
 | [Defender parser](https://github.com/Cyber-Experts/defender-parser/tree/fa49cecd5695234c625a82d250595df284d821bb) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
@@ -102,6 +102,19 @@ A separate in-memory timing run alternated the readers over all five files, with
 | --- | ---: | ---: |
 | PowerShell 7 | 1,617 / 874 ms | 291 / 864 ms |
 | Windows PowerShell 5.1 | 1,379 / 773 ms | 715 / 936 ms |
+
+## Registry exports on the same input
+
+Both Windows shells read a private 2,965-line MPRegistry export. The pinned [Defender Toolbox converter](https://github.com/typicaldao/Defender-Toolbox/blob/9793fd41a0c3a1bfece517787e8a40bb9aa363f5/Convert-MpRegistrytxtToJson.ps1) emitted 1,960 leaves. Of those, 1,945 matched a source key, name and value after trimming trailing spaces and treating null markers as empty. The other 15 were truncated nested objects. The new index preserved 2,070 typed positions, including 125 without such a match. A separate reader checked every line, key location and stored number. All 1,230 shared numbers agreed. Two more were readable directly. The index deliberately omits string and binary payloads and withheld a further 134 numbers behind private labels. The Toolbox output includes values omitted here.
+
+The paired configuration had 508 settings. All 378 comparable numbers under effective policy agreed. In other Defender stores, 90 agreed and four differed. Those differences do not establish which policy controls the machine. Independent checks covered 38,791 workbook cells and 4,871 browser rows per shell including filtered exports. Synthetic checks in `tests/Test-Registry.ps1` cover damaged input, hidden labels, scope ambiguity, duplicates, integer boundaries and altered reports.
+
+An alternating local timing trial included reading that one registry file and writing each converter's own JSON, with modules loaded and the source digest available to verify. It excluded effective configuration, archive handling and dashboard generation. The first call included compilation of the local reader. The local reader was faster on the first and all 12 warm runs per shell. The formats differ in depth, whitespace, encoding and retained data. This observation applies to this file and computer only.
+
+| Shell | First, local / Toolbox | Warm median, local / Toolbox |
+| --- | ---: | ---: |
+| PowerShell 7 | 963 / 2,195 ms | 39 / 1,559 ms |
+| Windows PowerShell 5.1 | 1,006 / 2,336 ms | 57 / 1,998 ms |
 
 ## Command logs on the same input
 

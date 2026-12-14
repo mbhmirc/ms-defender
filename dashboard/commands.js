@@ -123,7 +123,9 @@
   // chosen for one record and never persists or exports the selected bytes.
   function commandSource(x,s,service=false) {
     const file=el('input'),status=el('div','muted'),preview=el('pre','');
-    file.type='file';file.accept='.bak,.log';file.setAttribute('aria-label',service?'Choose matching service log':'Choose matching command log');
+    const registry=service==='registry';
+    file.type='file';file.accept=registry?'.bak,.txt':'.bak,.log';
+    file.setAttribute('aria-label',registry?'Choose matching registry export':service?'Choose matching service log':'Choose matching command log');
     status.setAttribute('aria-live','polite');
     let revision=0;
     file.onchange=async()=>{
@@ -160,6 +162,14 @@
           offset=end?sep.lastIndex:body.length;
           if(++line<x.HeaderLine) continue;
           const plain=body.slice(start,Math.min(end?end.index:body.length,start+8193));
+          if(registry){
+            const m=plain.match(/^\s*(?:\[[^\]]+\]\s+)?(.+?)\s+\[(REG_DWORD|REG_QWORD)\]\s*:\s*([0-9]{1,20}|0x[0-9a-f]{1,16})(?:\s*(\(0x[0-9a-f]{1,16}\)))?\s*$/i);
+            const r=x.Registry;
+            if(!m||m[1].trim()!==r.Name||m[2].toUpperCase()!==r.Type||String(BigInt(m[3]))!==r.Value||
+                m[4]&&String(BigInt(m[4].slice(1,-1)))!==r.Value)throw Error();
+            output+=line+'    '+r.Name+' ['+r.Type+'] : '+m[3]+(m[4]?' '+m[4]:'')+'\n';
+            continue;
+          }
           const hidden=!service&&line===x.HeaderLine||plain.length>8192||
             service&&/command line|lowfi:|threat:|quarantine|\u0000/i.test(plain)||/command line:|accesskey|password|credential|bearer|privatekey|secret|token/i.test(plain);
           if(!service&&line===x.HeaderLine&&!/^\s*MpCmdRun:\s*Command Line:/i.test(plain)) throw Error();
@@ -173,6 +183,7 @@
       }
     };
     dialog.addEventListener('close',()=>{revision++;preview.textContent='';file.value='';},{once:true});
+    if(registry)return group('Verify the original number',hint('Choose the exact local export to check its digest, setting and numeric notation. Only this number is shown.'),file,status,preview);
     return group('Inspect the original lines',hint('Choose the exact local source to inspect this block. Commands and selected sensitive lines are withheld. Other text stays private to this panel.'),
       file,status,preview);
   }

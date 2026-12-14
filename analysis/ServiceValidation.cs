@@ -58,22 +58,7 @@ namespace DefenderEvidence
             Check(SavedLog.Value(data,"Format") as string=="ServiceIndex/1","format");
             const string pattern=@"MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-[^\\/]+)?\.log(?:\.bak)?";
             var sources=SavedLog.Sources(data,PerFile,Total,pattern);
-            SavedLog.Bind(sources,report);
-            var bundle=SavedLog.Value(report,"SupportBundle") as PSObject;
-            var files=SavedLog.Value(bundle,"Files") as object[];
-            Check(files!=null,"staged files");
-            var eligible=new HashSet<string>(StringComparer.Ordinal);
-            foreach (var item in files)
-            {
-                var member=item as PSObject;
-                string file=SavedLog.Value(member,"File") as string;
-                if (SavedLog.Value(member,"Parser") as string=="Defender log" &&
-                    !String.IsNullOrEmpty(SavedLog.Value(member,"Sha256") as string) &&
-                    SavedLog.Matches(file,@"(?:[^\\/]+/)*"+pattern))
-                    eligible.Add(file);
-            }
-            Check(eligible.Count==sources.Length,"all service members");
-            foreach (var source in sources) Check(eligible.Contains(source.File),"eligible member");
+            SavedLog.BindAll(sources,report,"Defender log",pattern);
             var entries=SavedLog.Value(data,"Entries") as object[];
             Check(entries!=null && entries.Length<=Total,"entries");
             var expected=new LogSource[sources.Length];

@@ -121,6 +121,7 @@ namespace DefenderEvidence
         }
         protected virtual bool IsFull {get{return false;}}
         protected virtual bool KeepEmpty {get{return false;}}
+        protected bool Indented {get;private set;}
         protected bool Overlong {get;private set;}
         protected abstract void Consume(string text,bool damaged);
         protected abstract void End();
@@ -134,6 +135,7 @@ namespace DefenderEvidence
             if (IsFull) {Limit("Index size limit");return false;}
             source.Lines++; lines++;
             // Preserve the bounded prefix for damaged record boundaries only.
+            Indented=buffer.Length>0 && (buffer[0]==' ' || buffer[0]=='\t');
             string text=buffer.ToString().Trim();
             buffer.Length=0;
             bool invalid=text.IndexOf('\u0000')>=0 || text.IndexOf('\ufffd')>=0;

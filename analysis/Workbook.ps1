@@ -55,6 +55,8 @@ function Export-MsDefenderWorkbook {
         SignatureComponents=@('AttemptId','Component','Installed','Sha256','Target','Original','Updated','Change','Mismatch','InventoryLine','TargetLine','ValidationLine')
         SignatureFiles=@('AttemptId','Stage','Name','Version','FromVersion','ToVersion','Sha256','Line')
         SignatureContext=@('AttemptId','Stage','Line','Text')
+        RegistrySources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
+        RegistryValues=@('SourceId','Line','StoreLine','KeyLine','Store','Key','Name','Type','State','Value','Comparison','Effective','SettingIndex')
         ServiceSources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
         ServiceGroups=@('SourceId','Kind','Records','Lines','Timed','Zoned','Issues','FirstLine','LastLine')
         ServiceRecords=@('SourceId','Line','Span','Kind','Stamp','Status','Metrics')
@@ -193,6 +195,8 @@ function Export-MsDefenderWorkbook {
             SignatureComponents { Get-Prop (Get-Prop $cab SignatureHistory) Components }
             SignatureFiles { Get-Prop (Get-Prop $cab SignatureHistory) Files }
             SignatureContext { Get-Prop (Get-Prop $cab SignatureHistory) Context }
+            RegistrySources { Get-Prop (Get-Prop $bundle Registry) Sources }
+            RegistryValues { Get-Prop (Get-Prop $bundle Registry) Values }
             ServiceSources { Get-Prop (Get-Prop $bundle ServiceLogs) Sources }
             ServiceGroups { Get-Prop (Get-Prop $bundle ServiceLogs) Groups }
             ServiceRecords {
