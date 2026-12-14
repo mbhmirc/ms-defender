@@ -75,6 +75,8 @@ function Write-Sample([string]$Name,[int]$V=0,[string]$Issue='') {
         address { $map[140]=88 }
         small { $map=[byte[]]$map[0..99] }
         backfill { $map[96]=5 }
+        between { $map[96]=1 }
+        fresh { $map[96]=0 }
         mismatch { (Convert-TestHex $sets[1].Index[1]).CopyTo($map,0);$map[96]=0;(Convert-TestHex $sets[1].Index[1]).CopyTo($map,48) }
     }
     [IO.File]::WriteAllBytes((Join-Path $src ($Name+'-wal')),$log)
@@ -82,9 +84,11 @@ function Write-Sample([string]$Name,[int]$V=0,[string]$Issue='') {
 }
 Write-Sample 'little.db'
 Write-Sample 'big.sqlite' 1
-foreach($case in 'frame','salt','zero','checksum','truncated','signature','version','pagesize','partial','none','split','tampered','address','small','backfill','older','mismatch','absent') {
+foreach($case in 'frame','salt','zero','checksum','truncated','signature','version','pagesize','partial','none','split','tampered','address','small','backfill','between','fresh','older','mismatch','absent') {
     Write-Sample ($case+'.db') 0 $case
 }
+[IO.File]::Copy((Join-Path $src 'little.db-wal'),(Join-Path $src ('A'+[char]0x3a3+'.db-wal')))
+[IO.File]::Copy((Join-Path $src 'little.db-shm'),(Join-Path $src ('A'+[char]0x3c3+'.db-shm')))
 $other=[IO.Directory]::CreateDirectory((Join-Path $src 'elsewhere')).FullName
 [IO.File]::Copy((Join-Path $src 'little.db-shm'),(Join-Path $other 'absent.db-shm'))
 [IO.File]::WriteAllBytes((Join-Path $src 'empty.db-wal'),[byte[]]::new(0))
@@ -92,7 +96,7 @@ $result=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'd
 $text=[IO.File]::ReadAllText($result.JsonReport)
 $report=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved journals' } $text
 $rows=$report.SupportBundle.Inspection.Journals
-Check-Journal ($rows.Count -eq 20) 'one row per staged nonempty journal'
+Check-Journal ($rows.Count -eq 23) 'one row per staged nonempty journal'
 $all=@{}
 foreach($row in $rows) {
     $name=$row.SourceFile.Split('.')[0]
@@ -118,17 +122,28 @@ foreach($key in $states.Keys){
     $item=$all[$key]
     Check-Journal ($item.State -ceq $states[$key] -and $null -eq $item.Frames -and $null -eq $item.VerifiedFrames -and $null -eq $item.PageSize -and $item.IndexState -ceq 'Not checked') "bad header $key"
 }
-$states=@{split='Header copies';tampered='Index checksum';address='Page map';small='Index length';backfill='Backfill count';older='Earlier commit';mismatch='Different journal';absent='Absent'}
+Check-Journal ($all[('A'+[char]0x3a3)].IndexState -eq 'Last commit') 'ordinal case-insensitive pairing of Unicode siblings'
+$states=@{between='Backfill boundary';fresh='Last commit';split='Header copies';tampered='Index checksum';address='Page map';small='Index length';backfill='Backfill count';older='Earlier commit';mismatch='Different journal';absent='Absent'}
 foreach($key in $states.Keys){Check-Journal ($all[$key].IndexState -ceq $states[$key]) "index $key"}
 Check-Journal ($all.address.Mapped -eq 2 -and $all.older.Mapped -eq 2 -and $all.older.IndexFrame -eq 2 -and $null -eq $all.absent.IndexHash) 'page map tally and same-folder matching'
 Check-Journal (($rows|ConvertTo-Json -Depth 6) -notmatch 'private-text|12345678|76543210') 'no salts or page payload'
 $null=Export-MsDefenderWorkbook -ReportPath $result.JsonReport -OutputPath (Join-Path $dir 'journal.xlsx')
-foreach($bad in 'source','pair','bytes','hash','index','count','length','size','order','tail','commit','beyond','missing','repeated','mapped','page','sequence','state','extra','mark','unresolved','impossible') {
+foreach($bad in 'source','pair','bytes','hash','index','count','length','size','order','tail','commit','beyond','missing','repeated','mapped','page','sequence','state','extra','mark','unresolved','impossible','clash','distinct','dropped','manifest','mapClash') {
     $old=ConvertFrom-Json -InputObject $text
     $collection=$old.SupportBundle.Inspection
     $v=$collection.Journals
     $j=$v|Where-Object SourceFile -eq 'little.db-wal'
     switch($bad){
+        clash { $j.Commits=1 }
+        distinct { $j.UniquePages=4 }
+        mapClash { $j.IndexState='Commit mismatch' }
+        dropped {
+            ($old.SupportBundle.Files|Where-Object File -eq 'little.db-wal').Sha256=$null
+            $collection.Journals=@($v|Where-Object SourceFile -ne 'little.db-wal')
+        }
+        manifest {
+            ($old.CABIntelligence.Manifest.Files|Where-Object File -eq 'little.db-shm').Sha256=$null
+        }
         source { $j.SourceHash='E'*64 }
         pair { $j.IndexFile='big.sqlite-shm';$j.IndexHash=$all.big.IndexHash }
         bytes { $j.Bytes++ }

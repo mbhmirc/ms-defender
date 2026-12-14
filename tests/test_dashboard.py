@@ -1973,11 +1973,17 @@ def insights(page, root):
     for key,value in (("Commits",9),("UniquePages",5),("PageSize",513),("IndexState","Earlier commit"),
                       ("SourceHash","A"*64),("IndexFile","changed.db-shm"),("IndexHash","F"*64),("Mapped",4),
                       ("TrailingBytes",1),("Bytes",0),("VerifiedFrames",3),("IndexFrame",4),("IndexPages",7),
-                      ("Backfill",9),("Frames",50),("State","Unknown format"),("IndexBytes",3),("Lost",0)):
+                      ("Backfill",9),("Frames",50),("State","Unknown format"),("IndexBytes",3),("Lost",0),("UniquePages",4),("Commits",1),
+                      ("Drop digest",0),("Manifest",0),("IndexState","Commit mismatch")):
         page.reload()
         old=json.loads((root / "journals.json").read_text(encoding="utf-8-sig"))
         rows=old["SupportBundle"]["Inspection"]["Journals"]
         if key=="Lost": rows.pop()
+        elif key=="Drop digest":
+            next(x for x in old["SupportBundle"]["Files"] if x["File"]=="little.db-wal")["Sha256"]=None
+            rows[:]=[x for x in rows if x["SourceFile"]!="little.db-wal"]
+        elif key=="Manifest":
+            next(x for x in old["CABIntelligence"]["Manifest"]["Files"] if x["File"]=="little.db-shm")["Sha256"]=None
         else: next(x for x in rows if x["SourceFile"]=="little.db-wal")[key]=value
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid journal index")

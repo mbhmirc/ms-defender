@@ -140,16 +140,19 @@ namespace DefenderEvidence
             var header=new byte[24];
             var slot=new byte[4];
             int matched=0;
+            bool boundary=back==0;
             for (int n=0;n<limit;n++)
             {
                 if (n>=4062 && (n-4062)%4096==0) index.Position=32768L*(1+(n-4062)/4096);
                 Take(index,slot);
                 file.Position=32L+(long)n*(size+24);
                 Take(file,header);
+                if (n+1==back) boundary=Big(header,4)!=0;
                 if (Word(slot,0,big)==Big(header,0)) matched++;
             }
             row.Mapped=matched;
             if (matched!=limit) return "Page map";
+            if (!boundary) return "Backfill boundary";
             if (pages==0 || Big(header,4)!=pages || Big(header,16)!=Word(h,24,big) || Big(header,20)!=Word(h,28,big))
                 return "Commit mismatch";
             return limit==row.LastCommit.Value?"Last commit":"Earlier commit";
