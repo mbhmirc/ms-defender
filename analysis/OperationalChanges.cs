@@ -11,6 +11,8 @@ namespace DefenderEvidence
             @"Default\"
         };
         static readonly string[] labels={@"Defender\",@"Policies\",@"Default\"};
+        // Dotted strings on arbitrary fields can be network addresses.
+        static readonly System.Text.RegularExpressions.Regex versionField=Pattern(@"^(?:Defender|Default|Policies)\\(?:EngineVersion|PlatformVersion|ProductVersion|Features\\SenseVersion|Signature Updates\\(?:MpAiModelsVersion|AVSignatureVersion|ASSignatureVersion|NISSignatureVersion))$");
         static bool ValidPath(string path)
         {
             if (String.IsNullOrEmpty(path) || path.Length>256) return false;
@@ -42,7 +44,7 @@ namespace DefenderEvidence
             string raw=text.Substring(assignment+3);
             value=Number(raw);
             if (value!=null) return "Number";
-            if (release.IsMatch(raw)) {value=raw;return "Version";}
+            if (versionField.IsMatch(path) && release.IsMatch(raw)) {value=raw;return "Version";}
             return "Omitted";
         }
         void Side(string name,string raw)

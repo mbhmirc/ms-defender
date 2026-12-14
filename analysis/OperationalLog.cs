@@ -127,13 +127,14 @@ namespace DefenderEvidence
         protected override void Consume(string text,bool damaged)
         {
             if (damaged) { Close(Line-1,"Interrupted");source.Ignored++;return; }
-            if (text.StartsWith("************",StringComparison.Ordinal))
+            if (text.StartsWith("***",StringComparison.Ordinal) || (text.Length>0 && text.Trim('*').Length==0))
             {
                 if (current==null) source.Ignored++;
-                else Close(Line,text.Trim('*').Length==0?"Separator":"Broken separator");
+                else Close(Line,text.Length>=12 && text.Trim('*').Length==0?"Separator":"Broken separator");
                 return;
             }
-            if (possibleDate.IsMatch(text) || text.IndexOf("\t"+Provider,StringComparison.OrdinalIgnoreCase)>=0 ||
+            if (text.StartsWith(Provider+"\t",StringComparison.OrdinalIgnoreCase) || String.Equals(text,Provider,StringComparison.OrdinalIgnoreCase) ||
+                possibleDate.IsMatch(text) || text.IndexOf("\t"+Provider,StringComparison.OrdinalIgnoreCase)>=0 ||
                 (text.IndexOf('\t')>=0 && text.Split('\t').Length>=6))
             {
                 Close(Line-1,"Next header");

@@ -133,8 +133,12 @@
       if(line!==null)n++;
       if(state==='Repeated'){if(line>=last)return false;repeated++;}
       if(['Number','Version','Omitted'].includes(state)){
-        if(!validOpPath(path)||(state==='Number'?!opNumber(value):state==='Version'?!opVersion(value):value!==null))return false;
+        if(!validOpPath(path)||(state==='Number'?!opNumber(value):state==='Version'?(!opVersion(value)||!/^(?:Defender|Default|Policies)\\(?:EngineVersion|PlatformVersion|ProductVersion|Features\\SenseVersion|Signature Updates\\(?:MpAiModelsVersion|AVSignatureVersion|ASSignatureVersion|NISSignatureVersion))$/i.test(path)):value!==null))return false;
       }else if(!['Missing','Blank','Withheld','Repeated'].includes(state)||path!==null||value!==null)return false;
+    }
+    if(repeated){
+      const first=Math.min(...['Old','New'].filter(k=>b[k+'State']==='Repeated').map(k=>b[k+'Line']));
+      if(x.Conflicts>last-first-Number(b.OldLine>first||b.NewLine>first))return false;
     }
     return x.Conflicts>=repeated&&!!repeated===!!x.Conflicts&&x.Conflicts<=last-x.Line-n&&b.Result===changeResult(b);
   }
@@ -160,6 +164,7 @@
         if(x.Execution==='Recorded'?(!nat(x.Pid)||!nat(x.Tid)||x.Pid>4294967295||x.Tid>4294967295):
             (!['Malformed','Absent'].includes(x.Execution)||x.Pid!==null||x.Tid!==null))return false;
         let last=x.LastLine;
+        if(last-x.Line>=511&&!['Separator','Broken separator'].includes(x.Boundary))return false;
         switch(x.Boundary){
           case 'Separator': case 'Broken separator': if(last<=x.Line)return false;last--;break;
           case 'Next header': if(following>f.Lines||following!==last+1)return false;break;

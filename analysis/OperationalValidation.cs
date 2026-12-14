@@ -15,7 +15,7 @@ namespace DefenderEvidence
             {
                 Check(ValidPath(path),"setting path");
                 if (state=="Number") Check(value!=null && value==Number(value),"change number");
-                if (state=="Version") Check(value!=null && release.IsMatch(value),"change version");
+                if (state=="Version") Check(value!=null && versionField.IsMatch(path) && release.IsMatch(value),"change version");
                 if (state=="Omitted") Check(value==null,"omitted payload");
             }
             else Check((state=="Missing" || state=="Blank" || state=="Withheld" || state=="Repeated") &&
@@ -28,6 +28,13 @@ namespace DefenderEvidence
             CheckSide(pair.NewLine,pair.NewState,pair.NewPath,pair.NewValue,row.Line,last);
             int repeated=(pair.OldState=="Repeated"?1:0)+(pair.NewState=="Repeated"?1:0);
             int used=(pair.OldLine.HasValue?1:0)+(pair.NewLine.HasValue?1:0);
+            if (repeated>0)
+            {
+                int first=pair.OldState!="Repeated"?pair.NewLine.Value:pair.NewState!="Repeated"?pair.OldLine.Value:
+                    Math.Min(pair.OldLine.Value,pair.NewLine.Value);
+                int occupied=pair.OldLine>first || pair.NewLine>first?1:0;
+                Check(row.Conflicts<=last-first-occupied,"repetition order");
+            }
             Check((!pair.OldLine.HasValue || pair.OldLine!=pair.NewLine) && row.Conflicts>=repeated &&
                 (repeated>0)==(row.Conflicts>0) && row.Conflicts<=last-row.Line-used &&
                 (pair.OldState!="Repeated" || pair.OldLine<last) && (pair.NewState!="Repeated" || pair.NewLine<last) &&
@@ -67,6 +74,7 @@ namespace DefenderEvidence
             Check(following>x.LastLine,"event order");
             if (x.Boundary=="Separator" || x.Boundary=="Broken separator")
             { Check(x.LastLine>x.Line,"separator");return x.LastLine-1; }
+            Check(x.LastLine-x.Line<MaxBlock-1,"unterminated span");
             if (x.Boundary=="Next header") Check(following<=file.Lines && following==x.LastLine+1,"next header");
             else if (x.Boundary=="Interrupted") Check(following>x.LastLine+1,"interruption");
             else if (x.Boundary=="Block limit") Check(following>x.LastLine+1 && x.LastLine-x.Line==MaxBlock-2,"long record");

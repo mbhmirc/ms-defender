@@ -169,6 +169,47 @@ Check-Export ($extra[0].Measurements -ceq '1:Platform=4.18.25.0' -and $extra[1].
 Check-Export ($extra[2].Measurements -ceq '1:HistoryTime=2024-02-29T04:05:06Z' -and $extra[6].Measurements -ceq '') 'history clock leap day'
 Check-Export ($extra[3].Measurements -ceq '1:Compiled=24.03.2026T23:12:34 2:Limit=1.13.4.0' -and $extra[4].Measurements -ceq '' -and $extra[7].Measurements -ceq '1:Compiled=03.04.2026T23:12:34') 'dotted clock and version limit'
 Check-Export ($extra[5].Measurements -ceq '' -and $extra[5].Conflicts -eq 1) 'version conflict'
+$privacy=[IO.Directory]::CreateDirectory((Join-Path $dir 'policy-names')).FullName
+[IO.File]::WriteAllLines((Join-Path $privacy 'MPOperationalEvents.txt'),@(
+    (New-TestHeader 5007),
+    'Old value: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\ProxyServer = 192.0.2.1',
+    'New value: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\ProxyServer = 192.0.2.2',$sep,
+    (New-TestHeader 5007),
+    'Old value: HKLM\SOFTWARE\Microsoft\Windows Defender\Features\SenseVersion = 10.1.2.3',
+    'New value: HKLM\SOFTWARE\Microsoft\Windows Defender\Features\SenseVersion = 10.1.2.4',$sep,
+    (New-TestHeader 5007),
+    'Old value: HKLM\SOFTWARE\Microsoft\Windows Defender\Signature Updates\MpAiModelsVersion = 1.2.3',
+    'New value: HKLM\SOFTWARE\Microsoft\Windows Defender\Signature Updates\MpAiModelsVersion = 1.2.4',$sep,
+    (New-TestHeader 5007),
+    'Old value: Default\CustomVersion = 192.0.2.1','New value: Default\CustomVersion = 192.0.2.2',$sep
+))
+$typed=Read-ExportTest (Import-MsDefenderSupportBundle $privacy (Join-Path $dir 'typed') -IncludeOperationalLog)
+$fields=$typed.SupportBundle.OperationalLog.Changes
+Check-Export (($fields.Result -join ',') -ceq 'Same key,Changed version,Changed version,Same key' -and ($fields|ConvertTo-Json -Depth 10) -notmatch '192\.0\.2\.') 'only known version fields can carry dotted values'
+$boundaries=[IO.Directory]::CreateDirectory((Join-Path $dir 'boundaries')).FullName
+$saved=Join-Path $boundaries 'MPOperationalEvents.txt'
+$sequence=[Collections.Generic.List[string]]::new()
+foreach($gap in @(
+    (('','Microsoft-Windows-Windows Defender','Information','','','5007') -join [char]9),
+    ('Microsoft-Windows-Windows Defender'+[char]9+'Information'),
+    '****',
+    ('********'+[char]0+'*'),
+    (New-TestHeader 5007 '13/3/2026 01:01:01 PM' -Provider 'Foreign'),
+    '*******************damaged',
+    ('***'+'x'*9500)
+)) {
+    $sequence.AddRange([string[]]@((New-TestHeader 5007),"Old value: $path = 1",$gap,"New value: $path = 2",$sep))
+}
+$sequence.Add((New-TestHeader 2000))
+foreach($i in 1..510){$sequence.Add('filler')}
+$sequence.Add($sep)
+$sequence.Add((New-TestHeader 2000))
+foreach($i in 1..511){$sequence.Add('filler')}
+$sequence.Add('Current engine version: 1.33.4.0')
+[IO.File]::WriteAllLines($saved,$sequence.ToArray())
+$isolated=(Read-ExportTest (Import-MsDefenderSupportBundle $saved (Join-Path $dir 'isolated'))).SupportBundle.OperationalLog
+Check-Export ($isolated.Changes.Count -eq 7 -and @($isolated.Changes|Where-Object Result -ne 'Incomplete').Count -eq 0) 'damaged headers and short separators cannot merge events'
+Check-Export ($isolated.Events[-2].Boundary -eq 'Separator' -and $isolated.Events[-2].LastLine-$isolated.Events[-2].Line -eq 511 -and $isolated.Events[-1].Boundary -eq 'Block limit' -and $isolated.Events[-1].LastLine-$isolated.Events[-1].Line -eq 510) 'valid and overlong block boundaries'
 $light=Read-ExportTest (Import-MsDefenderSupportBundle $src (Join-Path $dir 'light'))
 Check-Export (-not $light.SupportBundle.PSObject.Properties['OperationalLog']) 'light profile and legacy summary'
 $dupe=[IO.Directory]::CreateDirectory((Join-Path $src 'copy')).FullName
@@ -183,12 +224,15 @@ foreach($packet in $deep,$direct) {
     Check-Export (($subset.Result -join ',') -ceq 'Same number,Changed version,Incomplete') 'exact version comparison and malformed new value'
 }
 $null=Export-MsDefenderWorkbook -ReportPath $one.JsonReport,$deep.JsonReport -OutputPath (Join-Path $dir 'events.xlsx')
-foreach($bad in 'digest','scope','type','number','execution','clock','stamp','stamp2','tail','span','extra','secret','repeat','id','key','overlap','range','orphan','lost','missing','before','after','pair','state','address','payload','line','warning','total','coverage','oversize','limit') {
+foreach($bad in 'digest','scope','type','number','execution','clock','stamp','stamp2','tail','span','extra','secret','repeat','id','key','overlap','range','orphan','lost','missing','before','after','pair','state','address','payload','line','warning','total','coverage','oversize','limit','ip','late','longend') {
     $old=ConvertFrom-Json -InputObject $raw
     $root=$old.SupportBundle.OperationalLog
     $a=$root.Events
     $b=$root.Changes
     switch($bad){
+        late { $b[4].OldLine=$b[4].NewLine-1 }
+        longend { $a[-1].LastLine+=511;$root.Sources[0].Lines+=511 }
+        ip { $b[0].OldValue='192.0.2.1';$b[0].NewValue='192.0.2.2';$b[0].OldState=$b[0].NewState='Version';$b[0].Result='Changed version' }
         digest { $root.Sources[0].Sha256='F'*64 }
         scope { $a[1].Measurements='1:Error=0x0' }
         type { $a[1].Id='1000' }

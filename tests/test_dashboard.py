@@ -1090,6 +1090,20 @@ def insights(page, root):
         old["SupportBundle"]["OperationalLog"][part][i][k]=v
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    for issue in ("longtail","repetition","address"):
+        page.reload()
+        old=json.loads((root / "operational-log.json").read_text(encoding="utf-8-sig"))
+        records=old["SupportBundle"]["OperationalLog"]
+        if issue=="longtail":
+            records["Events"][-1]["LastLine"]+=511
+            records["Sources"][0]["Lines"]+=511
+        if issue=="repetition":
+            change=records["Changes"][4]
+            change["OldLine"]=change["NewLine"]-1
+        if issue=="address":
+            records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid operational log")
     page.goto((root / "registry-single.html").as_uri())
     registry=page.get_by_role("table",name="Registry values",exact=True)
     expect(registry).to_be_visible()
