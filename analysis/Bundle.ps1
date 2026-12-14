@@ -83,7 +83,7 @@ function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {
 function Import-MsDefenderSupportBundle {
     <#
     .SYNOPSIS
-        Read a Defender support CAB, Client Analyzer result ZIP, EVTX, MPRegistry, service, MpSigStub or MpCmdRun log or extracted directory.
+        Read a Defender support CAB, Client Analyzer result ZIP, EVTX, MPOperationalEvents, MPRegistry, service, MpSigStub or MpCmdRun log or extracted directory.
         Produce a standalone local evidence report. No collection or elevation required.
     #>
     [CmdletBinding()]
@@ -97,6 +97,7 @@ function Import-MsDefenderSupportBundle {
         [ValidateRange(1,512)][int]$MaxFileMB=64,
         [ValidateRange(1,2048)][int]$MaxTotalMB=512,
         [switch]$DeepArchive,
+        [switch]$IncludeOperationalLog,
         [switch]$IncludeRegistryIndex,
         [switch]$IncludeServiceLogs,
         [switch]$IncludeLogContext
@@ -195,7 +196,7 @@ function Import-MsDefenderSupportBundle {
         $base=$source.FullName
         if (-not $source.PSIsContainer) {
             $log=$source.Name -match '^(?:MpSigStub|MpCmdRun(?:-[\w-]+)?|MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-.+)?)\.log(?:\.bak)?$'
-            if ($source.Name -match '^MPRegistry\.txt(?:\.bak)?$') { $log=$true }
+            if ($source.Name -match '^MP(?:Registry|OperationalEvents)\.txt(?:\.bak)?$') { $log=$true }
             if (-not $log -and $source.Extension -notin '.zip','.cab','.evtx') { throw 'Expected a ZIP, CAB, EVTX, supported Defender log or directory.' }
             if ($source.Length -gt 2GB) { throw 'Support archive exceeds 2 GiB.' }
             $digest=(Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
@@ -262,6 +263,11 @@ function Import-MsDefenderSupportBundle {
             $details | Add-Member NoteProperty Inspection (Get-ArchiveInspection $inventory)
         }
         $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -IncludeLogContext:$IncludeLogContext -WarningVariable issues -WarningAction SilentlyContinue
+        $operational=$null
+        if ($DeepArchive -or $IncludeOperationalLog -or $kind -eq 'Log') {
+            $operational=Get-DefenderOperationalIndex $inventory
+            if ($operational) { $details | Add-Member NoteProperty OperationalLog $operational }
+        }
         $registry=$null
         if ($DeepArchive -or $IncludeRegistryIndex -or $kind -eq 'Log') {
             $registry=Get-DefenderRegistryIndex $inventory $cab $details
@@ -298,7 +304,7 @@ function Import-MsDefenderSupportBundle {
                 $report.ReportMetadata | Add-Member NoteProperty $key $trace.ReportMetadata.$key
             }
         }
-        Save-DefenderReport $report $OutputPath 'DefenderPerf_Support' -Compact:($null -ne $history -or $null -ne $service -or $null -ne $registry)
+        Save-DefenderReport $report $OutputPath 'DefenderPerf_Support' -Compact:($null -ne $history -or $null -ne $service -or $null -ne $registry -or $null -ne $operational)
     } finally {
         if ($owned -and (Test-Path -LiteralPath $owned.FullName -PathType Container)) {
             Remove-Item -LiteralPath $owned.FullName -Recurse -Force -ErrorAction Stop

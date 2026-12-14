@@ -41,7 +41,7 @@ namespace DefenderEvidence
         }
         static readonly Regex absolute=Pattern(@"^(?:HKEY_|HK(?:LM|CU|CR|CC|U|PD|DD)(?:$|\\|:)|\\)");
         static bool Hive(string path) {return absolute.IsMatch(path);}
-        static bool KeyAllowed(string path,bool outside)
+        internal static bool KeyAllowed(string path,bool outside)
         {
             if (!Ascii(path) || Hive(path)!=outside) return false;
             if (String.Equals(path,"Exclusions",StringComparison.OrdinalIgnoreCase)) return true;
@@ -51,7 +51,7 @@ namespace DefenderEvidence
                 if (part!=part.Trim() || !segment.IsMatch(part)) return false;
             return true;
         }
-        static bool NameAllowed(string name,string key)
+        internal static bool NameAllowed(string name,string key)
         {
             if (!Ascii(name) || !label.IsMatch(name)) return false;
             if (String.Equals(key,"Exclusions",StringComparison.OrdinalIgnoreCase))

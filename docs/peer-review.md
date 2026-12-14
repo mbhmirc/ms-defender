@@ -17,7 +17,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | Reference | Local implementation and scope |
 | --- | --- |
 | [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. Directory-scoped live file recording, a local reference workload, AvProfiler v1 file-operation imports, percentile and failure tables, excess above a supplied reference and comparison of shared groups. File operation latency and antivirus scan duration measure different things. |
-| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Scoped registry values, command and signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
+| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Operational event headers, paired settings, scoped registry values, command and signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
 | [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
 | [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
 | [Defender parser](https://github.com/Cyber-Experts/defender-parser/tree/fa49cecd5695234c625a82d250595df284d821bb) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
@@ -102,6 +102,14 @@ A separate in-memory timing run alternated the readers over all five files, with
 | --- | ---: | ---: |
 | PowerShell 7 | 1,617 / 874 ms | 291 / 864 ms |
 | Windows PowerShell 5.1 | 1,379 / 773 ms | 715 / 936 ms |
+
+## Operational exports on the same input
+
+On two local exports totalling 204,774 lines, the [Defender Toolbox event converter](https://github.com/typicaldao/Defender-Toolbox/blob/9793fd41a0c3a1bfece517787e8a40bb9aa363f5/Convert-MpOperationalEventLogTxt.ps1) returned unknown identifiers for the UTF-16LE file without a byte order mark and stopped on the backup's opening separator. The new reader indexed both original files in Windows PowerShell 5.1 and PowerShell 7. It retained 15,715 headers, including two end fragments, a damaged separator and one malformed execution field. Of the clocks, 6,346 admitted two calendar dates. The index preserves that ambiguity.
+
+A second comparison used marked UTF-16LE copies with the leading separator and incomplete trailing header removed, a final separator supplied, and US culture for the original converter. All 15,712 identifiable reference events matched in order by ID, severity and wall time, ignoring the offset added by the reviewing computer. The index also found two platform-update headers with no separate detail fields. A separate reader checked 116,147 measurements directly against the original text. Of these, 116,144 matched fields exposed by the converter, one appeared in its description and two came from the platform updates.
+
+All 3,718 old and new sides of the 1,859 configuration events matched the source text and reference fields. The new reader compared 1,420 numeric and ten version changes at matching keys. It also distinguishes different keys, omitted payloads and blank sides. These are historical observations. The competing output includes raw descriptions, identities and paths deliberately omitted here. The browser checks covered 37,329 rows per shell including filters and JSON reload. An independent reader verified 305,781 workbook cells. Synthetic coverage is in `tests/Test-OperationalLog.ps1`.
 
 ## Registry exports on the same input
 

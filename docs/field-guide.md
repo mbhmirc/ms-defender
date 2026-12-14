@@ -38,6 +38,23 @@ The inventory still shows what the default reader did. Use the extra tables and 
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
 
+### Review Operational event exports
+
+Open `MPOperationalEvents.txt` or its `.txt.bak` copy directly. For a support cabinet, directory or ZIP, use `-IncludeOperationalLog` or `-DeepArchive`. The usual Support view still provides the smaller selected history.
+
+```powershell
+$review = Import-MsDefenderSupportBundle -Path .\MPOperationalEvents.txt -OutputPath $out
+$bundle = Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out -IncludeOperationalLog
+```
+
+Open **Operational logs**. Choose an event ID in the summary, then open a record for the original line numbers, source digest, clock, recorded execution context and selected details. **Records to review** counts malformed execution fields, invalid times, repeated recognised labels, broken boundaries and missing sides of a change. It is separate from the event's own severity. Missing, truncated and damaged records should inform the confidence of an investigation.
+
+The reader recognises tab-separated Defender headers. It keeps numeric IDs even for unfamiliar events. A slash-separated date such as `3/4/2026` remains ambiguous. The reviewing computer's locale and time zone never fill in those gaps. Health detail times with a Z retain UTC. Dotted compilation dates keep their original field order and use a T between date and time. The value in a measurement such as `2:Priority=7` is 7, on the second line after the header. Check [Microsoft's event reference](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus) for definitions of the health and update fields.
+
+**Configuration changes** keeps both sides of each 5007 event together. A change in the same recorded field can show as a number or version comparison. Different fields, blank values, missing labels and repeated labels remain separate. `Defender` denotes the exported HKLM software branch for Defender, `Policies` the corresponding policy branch and `Default` a literal default reference. The process and thread in the event header describe execution context. They cannot establish who requested the change. The export lacks the native record IDs needed to validate a live response.
+
+The index omits free text, machine names, user names and raw payloads. Treat the full report as private. It reads up to 250,000 physical lines per source, 500,000 combined, with an 8,192-character line limit and 512 lines per block including its separator. It stops accepting records at 50,000 headers or after 12 million measurement and setting-path characters. The digest covers all bytes. Look for sampled or failed sources and overlapping backup periods.
+
 ### Compare registry stores
 
 Open a saved `MPRegistry.txt` or `MPRegistry.txt.bak` directly. For a support cabinet or an extracted directory use `-IncludeRegistryIndex` or `-DeepArchive`. Neither reads the live registry.

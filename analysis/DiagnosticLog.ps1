@@ -1,7 +1,8 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs') {
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
+        'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs') {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
     }) -join [environment]::NewLine
     if ($PSVersionTable.PSVersion.Major -ge 7) {
@@ -43,6 +44,18 @@ function Get-DefenderStateReader($Inventory,$Pattern,$ReaderType) {
         }
     }
     $reader
+}
+
+function Get-DefenderOperationalIndex($Inventory) {
+    $reader=Get-DefenderStateReader $Inventory '(?:^|/)MPOperationalEvents\.txt(?:\.bak)?$' 'DefenderEvidence.OperationalLog'
+    if ($reader) {
+        [pscustomobject]@{
+            Format='OperationalIndex/1'
+            Sources=$reader.Sources.ToArray()
+            Events=$reader.Events.ToArray()
+            Changes=$reader.Changes.ToArray()
+        }
+    }
 }
 
 function Get-DefenderRegistryIndex($Inventory,$Cab,$Bundle) {

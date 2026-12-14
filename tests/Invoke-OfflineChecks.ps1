@@ -50,6 +50,7 @@ try {
     .\tests\Test-DetectionLogs.ps1
     .\tests\Test-SignatureHistory.ps1
     .\tests\Test-CommandLog.ps1
+    .\tests\Test-OperationalLog.ps1
     .\tests\Test-Registry.ps1
     .\tests\Test-ServiceLogs.ps1
     .\tests\Test-CommandHistory.ps1

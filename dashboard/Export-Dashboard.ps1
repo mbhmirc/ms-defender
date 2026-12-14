@@ -31,6 +31,13 @@ function ConvertFrom-DefenderReportJson {
             throw "Expected an array for $key in $Path"
         }
     }
+    $operational=Get-Prop (Get-Prop $report SupportBundle) OperationalLog
+    if ($null -ne $operational) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        Initialize-DefenderDiagnosticLog
+        try { [DefenderEvidence.OperationalLog]::ValidateReport($operational,$report) }
+        catch { throw "Invalid operational log. $($_.Exception.Message)" }
+    }
     $registry=Get-Prop (Get-Prop $report SupportBundle) Registry
     if ($null -ne $registry) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
@@ -363,7 +370,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','device','configuration','impactlog','updates','commands','servicelogs','registry','mdatp','analyzer') {
+    foreach ($part in 'insights','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

@@ -55,6 +55,9 @@ function Export-MsDefenderWorkbook {
         SignatureComponents=@('AttemptId','Component','Installed','Sha256','Target','Original','Updated','Change','Mismatch','InventoryLine','TargetLine','ValidationLine')
         SignatureFiles=@('AttemptId','Stage','Name','Version','FromVersion','ToVersion','Sha256','Line')
         SignatureContext=@('AttemptId','Stage','Line','Text')
+        OperationalSources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
+        OperationalRecords=@('SourceId','Line','LastLine','Id','Level','Stamp','Clock','Execution','Pid','Tid','Boundary','Conflicts','Measurements')
+        OperationalChanges=@('SourceId','Line','Result','OldLine','OldState','OldPath','OldValue','NewLine','NewState','NewPath','NewValue')
         RegistrySources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
         RegistryValues=@('SourceId','Line','StoreLine','KeyLine','Store','Key','Name','Type','State','Value','Comparison','Effective','SettingIndex')
         ServiceSources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
@@ -195,6 +198,9 @@ function Export-MsDefenderWorkbook {
             SignatureComponents { Get-Prop (Get-Prop $cab SignatureHistory) Components }
             SignatureFiles { Get-Prop (Get-Prop $cab SignatureHistory) Files }
             SignatureContext { Get-Prop (Get-Prop $cab SignatureHistory) Context }
+            OperationalSources { Get-Prop (Get-Prop $bundle OperationalLog) Sources }
+            OperationalRecords { Get-Prop (Get-Prop $bundle OperationalLog) Events }
+            OperationalChanges { Get-Prop (Get-Prop $bundle OperationalLog) Changes }
             RegistrySources { Get-Prop (Get-Prop $bundle Registry) Sources }
             RegistryValues { Get-Prop (Get-Prop $bundle Registry) Values }
             ServiceSources { Get-Prop (Get-Prop $bundle ServiceLogs) Sources }

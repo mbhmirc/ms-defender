@@ -11,6 +11,18 @@
     const files=stagedLogFiles(report.SupportBundle,parser,pattern);
     return files?.size===sources.length&&sources.every(x=>files.get(x.File)===x.Sha256);
   }
+  const sensitiveRegistryLabel=/password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|attacksurfacereductiononlyexclusions)(?:\\|$)/i;
+  const registryAscii=v=>typeof v==='string'&&v.length>0&&v.length<=256&&v.trim()===v&&!/[^\x20-\x7e]/.test(v);
+  function registryKey(k,outside){
+    if(!registryAscii(k)||/^(?:HKEY_|HK(?:LM|CU|CR|CC|U|PD|DD)(?:$|\\|:)|\\)/i.test(k)!==outside)return false;
+    if(k==='.'||lower(k)==='exclusions')return true;
+    return !sensitiveRegistryLabel.test(k)&&k.split('\\').every(x=>x===x.trim()&&/^[a-z][a-z0-9 _.-]{0,90}$/i.test(x));
+  }
+  function registryName(name,key){
+    if(!registryAscii(name)||!/^(?:[a-z][a-z0-9 _.-]{0,90}|[0-9]{1,8}|\(default\))$/i.test(name))return false;
+    if(lower(key)==='exclusions')return /^(?:DisableAutoExclusions|ExclusionsDisruptionMode)$/i.test(name);
+    return !sensitiveRegistryLabel.test(name)||key==='.'&&lower(name)==='disabletokenrecovery';
+  }
   function validRegistryIndex(h,report){
     const reg=/^(?:[^\\/]+\/)*MPRegistry\.txt(?:\.bak)?$/i,config=/^(?:[^\\/]+\/)*MPSupportEffectiveConfig\.json$/i;
     const rows=h.Values,s=h.Sources,cab=report.CABIntelligence;
@@ -20,18 +32,6 @@
     const manifest=stagedLogFiles(cab.Manifest,'EffectiveConfig',config);
     const settings=cab.Settings===undefined?[]:cab.Settings;
     if(!Array.isArray(settings)||settings.length>100000||!files)return false;
-    const sensitive=/password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|attacksurfacereductiononlyexclusions)(?:\\|$)/i;
-    const ascii=v=>typeof v==='string'&&v.length>0&&v.length<=256&&v.trim()===v&&!/[^\x20-\x7e]/.test(v);
-    function validKey(k,outside){
-      if(!ascii(k)||/^(?:HKEY_|HK(?:LM|CU|CR|CC|U|PD|DD)(?:$|\\|:)|\\)/i.test(k)!==outside)return false;
-      if(k==='.'||lower(k)==='exclusions')return true;
-      return !sensitive.test(k)&&k.split('\\').every(x=>x===x.trim()&&/^[a-z][a-z0-9 _.-]{0,90}$/i.test(x));
-    }
-    function validName(name,key){
-      if(!ascii(name)||!/^(?:[a-z][a-z0-9 _.-]{0,90}|[0-9]{1,8}|\(default\))$/i.test(name))return false;
-      if(lower(key)==='exclusions')return /^(?:DisableAutoExclusions|ExclusionsDisruptionMode)$/i.test(name);
-      return !sensitive.test(name)||key==='.'&&lower(name)==='disabletokenrecovery';
-    }
     const names=new Map(),counts=new Map(),identity=(k,n)=>lower(k)+'\n'+lower(n);
     const id=x=>x.Store+'\n'+identity(x.Key,x.Name);
     const multiple=s.filter(x=>x.Status!=='Duplicate').length!==1||s.some(x=>!['Parsed','Duplicate'].includes(x.Status))||!s.some(x=>x.Verified&&x.Copy==='Current')||
@@ -39,7 +39,7 @@
     for(const [i,x] of settings.entries()){
       if(typeof x?.File!=='string'||x.File!==settings[0].File||typeof x.SourceHash!=='string'||!/^[a-f0-9]{64}$/i.test(x.SourceHash)||
           x.SourceHash!==files.get(x.File)||x.SourceHash!==manifest?.get(x.File))return false;
-      if(!validKey(x.Key,false)||!validName(x.Setting,x.Key))continue;
+      if(!registryKey(x.Key,false)||!registryName(x.Setting,x.Key))continue;
       const key=identity(x.Key,x.Setting);
       names.set(key,names.has(key)?0:i+1);
     }
@@ -53,11 +53,11 @@
       if(p&&(x.SourceId<p.SourceId||x.SourceId===p.SourceId&&(x.Line<=p.Line||
           x.KeyLine<=p.Line&&(x.KeyLine!==p.KeyLine||x.Key!==p.Key||x.StoreLine!==p.StoreLine)||
           x.StoreLine<=p.Line&&(x.StoreLine!==p.StoreLine||x.Store!==p.Store))))return false;
-      if(x.Key!==null&&!validKey(x.Key,o)||x.Name!==null&&(x.Key===null||!validName(x.Name,x.Key)))return false;
-      if(!ascii(x.Type)||!/^REG_[A-Z0-9_]{1,28}$/.test(x.Type))return false;
+      if(x.Key!==null&&!registryKey(x.Key,o)||x.Name!==null&&(x.Key===null||!registryName(x.Name,x.Key)))return false;
+      if(!registryAscii(x.Type)||!/^REG_[A-Z0-9_]{1,28}$/.test(x.Type))return false;
       const num=['REG_DWORD','REG_QWORD'].includes(x.Type),other=['REG_SZ','REG_MULTI_SZ','REG_EXPAND_SZ','REG_BINARY'].includes(x.Type);
       if(x.State==='Read'){
-        if(!num||x.Name===null||!ascii(x.Value)||!/^(?:0|[1-9][0-9]{0,19})$/.test(x.Value)||
+        if(!num||x.Name===null||!registryAscii(x.Value)||!/^(?:0|[1-9][0-9]{0,19})$/.test(x.Value)||
             BigInt(x.Value)>(x.Type==='REG_DWORD'?4294967295n:18446744073709551615n))return false;
       }else if(x.Value!==null||x.State!=='Clipped'&&(x.Name===null?x.State!=='Withheld':!num&&!other?x.State!=='Unsupported':
           !['Empty','Unset'].includes(x.State)&&(num?!['Invalid','Conflict'].includes(x.State):x.State!=='Withheld')))return false;
