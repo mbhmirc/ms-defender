@@ -153,7 +153,7 @@ function Get-DefenderConfigurationReview($Baseline,$Current) {
     $rules=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Configuration.json') -Raw -Encoding UTF8|ConvertFrom-Json
     if ((Get-Prop (Get-Prop $Baseline ReportMetadata) Redacted) -or (Get-Prop (Get-Prop $Current ReportMetadata) Redacted)) { $rules=@() }
     function Format-ObservedSet($Set) {
-        if ($Set.Count -eq 0) {return}
+        if ($Set.Count -eq 0) {return $null}
         $v=[string[]]@($Set)
         [array]::Sort($v,[StringComparer]::Ordinal)
         $v -join ' / '
