@@ -584,7 +584,7 @@
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
     const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,...other}=cab;
-    const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MitigationPolicy.Settings','ScanSkips.Groups','ScanSkips.Sources'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
+    const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MpCmdRunLogs.Operations','MitigationPolicy.Settings','ScanSkips.Groups','ScanSkips.Sources'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
       col('Reported value','value',v=>{const s=text(v);return s.length>170?s.slice(0,170)+'…':s;},false,'path')
@@ -671,7 +671,7 @@
       const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
       setChanges(area,vals(a),vals(b),stored);
     }
-    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory','DetectionLogs']);
+    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs']);
     const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
@@ -759,6 +759,7 @@
     check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence']);
     check(report.CABIntelligence?.ScanSkips,'CABIntelligence.ScanSkips',['Groups','Sources']);
     check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
+    check(report.CABIntelligence?.MpCmdRunLogs,'CABIntelligence.MpCmdRunLogs',['Operations']);
     check(report.CABIntelligence?.DetectionLogs,'CABIntelligence.DetectionLogs',['Rows','Digests']);
     check(report.CABIntelligence?.OperationalHistory,'CABIntelligence.OperationalHistory',['Summary','Rows','Scans','Sources']);
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);

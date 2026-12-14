@@ -299,6 +299,22 @@
       x.NextStep&&group('Next check',el('p','',text(x.NextStep))),
       source&&button('Inspect source member',()=>showMember(source,cab),'link','open'));
   }
+  function showCommands(cab) {
+    const data=cab.MpCmdRunLogs,items=arr(data?.Operations);
+    if(!items.length) return;
+    const show=x=>detail(text(x.Operation),
+      group('Command blocks',descriptions([['Commands',x.Commands],['End markers',x.Ended],['Blocks with error markers',x.WithMarkers],['Error lines',x.FailureLines]])),
+      group('Source log',descriptions([['Member',x.SourceFile],['First command line',x.FirstLine],['Last command line',x.LastLine],
+        ['First marker line',x.FirstMarker],['Copy',x.Copy],['SHA-256',x.SourceHash]])),
+      hint('Each header starts a new command. Repeated error lines count once per affected block. Consult the original log and event records to establish the outcome.'));
+    main.append(grid('Defender command history',items,[
+      openCol('Operation','Operation',show),numCol('Commands','Commands'),numCol('End markers','Ended'),
+      numCol('With markers','WithMarkers'),numCol('Error lines','FailureLines'),col('Copy','Copy'),
+      col('Coverage',x=>x.Limited?'Partial':'End reached'),col('File','SourceFile')
+    ],{size:8,filters:[['Command copies',x=>x.Copy],['Recorded operations',x=>x.Operation]],
+      sub:fmt(data.Commands)+' command headers · '+fmt(data.WithMarkers)+' blocks with error markers · '+fmt(data.UnscopedMarkers)+
+        ' markers outside a block. Copies may overlap. An end marker alone cannot establish success.'}));
+  }
   function showSupportFindings(cab,includeInventory=false) {
     showMitigations(cab.MitigationPolicy);
     showDeviceControl(cab.DeviceControlPolicy);
@@ -309,6 +325,7 @@
       numCol('Count','Count'),col('Source','SourceFile'),col('Evidence','RawExcerpt')],
       {size:6,sub:'Select an observation for its source, recorded evidence and next check. Historical signals may have changed.',
         filters:[['Finding priority',x=>x.Severity],['Finding area',x=>x.Category]]}));
+    showCommands(cab);
     if(manifest.OmittedFindings||manifest.LineLimitedFiles) main.append(notice(
       fmt(manifest.OmittedFindings)+' findings omitted. '+fmt(manifest.LineLimitedFiles)+' logs reached the reading limit.'));
     if(coverage.length) main.append(grid('Reader coverage',coverage,[
