@@ -66,7 +66,7 @@ $sample=& $module {
                 BehaviorMonitorEnabled=$true;IoavProtectionEnabled=$true;IsTamperProtected=$null
             }
             [pscustomobject]@{
-                Status=$status;Properties=$values;MarkerId=[string](10+$calls.Count)
+                ComputerName='Test-Device';Status=$status;Properties=$values;MarkerId=[string](10+$calls.Count)
                 MarkerTicks=[string](639000000000000000L+$calls.Count)
                 HashPolicy='Disabled';HashProduct=if ($first) {'Enabled'} else {'Absent'}
             }
@@ -127,11 +127,13 @@ foreach ($bad in @(
 }
 Confirm-Rejected { Export-MsDefenderDashboard -ReportPath $sample.Pair.JsonReport -Redact -OutputPath (Join-Path $dir 'shared.html') } 'private report cannot be redacted'
 Confirm-Rejected { Export-MsDefenderWorkbook -ReportPath $sample.Pair.JsonReport -Redact -OutputPath (Join-Path $dir 'shared.xlsx') } 'private workbook cannot be redacted'
-foreach ($fault in 'start','end','machine','mixed','flag','policy','type','count','nullable','digest','array','lone','empty','source','marker','syntax','extra','shape','name','case','reserved','list','emptyhash','unsupported','mixedVersion','unknown','kind','scope') {
+foreach ($fault in 'start','end','arrayNull','contentNull','machine','mixed','flag','policy','type','count','nullable','digest','array','lone','empty','source','marker','syntax','extra','shape','name','case','reserved','list','emptyhash','unsupported','mixedVersion','unknown','kind','scope') {
     $mutant=Read-Fixture $sample.Pair.JsonReport
     $s=$mutant.PreferenceHistory.Samples[1]
     $f=@{};foreach ($field in $s.Fields){ $f[$field.Name]=$field }
     switch ($fault) {
+        arrayNull { $f.Bytes.Digest=$f.Hidden.Digest;$f.Bytes.ContentDigest=$f.Hidden.Digest }
+        contentNull { $f.FileList.ContentDigest=$f.Hidden.Digest }
         start { $s.StartedMs=$mutant.PreferenceHistory.Samples[0].StartedMs }
         end { $s.FinishedMs=$s.StartedMs-1 }
         machine { $s.ComputerName='Other-device' }
@@ -166,6 +168,32 @@ foreach ($fault in 'start','end','machine','mixed','flag','policy','type','count
     catch { $message=$_.Exception.Message }
     Confirm-History ($message -like '*Invalid preference history*') "reject $fault"
 }
+$plan=@{Ticket='EXAMPLE-001';Decision='Investigate';Owner='Local fixture';Reason='Compare saved observations';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1)}
+if ($env:OS -eq 'Windows_NT') {
+    $oldSync=$env:OneDrive
+    try {
+        $blockedDir=Join-Path $dir 'simulated-sync'
+        $env:OneDrive=$blockedDir
+        foreach ($kind in 'review','html','xlsx','snapshot','comparison') {
+            $blocked=$false
+            try {
+                switch ($kind) {
+                    review { New-MsDefenderReview @plan -ReportPath $sample.Pair.JsonReport -OutputPath $blockedDir|Out-Null }
+                    html { Export-MsDefenderDashboard -ReportPath $sample.Pair.JsonReport -OutputPath (Join-Path $blockedDir 's.html') |Out-Null }
+                    xlsx { Export-MsDefenderWorkbook -ReportPath $sample.Pair.JsonReport -OutputPath (Join-Path $blockedDir 's.xlsx') |Out-Null }
+                    snapshot { & $module { param($dest)
+                        function Read-DefenderPreferenceSources { throw 'Read provider too soon.' }
+                        Export-MsDefenderPreferenceSnapshot -OutputPath $dest
+                    } $blockedDir |Out-Null }
+                    comparison { Compare-MsDefenderPreference -Path $sample.A.JsonReport,$sample.B.JsonReport -OutputPath $blockedDir|Out-Null }
+                }
+            } catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+            Confirm-History ($blocked -and -not [IO.Directory]::Exists($blockedDir)) "block synced $kind before any write"
+        }
+    } finally { $env:OneDrive=$oldSync }
+}
+$review=New-MsDefenderReview @plan -ReportPath $sample.Pair.JsonReport -OutputPath $dir
+Confirm-History ((Read-Fixture $review.JsonReport).Reviews.Count -eq 1 -and @(Get-MsDefenderPreferenceChange -ReportPath $review.JsonReport).Count -eq 6) 'preserve private review and evidence'
 $original=[IO.File]::ReadAllText($sample.B.JsonReport)
 $badPath=Join-Path $dir 'bad.json'
 foreach ($broken in @(
@@ -200,6 +228,21 @@ $legacy=@(foreach ($i in 0..2) {
 Confirm-Rejected { Compare-MsDefenderPreference -Path $legacy -OutputPath $dir } 'explicit legacy format'
 Confirm-Rejected { Compare-MsDefenderPreference -Path $legacy -Format WindowsPowerShellGuard -OutputPath $dir } 'legacy host required'
 Confirm-Rejected { Compare-MsDefenderPreference -Path $legacy -SourceHost 'Test-PC' -Format PowerShell7Guard -OutputPath $dir } 'reject incompatible empty null token'
+foreach ($invalid in 'list','empty','mode','digest') {
+    $guard=Read-Fixture $legacy[1]
+    switch ($invalid) {
+        list { $guard.Defender.RealTimeProtectionEnabled=@($false) }
+        empty { $guard.Defender.RealTimeProtectionEnabled=@() }
+        mode { $guard.Defender.AMRunningMode=@('Normal') }
+        digest { $guard.PreferenceHashes.Custom=@(Get-TestDigest '0') }
+    }
+    Write-Fixture $guard $badPath
+    Confirm-Rejected { Compare-MsDefenderPreference -Path $legacy[0],$badPath -SourceHost 'Test-PC' -Format WindowsPowerShellGuard -OutputPath $dir } "reject $invalid legacy input"
+}
+$lower=Compare-MsDefenderPreference -Path $legacy -Format windowspowershellguard -SourceHost 'Test-PC' -OutputPath $dir
+Confirm-History ((Read-Fixture $lower.JsonReport).PreferenceHistory.Format -ceq 'WindowsPowerShellGuard') 'canonical legacy format'
+$lower=Compare-MsDefenderPreference -Path $sample.A.JsonReport,$sample.B.JsonReport -Format snapshot -OutputPath $dir
+Confirm-History ((Read-Fixture $lower.JsonReport).PreferenceHistory.Format -ceq 'Snapshot') 'canonical typed format'
 $import=Compare-MsDefenderPreference -Path $legacy -SourceHost 'Test-PC' -Format WindowsPowerShellGuard -OutputPath $dir
 $lrows=@(Get-MsDefenderPreferenceChange -ReportPath $import.JsonReport)
 Confirm-History ($lrows.Count -eq 1 -and $lrows[0].Name -ceq 'PromptEvidenceCollection' -and $lrows[0].BeforeValue -eq $false -and $lrows[0].AfterValue -eq $true) 'hash bound legacy booleans'

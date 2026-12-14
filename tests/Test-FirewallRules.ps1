@@ -111,6 +111,11 @@ if ($env:OS -eq 'Windows_NT') {
     '{"ReportMetadata":{"Kind":"Replay","ComputerName":"example"},"PerformanceImpactTable":[]}'|Out-File -LiteralPath $emptyFile -Encoding utf8
     try {
         $env:OneDrive=$blockedDir
+        $blocked=$false
+        $plan=@{Ticket='EXAMPLE-001';Decision='Investigate';Owner='Local fixture';Reason='Review private evidence';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1)}
+        try { New-MsDefenderReview @plan -ReportPath $json -OutputPath $blockedDir |Out-Null }
+        catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+        Confirm-Rules ($blocked -and -not [IO.Directory]::Exists($blockedDir)) 'refuse synced reviews before writing private JSON'
         foreach ($kind in 'html','xlsx') {
             foreach ($mixed in $true,$false) {
                 $sources=if ($mixed) { @($emptyFile,$json) } else { @($json) }

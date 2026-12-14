@@ -24,6 +24,13 @@ function New-ResourceReport {
 function Save-DefenderReport {
     param($Report,[string]$Directory,[string]$Prefix='DefenderPerf',[switch]$Compact,[switch]$ValidateFileIo,[switch]$PrivateOutput)
     $ErrorActionPreference='Stop'
+    # Reviews can carry a private report through a different entry point.
+    # Validate its destination before even creating a directory. Only imports
+    # of saved firewall files may use the checkout for synthetic fixtures.
+    $sensitive=Test-PrivateEvidenceOutput @($Report)
+    if ($sensitive -and ((Get-Prop $Report PreferenceHistory) -or (Get-Prop $Report Reviews))) { $PrivateOutput=$true }
+    if ($PrivateOutput) { $Directory=Resolve-ValidationOutput $Directory $script:RepositoryRoot }
+    elseif ($sensitive) { $Directory=Resolve-LocalEvidencePath -Path $Directory }
     $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))
     $id = (Get-Date -Format 'yyyyMMdd_HHmmss_fff') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8)
     $json = Join-Path $folder.FullName "$($Prefix)_$id.json"
@@ -31,6 +38,7 @@ function Save-DefenderReport {
     $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact
     if ($ValidateFileIo) { $null=ConvertFrom-DefenderReportJson $document 'captured file operations' }
     if ($PrivateOutput) { $null=Resolve-ValidationOutput $folder.FullName $script:RepositoryRoot }
+    if ($sensitive) { $null=Resolve-PrivateEvidenceFile $json }
     $document | Out-File -LiteralPath $json -NoClobber -Encoding utf8
     if ($PrivateOutput) { $null=Resolve-ValidationOutput $folder.FullName $script:RepositoryRoot }
     Write-DefenderDashboard -Reports @($Report) -OutputPath $html | Out-Null

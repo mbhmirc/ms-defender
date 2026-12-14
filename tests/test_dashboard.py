@@ -58,6 +58,7 @@ def exercise(page, demo, tmp):
     expect(page.locator("main")).to_contain_text("Workload verification · Slower")
     page.get_by_label("Baseline", exact=True).select_option("0")
     expect(page.locator("main")).to_contain_text("Workload verification · Inconclusive")
+    expect(page.locator("main")).to_contain_text("Defender component versions changed within or between runs.")
     expect(page.locator("main")).to_contain_text("Different recording length")
     page.get_by_text("Inspect change", exact=True).click()
     expect(page.locator("dialog")).to_contain_text("Mean time per scan")
@@ -2257,7 +2258,7 @@ def insights(page, root):
     expect(preference_changes).to_contain_text("Unchanged")
     field_table=page.get_by_role("table",name="Preference fields",exact=True)
     expect(field_table.locator("xpath=ancestor::section[1]")).to_contain_text("of 28")
-    for fault in ["alias","blank","digest","sha","shape","null","name","machine","source","count","version","time","marker","policy","legacy","copy","duplicate"]:
+    for fault in ["alias","blank","digest","sha","scalar","content","shape","null","name","machine","source","count","version","time","marker","policy","legacy","copy","duplicate"]:
         pref=json.loads((root / "preferences.json").read_text(encoding="utf-8-sig"))
         sample=pref["PreferenceHistory"]["Samples"][1]
         fields={f["Name"]:f for f in sample["Fields"]}
@@ -2265,6 +2266,8 @@ def insights(page, root):
         if fault=="blank":sample["Fields"]=[]
         if fault=="digest":fields["PromptEvidenceCollection"]["Value"]=False
         if fault=="sha":fields["Zero"]["Digest"]="z"*64
+        if fault=="scalar":fields["Bytes"]["Digest"]=fields["Bytes"]["ContentDigest"]=fields["Hidden"]["Digest"]
+        if fault=="content":fields["FileList"]["ContentDigest"]=fields["Hidden"]["Digest"]
         if fault=="shape":fields["Hidden"]["Shape"]="Array"
         if fault=="null":fields["Hidden"]["Digest"]=fields["Zero"]["Digest"]
         if fault=="name":fields["Empty"]["Name"]="ZEro"

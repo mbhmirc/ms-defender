@@ -38,7 +38,7 @@ function Read-DefenderPreferenceSources {
     } catch { $marker=$null;$ticks=$null }
     finally { if ($null -ne $record) { $record.Dispose() } }
     [pscustomobject]@{
-        Status=$status;Properties=@($pref.CimInstanceProperties);MarkerId=$marker;MarkerTicks=$ticks
+        ComputerName=[Environment]::MachineName;Status=$status;Properties=@($pref.CimInstanceProperties);MarkerId=$marker;MarkerTicks=$ticks
         HashPolicy=$policy;HashProduct=$product
     }
 }
@@ -59,7 +59,15 @@ function New-DefenderPreferenceSample {
     }
     foreach ($key in $map.Keys) {
         $p=$Status.PSObject.Properties[$map[$key]]
-        $row[$key]=if ($p -and $null -ne $p.Value) { $p.Value } else { $null }
+        # A PowerShell output pipeline would unwrap [] or [false]. Require a
+        # scalar on the original property and preserve false verbatim.
+        $row[$key]=$null
+        if ($p -and $null -ne $p.Value) {
+            if ($key -in 'Mode','Platform','Engine','Signature') {
+                if ($p.Value -isnot [string]) { throw 'Expected a scalar version or mode.' }
+            } elseif ($p.Value -isnot [bool]) { throw 'Expected a boolean status.' }
+            $row[$key]=$p.Value
+        }
     }
     [pscustomobject]$row
 }
@@ -106,7 +114,7 @@ function Export-MsDefenderPreferenceSnapshot {
     $list=@(foreach ($p in $s.Properties) {
         [DefenderEvidence.PreferenceField]::Capture($p.Name,[string]$p.CimType,$p.Value)
     })
-    $row=New-DefenderPreferenceSample ([Environment]::MachineName) $start $end $s.Status $list $s.MarkerId $s.MarkerTicks $s.HashPolicy $s.HashProduct
+    $row=New-DefenderPreferenceSample $s.ComputerName $start $end $s.Status $list $s.MarkerId $s.MarkerTicks $s.HashPolicy $s.HashProduct
     Save-DefenderPreferences @($row) 'Snapshot' $dest
 }
 
@@ -181,6 +189,12 @@ function Compare-MsDefenderPreference {
     )
     $ErrorActionPreference='Stop'
     $dest=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
+    $Format=switch ($Format) {
+        Snapshot {'Snapshot'}
+        WindowsPowerShellGuard {'WindowsPowerShellGuard'}
+        PowerShell7Guard {'PowerShell7Guard'}
+        default { throw 'Unknown preference format.' }
+    }
     if (($Format -eq 'Snapshot') -eq [bool]$SourceHost) {throw 'Supply SourceHost only for legacy guard files.'}
     Initialize-DefenderDiagnosticLog
     Initialize-DefenderJsonReader

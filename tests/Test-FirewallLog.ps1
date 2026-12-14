@@ -129,6 +129,11 @@ if ($env:OS -eq 'Windows_NT') {
     try {
         $env:OneDrive=$failureDirectory
         $blocked=$false
+        $plan=@{Ticket='EXAMPLE-001';Decision='Investigate';Owner='Local fixture';Reason='Review private evidence';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1)}
+        try { New-MsDefenderReview @plan -ReportPath $report.JsonReport -OutputPath $failureDirectory |Out-Null }
+        catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+        Confirm-Firewall ($blocked -and -not [IO.Directory]::Exists($failureDirectory)) 'refuse synced reviews before writing private JSON'
+        $blocked=$false
         try {Import-MsDefenderFirewallLog -Path $src -OutputPath $failureDirectory|Out-Null} catch {$blocked=$true}
         Confirm-Firewall ($blocked -and -not [IO.Directory]::Exists($failureDirectory)) 'reject simulated synced destination'
     } finally { $env:OneDrive=$saved }

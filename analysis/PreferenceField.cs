@@ -141,6 +141,8 @@ namespace DefenderEvidence
             {
                 Check(typed && Type.EndsWith("Array",StringComparison.Ordinal) && Count.HasValue && Count.Value<=65536 &&
                     Count.Value>=0 && IsHash(Digest) && IsHash(ContentDigest) &&
+                    Digest!=nil && Digest!=omitted && Digest!=yes && Digest!=no &&
+                    ContentDigest!=nil && ContentDigest!=omitted && ContentDigest!=yes && ContentDigest!=no &&
                     (Count.Value==0)==(Digest==empty) && (Count.Value==0)==(ContentDigest==empty) &&
                     (Count.Value>1 || Digest==ContentDigest));
                 return;

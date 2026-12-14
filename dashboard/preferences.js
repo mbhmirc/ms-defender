@@ -45,6 +45,7 @@
       insist(typed?matches(t,/^(?:[SU]Int(?:8|16|32|64)|Boolean|String|DateTime|Real32|Real64|Char16|Instance|Reference|Unknown)(?:Array)?$/):t==='Legacy');
       insist(s==='Boolean'?typeof v==='boolean'&&(!typed||t==='Boolean')&&d===(v?yes:no):v===null);
       if(s==='Array') {
+        insist(![yes,no,nil,omitted].some(hash=>d===hash||a===hash));
         insist(typed&&t.endsWith('Array')&&int(c,65536)&&hex(d)&&hex(a)&&(c===0)===(d===empty)&&(c===0)===(a===empty)&&(c>1||d===a));
         return;
       }
