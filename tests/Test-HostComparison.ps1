@@ -166,6 +166,29 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     for ($i=0;$i -lt 6;$i++) {$limited.ResourceSamples[$i].EngineCpu=$null}
     $m=(Compare-CounterTrial $a $limited).Metrics|Where-Object Metric -eq 'EngineCpu'
     Confirm-HostResult ($m.AfterCount -eq 2 -and $m.AfterMs -eq 2000 -and $null -eq $m.Delta -and $null -eq $m.ChangePct) 'report sparse optional counter, withhold its trend'
+    foreach ($case in 'rollup','span','multiple','badLast','badCount','badCounter') {
+        $summary=New-CounterTrial 1 32 61 8
+        $p=$summary.ResourceSamples[0]
+        $last=$p.AtMs
+        $count=1
+        switch ($case) {
+            rollup { $count=2; $last+=20000 }
+            span { $last+=200 }
+            multiple { $count=3 }
+            badLast { $last=@($last) }
+            badCount { $count='1' }
+            badCounter { $p|Add-Member NoteProperty DefenderCpuSamples 4 }
+        }
+        $p|Add-Member NoteProperty Readings $count
+        $p|Add-Member NoteProperty LastAtMs $last
+        $m=Compare-CounterTrial $a $summary
+        Confirm-HostResult ($m.Outcome -ceq 'Inconclusive' -and $null -eq $m.Metrics[0].Delta) "reject aggregated evidence $case"
+    }
+    $marked=New-CounterTrial 1 32 61 8
+    $p=$marked.ResourceSamples[0]
+    $p|Add-Member NoteProperty Readings 1
+    $p|Add-Member NoteProperty LastAtMs $p.AtMs
+    Confirm-HostResult ((Compare-CounterTrial $a $marked).Outcome -eq 'Better') 'single point carries one original reading'
     $untracked=New-CounterTrial 0 40 60
     $second=New-CounterTrial 2 32 60 8
     foreach($d in $untracked,$second){$d.ReportMetadata.Remove('InputCount');$d.ReportMetadata.Remove('InputSha256')}
@@ -191,7 +214,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $bad=New-CounterTrial 5 24 60
     $bad.ResourceSamples=$bad.ResourceSamples[0..1]
     $bad.ResourceSummary=(Get-DefenderResourceReview -Samples $bad.ResourceSamples -IntervalSeconds 1).Summary
-    $trials=@($a,$b,(New-CounterTrial 3 28 65 8 3),$x,$bad,$zero,$burst,$uneven,$jitter,$slack,$inconsistent,$limited)
+    $trials=@($a,$b,(New-CounterTrial 3 28 65 8 3),$x,$bad,$zero,$burst,$uneven,$jitter,$slack,$inconsistent,$limited,$summary,$marked)
     $reports=@(foreach($trial in $trials){
         $run=Save-DefenderReport $trial $folder 'HostTrial'
         $run.JsonReport

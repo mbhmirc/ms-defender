@@ -342,6 +342,34 @@ New-MsDefenderReview -ReportPath $b.JsonReport -BaselineReport $a.JsonReport -Ou
 
 The result needs a matching host, workload ID and hash, OS, core count, capture options, warm-up and repetition count.  Both runs need enabled protection, three or more valid times, no overlap and at least a 5% median shift for a directional verdict.  This is a conservative comparison rule, not a significance test.  It cannot prove causality.  Missing counters are separate from elapsed-time evidence.  The review command records a decision in new JSON and HTML files.  Use its output as the next input for follow-up.  `Keep` additionally requires a matched faster comparison, a rollback plan and non-demo input.  Hashes help link evidence.  They are not signatures.  There is no automatic policy change, rollback or scheduled expiry.
 
+### Compare the task and the host
+
+Declare the task inputs with `-InputPath` on both measurements. Include the files the operation reads and leaves unchanged. Each run hashes their full names and bytes before warm-up and after measurement, outside the timer. The report stores a count and one combined SHA-256 digest. These two observations cannot detect a file that changed and reverted in between. The workload hash alone cannot identify captured variables, external dependencies or the cache state.
+
+```powershell
+$limits = @{MinCpuImprovementPoints=5; MinCpuImprovementPct=15; MaxRamIncreasePoints=5}
+$task = @{
+    WorkloadId = 'service-rev42'
+    Workload   = $work
+    InputPath  = @('.\Service.sln', '.\Service\Service.csproj')
+    Iterations = 7
+    Warmup     = 1
+    OutputPath = $out
+}
+$a = Measure-MsDefenderWorkload @task
+$b = Measure-MsDefenderWorkload @task -BaselineReport $a.JsonReport @limits
+$b.Verification.HostAssessment
+Compare-MsDefenderPerformanceReport -BaselineReport $a.JsonReport -CurrentReport $b.JsonReport -OutputPath $out -NoOpenReport @limits
+Export-MsDefenderWorkbook -ReportPath $a.JsonReport,$b.JsonReport -OutputPath (Join-Path $out 'trial.xlsx') @limits
+```
+
+**Workload verification** reports elapsed time. **Host impact** compares time-weighted CPU and RAM using the raw counters. A task may finish sooner while host usage increases. A warning highlights opposing outcomes or an increase in the CPU or RAM 95th percentile at the selected point threshold. Neither result identifies the cause. The whole-host measurements include unrelated work.
+
+- Both benchmarks need matching task, input and environment evidence, protection enabled at both boundaries, equal sampling periods and non-overlapping clocks. The sum of the timed repetitions must fit the measured window. The maximum allowance for unexplained time is 5% of the window, capped at one second, with two milliseconds for clock resolution.
+- Each paired CPU and RAM reading represents at most one preceding sample period. Its weight is limited by the time since the previous pair or start, so adjacent readings cannot claim the same time. The comparison needs at least three pairs, at least 70% coverage, no gap over three periods and no pair closer than half a period. A zero-duration reading carries no weight. Optional counter changes also require three readings and 70% coverage per run. Remaining CPU subtracts Defender CPU only when the counters are present and the difference is nonnegative.
+- With the defaults, **Better** needs a drop of five CPU percentage points, or a drop of 15% relative to the baseline and at least one point. A rise of five points in CPU or RAM takes priority and gives **Worse**. A valid pair within the limits gives **No clear change**. Missing or inconsistent evidence gives **Inconclusive**. Decisions use the measured values before rounding. Each threshold accepts 0.1 to 100.
+- The HTML comparison lets you change thresholds for the current view and restore the saved values. `BenchmarkWindows` in Excel describes each input. `BenchmarkChanges` compares subsequent benchmarks to the first input using the supplied limits. Both sheets are omitted from redacted exports. The original resource summaries include unpaired observations and can differ from the weighted means.
+
 ## Fleets and additional data
 
 ```powershell

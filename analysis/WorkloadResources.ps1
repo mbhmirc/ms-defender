@@ -58,26 +58,61 @@ function Get-WorkloadHostWindow($Report) {
     $lastJoint=$start
     $covered=0L
     $gap=0L
-    $raw=@{HostCpu=[Collections.Generic.List[double]]::new();HostRam=[Collections.Generic.List[double]]::new()}
-    $invalid=$false
-    $badClock=$false
-    $clustered=$false
+    $rawCounts=@{HostCpu=0;HostRam=0}
+    $rawSums=@{HostCpu=0.0;HostRam=0.0}
+    $rawPeaks=@{HostCpu=0.0;HostRam=0.0}
+    $limits=@{HostCpu=100;HostRam=100;DefenderCpu=100;EngineCpu=100;DefenderMiB=9007199254740991L;DefenderIoMiBs=9007199254740991L}
+    $sampleKeys='HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs'
+    $invalid=$badClock=$clustered=$aggregated=$false
+    $values=@{}
+    $types=@([int],[long],[double],[decimal])
+    # Preserve the shape and type of every field. Avoid a PowerShell command
+    # pipeline per scalar in the hot loop over up to 100,000 samples.
     foreach ($point in $samples) {
-        $at=Get-MeasurementField $point AtMs
-        $n=Get-MeasurementField $point Cores
-        if (-not (Test-MeasurementInteger $at $start $end) -or ($null -ne $previous -and $at -le $previous) -or
-            -not (Test-MeasurementInteger $n 1) -or $n -ne $cores) { $badClock=$true;continue }
+        if ($null -eq $point -or $point -is [array]) { $badClock=$true;continue }
+        $dictionary=$point -is [Collections.IDictionary]
+        if ($dictionary) {
+            $at=$point['AtMs']
+            $n=$point['Cores']
+            $marked=$point.Contains('Readings') -or $point.Contains('LastAtMs') -or $point.Contains('DefenderCpuSamples')
+        } else {
+            $properties=$point.PSObject.Properties
+            if ($null -eq $properties['AtMs'] -or $null -eq $properties['Cores']) { $badClock=$true;continue }
+            $at=$point.AtMs
+            $n=$point.Cores
+            $marked=$null -ne $properties['Readings'] -or $null -ne $properties['LastAtMs'] -or $null -ne $properties['DefenderCpuSamples']
+        }
+        if ($null -eq $at -or $null -eq $n -or $at.GetType() -notin $types -or $n.GetType() -notin $types -or
+            $at -lt $start -or $at -gt $end -or $at -ne [math]::Floor([double]$at) -or [double]::IsNaN($at) -or
+            $n -ne $cores -or ($null -ne $previous -and $at -le $previous)) { $badClock=$true;continue }
         $previous=$at
-        $values=@{}
-        foreach ($key in $keys) {
-            if ($key -eq 'OtherCpu') {continue}
-            $value=Get-MeasurementField $point $key
+        if ($marked) {
+            $list=Get-MeasurementField $point Readings
+            $last=Get-MeasurementField $point LastAtMs
+            $count=Get-MeasurementField $point DefenderCpuSamples
+            if (($null -ne $list -and -not (Test-MeasurementInteger $list 1 1)) -or
+                ($null -ne $last -and -not (Test-MeasurementInteger $last $at $at)) -or
+                ($null -ne $count -and -not (Test-MeasurementInteger $count 0 1))) { $aggregated=$true;continue }
+        }
+        $values.Clear()
+        foreach ($key in $sampleKeys) {
+            if ($dictionary) { $value=$point[$key] }
+            else {
+                $property=$properties[$key]
+                if ($null -eq $property) { continue }
+                $value=$property.Value
+            }
             if ($null -eq $value) {continue}
-            $num=Get-ReportNumber $value
-            $limit=if ($key -in 'DefenderMiB','DefenderIoMiBs') {9007199254740991L} else {100}
-            if ($null -eq $num -or $num -lt 0 -or $num -gt $limit) { $invalid=$true;continue }
-            $values[$key]=[double]$num
-            if ($raw.ContainsKey($key)) { $raw[$key].Add([double]$num) }
+            if ($value.GetType() -notin $types -or $value -lt 0 -or $value -gt $limits[$key] -or [double]::IsNaN($value)) {
+                $invalid=$true;continue
+            }
+            $num=[double]$value
+            $values[$key]=$num
+            if ($rawCounts.ContainsKey($key)) {
+                $rawCounts[$key]++
+                $rawSums[$key]+=$num
+                if ($num -gt $rawPeaks[$key]) { $rawPeaks[$key]=$num }
+            }
         }
         if (-not $values.ContainsKey('HostCpu') -or -not $values.ContainsKey('HostRam')) {continue}
         if ($values.ContainsKey('DefenderCpu') -and $values.DefenderCpu -le $values.HostCpu) {
@@ -98,6 +133,7 @@ function Get-WorkloadHostWindow($Report) {
         $lastJoint=$at
         $run.JointSamples++
     }
+    if ($aggregated) { $reasons.Add('Aggregated readings cannot establish a matched window.') }
     if ($clustered) { $reasons.Add('A reading covers less than half the sampling period.') }
     if ($badClock) { $reasons.Add('Invalid sample order, time or core count.') }
     if ($invalid) { $reasons.Add('Invalid counter type or value.') }
@@ -112,13 +148,13 @@ function Get-WorkloadHostWindow($Report) {
         $consistent=(Test-MeasurementInteger $reported 0) -and $reported -eq $run.Readings
         foreach ($key in 'HostCpu','HostRam') {
             $reported=Get-MeasurementField $summary ($key+'Samples')
-            if (-not (Test-MeasurementInteger $reported 0) -or $reported -ne $raw[$key].Count) { $consistent=$false;continue }
+            if (-not (Test-MeasurementInteger $reported 0) -or $reported -ne $rawCounts[$key]) { $consistent=$false;continue }
             if ($reported) {
-                $stats=$raw[$key] | Measure-Object -Average -Maximum
+                $observed=$rawSums[$key]/$reported
                 $mean=Get-ReportNumber (Get-MeasurementField $summary ($key+'Mean'))
                 $peak=Get-ReportNumber (Get-MeasurementField $summary ($key+'Peak'))
-                if ($null -eq $mean -or $null -eq $peak -or [math]::Abs($mean-$stats.Average) -gt 0.000500001 -or
-                    [math]::Abs($peak-$stats.Maximum) -gt 0.000500001) { $consistent=$false }
+                if ($null -eq $mean -or $null -eq $peak -or [math]::Abs($mean-$observed) -gt 0.000500001 -or
+                    [math]::Abs($peak-$rawPeaks[$key]) -gt 0.000500001) { $consistent=$false }
             }
         }
         if (-not $consistent) { $reasons.Add('The host summary disagrees with the original readings.') }

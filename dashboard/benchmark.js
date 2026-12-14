@@ -22,12 +22,14 @@
       if(sum>run.DurationMs+2||run.DurationMs-sum>Math.max(2,Math.min(1000,.05*run.DurationMs)))run.Reasons.push('The task times do not fit the sampling window.');
     }else run.Reasons.push('No complete set of timed repetitions.');
     if(run.DurationMs<1||end>253402300799999){run.Reasons.push('Invalid recording window.');return run;}
-    let previous=null,last=start,covered=0,gap=0,clustered=false,badClock=false,invalid=false;
+    let previous=null,last=start,covered=0,gap=0,aggregated=false,clustered=false,badClock=false,invalid=false;
     const raw={HostCpu:[],HostRam:[]},fields=Object.fromEntries(hostCounters.map(k=>[k,[]]));
     for(const point of samples){
       const at=point?.AtMs;
       if(!int(at,start,end)||previous!==null&&at<=previous||point.Cores!==meta.LogicalProcessors){badClock=true;continue;}
       previous=at;
+      if(point.Readings!=null&&point.Readings!==1||point.LastAtMs!=null&&point.LastAtMs!==at||
+          point.DefenderCpuSamples!=null&&!int(point.DefenderCpuSamples,0,1)){aggregated=true;continue;}
       const values={};
       for(const key of hostCounters){
         if(key==='OtherCpu')continue;
@@ -46,6 +48,7 @@
       covered+=span;
       gap=Math.max(gap,at-last);last=at;run.JointSamples++;
     }
+    if(aggregated)run.Reasons.push('Aggregated readings cannot establish a matched window.');
     if(clustered)run.Reasons.push('A reading covers less than half the sampling period.');
     if(badClock)run.Reasons.push('Invalid sample order, time or core count.');
     if(invalid)run.Reasons.push('Invalid counter type or value.');
