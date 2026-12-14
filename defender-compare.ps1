@@ -13,7 +13,10 @@ param(
     [Parameter(Mandatory)][string]$BaselineReport,
     [Parameter(Mandatory)][string]$CurrentReport,
     [string]$OutputPath,
-    [switch]$NoOpenReport
+    [switch]$NoOpenReport,
+    [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
+    [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
+    [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
 )
 
 Set-StrictMode -Version Latest
@@ -297,7 +300,7 @@ $summary = [ordered]@{
 }
 
 $compareResult = [ordered]@{
-    Verification               = Get-DefenderVerification $baseline $current
+    Verification               = Get-DefenderVerification $baseline $current $MinCpuImprovementPoints $MinCpuImprovementPct $MaxRamIncreasePoints
     Summary                    = $summary
     Baseline                   = Get-SummaryBlock -Report $baseline -Path $BaselineReport
     Current                    = Get-SummaryBlock -Report $current -Path $CurrentReport

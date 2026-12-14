@@ -220,7 +220,10 @@ function Compare-MsDefenderPerformanceReport {
         [Parameter(Mandatory)][string]$BaselineReport,
         [Parameter(Mandatory)][string]$CurrentReport,
         [string]$OutputPath,
-        [switch]$NoOpenReport
+        [switch]$NoOpenReport,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
     )
 
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.Compare -Parameters $PSBoundParameters

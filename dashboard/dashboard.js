@@ -354,6 +354,7 @@
   /*@@ENDPOINT@@*/
   /*@@EXPOSURE@@*/
   /*@@RESOURCES@@*/
+  /*@@BENCHMARK@@*/
   /*@@DEVICE-ACCESS@@*/
   /*@@DEVICE@@*/
   /*@@CONFIGURATION@@*/

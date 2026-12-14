@@ -109,10 +109,12 @@
       if('RealTimeProtectionEnd' in m&&m.RealTimeProtectionEnd!==true) issues.push('Protection state unknown or disabled at completion.');
       for(const k of ['TopN','MinDurationMs']) if(m[k]!=null&&(!Number.isSafeInteger(m[k])||m[k]<0)) issues.push('Invalid '+k+'.');
     }
-    let inputs='Input identity was not recorded. Check that the task used the same files.';
+    let inputMatch=false,inputs='Input identity was not recorded. Check that the task used the same files.';
     if([x,y].some(m=>m.InputSha256!=null||m.InputCount!=null)) {
       if(digest(x.InputSha256)&&digest(y.InputSha256)&&lower(x.InputSha256)===lower(y.InputSha256)&&
-          positive(x.InputCount)&&x.InputCount===y.InputCount) inputs=fmt(x.InputCount)+(x.InputCount===1?' input file matched.':' input files matched.');
+          positive(x.InputCount)&&x.InputCount===y.InputCount){
+        inputMatch=true;inputs=fmt(x.InputCount)+(x.InputCount===1?' input file matched.':' input files matched.');
+      }
       else { inputs='';issues.push('Different or incomplete workload inputs.'); }
     }
     const [left,right]=[a,b].map(r=>{
@@ -131,7 +133,7 @@
       else if(gain<=-5 && right.min>left.max) status='Slower';
       else issues.push('Overlapping observations or median shift below 5%.');
     }
-    return {status,left,right,gain,inputs,issues:[...new Set(issues)]};
+    return {status,left,right,gain,inputs,inputMatch,issues:[...new Set(issues)]};
   }
   function verifyRuns(a,b) {
     if(a.WorkloadMeasurement||b.WorkloadMeasurement) {
@@ -141,6 +143,7 @@
         tag(v.gain==null?'No comparable change':'Elapsed reduction '+percent(v.gain),v.status==='Faster'?'ok':v.status==='Slower'?'bad':'warn')),
         body(hint(v.issues.join(' ') || 'At least 5% median shift with no overlap in observed times.'),
           hint([v.inputs,'Elapsed time alone cannot establish that Defender caused the difference.'].filter(Boolean).join(' ')))));
+      if(a.WorkloadMeasurement&&b.WorkloadMeasurement&&!a.ReportMetadata.Redacted&&!b.ReportMetadata.Redacted)showHostImpact(a,b,v);
       if(v.left&&v.right) {
         const rows=[{run:'Baseline',...v.left},{run:'Current',...v.right}];
         main.append(grid('Elapsed time distribution',rows,[

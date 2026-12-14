@@ -144,6 +144,10 @@ function Export-MsDefenderWorkbook {
         MdatpRecords=@('Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount')
         WorkloadMeasurement=@('Warmup','Succeeded','Count','MinimumMs','MedianMs','MaximumMs','P95Ms','MadMs')
         TimedRepetitions=@('Iteration','ElapsedMs')
+        BenchmarkWindows=@('StartMs','DurationMs','IntervalMs','Readings','JointSamples','CoveragePct','LongestGapMs','Ready','Reasons')
+        BenchmarkChanges=@('BaselineInput','Timing','Outcome','TradeOff','TailWorse','CpuDropPoints','CpuDropPct','RamRisePoints',
+            'Metric','BeforeCount','AfterCount','BeforeMean','AfterMean','Delta','ChangePct','BeforeMedian','AfterMedian',
+            'BeforeP95','AfterP95','BeforePeak','AfterPeak','MinCpuImprovementPoints','MinCpuImprovementPct','MaxRamIncreasePoints','Reasons')
         ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
     }
     # Bind only trusted, fixed columns. No report string is ever a sheet name,
@@ -167,6 +171,29 @@ function Export-MsDefenderWorkbook {
             }
             { $_ -in 'DeviceSources','DeviceGroups','DeviceDescriptors','DeviceRules','DeviceEntries','DeviceConditions' } {
                 foreach ($owner in $endpoint,$cab) { Get-Prop (Get-Prop $owner DeviceControlPolicy) $Name.Substring(6) }
+            }
+            BenchmarkWindows {
+                if (-not $Redact -and (Get-Prop $Report WorkloadMeasurement)) { Get-WorkloadHostWindow $Report }
+            }
+            BenchmarkChanges {
+                if (-not $Redact -and $ordinal -gt 1 -and (Get-Prop $reports[0] WorkloadMeasurement) -and (Get-Prop $Report WorkloadMeasurement)) {
+                    $comparison=Get-DefenderVerification $reports[0] $Report
+                    $h=$comparison.HostAssessment
+                    if ($null -ne $h) {
+                        $metrics=$h.Metrics
+                        if (-not $metrics.Count) { $metrics=@([pscustomobject]@{Metric=$null}) }
+                        foreach ($metric in $metrics) {
+                            $row=[ordered]@{
+                                BaselineInput=1;Timing=$comparison.Verdict;Outcome=$h.Outcome;TradeOff=$h.TradeOff;TailWorse=$h.TailWorse
+                                CpuDropPoints=$h.CpuDropPoints;CpuDropPct=$h.CpuDropPct;RamRisePoints=$h.RamRisePoints;Reasons=$h.Reasons
+                                MinCpuImprovementPoints=$h.Criteria.MinCpuImprovementPoints;MinCpuImprovementPct=$h.Criteria.MinCpuImprovementPct
+                                MaxRamIncreasePoints=$h.Criteria.MaxRamIncreasePoints
+                            }
+                            foreach ($p in $metric.PSObject.Properties) { $row[$p.Name]=$p.Value }
+                            [pscustomobject]$row
+                        }
+                    }
+                }
             }
             TimedRepetitions {
                 $iteration=0

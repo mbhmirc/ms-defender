@@ -66,8 +66,13 @@ function Read-DefenderEvidenceInput([string]$Path) {
     [pscustomobject]@{Report=$report;Sha256=$hash;Path=$file}
 }
 
+. (Join-Path $PSScriptRoot 'WorkloadResources.ps1')
 function Get-DefenderVerification {
-    param($Baseline,$Current)
+    param($Baseline,$Current,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
+    )
     $a=$Baseline.ReportMetadata
     $b=$Current.ReportMetadata
     $issues=[Collections.Generic.List[string]]::new()
@@ -139,6 +144,11 @@ function Get-DefenderVerification {
         elseif ($gain -le -5 -and $after.MinimumMs -gt $before.MaximumMs) { $status='Slower' }
         else { $issues.Add('Overlapping observations or median shift below 5%.') }
     }
+    $hostAssessment=$null
+    if ($left -and $right) {
+        $criteria=[pscustomobject]@{MinCpuImprovementPoints=$MinCpuImprovementPoints;MinCpuImprovementPct=$MinCpuImprovementPct;MaxRamIncreasePoints=$MaxRamIncreasePoints}
+        $hostAssessment=Get-WorkloadHostAssessment $Baseline $Current ($null -ne $gain) $inputState $status $criteria
+    }
     $resources=@(foreach ($key in 'DefenderCpu','EngineCpu','HostCpu','DefenderMiB','HostRam','DefenderIoMiBs') {
         $old=Get-ReportNumber (Get-MeasurementField (Get-Prop $Baseline 'ResourceSummary') ($key+'Mean'))
         $new=Get-ReportNumber (Get-MeasurementField (Get-Prop $Current 'ResourceSummary') ($key+'Mean'))
@@ -149,7 +159,7 @@ function Get-DefenderVerification {
         Before=$before;After=$after;InputStatus=$inputState
         BeforeMedianMs=Get-Prop $before MedianMs; AfterMedianMs=Get-Prop $after MedianMs
         ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) } else { $null }
-        Resources=$resources; LowerMedianIsBetter=$true; CausationEstablished=$false
+        Resources=$resources; HostAssessment=$hostAssessment; LowerMedianIsBetter=$true; CausationEstablished=$false
     }
 }
 
