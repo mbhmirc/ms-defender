@@ -1060,7 +1060,12 @@ def insights(page, root):
     expect(markers).to_contain_text("0x80000042")
     page.goto((root / "cmd-single.html").as_uri())
     expect(page.locator("h1")).to_have_text("Command logs")
-    for group, key, wrong in (("Attempts","Options","AccessKey test"), ("Attempts","Id",12),
+    page.locator("#files").set_input_files(str(root / "cmd-deep.json"))
+    expect(page.locator("main")).to_contain_text("b"*130+"/MpCmdRun.log")
+    expect(page.locator("main")).not_to_contain_text("DEADBEEF")
+    for group, key, wrong in (("Attempts","DetailLines",0), ("Attempts","DetailLines",5),
+                             ("Warning","Code","0x00000000"), ("Signals","Code","0x00000000"),
+                             ("Attempts","Options","AccessKey test"), ("Attempts","Id",12),
                              ("Attempts","Level","Information"), ("Signals","Line",3),
                              ("Signals","AttemptId",1), ("Attempts","EndLine",121),
                              ("Sources","Lines",0), ("Sources","Sha256","A"*64),
@@ -1069,7 +1074,8 @@ def insights(page, root):
         page.reload()
         old = json.loads((root / "cmd-single.json").read_text(encoding="utf-8-sig"))
         cab = old["CABIntelligence"]
-        source = cab["MpCmdRunLogs"] if group=="Summary" else cab["CommandHistory"][group][0]
+        source = (cab["MpCmdRunLogs"] if group=="Summary" else cab["CommandHistory"]["Signals"][3]
+                  if group=="Warning" else cab["CommandHistory"][group][0])
         source[key] = wrong
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_be_visible()

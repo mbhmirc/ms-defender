@@ -84,7 +84,7 @@ namespace DefenderEvidence
         static readonly Regex header=Pattern(@"^MpCmdRun:\s*Command Line:\s*(.*)$");
         static readonly Regex executable=Pattern(@"^(?:""(?:[^""]*[\\/])?MpCmdRun\.exe""|(?:[^\s""]*[\\/])?MpCmdRun\.exe)\s+[-/]?([A-Za-z]+)(?:\s|$)");
         static readonly Regex start=Pattern(@"^(?:MpCmdRun:\s*)?Start Time:\s*(.*)$");
-        static readonly Regex finish=Pattern(@"(?:MpCmdRun:\s*|^)End Time:\s*(.*)$");
+        static readonly Regex finish=Pattern(@"(?:(?:^|(?<=[\s.]))MpCmdRun:\s*|^)End Time:\s*(.*)$");
         static readonly Regex high=Pattern(@"\b0x[8-9a-f][0-9a-f]{7}\b");
         static readonly Regex returned=Pattern(@"^MpCmdRun\.exe:\s*hr\s*=\s*(0x[0-9a-f]{8})\.?$");
         static readonly Regex diagnostic=Pattern(@"\b(?:failed|failure|error)\b|\b(?:hr|hresult|errorcode)\s*[:=]\s*0x[8-9a-f][0-9a-f]{7}\b");
@@ -192,12 +192,10 @@ namespace DefenderEvidence
             bool error=diagnostic.IsMatch(text);
             bool warn=warning.IsMatch(text);
             if (!error && !warn && !ret.Success) return;
-            var highCode=high.Match(text);
-            if (error && !highCode.Success && benign.IsMatch(text)) error=false;
+            string code=ret.Success?"0x"+ret.Groups[1].Value.Substring(2).ToUpperInvariant():error?FailureStatus(text):null;
+            if (error && code==null && benign.IsMatch(text)) error=false;
             if (!error && !warn && !ret.Success) return;
             if (Signals.Count>=50000) {Limit("Signal limit");if (current!=null) current.Damaged=true;return;}
-            string found=ret.Success?ret.Groups[1].Value:highCode.Success?highCode.Value:null;
-            string code=found==null?null:"0x"+found.Substring(2).ToUpperInvariant();
             var marker=new CommandSignal {SourceId=source.Id,Line=Line,Code=code,ReturnValue=ret.Success,
                 Level=error?"Error":warn?"Warning":"Return"};
             Signals.Add(marker);
@@ -219,7 +217,12 @@ namespace DefenderEvidence
         }
         protected override void Consume(string text,bool damaged)
         {
-            if (damaged) { if (current!=null) current.Damaged=true;return; }
+            if (damaged)
+            {
+                if (current!=null) current.Damaged=true;
+                if (header.IsMatch(text) || finish.IsMatch(text) || text.StartsWith("--------------------",StringComparison.Ordinal)) End();
+                return;
+            }
             if (text.Length>=20 && text.Trim('-').Length==0) { End();return; }
             var m=header.Match(text);
             if (m.Success)

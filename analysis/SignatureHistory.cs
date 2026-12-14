@@ -43,7 +43,6 @@ namespace DefenderEvidence
         static readonly Regex phase=Pattern(@"^={3,}\s+([A-Za-z]{1,40})\s+={3,}$");
         static readonly Regex warning=Pattern(@"\b(?:warning|failed|failure)\b|\b0x[89a-f][0-9a-f]{7}\b");
         static readonly Regex failure=Pattern(@"^(?:MpSigStub\s+(?:failed|could not|was unable)\b|(?:ERROR|FAILURE)\s*:)");
-        static readonly Regex code=Pattern(@"\b0x[89a-f][0-9a-f]{7}\b");
         static readonly Regex clock=Pattern(@"^(Start|End) time:\s*(.*)$");
         static readonly Regex admin=Pattern(@"^Administrator:\s*(yes|no)$");
         static readonly Regex stub=Pattern(@"^Version:\s*("+V+")$");
@@ -160,7 +159,12 @@ namespace DefenderEvidence
         }
         protected override void Consume(string text,bool damaged)
         {
-            if (damaged) { if (current!=null) current.Partial=true; return; }
+            if (damaged)
+            {
+                if (current!=null) current.Partial=true;
+                if (clock.IsMatch(text) || text.StartsWith("--------------------",StringComparison.Ordinal)) End();
+                return;
+            }
             if (text.Length>=20 && text.Trim('-').Length==0) { End();return; }
             Match m=clock.Match(text);
             if (m.Success && Same(m.Groups[1].Value,"Start")) { Start(m.Groups[2].Value);return; }
@@ -176,8 +180,7 @@ namespace DefenderEvidence
             {
                 a.Warnings++;
                 if (failed && !a.FailureLine.HasValue) a.FailureLine=Line;
-                m=code.Match(text);
-                if (m.Success && a.ErrorCode==null && (failed || text.StartsWith("Warning",StringComparison.OrdinalIgnoreCase))) a.ErrorCode="0x"+m.Value.Substring(2).ToUpperInvariant();
+                if (a.ErrorCode==null && (failed || text.StartsWith("Warning",StringComparison.Ordinal))) a.ErrorCode=FailureStatus(text);
             }
             if (text.StartsWith("==",StringComparison.Ordinal))
             {

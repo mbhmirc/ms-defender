@@ -58,10 +58,11 @@
       const x=a[i],n=x.SourceId-1,y=seen[n];
       if(!int(x.SourceId)||!y||x.Id!==i+1||!['HeaderLine','LastLine','DetailLines','ErrorLines','WarningLines','UnknownOptions'].every(k=>int(x[k]))||
           !['Damaged','ReturnConflict','RepeatedStart'].every(k=>typeof x[k]==='boolean')||
-          x.HeaderLine<=(y.blocks.at(-1)?.LastLine||0)||x.LastLine<x.HeaderLine||x.LastLine>s[n].Lines||x.DetailLines>x.LastLine-x.HeaderLine||
+          x.HeaderLine<=(y.blocks.at(-1)?.LastLine||0)||x.LastLine<x.HeaderLine||x.LastLine>s[n].Lines||
+          x.DetailLines>x.LastLine-x.HeaderLine-Number(x.StartLine!==null)-Number(x.RepeatedStart)-Number(x.EndLine!==null&&x.End===null)||
           x.EndLine!==null&&(x.EndLine!==x.LastLine||x.EndLine<=x.HeaderLine)||
           x.StartLine!==null&&(!int(x.StartLine)||x.StartLine<=x.HeaderLine||x.StartLine>=(x.EndLine??x.LastLine+1))||
-          x.RepeatedStart&&!x.StartLine||!commands.has(x.Command)||commands.get(x.Command)!==x.Operation||x.UnknownOptions>4096||
+          x.RepeatedStart&&(!x.StartLine||x.StartLine+1>=(x.EndLine??x.LastLine+1))||!commands.has(x.Command)||commands.get(x.Command)!==x.Operation||x.UnknownOptions>4096||
           x.Command==='Other'&&(x.Options!==null||x.UnknownOptions)) return false;
       if(x.Options!==null){
         if(typeof x.Options!=='string'||x.Options.length>252) return false;
@@ -82,14 +83,15 @@
       g.Commands++;g.LastLine=x.HeaderLine;
       if(x.EndLine){g.Ended++;tally.Ended++;}
       if(x.ErrorLines){g.WithMarkers++;tally.WithMarkers++;}
-      expected.push({g,ErrorLines:0,WarningLines:0,FirstCode:null,ReturnCode:null,ReturnConflict:false});
+      expected.push({g,details:0,afterStart:0,ErrorLines:0,WarningLines:0,FirstCode:null,ReturnCode:null,ReturnConflict:false});
     }
     for(const z of m){
       const n=z.SourceId-1,y=seen[n];
       if(!int(z.SourceId)||!y||!int(z.Line)||z.Line<=y.line||z.Line>s[n].Lines||typeof z.ReturnValue!=='boolean'||
           !['Return','Warning','Error'].includes(z.Level)||z.Level==='Return'&&!z.ReturnValue||
           z.Code!==null&&(typeof z.Code!=='string'||!/^0x[0-9A-F]{8}$/.test(z.Code))||
-          z.ReturnValue&&(!z.Code||/^0x[89A-F]/.test(z.Code)!==(z.Level==='Error'))) return false;
+          (z.ReturnValue?(!z.Code||z.Level!==(/^0x[89A-F]/.test(z.Code)?'Error':'Return')):
+            z.Code!==null&&(z.Level!=='Error'||!/^0x[89A-F]/.test(z.Code)))) return false;
       y.line=z.Line;
       if(z.Level!=='Return'){y.warnings++;y.first||=z.Line;}
       if(z.Level==='Error') tally.FailureEventCount++;
@@ -102,6 +104,8 @@
       }
       if(z.AttemptId!==x.Id||z.Line<=x.HeaderLine||z.Line===x.StartLine) return false;
       const v=expected[x.Id-1];
+      if(++v.details>x.DetailLines||z.Line===x.EndLine&&x.End===null) return false;
+      if(x.RepeatedStart&&z.Line>x.StartLine&&z.Line!==x.EndLine&&++v.afterStart>=(x.EndLine??x.LastLine+1)-x.StartLine-1) return false;
       if(z.ReturnValue&&!v.ReturnConflict){
         if(v.ReturnCode&&v.ReturnCode!==z.Code){v.ReturnCode=null;v.ReturnConflict=true;}
         else v.ReturnCode=z.Code;

@@ -46,10 +46,10 @@ namespace DefenderEvidence
                 var a=rows[i];
                 int n=a.SourceId-1;
                 Check(a.Id==i+1 && n>=0 && n<sources.Length && a.HeaderLine>last[n] && a.LastLine>=a.HeaderLine &&
-                    a.LastLine<=sources[n].Lines && a.DetailLines<=a.LastLine-a.HeaderLine &&
+                    a.LastLine<=sources[n].Lines && a.DetailLines<=a.LastLine-a.HeaderLine-(a.StartLine.HasValue?1:0)-(a.RepeatedStart?1:0)-(a.EndLine.HasValue && a.End==null?1:0) &&
                     (!a.EndLine.HasValue || (a.EndLine==a.LastLine && a.EndLine>a.HeaderLine)) &&
                     (!a.StartLine.HasValue || (a.StartLine>a.HeaderLine && a.StartLine<(a.EndLine??(a.LastLine+1)))) &&
-                    (!a.RepeatedStart || a.StartLine.HasValue),"command boundaries");
+                    (!a.RepeatedStart || (a.StartLine.HasValue && a.StartLine+1<(a.EndLine??(a.LastLine+1)))),"command boundaries");
                 Check(a.Command!=null && (a.Command=="Other" || Lookup(commands,a.Command)==a.Command) &&
                     Describe(a.Command)==a.Operation && ValidOptions(a.Options) && a.UnknownOptions<=4096 &&
                     (a.Command!="Other" || (a.Options==null && a.UnknownOptions==0)),"command labels");
@@ -61,14 +61,15 @@ namespace DefenderEvidence
                 ordered[n].Add(a); expected[i]=new CommandAttempt();
             }
             Array.Clear(last,0,last.Length);
-            int[] cursor=new int[sources.Length];
+            int[] cursor=new int[sources.Length],afterStart=new int[rows.Length];
             foreach (var m in signals)
             {
                 int n=m.SourceId-1;
                 Check(n>=0 && n<sources.Length && m.Line>last[n] && m.Line<=sources[n].Lines &&
                     (m.Level=="Error" || m.Level=="Warning" || (m.Level=="Return" && m.ReturnValue)) &&
                     (m.Code==null || (SavedLog.Matches(m.Code,"0x[0-9a-f]{8}") && m.Code=="0x"+m.Code.Substring(2).ToUpperInvariant())) &&
-                    (!m.ReturnValue || (m.Code!=null && (high.IsMatch(m.Code)==(m.Level=="Error")))),"signal");
+                    (m.ReturnValue ? m.Code!=null && m.Level==(high.IsMatch(m.Code)?"Error":"Return") :
+                        m.Code==null || (m.Level=="Error" && high.IsMatch(m.Code))),"signal");
                 last[n]=m.Line;
                 if (m.Level!="Return")
                 {
@@ -85,6 +86,9 @@ namespace DefenderEvidence
                 }
                 Check(m.AttemptId==block.Id && m.Line>block.HeaderLine && m.Line!=block.StartLine,"signal attribution");
                 var exp=expected[block.Id-1];
+                Check(++exp.DetailLines<=block.DetailLines && (m.Line!=block.EndLine || block.End!=null),"signal capacity");
+                if (block.RepeatedStart && m.Line>block.StartLine && m.Line!=block.EndLine)
+                    Check(++afterStart[block.Id-1]<(block.EndLine??(block.LastLine+1))-block.StartLine-1,"second start");
                 if (m.ReturnValue) SetReturn(exp,m.Code);
                 if (m.Level=="Error") { exp.ErrorLines++;if (exp.FirstCode==null) exp.FirstCode=m.Code; }
                 else if (m.Level=="Warning") exp.WarningLines++;

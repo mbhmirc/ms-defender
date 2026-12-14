@@ -40,7 +40,7 @@ namespace DefenderEvidence
                     else if (type==typeof(string))
                     {
                         string s=v as string;
-                        Require(s!=null && s.Length<=(f.Name=="Text"?4096:f.Name=="File"?1024:256) &&
+                        Require(s!=null && s.Length<=(f.Name=="Text"?4096:(f.Name=="File" || f.Name=="SourceFile")?1024:256) &&
                             s.IndexOfAny(new char[]{'\r','\n','\0'})<0,f.Name);
                     }
                     else

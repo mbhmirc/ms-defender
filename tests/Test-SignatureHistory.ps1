@@ -146,6 +146,10 @@ foreach ($marker in 'MpSigStub could not update Microsoft Windows Defender.','Mp
 $secret=$block.Replace('Process: cafe.f00d','Process: 0xDEADBEEF').Replace('C:\Secret','C:\failed\0xDEADBEEF')
 $noCode=Read-SyntheticSignatures $secret
 Check-Signature ($noCode.Sources[0].WarningLines -eq 0 -and $null -eq $noCode.Attempts[0].ErrorCode -and $noCode.Attempts[0].PayloadVersion -eq '3.4.5.6') 'raw context does not create warnings'
+$keyLine=Read-SyntheticSignatures ($block.Replace($success,'ERROR: rejected -AccessKey 0xDEADBEEF hr=0x80070005'))
+Check-Signature ($keyLine.Attempts[0].ErrorCode -eq '0x80070005' -and ($keyLine|ConvertTo-Json -Depth 10) -notmatch 'DEADBEEF') 'error code excludes hex credentials on diagnostic line'
+$broken=Read-SyntheticSignatures ("Start time: 2026-03-08 01:42:00Z~Start time: $([char]0)bad~$success~End time: 2026-03-08 01:43:00Z".Replace('~',[char]10))
+Check-Signature ($broken.Attempts.Count -eq 1 -and $broken.Attempts[0].Partial -and -not $broken.Attempts[0].SuccessLine -and -not $broken.Attempts[0].EndLine) 'damaged new record isolates subsequent signature results'
 $realCode=Read-SyntheticSignatures ($secret.Replace($success,$failed))
 Check-Signature ($realCode.Sources[0].WarningLines -eq 1 -and $realCode.Attempts[0].ErrorCode -eq '0x80070005' -and ($realCode|ConvertTo-Json -Depth 10) -notmatch 'DEADBEEF') 'hex command context cannot override a real error code or appear in the report'
 $missing=$block.Replace('Microsoft Windows Defender (RS1+):','')

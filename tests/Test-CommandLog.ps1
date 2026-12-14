@@ -146,10 +146,54 @@ Check-CommandLog ($variant.Attempts[0].Seconds -eq 2 -and $variant.Attempts[0].C
 Check-CommandLog ($variant.Attempts[1].Seconds -eq 60 -and $variant.Attempts[1].Clock -eq 'Local') 'unprefixed footer and unpadded date'
 Check-CommandLog ($variant.Attempts[2].Clock -eq 'Invalid' -and $null -eq $variant.Attempts[2].Seconds) 'invalid leap day'
 Check-CommandLog ($variant.Attempts[3].Seconds -eq 3) 'a footer in the command does not close the record'
+$edge=[IO.Directory]::CreateDirectory((Join-Path $dir 'boundary')).FullName
+$untrusted=@(
+    "$header -Scan"
+    'ERROR: rejected -AccessKey 0xDEADBEEF hr=0x80070005'
+    'ERROR: C:\Private\hr=0xDEADBEEF was rejected'
+    'ERROR: rejected -File "C:\Folder hr=0xDEADBEEF"'
+    'ERROR: rejected -AccessKey hr=0xDEADBEEF'
+    'ERROR: rejected -AccessKey 0xDEADBEEF'
+    'ERROR: C:\Private\test.exe failed (0x80004005)'
+    'WARNING: item 0xDEADBEEF missing'
+    'NotMpCmdRun: End Time: 2026-03-08 01:45:02Z'
+    'ERROR: update failed'
+    'Completed.MpCmdRun: End Time: 2026-03-08 01:45:03Z'
+    "$header -Scan"
+    "$header -SignatureUpdate $([char]0)bad"
+    'ERROR: update failed'
+    'MpCmdRun.exe: hr = 0x80000001.'
+    'End Time: 2026-03-08 01:45:08Z'
+    "$header -Scan"
+    ("$header -SignatureUpdate $([char]0)"+('d'*8193))
+    'ERROR: failed'
+    'MpCmdRun.exe: hr = 0x80000002.'
+    'End Time: 2026-03-08 01:45:18Z'
+)
+$edgePath=Join-Path $edge 'MpCmdRun.log'
+[IO.File]::WriteAllLines($edgePath,$untrusted,[Text.Encoding]::Unicode)
+$data=Get-MsDefenderCabIntelligence -ExtractedDirectory $edge
+$set=$data.CommandHistory
+Check-CommandLog (($data|ConvertTo-Json -Depth 20) -notmatch 'DEADBEEF|Private' -and $set.Signals[0].Code -eq '0x80070005' -and $set.Attempts[0].FirstCode -eq '0x80070005') 'error status ignores arguments, filenames and quoted labels'
+Check-CommandLog ($set.Signals[5].Code -eq '0x80004005' -and @($set.Signals|Where-Object Code).Count -eq 4) 'only labelled failure code or return recorded'
+Check-CommandLog ($set.Attempts[0].EndLine -eq 11 -and $set.Attempts[0].ErrorLines -eq 7) 'ignore lookalike footer and accept fused sentence'
+Check-CommandLog ($set.Sources[0].Malformed -eq 1 -and $set.Sources[0].LongLines -eq 1) 'long damaged line counted once'
+Check-CommandLog ($set.Attempts.Count -eq 3 -and $data.MpCmdRunLogs.UnscopedMarkers -eq 4 -and @($set.Signals|Where-Object {$_.Line -gt 11 -and $_.AttemptId}).Count -eq 0) 'corrupt headers isolate the following markers'
+Check-CommandLog (-not $set.Attempts[1].EndLine -and -not $set.Attempts[2].ReturnCode -and $set.Attempts[2].Damaged) 'cutoff attempts cannot acquire a later result'
+$deepName=('a'*130)+'/'+('b'*130)+'/MpCmdRun.log'
+$z=Join-Path $dir 'deep.zip'
+$archive=[IO.Compression.ZipFile]::Open($z,[IO.Compression.ZipArchiveMode]::Create)
+try { $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$edgePath,$deepName) }
+finally {$archive.Dispose()}
+$depth=Import-MsDefenderSupportBundle -Path $z -OutputPath (Join-Path $dir 'deep')
+$deepBook=Export-MsDefenderWorkbook -ReportPath $depth.JsonReport -OutputPath (Join-Path $dir 'deep.xlsx')
+$deepLog=[IO.File]::ReadAllText($depth.JsonReport)
+Check-CommandLog ($deepLog.Contains($deepName) -and $deepBook.Length -gt 0 -and $deepLog -notmatch 'DEADBEEF') 'long member name survives import, reopen and workbook export'
+Copy-Item -LiteralPath $depth.JsonReport -Destination (Join-Path $OutputRoot 'cmd-deep.json') -Force
 $module=Get-Module MSDefender
 $raw=[IO.File]::ReadAllText($one.JsonReport)
 $null=& $module {param($inputText) ConvertFrom-DefenderReportJson $inputText 'synthetic log'} $raw
-foreach ($tamper in 'hidden','mislabel','relink','context','source','stage','line','secret','clock','timer','summary','invalidId','range','orphan','option','marker','count','return','scoped','sourceOrder','nonmonotone','footer') {
+foreach ($tamper in 'hidden','mislabel','relink','context','source','stage','line','secret','clock','timer','summary','invalidId','range','orphan','option','marker','count','return','scoped','sourceOrder','nonmonotone','footer','details','excess','missingRepeat','warningCode','lowCode','returnWarning') {
     $old=ConvertFrom-Json -InputObject $raw
     $log=$old.CABIntelligence.CommandHistory
     $a=$log.Attempts[0]
@@ -176,6 +220,12 @@ foreach ($tamper in 'hidden','mislabel','relink','context','source','stage','lin
         sourceOrder {$log.Sources[0].Id=2}
         nonmonotone {$log.Attempts[1].HeaderLine=$a.EndLine}
         footer {$a.StartLine=$a.EndLine}
+        details {$a.DetailLines=1}
+        excess {$a.DetailLines=$a.LastLine-$a.HeaderLine}
+        missingRepeat {$log.Attempts[5].DetailLines=2}
+        warningCode {$log.Signals[3].Code='0x00000000'}
+        lowCode {$log.Signals[0].Code='0x00000000'}
+        returnWarning {$log.Signals[3].ReturnValue=$true;$log.Signals[3].Code='0x00000000';$log.Attempts[1].ReturnCode='0x00000000'}
     }
     $changed=ConvertTo-Json -InputObject $old -Depth 30 -Compress
     $rejected=$false

@@ -42,6 +42,25 @@ namespace DefenderEvidence
         {
             return new Regex(expression,RegexOptions.CultureInvariant|RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
         }
+        // Only a labelled status can supply a failure code. A diagnostic can
+        // also quote arguments or paths that contain arbitrary hex values.
+        static readonly Regex statusLabel=Pattern(@"(?:^|(?<=[\s,;]))(?:(?:hr|hresult|error(?:\s*code)?|failure|failed)\s*[:=]\s*|(?:failed|error|error code)\s*\(\s*|error(?:\s+code)?\s+)(0x[8-9a-f][0-9a-f]{7})(?=$|[\s\),;]|\.$)");
+        protected static string FailureStatus(string text)
+        {
+            int cursor=0;
+            bool quoted=false;
+            for (var m=statusLabel.Match(text);m.Success;m=m.NextMatch())
+            {
+                for (;cursor<m.Index;cursor++) if (text[cursor]=='"') quoted=!quoted;
+                if (quoted) continue;
+                int i=m.Index-1;
+                while (i>=0 && Char.IsWhiteSpace(text[i])) i--;
+                while (i>=0 && !Char.IsWhiteSpace(text[i])) i--;
+                if (i+1<m.Index && (text[i+1]=='-' || text[i+1]=='/')) continue;
+                return "0x"+m.Groups[1].Value.Substring(2).ToUpperInvariant();
+            }
+            return null;
+        }
         protected void Limit(string why)
         {
             source.Status="Sampled";
@@ -72,11 +91,12 @@ namespace DefenderEvidence
                 return false;
             }
             source.Lines++; lines++;
-            string text=over?"":buffer.ToString().Trim();
+            // Preserve the bounded prefix for damaged record boundaries only.
+            string text=buffer.ToString().Trim();
             buffer.Length=0;
             bool invalid=text.IndexOf('\u0000')>=0 || text.IndexOf('\ufffd')>=0;
             if (over) source.LongLines++;
-            if (invalid) source.Malformed++;
+            else if (invalid) source.Malformed++;
             if (over || invalid || text.Length!=0) Consume(text,over || invalid);
             return source.Status=="Parsed";
         }
