@@ -13,7 +13,7 @@ function Confirm-Trace([bool]$Pass,[string]$Behavior) {
     $script:checks++
 }
 $epoch=[datetimeoffset]::Parse('2026-01-01T00:00:00Z').ToFileTime()
-function New-TestScan([long]$Start,[long]$Length,[string]$Name,[string]$Owner='compiler',[string]$Skip='Not skipped') {
+function New-TestScan([long]$Start,[long]$Length,[string]$Name,[string]$Owner='fixture-private-compiler',[string]$Skip='Not skipped') {
     [pscustomobject]@{
         Path="D:\Demo\$Name";ProcessPath="C:\Tools\$Owner.exe";ScanType='RealTimeScan'
         StartTime=$epoch+$Start;EndTime=$epoch+$Start+$Length;Duration=$Length
@@ -22,7 +22,7 @@ function New-TestScan([long]$Start,[long]$Length,[string]$Name,[string]$Owner='c
 }
 $raw=[pscustomobject]@{
     Overview=@{StartTime=$epoch;EndTime=$epoch+200000;RealTimeScans=5;FileScans=0;OnDemandScans=0;ProcessScans=0;SkipScanCount=1}
-    TopProcesses=@(@{ProcessPath='C:\Tools\compiler.exe';TotalDuration=210000;Count=3})
+    TopProcesses=@(@{ProcessPath='C:\Tools\fixture-private-compiler.exe';TotalDuration=210000;Count=3})
     TopScans=@(
         New-TestScan 50000 100000 'unit.dll'
         New-TestScan 0 100000 'unit.dll'
@@ -317,6 +317,7 @@ foreach ($invalidDuration in -100, $true, 'oops', 2.5) {
     Confirm-Trace $rejected 'invalid tick count rejected'
 }
 $shared=Join-Path $dir.FullName 'shared.html'
+Confirm-Trace ([IO.File]::ReadAllText($saved.JsonReport) -match 'fixture-private-compiler\.exe') 'private process marker exists in original'
 Export-MsDefenderDashboard -ReportPath $saved.JsonReport -OutputPath $shared -Redact | Out-Null
-Confirm-Trace ([IO.File]::ReadAllText($shared) -notmatch 'compiler\.exe|file\.obj|unit\.dll|skip\.tmp') 'profile omitted from redaction'
+Confirm-Trace ([IO.File]::ReadAllText($shared) -notmatch 'fixture-private-compiler\.exe|file\.obj|unit\.dll|skip\.tmp') 'profile omitted from redaction'
 Write-Host "[PASS] $checks scan timing, overlap, coverage and portable import checks."
