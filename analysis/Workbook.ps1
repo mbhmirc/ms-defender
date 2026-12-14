@@ -10,13 +10,17 @@ function Export-MsDefenderWorkbook {
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
         [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5,
         [switch]$IncludeFleet,
-        [ValidateRange(0.1,100)][double]$ShareWarningPct=15
+        [ValidateRange(0.1,100)][double]$ShareWarningPct=15,
+        [ValidateNotNull()]$VersionReference
     )
     $ErrorActionPreference='Stop'
     $dest=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
     if ([IO.Path]::GetExtension($dest) -ne '.xlsx') { throw 'OutputPath must end in .xlsx' }
     if ([IO.File]::Exists($dest)) { throw 'Workbook already exists.' }
     $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
+    if ($PSBoundParameters.ContainsKey('VersionReference')) {
+        foreach ($item in $original) { Add-DefenderVersionReference $item $VersionReference }
+    }
     $profile=if ($IncludeFleet) { Get-DefenderFleetProfile $original $ShareWarningPct }
     $reports=$original
     if ($Redact) {
@@ -43,6 +47,7 @@ function Write-DefenderWorkbookData {
     }
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
+        VersionReference=@('Component','Observed','Published','Relation','Reading','Observation','Released','Origin','ReadUnixMs','Bytes','Sha256')
         VersionChecks=@('Component','Start','End','State','Source','StatusValue','Clock','StartMs','EndMs','Protection')
         VersionChanges=@('BaselineInput','Comparison','Baseline','Current','Component','BaselineStart','BaselineEnd','CurrentStart','CurrentEnd','WithinBaseline','BetweenRuns','WithinCurrent','StartDifference')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
@@ -304,7 +309,7 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
-        VersionChecks='Versions';VersionChanges='Versions'
+        VersionChecks='Versions';VersionChanges='Versions';VersionReference='Release'
         BuildSummary='Build';BuildFolders='Build';BuildProcesses='Build';BuildMembers='Build';BuildOmissions='Build'
         MitigationPolicy='HasPolicy';MitigationSettings='HasPolicy'
         DeviceSources='HasPolicy';DeviceGroups='HasPolicy';DeviceDescriptors='HasPolicy'
@@ -332,6 +337,7 @@ function Write-DefenderWorkbookData {
         @{
             Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
             Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build;Versions=$versions
+            Release=if (-not $Redact) { Get-ConfigurationSection $report VersionReference } else { $null }
             Evidence=if ($bundle) { $bundle } else { $endpoint }
             HasPolicy=$null -ne $endpoint -or $null -ne $cab
             Benchmark=$windowsByInput.ContainsKey($pos+1);Timed=$null -ne (Get-Prop $report WorkloadMeasurement)
@@ -344,6 +350,7 @@ function Write-DefenderWorkbookData {
         $cab=$Context.Cab
         switch ($Name) {
             VersionChecks { $Context.Versions.Rows }
+            VersionReference { Get-DefenderVersionRelation $Context.Versions $Context.Release }
             VersionChanges {
                 if ($ordinal -gt 1) {
                     $pair=Compare-DefenderVersionEvidence $contexts[0].Versions $Context.Versions

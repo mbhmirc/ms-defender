@@ -180,10 +180,13 @@ function Export-MsDefenderDiagnostics {
     .PARAMETER IncludeMitigations
         Save the Windows mitigation XML beside the report and project its
         system and per-application flags. Treat both as private evidence.
+    .PARAMETER VersionReference
+        Embed a previously read release reference. This option makes no network requests.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$OutputPath,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,
-        [switch]$IncludePurview,[switch]$IncludeMitigations)
+        [switch]$IncludePurview,[switch]$IncludeMitigations,[ValidateNotNull()]$VersionReference)
+    if ($PSBoundParameters.ContainsKey('VersionReference')) { Assert-DefenderVersionReference $VersionReference }
     $status=Get-MpComputerStatus -ErrorAction Stop
     $prefs=Get-MpPreference -ErrorAction Stop
     $evidence=Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$Detailed -Limit $Limit
@@ -205,5 +208,6 @@ function Export-MsDefenderDiagnostics {
         ExclusionDiscovery=Get-DefenderExclusionDiscovery 'Get-MpPreference' $null $prefs $null
         Endpoint=$evidence
     }
+    if ($PSBoundParameters.ContainsKey('VersionReference')) { Add-DefenderVersionReference $report $VersionReference }
     Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics'
 }

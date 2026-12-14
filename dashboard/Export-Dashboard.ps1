@@ -6,6 +6,9 @@ function Assert-DefenderVersionHeader($Report) {
     if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference')) {
         throw 'Invalid Defender evidence field casing.'
     }
+    if (Test-VersionField $Report VersionReference) {
+        Assert-DefenderVersionReference (Get-ConfigurationSection $Report VersionReference)
+    }
 }
 
 function Read-DefenderReport {
@@ -414,7 +417,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
@@ -502,6 +505,8 @@ function Export-MsDefenderDashboard {
     .PARAMETER Redact
         Alias identifiers consistently across this export and omit free text,
         timestamps, scan context, CAB, validation and exclusion details.
+    .PARAMETER VersionReference
+        Compare each report with the supplied release page readings in this export only.
     .EXAMPLE
         Export-MsDefenderDashboard -ReportPath .\before.json,.\after.json -OutputPath .\review.html
     #>
@@ -510,7 +515,8 @@ function Export-MsDefenderDashboard {
         [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string[]]$ReportPath,
         [string]$OutputPath,
         [switch]$Redact,
-        [switch]$Force
+        [switch]$Force,
+        [ValidateNotNull()]$VersionReference
     )
     $aliases = @{}
     $index = 0
@@ -518,6 +524,7 @@ function Export-MsDefenderDashboard {
         foreach ($path in $ReportPath) {
             $index++
             $data = Read-DefenderReport -Path $path
+            if ($PSBoundParameters.ContainsKey('VersionReference')) { Add-DefenderVersionReference $data $VersionReference }
             if ($Redact) { ConvertTo-RedactedReport -Report $data -Aliases $aliases -Index $index }
             else { $data }
         }

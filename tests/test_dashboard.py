@@ -859,6 +859,54 @@ def insights(page, root):
     page.goto((root / "version-hidden.html").as_uri())
     expect(page.get_by_role("table", name="Defender version observations", exact=True)).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("4.18.25600.1")
+    page.goto((root / "published.html").as_uri())
+    release_rows = page.get_by_role("table", name="Published version comparison", exact=True)
+    expect(release_rows.locator("tbody tr")).to_have_count(3)
+    expect(page.locator("main")).to_contain_text("no time zone")
+    for pos, result in [(0, ["Newer", "Same", "Older"]), (1, ["Unknown"] * 3),
+                        (2, ["Newer", "Unknown", "Unknown"]), (3, ["Unknown"] * 3),
+                        (4, ["Unknown"] * 3), (5, ["Newer", "Same", "Older"])]:
+        page.get_by_label("Active report", exact=True).select_option(str(pos))
+        for idx, relation in enumerate(result):
+            expect(release_rows.locator("tbody tr").nth(idx)).to_contain_text(relation)
+        if pos == 2:
+            expect(release_rows).to_contain_text("Changed")
+            expect(release_rows).to_contain_text("End")
+    with page.expect_download() as downloaded_ref:
+        release_rows.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+    with open(downloaded_ref.value.path(), encoding="utf-8-sig", newline="") as src:
+        csv_ref = list(csv.DictReader(src))
+    assert csv_ref[0]["Recorded"] == "4.18.23333.10" and csv_ref[0]["Published"] == "4.18.23333.9"
+    assert csv_ref[2]["Relation"] == "Older" and csv_ref[2]["Source"] == "Saved HTML"
+    assert len(csv_ref[1]["Page SHA-256"]) == 64 and csv_ref[1]["Released"] == "2/29/2024 7:58:23 PM"
+    page.goto((root / "published-saved.html").as_uri())
+    expect(release_rows).to_contain_text("Newer")
+    expect(release_rows).to_contain_text("1.300.101.0")
+    release = {"Schema":1, "Platform":"4.18.23333.10", "Engine":"1.1.21001.5", "Intelligence":"1.300.100.0",
+               "ReadUnixMs":1720000000000, "Bytes":111, "Origin":"Saved HTML", "Sha256":"B"*64,
+               "Released":"2/29/2024 7:58:23 PM"}
+    def import_release(ref):
+        obj = {"ReportMetadata": {"Kind":"Diagnostics","DefenderEngine":"4.18.23333.10","ComputerName":"Test drop"},
+               "Endpoint": {"Status":{"AMProductVersion":"4.18.23333.10"}},
+               "PerformanceImpactTable": [], "VersionReference":ref}
+        page.locator("#files").set_input_files({"name":"release.json","mimeType":"application/json","buffer":json.dumps(obj).encode()})
+    for key, bad in [("Schema", True), ("Schema", "1"), ("Platform", ["4.18.23333.10"]),
+                     ("Engine", "1.1.1.01"), ("Intelligence", "1.2.3.4\n"), ("Bytes", 2097153), ("ReadUnixMs", -1),
+                     ("Released", "2/29/2023 7:58:23 PM"), ("Released", "2/29/2024 7:58:23 pm"),
+                     ("Sha256", "d" * 64), ("Origin", "microsoft HTTPS"), ("Unexpected", "untrusted")]:
+        import_release({**release, key:bad})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid Defender version reference")
+    for bad in [None, [release], {k:v for k,v in release.items() if k != "Engine"}]:
+        import_release(bad)
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid Defender version reference")
+    import_release(release)
+    expect(release_rows).to_contain_text("Same")
+    expect(release_rows).to_contain_text("1.300.100.0")
+    page.goto((root / "published-hidden.html").as_uri())
+    expect(release_rows).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("1.300.101.0")
     page.goto((root / "host-outcomes.html").as_uri())
     page.locator("nav").get_by_text("Compare runs").first.click()
     main=page.locator("main")

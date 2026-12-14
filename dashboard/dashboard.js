@@ -835,6 +835,8 @@
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
       !tables.some(k=>Array.isArray(report[k]))) throw Error('Select a full DefenderPerf audit JSON file.');
+    if(Object.hasOwn(report,'VersionReference')&&!validVersionReference(report.VersionReference))
+      throw Error('Invalid Defender version reference.');
     const check=(parent,name,fields,required=false)=>{
       if(parent==null) return;
       if(!record(parent)) throw Error('Invalid '+name+' section.');

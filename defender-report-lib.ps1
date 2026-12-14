@@ -1160,6 +1160,7 @@ function Get-DefenderRecommendationResult {
 . (Join-Path $PSScriptRoot 'analysis/OperationalHistory.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ProtectionVersions.ps1')
+. (Join-Path $PSScriptRoot 'analysis/VersionReference.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/CacheReferences.ps1')

@@ -77,8 +77,50 @@
     return {State,Baseline:x.State,Current:y.State,Rows,Issue};
   }
 
+  function validVersionReference(ref) {
+    if(!ref||typeof ref!=='object'||Array.isArray(ref)||Object.keys(ref).length!==9) return false;
+    const validVersion=v=>typeof v==='string'&&/^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){3}$/.test(v);
+    if(ref.Schema!==1||!['Saved HTML','Microsoft HTTPS'].includes(ref.Origin)||
+       !Number.isSafeInteger(ref.ReadUnixMs)||ref.ReadUnixMs<1||ref.ReadUnixMs>253402300799999||
+       !Number.isSafeInteger(ref.Bytes)||ref.Bytes<1||ref.Bytes>2097152||
+       typeof ref.Sha256!=='string'||!/^[A-F0-9]{64}$/.test(ref.Sha256)||
+       ![ref.Platform,ref.Engine,ref.Intelligence].every(validVersion)||typeof ref.Released!=='string') return false;
+    const stamp=/^([1-9]|1[0-2])\/([1-9]|[12][0-9]|3[01])\/([2-9][0-9]{3}) (?:[1-9]|1[0-2]):[0-5][0-9]:[0-5][0-9] [AP]M$/.exec(ref.Released);
+    if(!stamp) return false;
+    const [,mo,day,yr]=stamp.map(Number);
+    return new Date(Date.UTC(yr,mo-1,day)).getUTCDate()===day;
+  }
+
+  function versionReferenceRows(versions,ref) {
+    const {Origin,Released,ReadUnixMs,Bytes,Sha256}=ref;
+    return ['Platform','Engine','Intelligence'].map((Component,i)=>{
+      const row=versions.Rows[i],Observation=row?.State??'Unrecorded',Published=ref[Component];
+      const end=['Stable','Changed'].includes(Observation)&&versions.Clock==='Covered';
+      const Reading=Observation==='Snapshot'?'Snapshot':end?'End':'Unavailable';
+      const Observed=Reading==='Snapshot'?row.Start:end?row.End:null;
+      let Relation='Unknown';
+      if(Observed) {
+        const a=Observed.split('.').map(Number),b=Published.split('.').map(Number);
+        const j=a.findIndex((part,k)=>part!==b[k]);
+        Relation=j<0?'Same':a[j]>b[j]?'Newer':'Older';
+      }
+      return {Component,Observed,Published,Relation,Reading,Observation,Released,Origin,ReadUnixMs,Bytes,Sha256};
+    });
+  }
+
+  function showReleaseReference(versions,ref) {
+    const rows=versionReferenceRows(versions,ref);
+    main.append(grid('Published version comparison',rows,[
+      col('Component','Component'),col('Recorded','Observed'),col('Published','Published'),col('Relation','Relation'),
+      col('Reading','Reading'),col('Observation','Observation'),col('Released','Released'),col('Source','Origin'),
+      col('Page read','ReadUnixMs',v=>new Date(v).toISOString(),true,'','Page read (Unix ms)'),
+      col('Page bytes','Bytes',null,true),col('Page SHA-256','Sha256')
+    ],{sub:'The release time has no time zone. The reference may predate the recording or reflect a different rollout. A version difference alone cannot establish that an update is needed.'}));
+  }
+
   function showDefenderVersions(report) {
     const result=defenderVersions(report);
+    if(!report.ReportMetadata.Redacted&&report.VersionReference) showReleaseReference(result,report.VersionReference);
     if(!result.Rows.length) return;
     const stamp=value=>value==null?'—':new Date(value).toISOString();
     if(result.State==='Changed') main.append(notice('A Defender component changed between the two observations. Repeat under stable conditions before interpreting timing differences.'));

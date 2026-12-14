@@ -30,6 +30,8 @@
         'Join-MsDefenderTrace'
         'Import-MsDefenderExposure'
         'Get-MsDefenderBuildProfile'
+        'Get-MsDefenderVersionReference'
+        'Compare-MsDefenderVersion'
         'Export-MsDefenderWorkbook'
         'New-MsDefenderReview'
         'Import-MsDefenderSupportBundle'
