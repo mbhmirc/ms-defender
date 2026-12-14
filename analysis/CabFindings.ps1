@@ -221,6 +221,10 @@ function Add-CabFindings {
                 Add-Observation 'EffectiveConfig.ParseFailed' 'Warning' 'Configuration' 'The effective settings file could not be read.' 'Invalid settings' 'Check the file format and collect a fresh support package.'
                 continue
             }
+            $disputed=Get-Prop $Intel['SettingsSummary'] Conflicts
+            if ($disputed) {
+                Add-Observation 'EffectiveConfig.Conflicts' 'Warning' 'Configuration' 'Conflicting settings were withheld from the protection summary.' "Unresolved settings $disputed" 'Review the affected values and their reported sources in Effective settings.' -Count $disputed
+            }
             foreach ($flag in 'RealTimeProtectionEnabled','BehaviorMonitoringEnabled','IOAVProtectionEnabled','ScriptScanningEnabled') {
                 $v=Get-Prop $Intel['EffectiveConfig'] $flag
                 if ($v -is [bool] -and -not $v) {

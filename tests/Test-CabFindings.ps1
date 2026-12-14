@@ -105,4 +105,30 @@ $clock=Get-MsDefenderCabIntelligence -ExtractedDirectory $clockDir.Parent.FullNa
 Confirm-Finding ($clock.Settings[0].Value -ceq 'Value omitted') 'date coercion never changes the approved value types'
 Confirm-Finding ($clock.Settings[1].Value -is [bool] -and -not $clock.Settings[1].Value -and $clock.Settings[2].Value -eq 0) 'retain false and zero'
 Confirm-Finding ($clock.Settings[0].File -eq 'child/MPSupportEffectiveConfig.json' -and $clock.Settings[0].SourceHash -eq (Get-FileHash -LiteralPath $file).Hash) 'nested source digest on every setting'
+$single=[IO.Directory]::CreateDirectory((Join-Path $root 'single'))
+$policy=Join-Path $single.FullName 'MPSupportEffectiveConfig.json'
+$one='{"settingName":"DisableRealtimeMonitoring","key":"AV","configuredBy":"A","val":1}'
+$zero='{"settingName":"DisableRealtimeMonitoring","key":"AV","configuredBy":"B","val":0}'
+$missing='{"settingName":"DisableRealtimeMonitoring","key":"AV","configuredBy":"B","val":"private-value"}'
+foreach ($observations in @(@($zero,$one),@($one,$zero),@($one,$zero,$one),@($one,$missing),@($missing,$one))) {
+    [IO.File]::WriteAllText($policy,'{"settings":['+($observations -join ',')+']}')
+    $sameName=Get-MsDefenderCabIntelligence -ExtractedDirectory $single.FullName
+    Confirm-Finding ($null -eq $sameName.EffectiveConfig.RealTimeProtectionEnabled -and
+        $null -eq $sameName.EffectiveConfig.DisableRealtimeMonitoring) 'conflicting or incomplete scalar state withheld regardless of order'
+    Confirm-Finding ($sameName.Settings.Count -eq $observations.Count -and $sameName.SettingsSummary.Conflicts -eq 1 -and
+        @($sameName.Settings|Where-Object Projection -eq 'Conflict').Count -eq $observations.Count) 'conflicting rows and sources retained'
+    Confirm-Finding ($sameName.Findings.FindingId -contains 'EffectiveConfig.Conflicts' -and
+        $sameName.Findings.FindingId -notcontains 'EffectiveConfig.RealTimeProtectionEnabled.Disabled') 'warn instead of asserting an ambiguous disabled state'
+    Confirm-Finding (($sameName|ConvertTo-Json -Depth 18) -notmatch 'private-value') 'withheld evidence stays private'
+}
+$ambiguous=Import-MsDefenderSupportBundle -Path $single.FullName -OutputPath (Join-Path $root 'policy-report')
+Copy-Item -LiteralPath $ambiguous.HtmlReport -Destination (Join-Path $OutputRoot 'ambiguous-settings.html') -Force
+[IO.File]::WriteAllText($policy,'{"settings":['+$one+','+$one+']}')
+$duplicate=Get-MsDefenderCabIntelligence -ExtractedDirectory $single.FullName
+Confirm-Finding ($duplicate.EffectiveConfig.RealTimeProtectionEnabled -is [bool] -and
+    -not $duplicate.EffectiveConfig.RealTimeProtectionEnabled -and $duplicate.SettingsSummary.Conflicts -eq 0) 'identical scalar reports agree'
+[IO.File]::WriteAllText($policy,'{"settings":['+$one+','+$zero.Replace('"AV"','"Other"')+']}')
+$scoped=Get-MsDefenderCabIntelligence -ExtractedDirectory $single.FullName
+Confirm-Finding ($null -eq $scoped.EffectiveConfig.RealTimeProtectionEnabled -and $scoped.SettingsSummary.Conflicts -eq 0 -and
+    $scoped.SettingsSummary.MultipleScopes -eq 1 -and $scoped.Settings[0].Projection -eq 'Multiple scopes') 'distinct policy keys never collapse into a single global state'
 Write-Host "[PASS] $checks CAB source, health, uncertainty and excerpt checks."

@@ -79,7 +79,7 @@ function Export-MsDefenderWorkbook {
         HelperEvidence=@('Method','ThisRun','Other','Unresolved','MatchedScans')
         LoadReplay=@('Examined','Coverage','MatchedCount','DistinctFiles','HelperScans','TotalMs','InventorySha256')
         ReplayMatches=@('Rank','OffsetMs','File','Process','Helper','Type','DurationMs')
-        Settings=@('Setting','Value','Source','CSP','Key','File','SourceHash')
+        Settings=@('Setting','Value','Source','CSP','Key','File','SourceHash','Projection')
         ExclusionOrigins=@('Type','Value','Effective','Assessment','ListConfiguredBy','EntryConfiguredBy','RegistryStores','HistoricalEvidence','Locations')
         ChangeHistory=@('Timestamp','Setting','Field','Source','File')
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')

@@ -19,6 +19,7 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
     $evidence=[Collections.Generic.List[object]]::new()
     $lists=[Collections.Generic.List[string]]::new()
     $values=@{}
+    $groups=@{}
     $unsupported=0
     $unknown=0
     $wrapped=$Config.PSObject.Properties['settings']
@@ -30,13 +31,14 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
         $csp=Get-Prop $cfg 'mdmName'
         if ($name -isnot [string] -or -not $name) { $name=$csp }
         if (-not $name -and $key -is [string]) { $name=$key }
-        if (-not $name) { $unsupported++;continue }
+        if ($name -isnot [string] -or -not $name.Trim()) { $unsupported++;continue }
         $source=Get-Prop $cfg 'configuredBy'
         if ($source -isnot [string] -or [string]::IsNullOrWhiteSpace($source)) { $source='Unknown';$unknown++ }
         $type=Get-ExclusionType $name $key $csp
         $value=$null
         if ($cfg.PSObject.Properties['val']) { $value=$cfg.val }
         $display=$null
+        $scalar=$false
         if ($type) {
             $valid=0
             $unresolved=0
@@ -65,17 +67,44 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
             # DateTime is also a ValueType. A JSON timestamp must not bypass
             # the evidence allowlist on editions which convert ISO strings.
             $display=$value
-            $values[$name]=$value
+            $scalar=$true
         } elseif ($null -ne $value) {
             # Avoid duplicating arbitrary free text, URLs, identifiers or tokens.
             $display='Value omitted'
         }
-        $rows.Add([pscustomobject]@{Setting=$name;Key=$key;CSP=$csp;Source=$source;Value=$display;File=$SourceFile;SourceHash=$SourceHash})
+        # A scalar summary has no key or CSP scope. Keep every observed row
+        # and project a single value only if all reports of that name agree.
+        if (-not $groups.ContainsKey($name)) {
+            $groups[$name]=@{Scopes=@{};Conflict=$false;Items=[Collections.Generic.List[object]]::new()}
+        }
+        $group=$groups[$name]
+        $scope=([string]$key).Length.ToString()+'#'+$key+'#'+$csp
+        $signature=if ($scalar) { $value.GetType().Name+'#'+[string]$value } else {'-'}
+        if ($group.Scopes.ContainsKey($scope) -and $group.Scopes[$scope] -cne $signature) { $group.Conflict=$true }
+        $group.Scopes[$scope]=$signature
+        if ($scalar) { $values[$name]=$value }
+        $record=[pscustomobject]@{Setting=$name;Key=$key;CSP=$csp;Source=$source;Value=$display;File=$SourceFile;SourceHash=$SourceHash
+            Projection=if ($scalar) {'Scalar'} else {'Detail only'}}
+        $group.Items.Add($record)
+        $rows.Add($record)
+    }
+    $conflicts=0
+    $multiple=0
+    foreach ($name in $groups.Keys) {
+        $group=$groups[$name]
+        if ($group.Scopes.Count -gt 1) { $multiple++ }
+        if ($group.Conflict) { $conflicts++ }
+        if ($group.Conflict -or $group.Scopes.Count -gt 1) {
+            $values.Remove($name)
+            foreach ($record in $group.Items) {
+                $record.Projection=if ($group.Conflict) {'Conflict'} else {'Multiple scopes'}
+            }
+        }
     }
     [pscustomobject]@{
         Settings=$rows.ToArray();Values=$values;Evidence=$evidence.ToArray();Lists=$lists.ToArray()
         Summary=[pscustomobject]@{
-            Count=$rows.Count;WithoutSource=$unknown;Unsupported=$unsupported
+            Count=$rows.Count;WithoutSource=$unknown;Unsupported=$unsupported;Conflicts=$conflicts;MultipleScopes=$multiple
             Sources=@($rows | Group-Object Source | ForEach-Object { [pscustomobject]@{Name=$_.Name;Count=$_.Count} })
         }
     }

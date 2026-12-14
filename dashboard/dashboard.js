@@ -579,7 +579,10 @@
     skipHistory(cab);
     if(!report.SupportBundle) showSupportFindings(cab,true);
     if(arr(cab.Settings).length) main.append(grid('Effective settings',cab.Settings,[
-      col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),col('File','File')],{filters:[['Sources',r=>r.Source]]}));
+      col('Setting','Setting'),col('Value','Value'),col('Reported source','Source'),col('Policy field','CSP'),col('Key','Key'),
+      col('Interpretation','Projection',v=>v==='Conflict'?tag(v,'warn'):text(v)),col('File','File')
+    ],{sub:'The protection summary omits conflicting values and names reported under multiple scopes. Check the key and policy field for each row.',
+      filters:[['Sources',r=>r.Source],['Setting interpretation',r=>r.Projection]]}));
     if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
