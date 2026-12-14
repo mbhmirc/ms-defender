@@ -17,6 +17,19 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     }
     $empty=@{Paths=@();Extensions=@();Processes=@()}
     $pressure=[pscustomobject]@{Status='Elevated';MinimumTargetMs=2000;MinimumTargetShare=20}
+    $repeated=@{TopExtensions=@(
+        $null
+        @{Extension='PDB';TotalDuration=3000;Count=1;Scans=@(New-Reading 3000 'D:\Review\one\a.pdb')}
+        @{Extension='.pdb';TotalDuration=6000;Count=1;Scans=@(New-Reading 6000 'D:\Review\two\b.pdb')}
+    )}
+    $review=Get-DefenderRecommendationResult $repeated $empty $true $false
+    $rankings=@(Get-DefenderImpactTable $repeated)
+    $small=@($review.Suggestions|Where-Object CategoryMs -eq 3000)
+    $large=@($review.Suggestions|Where-Object CategoryMs -eq 6000)
+    Check-Scope ($small.Count -eq 1 -and $large.Count -eq 1 -and $small[0].EvidenceMs -eq 3000 -and
+        $large[0].EvidenceMs -eq 6000 -and $small[0].Value -match '\\one$' -and $large[0].Value -match '\\two$') 'keep duplicate normalized suffixes tied to their measured folders'
+    Check-Scope ($rankings.Count -eq 2 -and $review.ExtensionHotspots[0].SourceOrdinal -eq $rankings[1].SourceOrdinal -and
+        $review.ExtensionHotspots[1].SourceOrdinal -eq $rankings[0].SourceOrdinal) 'ordinals refer to non-null source rows'
     $ext=[pscustomobject]@{Extension='pdb';TotalDuration=10000;Count=12;Scans=@(
         New-Reading 1500
         New-Reading 1400 'D:\Review\obj\b.pdb' 'D:\Tools\other.exe'

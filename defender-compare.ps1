@@ -121,25 +121,40 @@ function Add-CabChangeRows {
     }
 }
 
-function Get-KeyedMap([object[]]$Items, [ScriptBlock]$Selector) {
-    $map = @{}
-    foreach ($item in @($Items)) {
-        $key = [string](& $Selector $item)
-        if ([string]::IsNullOrWhiteSpace($key)) { continue }
-        $map[$key] = $item
+function Get-HotspotTotals([object[]]$Items) {
+    $map=@{}
+    foreach ($item in $Items) {
+        $key=Get-Prop $item RawExtension
+        if (-not $key) { $key=Get-Prop $item Extension }
+        $key=Normalize-Extension $key
+        if (-not $key) { continue }
+        $duration=Get-Prop $item TotalDurationMs
+        $count=Get-Prop $item Count
+        if (-not $map.ContainsKey($key)) {
+            $map[$key]=@{
+                Rows=1;TotalDurationMs=$duration;Count=$count
+                DominantFolderPath=Get-Prop $item DominantFolderPath
+                DominantProcessPath=Get-Prop $item DominantProcessPath
+            }
+            continue
+        }
+        # The source ordinal is local to a single recording. Sum listed
+        # durations by normalized key and withhold incomplete measurements.
+        $total=$map[$key]
+        $total.Rows++
+        $total.TotalDurationMs=if ($null -ne $duration -and $null -ne $total.TotalDurationMs) {
+            [double]([decimal]$total.TotalDurationMs+[decimal]$duration)
+        } else { $null }
+        $total.Count=if ($null -ne $count -and $null -ne $total.Count) { [long]$total.Count+[long]$count } else { $null }
+        $total.DominantFolderPath=$null
+        $total.DominantProcessPath=$null
     }
-    return $map
+    $map
 }
 
 function Get-HotspotChanges($BaselineReportData, $CurrentReportData) {
-    $selector = {
-        param($item)
-        $key = Get-Prop $item 'RawExtension'
-        if (-not $key) { $key = Get-Prop $item 'Extension' }
-        Normalize-Extension $key
-    }
-    $left = Get-KeyedMap -Items @(Get-Prop $BaselineReportData 'ExtensionHotspots') -Selector $selector
-    $right = Get-KeyedMap -Items @(Get-Prop $CurrentReportData 'ExtensionHotspots') -Selector $selector
+    $left = Get-HotspotTotals @(Get-Prop $BaselineReportData 'ExtensionHotspots')
+    $right = Get-HotspotTotals @(Get-Prop $CurrentReportData 'ExtensionHotspots')
     $beforeSec = Get-Prop $BaselineReportData.ReportMetadata 'RecordDuration'
     $afterSec = Get-Prop $CurrentReportData.ReportMetadata 'RecordDuration'
     $rows = foreach ($key in @($left.Keys + $right.Keys | Sort-Object -Unique)) {
@@ -156,20 +171,22 @@ function Get-HotspotChanges($BaselineReportData, $CurrentReportData) {
         $rateA = if ($null -ne $msA -and [double]$beforeSec -gt 0) { [double]$msA * 60 / $beforeSec }
         $rateB = if ($null -ne $msB -and [double]$afterSec -gt 0) { [double]$msB * 60 / $afterSec }
         if ($a -and $b -and $msA -eq $msB -and $countA -eq $countB -and $folderA -eq $folderB -and
-            $procA -eq $procB -and $rateA -eq $rateB) { continue }
+            $procA -eq $procB -and $rateA -eq $rateB -and $a.Rows -eq $b.Rows) { continue }
 
         # Top-N lists are truncated. An absent row is not a measurement of zero.
         [PSCustomObject]@{
             Extension              = Format-ExtensionDisplay $key
             Presence               = if (-not $a) { 'Current only' } elseif (-not $b) { 'Baseline only' } else { 'Both' }
+            BaselineRows           = Get-Prop $a Rows
+            CurrentRows            = Get-Prop $b Rows
             BaselineDuration       = if ($null -ne $msA) { Format-Duration $msA } else { $null }
             CurrentDuration        = if ($null -ne $msB) { Format-Duration $msB } else { $null }
             BaselineDurationMs     = $msA
             CurrentDurationMs      = $msB
-            DurationDeltaMs        = if ($null -ne $msA -and $null -ne $msB) { [math]::Round(($msB - $msA), 2) } else { $null }
+            DurationDeltaMs        = if ($null -ne $msA -and $null -ne $msB) { [math]::Round(($msB - $msA), 4) } else { $null }
             BaselineMsPerMinute    = if ($null -ne $rateA) { [math]::Round($rateA, 2) } else { $null }
             CurrentMsPerMinute     = if ($null -ne $rateB) { [math]::Round($rateB, 2) } else { $null }
-            DeltaMsPerMinute       = if ($null -ne $rateA -and $null -ne $rateB) { [math]::Round(($rateB - $rateA), 2) } else { $null }
+            DeltaMsPerMinute       = if ($null -ne $rateA -and $null -ne $rateB) { [math]::Round(($rateB - $rateA), 4) } else { $null }
             BaselineCount          = $countA
             CurrentCount           = $countB
             BaselineDominantFolder = $folderA

@@ -12,8 +12,8 @@ function Get-DefenderImpactTable {
         $section=if ($category -eq 'Process') { 'TopProcesses' } else { 'Top'+$category+'s' }
         $ordinal=0
         foreach ($entry in (Get-Prop $Report $section)) {
-            $ordinal++
             if ($null -eq $entry) { continue }
+            $ordinal++
             $map=$entry -is [Collections.IDictionary]
             $fields=$entry.PSObject.Properties
             $item=$null

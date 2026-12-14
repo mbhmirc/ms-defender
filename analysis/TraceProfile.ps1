@@ -292,7 +292,7 @@ function Import-MsDefenderPerformanceReport {
             elseif ($IncludeSourceContext) {
                 $sourceLabels.Add(@((Get-DefenderSourceLabel $item StartTime 128),(Get-DefenderSourceLabel $item EndTime 128)))
             }
-            foreach ($k in 'Path','File','Process','ProcessPath','ProcessName','Image','Extension','ScanType','Reason','SkipReason') {
+            foreach ($k in 'Path','File','Folder','Process','ProcessPath','ProcessName','Image','Extension','ScanType','Reason','SkipReason') {
                 $property=$fields[$k]
                 if (-not $property -or $null -eq $property.Value) { continue }
                 $value=$property.Value

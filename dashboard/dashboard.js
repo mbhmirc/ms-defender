@@ -466,15 +466,15 @@
     const matches=arr(report.TopScanContexts).filter(c=>[c.ProcessPath,c.ProcessImage,c.TargetPath].some(item=>item&&lower(item).includes(lower(query))));
     detail(text(r.Item),group('Impact evidence',descriptions([
       ['Category',r.Category],['Duration',scanLabel(r.DurationMs)],['Scans',fmt(r.Count)],['Impact',r.Impact],
-      ['Average',duration(r.Count && number(r.DurationMs)!=null?r.DurationMs/r.Count:null)],
-      ['Per recorded minute',duration(rate(r.DurationMs,report.ReportMetadata.RecordDuration))],...rankDetails(r)])),
+      ['Average',scanLabel(r.Count && number(r.DurationMs)!=null?r.DurationMs/r.Count:null)],
+      ['Per recorded minute',scanLabel(rate(r.DurationMs,report.ReportMetadata.RecordDuration))],...rankDetails(r)])),
       matches.length?button('View matching scan contexts',()=>go('activity',{query}),'link','next'):hint('No matching context in the returned top scans.'),
-      ...matches.slice(0,5).map(c=>group(text(c.TargetPath),descriptions([['Process',c.ProcessPath],['Duration',duration(c.DurationMs)],['Started',c.StartTimeLocal],['Type',c.ScanType]]))));
+      ...matches.slice(0,5).map(c=>group(text(c.TargetPath),descriptions([['Process',c.ProcessPath],['Duration',scanLabel(c.DurationMs)],['Started',c.StartTimeLocal],['Type',c.ScanType]]))));
   }
   /*@@RANKINGS@@*/
   function showScan(r) {
     detail(text(r.TargetPath),group('Scan context',descriptions([
-      ['Process',r.ProcessPath||r.ProcessImage],['Start (host time)',r.StartTimeLocal],['Duration',duration(r.DurationMs)],
+      ['Process',r.ProcessPath||r.ProcessImage],['Start (host time)',r.StartTimeLocal],['Duration',scanLabel(r.DurationMs)],
       ['Scan type',r.ScanType],['Measurement',r.ScanState],['Origin',r.EvidenceSource],['Reason',r.Reason],['Skip reason',r.SkipReason],['Related files',r.RelatedFileCount]])),
       ...arr(r.RelatedFolders).map(f=>group(text(f.FolderPath),descriptions([['Duration',duration(f.TotalDurationMs)],['Examples',arr(f.ExamplePaths).join('\n')]]))),
       ...arr(r.CommentSamples).map(c=>el('pre','',text(c))));
@@ -641,7 +641,20 @@
       const data=category==='Extension'&&hotspots(r).length?
         hotspots(r).map(x=>({Item:x.Extension,DurationMs:x.TotalDurationMs,Count:x.Count,Folder:x.DominantFolderPath,Process:x.DominantProcessPath})):
         impacts(r).filter(x=>x.Category===category);
-      return new Map(data.map(x=>[lower(x.Item),x]));
+      const totals=new Map();
+      for(const x of data) {
+        const key=category==='Extension'?lower(x.Item).trim().replace(/^\.+/,''):lower(x.Item);
+        const t=totals.get(key);
+        if(!t) { totals.set(key,{...x,Rows:1});continue; }
+        // Ordinals only disambiguate within a recording. Compare the sum
+        // of listed costs. A dominant path cannot be inferred from winners.
+        t.Rows++;
+        const a=scanTicks(t.DurationMs),b=scanTicks(x.DurationMs);
+        t.DurationMs=a!=null&&b!=null&&Number.isSafeInteger(a+b)?scanMs(a+b):null;
+        t.Count=number(t.Count)!=null&&number(x.Count)!=null&&Number.isSafeInteger(t.Count+x.Count)?t.Count+x.Count:null;
+        t.Folder=t.Process=null;
+      }
+      return totals;
     };
     const left=map(a),right=map(b);
     return [...new Set([...left.keys(),...right.keys()])].map(k=>{
@@ -651,15 +664,15 @@
       const change=delta!=null&&oldRate>0?delta*100/oldRate:null;
       return {name:y?.Item||x.Item,before,after,oldRate,newRate,delta,change,
         presence:!x?'Current only':!y?'Baseline only':'Both',oldCount:x?.Count,newCount:y?.Count,
-        oldFolder:x?.Folder,newFolder:y?.Folder,oldProcess:x?.Process,newProcess:y?.Process};
+        oldRows:x?.Rows,newRows:y?.Rows,oldFolder:x?.Folder,newFolder:y?.Folder,oldProcess:x?.Process,newProcess:y?.Process};
     }).sort((x,y)=>(y.delta==null?-1:Math.abs(y.delta))-(x.delta==null?-1:Math.abs(x.delta)));
   }
   function changeGrid(a,b,category) {
     const rows=comparisonRows(a,b,category);
     const mean=(ms,n)=>ms!=null && number(n)>0?ms/n:null;
     const show=r=>detail(text(r.name),group('Per recorded minute',descriptions([['Baseline',duration(r.oldRate)],['Current',duration(r.newRate)],['Change',percent(r.change)]])),
-      group('Baseline',descriptions([['Total time',duration(r.before)],['Scans',fmt(r.oldCount)],['Mean time per scan',duration(mean(r.before,r.oldCount))],['Dominant folder',r.oldFolder],['Process',r.oldProcess]])),
-      group('Current',descriptions([['Total time',duration(r.after)],['Scans',fmt(r.newCount)],['Mean time per scan',duration(mean(r.after,r.newCount))],['Dominant folder',r.newFolder],['Process',r.newProcess]])));
+      group('Baseline',descriptions([['Listed entries',r.oldRows>1?r.oldRows+' source rows':r.oldRows],['Total time',scanLabel(r.before)],['Scans',fmt(r.oldCount)],['Mean time per scan',duration(mean(r.before,r.oldCount))],['Dominant folder',r.oldFolder],['Process',r.oldProcess]])),
+      group('Current',descriptions([['Listed entries',r.newRows>1?r.newRows+' source rows':r.newRows],['Total time',scanLabel(r.after)],['Scans',fmt(r.newCount)],['Mean time per scan',duration(mean(r.after,r.newCount))],['Dominant folder',r.newFolder],['Process',r.newProcess]])));
     const signed=(v,unit='')=>v==null?'—':el('span',v>0?'inc':v<0?'dec':'',(v>0?'+':'')+fmt(v,2)+unit);
     const lead=rows.find(r=>r.delta!=null&&Math.abs(r.delta)>=.01);
     const section=el('div','comparison');
@@ -674,10 +687,10 @@
       section.append(panel(el('div','panel-head',reason,button('Inspect change',()=>show(lead),'link','next'))));
     }
     section.append(grid('Scan time comparison',rows,[
-      openCol(category,'name',show),timeCol('Before','before'),timeCol('After','after'),
+      openCol(category,'name',show),rankTime('Before','before'),rankTime('After','after'),
       numCol('Before ms/min','oldRate'),numCol('After ms/min','newRate'),
       col('Δ ms/min','delta',v=>signed(v),true),col('Rate change','change',v=>signed(v,'%'),true,'','Rate change (%)'),col('In report','presence')
-    ],{filters:[['Presence states',x=>x.presence]],sub:'Change uses scan milliseconds per recorded minute. An item missing from a top list has no measured delta.'}));
+    ],{filters:[['Presence states',x=>x.presence]],sub:'Change uses scan milliseconds per recorded minute. An item missing from a top list has no measured delta. Repeated names use summed listed times. Incomplete counts and combined folder attribution are withheld.'}));
     return section;
   }
   function changes(a,b) {

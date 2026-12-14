@@ -652,6 +652,25 @@ def insights(page, root):
     expect(rankings.locator("tbody tr")).to_contain_text("real.tmp")
     page.locator("#files").set_input_files(str(root / "ranks-mixed.json"))
     expect(page.locator("#run option")).to_have_count(2)
+    for index, key, value in [(0, "State", "Measured"), (3, "Type", "SkippedScan"), (3, "Skip", "Excluded")]:
+        inconsistent = json.loads((root / "ranks-mixed.json").read_text(encoding="utf-8-sig"))
+        inconsistent["ScanProfile"]["Rows"][index][key] = value
+        page.locator("#files").set_input_files({"name": "mixed.json", "mimeType": "application/json",
+                                               "buffer": json.dumps(inconsistent).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid ranked")
+        expect(page.locator("#run option")).to_have_count(2)
+    for name in ("ranks-compare.html", "ranks-redacted.html"):
+        page.goto((root / name).as_uri())
+        page.locator("nav").get_by_text("Compare runs").first.click()
+        comparison = page.get_by_role("table", name="Scan time comparison", exact=True)
+        expect(comparison.locator("tbody tr")).to_have_count(1)
+        expect(comparison.locator("tbody tr")).to_contain_text("52.004 ms")
+        expect(comparison.locator("tbody tr")).to_contain_text("92.004 ms")
+        expect(comparison.locator("tbody tr")).to_contain_text("+40")
+        comparison.locator("tbody tr button").first.click()
+        expect(page.locator("dialog")).to_contain_text("2 source rows")
+        expect(page.locator("dialog")).not_to_contain_text("D:\\One")
+        page.keyboard.press("Escape")
     page.goto((root / "scan-untimed.html").as_uri())
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     expect(timing).to_contain_text("2.35 ms")

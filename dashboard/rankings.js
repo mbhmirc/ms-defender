@@ -3,9 +3,24 @@
   function relativeCost(ticks,peak) {
     return peak>0?(ticks*2>peak?'HIGH':ticks*5>peak?'MEDIUM':'LOW'):null;
   }
+  function validScanRow(x) {
+    if(!x||!['Measured','Skipped','Unknown'].includes(x.State)) return false;
+    if((x.Skip!=null&&typeof x.Skip!=='string'&&x.Skip!==0)||(x.Type!=null&&typeof x.Type!=='string')) return false;
+    if(/^(Skipped|SkippedScan|ScanSkipped)$/i.test(x.Type)||/^(Optimization|Excluded|Exclusion|Skipped)$/i.test(x.Skip)) return x.State==='Skipped';
+    const measured=number(x.DurationMs)!=null&&x.DurationMs>=0&&Number.isSafeInteger(scanTicks(x.DurationMs));
+    if(x.Skip==null) return x.State!=='Measured'||measured;
+    return x.State===(measured&&/^(0|None|Not skipped|NotSkipped)$/i.test(x.Skip)?'Measured':'Unknown');
+  }
+  function measuredScan(x) { return x?.State==='Measured'&&validScanRow(x); }
   function validRankings(input,profile) {
-    if(Array.isArray(profile?.Rows)&&profile.Rows.some(x=>x.State==='Measured'&&
-       (number(x.DurationMs)==null||x.DurationMs<0||!Number.isSafeInteger(scanTicks(x.DurationMs))))) return false;
+    if(Array.isArray(profile?.Rows)) {
+      const counts={Measured:0,Skipped:0,Unknown:0,SourceRows:profile.Rows.length};
+      for(const row of profile.Rows) {
+        if(!validScanRow(row)) return false;
+        counts[row.State]++;
+      }
+      if(Object.keys(counts).some(k=>profile[k]!=null&&profile[k]!==counts[k])) return false;
+    }
     const rankFields=['Rank','RelativeBand','PeakPercent','ListedPercent','CumulativePercent','MinMs','ReportedMeanMs','MedianMs','MaxMs'];
     if(!input?.some(x=>rankFields.some(k=>Object.prototype.hasOwnProperty.call(x,k)))) return true;
     const groups=new Map(),ordinals=new Set();
@@ -97,7 +112,7 @@
 
   function scanRecordGrid(rows) {
     const labelled=rows.some(x=>x.ReportedStart||x.ReportedEnd);
-    const ticks=x=>x.State==='Measured'&&number(x.DurationMs)!=null&&x.DurationMs>=0&&Number.isSafeInteger(scanTicks(x.DurationMs))?scanTicks(x.DurationMs):null;
+    const ticks=x=>measuredScan(x)?scanTicks(x.DurationMs):null;
     const peak=rows.reduce((max,x)=>Math.max(max,ticks(x)||0),0);
     const share=x=>peak>0&&ticks(x)!=null?100*ticks(x)/peak:null;
     const band=x=>ticks(x)!=null?relativeCost(ticks(x),peak):null;

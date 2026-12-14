@@ -98,7 +98,7 @@ Check-Ranking ($measures[3].Rank -eq 1 -and $measures[3].PeakPercent -eq 100 -an
 [IO.File]::Copy($excluded.HtmlReport,(Join-Path $OutputRoot 'ranks-mixed.html'),$true)
 [IO.File]::Copy($excluded.JsonReport,(Join-Path $OutputRoot 'ranks-mixed.json'),$true)
 $raw=[pscustomobject]@{
-    TopPaths=@{Path='D:\Demo';TotalDuration=0;Count=0}
+    TopPaths=@{Folder='D:\Review';TotalDuration=0;Count=0}
     TopFiles=@{Path='D:\Demo\file.obj';TotalDuration=10005;Count=3;MaxDuration=5000;AverageDuration=3335;MinDuration=1005;MedianDuration=4000}
 }
 $rawFile=New-RankFixture $raw 'raw.json'
@@ -106,6 +106,7 @@ $import=Import-MsDefenderPerformanceReport -Path $rawFile -Format DefenderRaw -O
 $rows=([IO.File]::ReadAllText($import.JsonReport)|ConvertFrom-Json).PerformanceImpactTable
 Check-Ranking ($rows[0].MaxMs -eq 0.5 -and $rows[0].MinMs -eq 0.1005 -and $rows[0].ReportedMeanMs -eq 0.3335 -and $rows[0].MedianMs -eq 0.4) 'raw duration statistics in ticks'
 Check-Ranking ($rows[1].Rank -eq 1 -and $null -eq $rows[1].PeakPercent -and $null -eq $rows[1].ListedPercent -and $null -eq $rows[1].RelativeBand) 'no relative rating for a zero denominator'
+Check-Ranking ($rows[1].Item -eq 'D:\Review') 'folder fallback survives saved path import'
 $module=Get-Module MSDefender
 $private=& $module { param($report) ConvertTo-RedactedReport $report @{} 1 } $data
 $stripped=$private|ConvertTo-Json -Depth 20
@@ -181,4 +182,24 @@ Check-Ranking ($hot[0].Count -eq 0 -and $null -eq $hot[1].Count -and $hot[2].Cou
 Check-Ranking ($hot[0].SourceOrdinal -eq 2 -and $hot[1].SourceOrdinal -eq 1 -and $hot[2].SourceOrdinal -eq 3) 'preserve source order after sorting duplicate normalized extensions'
 [IO.File]::Copy($unusual.HtmlReport,(Join-Path $OutputRoot 'ranks-sparse.html'),$true)
 [IO.File]::Copy($unusual.JsonReport,(Join-Path $OutputRoot 'ranks-sparse.json'),$true)
+$original=@{ReportMetadata=@{RecordDuration=60;ComputerName='Sample';GeneratedAt='2026-03-10 12:00:00'}
+    ExtensionHotspots=@(
+        @{Extension='.TMP';TotalDurationMs=40;Count=2;DominantFolderPath='D:\Two'}
+        @{Extension='.tmp';TotalDurationMs=12.004;DominantFolderPath='D:\One'}
+    )
+    PerformanceImpactTable=@()
+}
+$before=New-RankFixture $original 'duplicate-before.json'
+$original.ExtensionHotspots[0].TotalDurationMs=80
+$after=New-RankFixture $original 'duplicate-after.json'
+$compare=Join-Path $dir 'compare'
+& (Join-Path $PSScriptRoot '../defender-compare.ps1') -BaselineReport $before -CurrentReport $after -OutputPath $compare -NoOpenReport 6>$null
+$comparison=[IO.File]::ReadAllText((Get-ChildItem $compare -Filter '*.json').FullName)|ConvertFrom-Json
+$delta=$comparison.ExtensionHotspotChanges
+Check-Ranking ($delta.Count -eq 1 -and $delta[0].BaselineDurationMs -eq 52.004 -and $delta[0].CurrentDurationMs -eq 92.004 -and
+    $delta[0].DurationDeltaMs -eq 40 -and $delta[0].DeltaMsPerMinute -eq 40) 'duplicate costs compared as totals'
+Check-Ranking ($null -eq $delta[0].CurrentCount -and $null -eq $delta[0].BaselineDominantFolder -and
+    $delta[0].BaselineRows -eq 2 -and $delta[0].CurrentRows -eq 2) 'partial counts and conflicting folder attribution withheld'
+[IO.File]::Copy((Get-ChildItem $compare -Filter '*.html').FullName,(Join-Path $OutputRoot 'ranks-compare.html'),$true)
+Export-MsDefenderDashboard -ReportPath $before,$after -OutputPath (Join-Path $OutputRoot 'ranks-redacted.html') -Redact -Force|Out-Null
 Write-Host "[PASS] $checks relative rankings, source distributions and scan context checks."

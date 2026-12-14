@@ -619,6 +619,7 @@ function Get-DefenderExtensionHotspots {
     $sourceOrdinal=0
     return @(
         foreach ($extensionEntry in $TopExtensions) {
+            if ($null -eq $extensionEntry) { continue }
             $sourceOrdinal++
             $rawExtension = Normalize-Extension (Get-Prop $extensionEntry 'Extension')
             if (-not $rawExtension) { continue }
@@ -876,7 +877,11 @@ function Get-DefenderRecommendationResult {
     }
 
     if ($topExtensions) {
+        $bySource=@{}
+        foreach ($entry in $extensionHotspots) { $bySource[$entry.SourceOrdinal]=$entry }
+        $sourceOrdinal=0
         foreach ($extensionEntry in $topExtensions) {
+            $sourceOrdinal++
             $ms = Get-DurationMs -RawTicks:$RawTicks $extensionEntry
             if ($ms -lt $MediumThresholdMs) { continue }
 
@@ -884,7 +889,7 @@ function Get-DefenderRecommendationResult {
             if ($ext -notmatch '^[a-z0-9][a-z0-9_+-]{0,63}$') { continue }
 
             $extensionDisplay = Format-ExtensionDisplay $ext
-            $hotspot = @($extensionHotspots | Where-Object { $_.RawExtension -eq $ext } | Select-Object -First 1)
+            $hotspot = @(if ($bySource.ContainsKey($sourceOrdinal)) { $bySource[$sourceOrdinal] })
             $risk = Get-ExtensionRisk -Extension $ext -RiskCatalog $riskCatalog
 
             if ($risk -eq 'BLOCKED') { continue }

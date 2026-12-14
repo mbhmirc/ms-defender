@@ -38,9 +38,9 @@
     const ranks=new Set(arr(report.LoadReplay?.Matches).map(hit=>hit.Rank));
     const generated=opts.generated===true&&ranks.size>0;
     const rows=generated?source.filter((r,i)=>ranks.has(i+1)):source;
-    const valid=rows.filter(r=>r.State==='Measured'&&number(r.DurationMs)!=null&&r.DurationMs>=0)
+    const valid=rows.filter(measuredScan)
       .map(row=>({row,start:scanTicks(row.OffsetMs),length:scanTicks(row.DurationMs)}));
-    const excluded=rows.filter(r=>r.State!=='Measured');
+    const excluded=rows.filter(r=>!measuredScan(r));
     const skipped=excluded.filter(r=>r.State==='Skipped').length;
     const recorded=intervalStats(valid);
     let start=0,end=scanTicks(p.SpanMs)||0;
