@@ -40,6 +40,7 @@
   }
   const configurations=new WeakMap();
   function deviceConfiguration(policy,spec) {
+    if(spec.RequiresModel&&policy?.AccessModel!==1)return;
     const owner=['Groups','Descriptors'].includes(spec.Part)?'Groups':'Rules';
     const reported=policy?.[owner+'Collected'],members=policy?.[spec.Part];
     if(!Array.isArray(members)||!Array.isArray(policy[owner])||reported===false||reported==null&&!policy[owner].length) return;

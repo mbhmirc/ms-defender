@@ -240,10 +240,15 @@ foreach($kind in 'Json','Html') {
 $module=Get-Module MSDefender
 $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved device policy' } $accessText
 foreach ($bad in 'order','mask','unknown','operation','entry','identity','parameter','condition','scope','falseMode','wrongType',
-    'extra','references','source','document','digest','descriptor','missing','group','empty','default','known','rows','property','action','badFlag','zero') {
+    'extra','references','source','document','digest','descriptor','missing','group','empty','default','known','rows','property','action','badFlag','zero','downgrade','badSid','orphan','kind','origin') {
     $old=ConvertFrom-Json -InputObject $accessText
     $v=$old.Endpoint.DeviceControlPolicy
     switch ($bad) {
+        downgrade { $v.PSObject.Properties.Remove('AccessModel');$v.Entries[1].AccessMask=4 }
+        badSid { $v.Entries[4].Sid='S-1-5-4294967296' }
+        orphan { $v.Sources[0].GroupCount=2 }
+        kind { $v.Conditions[0].Type='File' }
+        origin { $v.Sources[0].RuleDocument=$false }
         order { $v.Entries[1].Order=1 }
         mask { $v.Entries[1].AccessMask=4 }
         unknown { $v.Entries[1].UnknownBits=128 }
@@ -298,4 +303,59 @@ foreach ($unknown in $unknowns) {
     Confirm-Device ($model.Endpoint.DeviceControlPolicy.Unparsed -gt 0) 'unrecognised or ambiguous fields stay visible'
 }
 $null=Export-MsDefenderWorkbook -ReportPath $preview.JsonReport -OutputPath (Join-Path $root 'conditions.xlsx')
+foreach($extra in '<Rules/>','<Rules />','<PolicyGroups/>','<Groups></Groups>') {
+    [IO.File]::WriteAllText($accessLog,($access+[Environment]::NewLine+$extra))
+    $refused=$false
+    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$true}
+    Confirm-Device $refused 'contradictory empty snapshot rejected'
+}
+[IO.File]::WriteAllText($accessLog,('<Groups/>'+$access.Substring($access.IndexOf('<Rules>'))))
+$empty=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+$model=& $module {param($p) Read-DefenderReport $p} $empty.JsonReport
+Confirm-Device ($model.Endpoint.DeviceControlPolicy.GroupsCollected -and -not $model.Endpoint.DeviceControlPolicy.Groups.Count) 'real empty group document is distinguishable'
+$old=Get-Content $partial.JsonReport -Raw -Encoding utf8|ConvertFrom-Json
+$old.Endpoint.DeviceControlPolicy.GroupsCollected=$true
+$refused=$false
+try { $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved device policy' } ($old|ConvertTo-Json -Depth 20) }
+catch { $refused=$_.Exception.Message -like 'Invalid device policy*' }
+Confirm-Device $refused 'cannot invent missing group document'
+# Marker removal never downgrades a new policy graph. A legacy graph without
+# any of these additions still reopens and compares the shared fields.
+$legacy=ConvertFrom-Json -InputObject $accessText
+$d=$legacy.Endpoint.DeviceControlPolicy
+$d.PSObject.Properties.Remove('AccessModel')
+$d.PSObject.Properties.Remove('Conditions')
+foreach ($row in $d.Sources) {
+    foreach ($field in 'ReportedDefault','DefaultConflict','RuleDocument','GroupDocument','RuleCount','GroupCount') { $row.PSObject.Properties.Remove($field) }
+}
+foreach ($row in $d.Entries) {
+    foreach ($field in 'EntryKnown','ConditionCount','ConditionMode') { $row.PSObject.Properties.Remove($field) }
+}
+$legacy=& $module { param($text) ConvertFrom-DefenderReportJson $text 'legacy device policy' } ($legacy|ConvertTo-Json -Depth 20)
+$equivalent=& $module { param($a,$b) Get-DefenderConfigurationReview $a (Read-DefenderReport $b) } $legacy $preview.JsonReport
+Confirm-Device ($equivalent.Changes.Count -eq 0) 'legacy data lacks condition coverage without implying an entry change'
+$unknownRef=$access.Replace('<File MatchType="MatchAny"><GroupId>44444444-4444-4444-8444-444444444444','<File MatchType="MatchAny"><GroupId>55555555-5555-4555-8555-555555555555')
+[IO.File]::WriteAllText($accessLog,$unknownRef)
+$inconsistent=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+$old=& $module {param($p) Read-DefenderReport $p} $inconsistent.JsonReport
+$v=$old.Endpoint.DeviceControlPolicy
+Confirm-Device ($v.Unparsed -eq 1 -and -not $v.Entries[4].EntryKnown -and -not $v.Conditions[1].Supported) 'mismatched group type prevents projection'
+$v.Conditions[0].GroupIds[0]='12345678-4321-4321-8321-000000000001'
+$refused=$false
+try { $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved device policy' } ($old|ConvertTo-Json -Depth 20) }
+catch { $refused=$_.Exception.Message -like 'Invalid device policy*' }
+Confirm-Device $refused 'parameter references remain bound on incomplete entry'
+foreach ($invalid in 'S-1-5-4294967296','S-1-281474976710656-1','S-1-5-000000000000000000001','00000000-0000-0000-0000-000000000000') {
+    [IO.File]::WriteAllText($accessLog,$access.Replace('S-1-5-21-1-2-3-444',$invalid))
+    $inconsistent=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+    $old=& $module {param($p) Read-DefenderReport $p} $inconsistent.JsonReport
+    Confirm-Device (-not $old.Endpoint.DeviceControlPolicy.Entries[4].EntryKnown) 'invalid SID or object ID must remain unknown'
+}
+$dateName='2026-01-02T03:04:05.0010000Z'
+[IO.File]::WriteAllText($accessLog,$access.Replace('Lab*',$dateName).Replace('Example storage',$dateName))
+$dated=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+$old=& $module {param($p) Read-DefenderReport $p} $dated.JsonReport
+$v=$old.Endpoint.DeviceControlPolicy
+Confirm-Device ($v.Rules[0].Name -is [string] -and $v.Rules[0].Name -ceq $dateName -and
+    $v.Descriptors[5].Value -is [string] -and $v.Descriptors[5].Value -ceq $dateName) 'ISO-shaped names remain exact strings'
 Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

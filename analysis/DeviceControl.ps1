@@ -51,7 +51,7 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
         }
         if ($raw -match '<!DOCTYPE|<!ENTITY|&(?:amp;)?lt;(?:PolicyGroups|PolicyRules|Groups|Rules)\b') { throw 'Unsupported or ambiguous device policy encoding.' }
         $outside=[Text.StringBuilder]::new()
-        $pattern=[regex]'<(PolicyGroups|PolicyRules|Groups|Rules)(?=[\s>])'
+        $pattern=[regex]'<(PolicyGroups|PolicyRules|Groups|Rules)(?=[\s/>]|$)(\s*/>)?'
         $pos=0
         $seen=@{}
         $blocks=0
@@ -60,7 +60,8 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
             if (-not $match.Success) { break }
             $name=$match.Groups[1].Value
             $last='</'+$name+'>'
-            $end=$raw.IndexOf($last,$match.Index,[StringComparison]::Ordinal)
+            if ($match.Groups[2].Success) { $last=$match.Value;$end=$match.Index }
+            else { $end=$raw.IndexOf($last,$match.Index,[StringComparison]::Ordinal) }
             if ($end -lt 0 -or $end-$match.Index -gt 4MB -or ++$blocks -gt 100) { throw 'Incomplete or excessive device policy fragments.' }
             [void]$outside.Append($raw,$pos,($match.Index-$pos)).Append(' [policy XML] ')
             $pos=$end+$last.Length
@@ -93,6 +94,7 @@ function Read-DevicePolicySource([string]$Path,[string]$SourceFile,[string]$Sour
         SourceHash=$hash;DecodingLayers=$depth;Documents=$parts.Count
         ReportedDefault=if ($defaults.Count -eq 1 -and -not $ambiguousDefault) { $defaults[0] } else { $null }
         DefaultConflict=$ambiguousDefault
+        GroupDocument=$false;RuleDocument=$false;GroupCount=0;RuleCount=0
     }
     [pscustomobject]@{Source=$source;Parts=$parts.ToArray();Defaults=$defaults}
 }
@@ -155,6 +157,19 @@ function Test-DevicePolicyDescriptor([string]$Kind,[string]$Property,[string]$Va
     return $true
 }
 
+function Test-DeviceIdentity($Value) {
+    if ($Value -isnot [string]) {return $false}
+    if ($Value -match '\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z') {
+        return $Value -ne '00000000-0000-0000-0000-000000000000'
+    }
+    # SID authority is 48 bits. Each subauthority is 32 bits.
+    if ($Value -notmatch '\AS-1-(0|[1-9][0-9]{0,14})(?:-(?:0|[1-9][0-9]{0,9})){1,15}\z') {return $false}
+    $parts=$Value.Split('-')
+    if ([long]$parts[2] -gt 281474976710655L) {return $false}
+    for ($i=3;$i -lt $parts.Length;$i++) { if ([long]$parts[$i] -gt 4294967295L) {return $false} }
+    return $true
+}
+
 function Get-DeviceConditionMode($Node) {
     $mode=$Node.GetAttribute('MatchType')
     if (-not $Node.HasAttribute('MatchType') -and $Node.SelectNodes('*').Count -eq 1) {return 'MatchAny'}
@@ -186,8 +201,8 @@ function Read-DefenderDevicePolicy {
         $src=$data.Source
         foreach ($node in $data.Parts) {
             if ($node.LocalName -cnotin 'Groups','PolicyGroups','Group','PolicyRules','PolicyRule','Rules','Rule') { throw 'Expected Windows device control XML.' }
-            if ($node.LocalName -cin 'Groups','PolicyGroups','Group') { $groupsCollected=$true }
-            else { $rulesCollected=$true }
+            if ($node.LocalName -cin 'Groups','PolicyGroups','Group') { $groupsCollected=$true;$src.GroupDocument=$true }
+            else { $rulesCollected=$true;$src.RuleDocument=$true }
             $single=$node.LocalName -cin 'Group','PolicyRule','Rule'
             if (-not $single -and $node.SelectSingleNode('@*|text()[normalize-space()]')) {throw 'Unexpected policy container fields.'}
             $members=if ($single) { ,$node } else { $node.SelectNodes('*') }
@@ -196,9 +211,10 @@ function Read-DefenderDevicePolicy {
                 $name=Get-DevicePolicyField $member 'Name'
                 if ($member.LocalName -ceq 'Group' -and $node.LocalName -cnotin 'PolicyRules','Rules') {
                     if ($groupMap.ContainsKey($id)) { throw 'Duplicate device group identifier.' }
-                    $groupMap[$id]=$true
+                    $src.GroupCount++
                     $type=$member.GetAttribute('Type')
                     if (-not $type) { $type='Device' }
+                    $groupMap[$id]=$type
                     $mode=Get-DevicePolicyField $member 'MatchType'
                     $modeAttr=$member.GetAttribute('MatchType')
                     if ($mode -and $modeAttr -and $mode -ne $modeAttr) { throw 'Conflicting group match modes.' }
@@ -227,6 +243,7 @@ function Read-DefenderDevicePolicy {
                 if ($member.LocalName -cnotin 'PolicyRule','Rule' -or $node.LocalName -cin 'Groups','PolicyGroups') { throw 'Unexpected device policy element.' }
                 if ($ruleMap.ContainsKey($id)) { throw 'Duplicate device rule identifier.' }
                 $ruleMap[$id]=$true
+                $src.RuleCount++
                 $include=@(foreach ($g in $member.SelectNodes('IncludedIdList/GroupId')) { Get-DevicePolicyReference $g })
                 $exclude=@(foreach ($g in $member.SelectNodes('ExcludedIdList/GroupId')) { Get-DevicePolicyReference $g })
                 $scopeKnown=$include.Count -gt 0 -and $member.SelectNodes('IncludedIdList').Count -eq 1 -and $member.SelectNodes('ExcludedIdList').Count -le 1 -and
@@ -237,7 +254,6 @@ function Read-DefenderDevicePolicy {
                 foreach ($entry in $member.SelectNodes('Entry')) {
                     $key=Get-DevicePolicyId ($entry.GetAttribute('Id'))
                     if ($entryMap.ContainsKey($key)) { throw 'Duplicate policy entry identifier.' }
-                    $entryMap[$key]=$true
                     $action=Get-DevicePolicyField $entry Type
                     $mask=Get-DevicePolicyField $entry AccessMask
                     if ($mask -notmatch '^\d{1,10}$' -or [long]$mask -gt 4294967295L) { throw 'Invalid device access mask.' }
@@ -256,7 +272,7 @@ function Read-DefenderDevicePolicy {
                         ($action -ceq 'AuditAllowed' -and $options -notin '0','1','2') -or
                         ($action -ceq 'AuditDenied' -and $options -notin '0','1','2','3'))) { $known=$false }
                     foreach ($identity in $entry.SelectNodes('Sid|ComputerSid')) {
-                        if ($identity.InnerText.Trim() -notmatch '^(S-1-[0-9]+(?:-[0-9]+){1,15}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$') { $known=$false }
+                        if (-not (Test-DeviceIdentity $identity.InnerText.Trim())) { $known=$false }
                     }
                     $blocks=$entry.SelectNodes('Parameters')
                     $conditionMode=$null
@@ -267,7 +283,7 @@ function Read-DefenderDevicePolicy {
                         foreach ($part in $entry.SelectNodes('Parameters/*')) {
                             $kind=$part.LocalName
                             $connector=Get-DeviceConditionMode $part
-                            $ids=@(foreach ($g in $part.SelectNodes('GroupId')) { Get-DevicePolicyReference $g })
+                            $ids=@(foreach ($g in $part.SelectNodes('descendant-or-self::GroupId')) { Get-DevicePolicyReference $g })
                             $ok=$kind -cin 'File','PrintJob','Network','VPNConnection' -and $connector -and $ids.Count -gt 0 -and
                                 -not $part.SelectSingleNode('@*[name()!="MatchType"]|*[not(self::GroupId)]|text()[normalize-space()]')
                             if (-not $ok) { $known=$false }
@@ -289,6 +305,7 @@ function Read-DefenderDevicePolicy {
                         ParameterGroups=$refs;Restricted=[bool]($sid -or $computer -or $entry.SelectSingleNode('Parameters') -or $unknown)
                         SourceFile=$src.SourceFile;SourceHash=$src.SourceHash
                     })
+                    $entryMap[$key]=$entries[$entries.Count-1]
                 }
                 $allRefs=@($include)+@($exclude)+@($parameters)
                 foreach ($ref in $allRefs) { $referenced[$ref]=$true }
@@ -300,7 +317,22 @@ function Read-DefenderDevicePolicy {
         }
     }
     if (-not ($groups.Count+$rules.Count)) { throw 'No device control rules or groups found.' }
+    # Resolve kinds only after all XML documents have been collected.
+    foreach ($condition in $conditions) {
+        foreach ($ref in $condition.GroupIds) {
+            if ($groupMap.ContainsKey($ref) -and $groupMap[$ref] -cne $condition.Type) {
+                $condition.Supported=$false
+                $owner=$entryMap[$condition.EntryId]
+                if ($owner.EntryKnown) { $owner.EntryKnown=$false;$unparsed++ }
+            }
+        }
+    }
     foreach ($rule in $rules) {
+        foreach ($ref in ($rule.Included+$rule.Excluded)) {
+            if ($rule.ScopeKnown -and $groupMap.ContainsKey($ref) -and $groupMap[$ref] -cne 'Device') {
+                $rule.ScopeKnown=$false;$unparsed++
+            }
+        }
         $rule.Unresolved=@(($rule.Included+$rule.Excluded+$rule.Parameters) | Where-Object { -not $groupMap.ContainsKey($_) } | Sort-Object -Unique)
     }
     $defaults=@(@(foreach ($s in $sources) { $s.Defaults }) | Sort-Object -Unique)

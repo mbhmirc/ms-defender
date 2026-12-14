@@ -1,3 +1,25 @@
+# On PowerShell 7 before -DateKind, ConvertFrom-Json interprets even
+# network names as dates. Recover their literal strings from the original
+# JSON only when such a conversion occurred.
+function Restore-DevicePolicyText([string]$Text,[string]$Section,$Policy) {
+    $document=$null
+    try {
+        foreach ($part in 'Sources','Groups','Descriptors','Rules','Entries','Conditions') {
+            $rows=$Policy.$part
+            for ($i=0;$i -lt $rows.Count;$i++) {
+                foreach ($field in $rows[$i].PSObject.Properties) {
+                    if ($field.Value -isnot [datetime]) {continue}
+                    if (-not $document) {
+                        $document=[System.Text.Json.JsonDocument]::Parse($Text)
+                        $node=$document.RootElement.GetProperty($Section).GetProperty('DeviceControlPolicy')
+                    }
+                    $field.Value=$node.GetProperty($part)[$i].GetProperty($field.Name).GetString()
+                }
+            }
+        }
+    } finally { if ($document) { $document.Dispose() } }
+}
+
 # Saved policy graphs must preserve row relationships, order, masks and
 # source bindings before an interactive projection can rely on them.
 function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
@@ -31,11 +53,21 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
     $sources=@{}
     $default=$null
     $conflict=$false
+    $hasGroups=$false
+    $hasRules=$false
     foreach ($source in $Policy.Sources) {
         if ($source.SourceHash -isnot [string] -or $source.SourceHash -cnotmatch '\A[0-9A-F]{64}\z' -or
             $source.SourceFile -isnot [string] -or -not $source.SourceFile -or
             -not (Test-PolicyCount $source.Documents 2) -or -not $source.Documents -or
             -not (Test-PolicyCount $source.DecodingLayers 2) -or $source.DefaultConflict -isnot [bool]) {throw 'Invalid policy source.'}
+        if ($source.GroupDocument -isnot [bool] -or $source.RuleDocument -isnot [bool] -or
+            $source.Documents -ne ([int]$source.GroupDocument+[int]$source.RuleDocument) -or
+            -not (Test-PolicyCount $source.GroupCount) -or -not (Test-PolicyCount $source.RuleCount) -or
+            (-not $source.GroupDocument -and $source.GroupCount) -or (-not $source.RuleDocument -and $source.RuleCount) -or
+            @($Policy.Groups | Where-Object SourceHash -CEQ $source.SourceHash).Count -ne $source.GroupCount -or
+            @($Policy.Rules | Where-Object SourceHash -CEQ $source.SourceHash).Count -ne $source.RuleCount) {throw 'Inconsistent source coverage.'}
+        $hasGroups=$hasGroups -or $source.GroupDocument
+        $hasRules=$hasRules -or $source.RuleDocument
         $sources.Add($source.SourceHash,$source.SourceFile)
         if ($null -ne $source.ReportedDefault) {
             if ($source.DefaultConflict -or $source.ReportedDefault -isnot [string] -or
@@ -50,6 +82,7 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
         }
     }
     if (-not $FromArchive -and $Report.ReportMetadata.SourceSha256 -cne $Policy.Sources[0].SourceHash) {throw 'Invalid primary source.'}
+    if ($hasGroups -ne $Policy.GroupsCollected -or $hasRules -ne $Policy.RulesCollected) {throw 'Unexpected document coverage.'}
     if ($conflict) { $default=$null }
     if (-not [object]::Equals($default,$Policy.DefaultEnforcement)) {throw 'Contradictory defaults.'}
     $unparsed=[int]$conflict
@@ -85,6 +118,9 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
             ($r.ScopeKnown -and -not $r.Included.Count)) {throw 'Invalid rule.'}
         if (-not $r.ScopeKnown) { $unparsed++ }
         foreach ($list in 'Included','Excluded','Parameters','Unresolved') { Confirm-PolicyIds $r.$list }
+        foreach ($ref in ($r.Included+$r.Excluded)) {
+            if ($r.ScopeKnown -and $groups.ContainsKey($ref) -and $groups[$ref].Type -cne 'Device') {throw 'Invalid group type in rule scope.'}
+        }
         $absent=@(($r.Included+$r.Excluded+$r.Parameters) | Where-Object { -not $groups.ContainsKey($_) } | Sort-Object -Unique)
         if (($absent -join ',') -cne ($r.Unresolved -join ',')) {throw 'Unresolved groups differ.'}
         foreach ($ref in $absent) { $missing[$ref]=$true }
@@ -118,7 +154,7 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
                     if ($e.Options -isnot [string] -or $e.Options -notin $valid) {throw 'Unknown entry option.'}
                 }
                 foreach ($id in $e.Sid,$e.ComputerSid) {
-                    if ($null -ne $id -and ($id -isnot [string] -or $id -notmatch '\A(S-1-[0-9]+(?:-[0-9]+){1,15}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\z')) {throw 'Invalid identity.'}
+                    if ($null -ne $id -and -not (Test-DeviceIdentity $id)) {throw 'Invalid identity.'}
                 }
             } else { $unparsed++ }
             $entries.Add($e.EntryId,$e)
@@ -139,9 +175,12 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
                 $c.Order -ne $order -or $c.Supported -isnot [bool] -or ($e.EntryKnown -and -not $c.Supported) -or
                 ($c.Supported -and ($c.Type -cnotin 'Network','File','VPNConnection','PrintJob' -or
                 $c.MatchType -cnotin $modes -or -not $c.GroupIds.Count))) {throw 'Invalid parameter condition.'}
-            foreach ($ref in $c.GroupIds) { $conditions[$e.EntryId].Add($ref) }
+            foreach ($ref in $c.GroupIds) {
+                if ($c.Supported -and $groups.ContainsKey($ref) -and $groups[$ref].Type -cne $c.Type) {throw 'Invalid parameter group type.'}
+                $conditions[$e.EntryId].Add($ref)
+            }
         }
-        if ($e.EntryKnown -and ($e.ParameterGroups -join ',') -cne ($conditions[$e.EntryId] -join ',')) {throw 'Entry conditions differ.'}
+        if (($e.ParameterGroups -join ',') -cne ($conditions[$e.EntryId] -join ',')) {throw 'Entry conditions differ.'}
     }
     if ($index -ne $Policy.Conditions.Count) {throw 'Unexpected condition count.'}
 }

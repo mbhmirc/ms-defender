@@ -56,6 +56,7 @@ function Get-ConfigurationSource($Item,[string]$Area) {
 # A single rules file says nothing about group presence. A descriptor can
 # legitimately have multiple values. Compare members by ID, never by file order.
 function Get-DeviceConfigurationRows($Policy,$Section) {
+    if ((Get-Prop $Section RequiresModel) -and (Get-Prop $Policy AccessModel) -ne 1) {return}
     $part=$Section.Part
     $owner=if ($part -in 'Groups','Descriptors') {'Groups'} else {'Rules'}
     $collected=Get-Prop $Policy ($owner+'Collected')

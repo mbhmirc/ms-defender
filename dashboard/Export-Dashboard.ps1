@@ -33,10 +33,26 @@ function ConvertFrom-DefenderReportJson {
     }
     foreach ($section in 'Endpoint','CABIntelligence') {
         $device=Get-Prop (Get-Prop $report $section) DeviceControlPolicy
-        if ($device -and $device.PSObject.Properties['AccessModel']) {
+        if (-not $device) {continue}
+        $current=$device.PSObject.Properties['AccessModel'] -or $device.PSObject.Properties['Conditions']
+        if (-not $current) {
+            foreach ($list in 'Entries','Sources') {
+                foreach ($row in (Get-Prop $device $list)) {
+                    if ($row -and ($row.PSObject.Properties.Name -match '^(EntryKnown|ConditionCount|ConditionMode|ReportedDefault|DefaultConflict|GroupDocument|RuleDocument|GroupCount|RuleCount)$')) {
+                        $current=$true;break
+                    }
+                }
+            }
+        }
+        if ($current) {
             . (Join-Path $PSScriptRoot '../analysis/DeviceControl.ps1')
             . (Join-Path $PSScriptRoot '../analysis/DevicePolicyValidation.ps1')
-            try { Assert-DevicePolicyEvidence $device $report ($section -eq 'CABIntelligence') }
+            try {
+                if (-not $options.ContainsKey('DateKind') -and $PSVersionTable.PSVersion.Major -ge 7) {
+                    Restore-DevicePolicyText $text $section $device
+                }
+                Assert-DevicePolicyEvidence $device $report ($section -eq 'CABIntelligence')
+            }
             catch { throw "Invalid device policy. $($_.Exception.Message)" }
         }
     }
