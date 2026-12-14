@@ -200,6 +200,9 @@ foreach ($alter in @(
     {$sample.ScanProfile.Rows[1].Target='C:\Other\beta.dat'},
     {$sample.ScanProfile.Rows[1].Process='C:\Other\Builder.exe'},
     {$sample.ScanProfile.Rows[1].State='Skipped'},
+    {$sample.TopScanContexts[0].SkipReason='Excluded'},
+    {$sample.TopScanContexts[0] | Add-Member NoteProperty ScanState 'Skipped'},
+    {$sample.ScanProfile.Rows[0].Skip='Optimization'},
     {$sample.TopScanContexts[0].StartUnixMs++},
     {$sample.TopScanContexts[0].DurationMs+=0.01;$sample.LoadEvidence.Matches[0].DurationMs+=0.01},
     {$sample.LoadReplay.Matches[1].OffsetMs+=1},
@@ -224,6 +227,22 @@ $sample.ScanProfile.ReportedTotal=12
 $sample.ScanProfile.ReportedSkipped=5
 $partial=Get-ValidationCapture $sample 'Mixed' $false
 Check-Window ($partial.Coverage -eq 'Partial') 'known partial sample with consistent totals'
+foreach ($fallback in 'ProcessImage','ProcessName') {
+    $sample=New-SampleCapture
+    $row=$sample.TopScanContexts[0]
+    $row.ProcessPath=$null
+    $row|Add-Member NoteProperty $fallback 'Builder.exe'
+    $row.ScanType='n/a'
+    $sample.ScanProfile.Rows[0].Process='Builder.exe'
+    $sample.ScanProfile.Rows[0].Type=''
+    $aligned=Get-ValidationCapture $sample 'Mixed' $false
+    Check-Window ($aligned.Ranked -eq 2) "$fallback and an unreported type refer to the same observation"
+    $row.ProcessPath='C:\Tools\Builder.exe'
+    Expect-Rejected { Get-ValidationCapture $sample 'Mixed' $false } 'full process path cannot be replaced by an image'
+    $row.ProcessPath=$null
+    $sample.ScanProfile.Rows[0].Type='Real-time'
+    Expect-Rejected { Get-ValidationCapture $sample 'Mixed' $false } 'a missing type cannot match an explicit type'
+}
 $sample=New-SampleCapture
 $sample.ScanProfile.Rows[0].DurationMs=17.025
 $sample.LoadReplay.Matches[0].DurationMs=17.025

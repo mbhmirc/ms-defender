@@ -174,6 +174,14 @@ function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
 # Match records by identity, not position. A deeper replay can reorder ties.
 # Ranked starts use a whole millisecond epoch. ETL offsets and new audit
 # durations retain 100 ns precision. Historical audits used two decimals.
+function Get-ValidationScanKey([string]$Target,[string]$Process,[string]$Type,[string]$Skip,[long]$Started) {
+    if ($Type -in 'Skipped','SkippedScan','ScanSkipped' -or $Skip -notin '0','None','Not skipped','NotSkipped') {
+        throw 'A ranked workload match needs an explicit measured disposition.'
+    }
+    if ($Type -eq 'n/a') { $Type='' }
+    @($Target,$Process,$Type,$Started) -join [char]0
+}
+
 function Assert-ValidationRankCoverage($Report) {
     $profile=$Report.ScanProfile
     $generated=$Report.LoadEvidence
@@ -198,7 +206,19 @@ function Assert-ValidationRankCoverage($Report) {
             [long]$original.StartUnixMs-[long]$Report.ReportMetadata.RecordingStartUnixMs -ne $match.OffsetMs) {
             throw 'A generated scan disagrees with its ranked audit row.'
         }
-        $key=@($original.TargetPath,$original.ProcessPath,$original.ScanType,$original.StartUnixMs) -join [char]0
+        if ($original.PSObject.Properties['ScanState'] -and $original.ScanState -ne 'Measured') {
+            throw 'Unexpected scan state for an audit match.'
+        }
+        # The trace reader prefers a reported path and only then falls back
+        # to an image or a process name. Never shorten an available path.
+        $identity=$null
+        foreach ($candidate in 'ProcessPath','ProcessImage','ProcessName') {
+            if ($original.PSObject.Properties[$candidate] -and $original.$candidate) {
+                $identity=$original.$candidate
+                break
+            }
+        }
+        $key=Get-ValidationScanKey $original.TargetPath $identity $original.ScanType $original.SkipReason $original.StartUnixMs
         if (-not $required.ContainsKey($key)) { $required[$key]=[Collections.Generic.List[long]]::new() }
         $required[$key].Add([long][math]::Round(10000.0*$original.DurationMs))
     }
@@ -219,7 +239,7 @@ function Assert-ValidationRankCoverage($Report) {
         if ($hit.Helper) { $helpers++ }
         $startTicks=[long][math]::Round($row.OffsetMs*10000.0)+[long]$profile.StartRemainderTicks
         $started=[long]$profile.StartUnixMs+[long][math]::Floor($startTicks/10000.0)
-        $key=@($row.Target,$row.Process,$row.Type,$started) -join [char]0
+        $key=Get-ValidationScanKey $row.Target $row.Process $row.Type $row.Skip $started
         if (-not $required.ContainsKey($key)) {continue}
         $durations=$required[$key]
         $ticks=[long][math]::Round(10000.0*$row.DurationMs)
