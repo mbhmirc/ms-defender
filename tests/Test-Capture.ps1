@@ -58,9 +58,8 @@ $summary=if (Test-Path -LiteralPath $summaryFile) { [IO.File]::ReadAllText($summ
 if ($global:LASTEXITCODE -or ($summary -and $summary.ExitCode)) {
     $phase = Get-Content -LiteralPath $log | Select-String '^\|\s+(\d+\w?) - ' | Select-Object -Last 1
     $name = if ($phase) { $phase.Matches[0].Groups[1].Value } else { 'unknown' }
-    $outcome=if (Get-ChildItem -LiteralPath $dir -Filter '*.etl' -File) { 'ETL present' } else { 'no ETL' }
-    $code=if ($summary) { $summary.ExitCode } else { $global:LASTEXITCODE }
-    throw "Audit failed in phase $name with exit code $code ($outcome). Raw evidence kept local."
+    $code=if ($summary -and $summary.ExitCode) { $summary.ExitCode } else { $global:LASTEXITCODE }
+    throw "Audit failed in phase $name with exit code $code. Raw evidence kept local."
 }
 
 $reports = @(Get-ChildItem -LiteralPath $dir -Filter 'DefenderPerf_*.json' | Where-Object Name -NotLike '*.ai-export.json')
@@ -89,7 +88,8 @@ if ($summary.ExitCode -or $summary.JsonReport -ne $reports[0].FullName -or $summ
 }
 $rankedScans = @($rows | Where-Object Category -EQ 'Scan')
 if ($rankedScans.Count) {
-    $raw = Get-MpPerformanceReport -Path $meta.RecordingFile -TopScans 100 -Raw -ErrorAction Stop
+    . (Join-Path $root 'defender-report-lib.ps1')
+    $raw = Get-DefenderNativeReport @{Path=$meta.RecordingFile;TopScans=100;Raw=$true}
     $expectedMs = [TimeSpan]::FromTicks([long]$raw.TopScans[0].Duration).TotalMilliseconds
     if ([Math]::Abs($rankedScans[0].DurationMs - $expectedMs) -gt 0.001) {
         throw 'Reported scan time did not match the independent ETL replay.'

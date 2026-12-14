@@ -77,15 +77,15 @@ function Read-DefenderRecording {
     $params=@{
         Path=$file.FullName;TopFiles=$TopN;TopProcesses=$TopN;TopExtensions=$TopN;TopScans=$ScanLimit
         TopScansPerFile=$Nested;TopScansPerProcess=$Nested;TopScansPerExtension=$Nested
-        MinDuration="$($MinDurationMs)ms";Raw=$true;ErrorAction='Stop'
+        MinDuration="$($MinDurationMs)ms";Raw=$true
     }
     foreach ($k in 'TopPaths','TopFilesPerPath','TopProcessesPerFile') {
         if ($cmd.Parameters.ContainsKey($k)) { $params[$k]=if ($k -eq 'TopPaths') { $TopN } else { $Nested } }
     }
     if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
-    $raw=Get-MpPerformanceReport @params
-    if (-not $raw) { throw 'Defender returned no report for this trace.' }
+    $raw=Get-DefenderNativeReport $params
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit
+    $report.ReportMetadata | Add-Member NoteProperty DuplicateStartWarnings $raw.DuplicateStartWarnings
     $report.SourceInfo | Add-Member NoteProperty Format 'ETL'
     $report.SourceInfo | Add-Member NoteProperty Sha256 (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
     if ($report.SourceInfo.Sha256 -ne $digest) { throw 'Recording changed during replay.' }

@@ -225,6 +225,23 @@ $sample.ScanProfile.ReportedSkipped=5
 $partial=Get-ValidationCapture $sample 'Mixed' $false
 Check-Window ($partial.Coverage -eq 'Partial') 'known partial sample with consistent totals'
 $sample=New-SampleCapture
+$sample.ScanProfile.Rows[0].DurationMs=17.025
+$sample.LoadReplay.Matches[0].DurationMs=17.025
+$midpoint=Get-ValidationCapture $sample 'Mixed' $false
+Check-Window ($midpoint.Ranked -eq 2) 'legacy midpoint remains valid across .NET runtimes'
+$sample.ScanProfile.Rows[0].DurationMs=17.0251
+$sample.LoadReplay.Matches[0].DurationMs=17.0251
+Expect-Rejected { Get-ValidationCapture $sample 'Mixed' $false } 'legacy rounding tolerance stops at fifty ticks'
+$sample=New-SampleCapture
+$sample.ReportMetadata|Add-Member NoteProperty RankedDurationDecimals 4
+Expect-Rejected { Get-ValidationCapture $sample 'Mixed' $false } 'tick-precise rows disallow older rounding'
+foreach ($i in 0..1) {
+    $sample.TopScanContexts[$i].DurationMs=17.0187
+    $sample.LoadEvidence.Matches[$i].DurationMs=17.0187
+}
+$sample.ReportMetadata|Add-Member NoteProperty ReplayDuplicateStartWarnings 1
+$strict=Get-ValidationCapture $sample 'Mixed' $false
+Check-Window ($strict.Coverage -match 'duplicate start') 'reader warnings follow a capture into the summary'
 $sample.LoadEvidence.CustomScan=$true
 $custom=Get-ValidationCapture $sample 'Mixed' $true
 Check-Window ($custom.CustomScan -and $null -eq $custom.ScanElapsedMs) 'custom workload alone gives no completion'

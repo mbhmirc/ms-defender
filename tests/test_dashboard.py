@@ -505,6 +505,7 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("No timed scan intervals")
     expect(page.get_by_role("button", name="Apply interval")).to_have_count(0)
     page.goto((root / "linked.html").as_uri())
+    expect(page.locator("main")).to_contain_text("Defender dropped duplicate start events")
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     expect(timing).to_contain_text("4 measured")
     linked = page.get_by_role("region", name="Aligned counters")

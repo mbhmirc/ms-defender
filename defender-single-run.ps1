@@ -240,9 +240,9 @@ try {
         $defenderParams['NoOpenReport'] = $true
     }
 
-    $LASTEXITCODE = 0
+    $global:LASTEXITCODE = 0
     & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
-    $exitCode = $LASTEXITCODE
+    $exitCode = $global:LASTEXITCODE
 }
 catch {
     $scriptError = $_.ToString()
@@ -278,6 +278,11 @@ $result = [ordered]@{
     Error               = $scriptError
 }
 
+if (-not $exitCode -and -not $result.JsonReport) {
+    $result.Error = 'Audit completed without a fresh JSON report.'
+    $exitCode = 1
+    $result.ExitCode = $exitCode
+}
 $result | ConvertTo-Json -Depth 8 | Out-File -FilePath $summaryFile -Force
 Write-Stage -Stage 'DONE' -Message "Summary written: $summaryFile" -Color Green
 

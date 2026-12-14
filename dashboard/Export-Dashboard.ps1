@@ -51,7 +51,7 @@ function ConvertTo-RedactedReport {
         ComputerName = Get-ReportAlias $Aliases 'Host' (Get-Prop $source 'ComputerName')
         GeneratedAt  = "Run $Index"
     }
-    foreach ($key in 'RecordDuration','TopN','MinDurationMs','HighThresholdMs','MediumThresholdMs') {
+    foreach ($key in 'RecordDuration','TopN','MinDurationMs','HighThresholdMs','MediumThresholdMs','DuplicateStartWarnings','ReplayDuplicateStartWarnings') {
         $metadata[$key] = Get-ReportNumber (Get-Prop $source $key)
     }
     foreach ($key in 'Demo','SyntheticWorkload','RealTimeProtection') {

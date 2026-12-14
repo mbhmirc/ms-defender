@@ -72,6 +72,10 @@ function Join-MsDefenderTrace {
             $l=$old[$i]
             $r=$new[$i]
             foreach ($key in 'StartUnixMs','DurationMs','TargetPath','ProcessPath','ScanType','SkipReason') {
+                if ($key -eq 'DurationMs' -and $null -eq (Get-Prop $a RankedDurationDecimals) -and
+                    $null -ne (Get-ReportNumber $r.DurationMs) -and $null -ne (Get-ReportNumber $l.DurationMs) -and
+                    $l.DurationMs -eq [math]::Round([double]$l.DurationMs,2) -and
+                    [math]::Abs([long][math]::Round(10000.0*$l.DurationMs)-[long][math]::Round(10000.0*$r.DurationMs)) -le 50) { continue }
                 if ($l.$key -cne $r.$key) { throw "Ranked scan mismatch at rank $($i+1)." }
             }
             if ($l.TargetPath -and (Get-ReportNumber $l.StartUnixMs) -gt 0 -and
@@ -119,6 +123,7 @@ function Join-MsDefenderTrace {
         $audit | Add-Member NoteProperty ResourceActivity $review.Activity
     }
     $a.Kind='Investigation'
+    $a | Add-Member NoteProperty ReplayDuplicateStartWarnings (Get-ReportNumber (Get-Prop $b DuplicateStartWarnings)) -Force
     $audit | Add-Member NoteProperty TraceLink $link -Force
     $audit | Add-Member NoteProperty ScanProfile $p -Force
     Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation'

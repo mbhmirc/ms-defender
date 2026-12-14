@@ -1195,17 +1195,12 @@ Write-Info "Minimum scan duration: $MinDurationMs ms. Top items per category: $T
 try {
     $optionalReportFields=@{}
     if ((Get-Command Get-MpPerformanceReport).Parameters.ContainsKey('Overview')) { $optionalReportFields.Overview=$true }
-    $perfReport = Get-MpPerformanceReport @optionalReportFields -Path $etlFile `
-        -TopFiles $TopN `
-        -TopScansPerFile 3 `
-        -TopProcesses $TopN `
-        -TopScansPerProcess 3 `
-        -TopExtensions $TopN `
-        -TopScansPerExtension 3 `
-        -TopScans $TopN `
-        -MinDuration "${MinDurationMs}ms" `
-        -Raw -ErrorAction Stop
-    if ($null -eq $perfReport) { throw 'Defender returned no report.' }
+    $optionalReportFields += @{
+        Path=$etlFile;TopFiles=$TopN;TopScansPerFile=3;TopProcesses=$TopN;TopScansPerProcess=3
+        TopExtensions=$TopN;TopScansPerExtension=3;TopScans=$TopN
+        MinDuration="$($MinDurationMs)ms";Raw=$true
+    }
+    $perfReport = Get-DefenderNativeReport $optionalReportFields
     Write-OK "Performance report generated (with -Raw for clean JSON)"
 }
 catch {
@@ -1254,6 +1249,8 @@ $jsonData = [ordered]@{
         OSVersion          = [System.Environment]::OSVersion.VersionString
         RecordingFile      = $etlFile
         RecordingSha256    = Get-FileSha256Hex $etlFile
+        DuplicateStartWarnings = $perfReport.DuplicateStartWarnings
+        RankedDurationDecimals = 4
         RecordDuration     = $RecordingSeconds
         RecordingStartedAt = $traceStartedAt.ToString('yyyy-MM-dd HH:mm:ss')
         TranscriptLog      = $script:transcriptFile

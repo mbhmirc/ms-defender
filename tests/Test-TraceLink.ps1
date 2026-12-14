@@ -27,6 +27,7 @@ $raw=[pscustomobject]@{
 }
 $replay=& $module { param($r) ConvertFrom-DefenderTrace $r 'Laboratory' 2 4 0 'saved.etl' 50000 } $raw
 $replay.SourceInfo | Add-Member NoteProperty Format 'ETL'
+$replay.ReportMetadata | Add-Member NoteProperty DuplicateStartWarnings 1
 $replay.SourceInfo | Add-Member NoteProperty Sha256 ('a'*64)
 $audit=[pscustomobject]@{
     ReportMetadata=[pscustomobject]@{Kind='Audit';ComputerName='Laboratory';Demo=$true;SyntheticWorkload=$true;RealTimeProtection=$true
@@ -60,6 +61,7 @@ $hash=(Get-FileHash -LiteralPath $a).Hash
 $result=Join-MsDefenderTrace -AuditPath $a -ReplayPath $b -OutputPath $dir
 $paired=Get-Content -Raw -LiteralPath $result.JsonReport -Encoding UTF8 | ConvertFrom-Json
 $link=$paired.TraceLink
+Confirm-Link ($paired.ReportMetadata.ReplayDuplicateStartWarnings -eq 1) 'do not hide a reader warning on join'
 Confirm-Link ($link.Method -eq 'Recording SHA-256' -and $link.AuditSha256 -eq $hash -and $link.ReplaySha256 -eq (Get-FileHash -LiteralPath $b).Hash) 'identity by digest on both inputs'
 Confirm-Link ($link.RequestedStartMs -eq -100 -and $link.RequestedEndMs -eq 1900 -and $link.TraceSpanMs -eq 3000) 'distinct trace and requested windows'
 Confirm-Link ($link.SamplesInTrace -eq 4 -and $link.SamplesOutside -eq 1 -and $link.WorkloadStartMs -eq 600 -and $link.WorkloadEndMs -eq 1600) 'generator and counter clocks'
@@ -97,6 +99,17 @@ Reject-Link 'MatchLegacyScans'
 $result=Join-MsDefenderTrace -AuditPath $a -ReplayPath $b -OutputPath $dir -MatchLegacyScans
 $link=(Get-Content -Raw -LiteralPath $result.JsonReport -Encoding UTF8 | ConvertFrom-Json).TraceLink
 Confirm-Link ($link.Method -eq 'Ranked scan match' -and $link.MatchedRanks -eq 4) 'legacy evidence is labelled distinctly'
+# Separate the historical audit from the current replay before changing precision.
+$audit.TopScanContexts=@($replay.TopScanContexts | ForEach-Object { $_.PSObject.Copy() })
+$replay.TopScanContexts[0].DurationMs=500.0012
+Save-Inputs
+$legacy=Join-MsDefenderTrace -AuditPath $a -ReplayPath $b -OutputPath $dir -MatchLegacyScans
+Confirm-Link ([IO.File]::Exists($legacy.JsonReport)) 'legacy 0.01 ms duration rounded from a precise trace'
+$audit.ReportMetadata | Add-Member NoteProperty RankedDurationDecimals 4
+Save-Inputs
+Reject-Link 'rank' -Legacy
+$audit.ReportMetadata.PSObject.Properties.Remove('RankedDurationDecimals')
+$replay.TopScanContexts[0].DurationMs=500
 $audit.ReportMetadata.RecordingFile='old.etl'
 Save-Inputs
 Reject-Link 'file name' -Legacy

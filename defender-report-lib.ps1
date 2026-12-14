@@ -8,6 +8,46 @@ function Get-Prop($Object, [string]$Name) {
     return $null
 }
 
+function Get-DefenderNativeReport {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Options)
+    # The Windows provider invokes a native reader. On Windows PowerShell,
+    # redirecting an audit to a log turns even its stderr warnings into errors.
+    # Inspect the full stream and fail closed on every unrecognised diagnostic.
+    $previous=Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+    $old=if ($previous) { $previous.Value }
+    try {
+        $global:LASTEXITCODE=0
+        $items=@(Get-MpPerformanceReport @Options -ErrorAction Continue 2>&1)
+        $code=$global:LASTEXITCODE
+    } finally {
+        if ($previous) { $global:LASTEXITCODE=$old }
+        else { Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+    $duplicates=0
+    $report=$null
+    foreach ($item in $items) {
+        if ($item -is [Management.Automation.ErrorRecord]) {
+            if ($item.FullyQualifiedErrorId -in 'NativeCommandError','NativeCommandErrorMessage' -and
+                $item.Exception -is [Management.Automation.RemoteException] -and
+                $item.Exception.Message.Trim() -ceq 'warning: duplicate start event with same key dropped') {
+                $duplicates++
+                continue
+            }
+            throw $item
+        }
+        if ($null -ne $report -or $null -eq $item -or $item.TopScans -isnot [array]) {
+            throw 'Unexpected output from Defender performance reader.'
+        }
+        $report=$item
+    }
+    if ($code -ne 0) { throw "Defender performance reader exited with code $code." }
+    if (-not $report -or ($duplicates -and -not $report.TopScans.Count)) { throw 'No usable Defender performance report.' }
+    if ($duplicates) { Write-Warning "Defender dropped duplicate start events. Warning count $duplicates. Reported scan coverage may be incomplete." }
+    $report | Add-Member NoteProperty DuplicateStartWarnings $duplicates
+    $report
+}
+
 function Get-DefenderMedian([double[]]$Values) {
     $sorted=@($Values | Sort-Object)
     if (-not $sorted.Count) { return $null }
@@ -491,7 +531,7 @@ function Get-DefenderTopScanContexts {
             }
             [PSCustomObject]@{
                 EstimatedImpact  = Get-ImpactLevel -DurationMs $durationMs -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
-                DurationMs       = [math]::Round($durationMs, 2)
+                DurationMs       = [math]::Round($durationMs, 4)
                 Duration         = Format-Duration $durationMs
                 StartUnixMs      = $(try {
                     $rawStart=Get-Prop $scan 'StartTime'

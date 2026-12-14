@@ -172,8 +172,8 @@ function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
 }
 
 # Match records by identity, not position. A deeper replay can reorder ties.
-# The audit displays time to hundredths of a millisecond and uses a whole
-# millisecond epoch. The ETL rows retain 100 ns offsets and durations.
+# Ranked starts use a whole millisecond epoch. ETL offsets and new audit
+# durations retain 100 ns precision. Historical audits used two decimals.
 function Assert-ValidationRankCoverage($Report) {
     $profile=$Report.ScanProfile
     $generated=$Report.LoadEvidence
@@ -184,6 +184,8 @@ function Assert-ValidationRankCoverage($Report) {
         $null -eq $profile.StartRemainderTicks -or $profile.StartRemainderTicks -notmatch '\A\d{1,4}\z') {
         throw 'Missing ranked or replay rows, a nonzero filter or an incomplete trace clock.'
     }
+    $precise=$Report.ReportMetadata.PSObject.Properties['RankedDurationDecimals']
+    if ($precise -and $precise.Value -ne 4) { throw 'Invalid precision for ranked scans.' }
     $required=@{}
     $rankedIds=[Collections.Generic.HashSet[int]]::new()
     foreach ($match in $generated.Matches) {
@@ -221,9 +223,11 @@ function Assert-ValidationRankCoverage($Report) {
         if (-not $required.ContainsKey($key)) {continue}
         $durations=$required[$key]
         $ticks=[long][math]::Round(10000.0*$row.DurationMs)
-        # Half of one audit rounding unit. Consume each ranked observation once.
+        # At a legacy rounding midpoint the two .NET runtimes may disagree
+        # on the last digit. Only allow half a unit for those older reports.
         for ($i=0;$i -lt $durations.Count;$i++) {
-            if ([math]::Abs($ticks-$durations[$i]) -le 50) {
+            if ($ticks -eq $durations[$i] -or (-not $precise -and ($durations[$i] % 100) -eq 0 -and
+                [math]::Abs($ticks-$durations[$i]) -le 50)) {
                 $durations.RemoveAt($i)
                 if (-not $durations.Count) { $required.Remove($key) }
                 break
@@ -269,12 +273,19 @@ function Get-ValidationCapture($Report,[string]$Mode,[bool]$Custom) {
         throw 'The scan sample or replay counts disagree.'
     }
     Assert-ValidationRankCoverage $Report
+    $coverage=$profile.Coverage
+    foreach ($field in 'DuplicateStartWarnings','ReplayDuplicateStartWarnings') {
+        if ($meta.PSObject.Properties[$field] -and $meta.$field -gt 0) {
+            $coverage+=' (duplicate start events dropped)'
+            break
+        }
+    }
     [pscustomobject]@{
         Mode=$Mode;CustomScan=$Custom;ScanElapsedMs=$null;Seconds=$meta.RecordDuration
         Generated=$generated.Files;Children=$generated.Children;OverlapMs=$generated.OverlapMs;Cleaned=$generated.CleanupVerified
         Ranked=$generated.MatchedCount;RankLimit=$generated.Examined;Replayed=$replay.MatchedCount
         Distinct=$replay.DistinctFiles;HelperScans=$replay.HelperScans
-        Measurements=$profile.Measured;Skipped=$profile.Skipped;Unknown=$profile.Unknown;Coverage=$profile.Coverage
+        Measurements=$profile.Measured;Skipped=$profile.Skipped;Unknown=$profile.Unknown;Coverage=$coverage
         TotalMs=$profile.TotalMs;BusyMs=$profile.BusyMs;P95Ms=$profile.P95Ms;PeakParallel=$profile.PeakParallel
         CounterSamples=$link.SamplesInTrace;RecordingSha256=$link.RecordingSha256
     }

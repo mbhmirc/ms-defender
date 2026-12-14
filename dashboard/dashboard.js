@@ -302,6 +302,8 @@
     const heading=el('div','heading',el('div','',el('h1','',titles[view]),meta));
     if(view==='overview'&&(!m.Redacted||reports.length>1)) heading.append(button('Compare runs',()=>go('compare'),'primary','compare'));
     main.replaceChildren(heading);
+    if(number(m.DuplicateStartWarnings)>0||number(m.ReplayDuplicateStartWarnings)>0)
+      main.append(notice('Defender dropped duplicate start events while reading this trace. Reported scan coverage may be incomplete.','warn'));
     if(!m.Redacted && arr(report.Reviews).length) {
       const entries=arr(report.Reviews).slice().reverse();
       const last=entries[0],due=Date.parse(text(last.ReviewByUtc).replace(' ','T'));
