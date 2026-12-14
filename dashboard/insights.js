@@ -451,12 +451,13 @@
         group('Matching files',...list.map(row=>el('div','event-step',icon('open'),el('div','',
           button(text(row.File),()=>showMember(row,cab),'link'),hint(text(row.Parser)+' · '+text(row.Status))))),
           hint(list.length?'Showing '+fmt(list.length)+' of '+fmt(option.RelatedCount)+' matching names. Select a member for its digest and observations.':'No file links in this result.')),
-        hint('Related files are matched by name. Their presence does not establish that the collection succeeded.'));
+        hint('File links use known names and, for connectivity logs, recorded checks. A file alone cannot prove that collection succeeded.'));
     }
     if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
       openCol('Option','Option',showOption),col('Purpose','Scenario'),
       col('Coverage','Coverage',v=>tag(text(v),v==='Processed'?'ok':v==='Context only'?'info':'warn')),col('Related files','Evidence')],
       {filters:[['Option coverage',r=>r.Coverage]],sub:'Select an option to inspect matching files. The command log records requested collection. Processed means a reader handled the evidence.'}));
+    showAnalyzerConnectivity(s.Connectivity);
     if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
       col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
       {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));

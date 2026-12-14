@@ -125,6 +125,7 @@ def exercise(page, demo, tmp):
         ({"CABIntelligence": {"Settings": ["unexpected"]}}, "CABIntelligence.Settings"),
         ({"ResourceSamples": [{"AtMs": 0, "Top": [5]}]}, "ResourceSamples.Top"),
         ({"ResourceActivity": {"PeakAtMs": 9e15}}, "ResourceActivity.PeakAtMs"),
+        ({"SupportBundle": {"Connectivity": {"Attempts": [None]}}}, "Connectivity.Attempts"),
         ({"ReportMetadata": []}, "full DefenderPerf"),
         ({"SupportBundle": {"Files": [{"Bytes": {"toString": None}}]}}, "No files were added"),
     ]:
@@ -828,6 +829,38 @@ def insights(page, root):
     expect(page.locator("dialog")).to_contain_text("00000000-0000-0000-0000-000000000001 (2)")
     expect(page.locator("dialog")).not_to_contain_text("private-token")
     page.keyboard.press("Escape")
+    page.goto((root / "analyzer-connectivity.html").as_uri())
+    targets = page.get_by_role("table", name="Recorded connectivity tests")
+    expect(targets.locator("tbody tr")).to_have_count(5)
+    expect(targets).to_contain_text("No methods")
+    expect(targets).to_contain_text("Failures only")
+    expect(page.locator("main")).to_contain_text("2 of 5 tests")
+    expect(page.locator("main")).not_to_contain_text("secret-test")
+    page.get_by_label("Test contexts", exact=True).select_option("System")
+    expect(targets.locator("tbody tr")).to_have_count(3)
+    targets.locator("tbody tr").filter(has_text="200 recorded").get_by_role("button").click()
+    for evidence in ("WPAD", "407", "0x80072ee2", "MDEClientAnalyzer.txt", "Root reported"):
+        expect(page.locator("dialog")).to_contain_text(evidence)
+    expect(page.locator("dialog")).not_to_contain_text("Failed · 403")
+    page.keyboard.press("Escape")
+    responses = page.get_by_role("table", name="Proxy method results")
+    page.get_by_label("Method outcomes", exact=True).select_option("Failed")
+    expect(responses.locator("tbody tr")).to_have_count(6)
+    with page.expect_download() as info:
+        page.locator(".panel").filter(has=responses).get_by_text("CSV", exact=True).click()
+    csv_text = info.value.path().read_text(encoding="utf-8-sig")
+    assert len(list(csv.reader(csv_text.splitlines()))) == 7
+    assert "0x80072ee2" in csv_text and not re.search(r"https?://|secret-test|private-|user:pass", csv_text)
+    certificates = page.get_by_role("table", name="Certificate observations")
+    expect(certificates.locator("tbody tr")).to_have_count(6)
+    expect(certificates).to_contain_text("Unexpected issuer")
+    health = page.get_by_role("table", name="Windows Security Center")
+    expect(health.locator("tbody tr")).to_have_count(5)
+    expect(health).to_contain_text("Not monitored")
+    before = page.viewport_size
+    page.set_viewport_size({"width": 375, "height": 720})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.set_viewport_size(before)
     page.goto((root / "analyzer-trace.html").as_uri())
     options = page.get_by_role("table", name="Recorded Analyzer options")
     expect(options).to_contain_text("Processed")

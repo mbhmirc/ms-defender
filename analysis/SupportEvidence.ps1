@@ -1,3 +1,5 @@
+. (Join-Path $PSScriptRoot 'AnalyzerConnectivity.ps1')
+
 function Read-ClientAnalyzerXml([string]$Path) {
     $settings=[Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
@@ -59,6 +61,8 @@ function Get-SupportBundleDetails {
     $hasLogs=$false
     $mitigations=[Collections.Generic.List[object]]::new()
     $mitigationBudget=5000
+    $connectivity=New-AnalyzerConnectivity
+    $connectivitySources=@{}
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
@@ -176,7 +180,22 @@ function Get-SupportBundleDetails {
                     if ($selection.Rejected) { $row.Status='Partial event data' }
                 }
                 'Diagnostics' {
-                    if ($name -eq 'MDEClientAnalyzer.txt') {
+                    if ($name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzer_User.txt','MDEClientAnalyzerResult.txt','URLCheckLog.txt') {
+                        $methodCount=$connectivity.Attempts.Count
+                        $certCount=$connectivity.Certificates.Count
+                        $left=$connectivity.Remaining
+                        $rejectedBefore=$connectivity.Rejected
+                        $complete=Read-AnalyzerConnectivity $connectivity $file $row.File $row.Sha256
+                        $added=$left-$connectivity.Remaining
+                        if ($connectivity.Attempts.Count -gt $methodCount -or $connectivity.Certificates.Count -gt $certCount) {
+                            $connectivitySources[$row.File]=$true
+                        }
+                        if ($added -or $connectivity.Rejected -gt $rejectedBefore -or -not $complete) {
+                            $row.Signals="Analyzer observations $added, ignored $($connectivity.Rejected-$rejectedBefore)"
+                        }
+                        if (-not $complete) { $row.Status='Truncated' }
+                    }
+                    if ($name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzerResult.txt') {
                         foreach ($option in (Get-AnalyzerOptions $file)) {
                             if ($options.Count -ge 100) { $row.Status='Truncated';break }
                             $option | Add-Member NoteProperty SourceFile $row.File
@@ -289,12 +308,13 @@ function Get-SupportBundleDetails {
         '-a'='merged\.etl|PerfReport\.txt';'-e'='merged\.etl|MP[^/]*\.etl';'-v'='MP[^/]*\.etl|MpSupportFiles\.cab'
         '-t'='DLP.*\.(etl|log|txt)';'-q'='DLPDiagnosing\.log|dlppol[^/]*\.txt'
         '-cfa'='CfaDiags\.txt';'-d'='[^/]+\.m?dmp';'-k'='[^/]+\.m?dmp';'-z'='WerRegBackup\.reg'
-        '-o'='URLCheckLog\.txt|MDEClientAnalyzer\.xml';'-g'='URLCheckLog\.txt|MDEClientAnalyzer\.xml'
+        '-o'='MDEClientAnalyzer(Result)?\.xml';'-g'='MDEClientAnalyzer(Result)?\.xml'
     }
     foreach ($option in $options) {
         $pattern=$outputs[$option.Option]
         $related=@(if ($pattern) {
-            $Inventory | Where-Object { -not $_.Nested -and $_.File -match "(?:^|/)(?:$pattern)$" }
+            $Inventory | Where-Object { -not $_.Nested -and ($_.File -match "(?:^|/)(?:$pattern)$" -or
+                ($option.Option -in '-o','-g' -and $connectivitySources.ContainsKey($_.File))) }
         })
         $parsed=@($related | Where-Object Status -In 'Analysed','Sampled','Expanded','CAB parser','Replayed')
         $full=@($related | Where-Object Status -In 'Analysed','Expanded','CAB parser','Replayed')
@@ -313,6 +333,7 @@ function Get-SupportBundleDetails {
     if (-not $ambiguous -and $onboard.Count -eq 2) { $match=(@($onboard.Values | Sort-Object -Unique).Count -eq 1) }
     [pscustomobject]@{
         Options=$options.ToArray()
+        Connectivity=Complete-AnalyzerConnectivity $connectivity
         Files=@($Inventory | Select-Object File,Bytes,ModifiedUtc,Sha256,Scenario,Parser,Status,Signals)
         Findings=$findings.ToArray(); Components=$facts.ToArray(); Software=$software.ToArray()
         Packages=$packages.ToArray();UpdateReferences=$kb.ToArray()

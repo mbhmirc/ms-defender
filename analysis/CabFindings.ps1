@@ -48,7 +48,7 @@ function Get-BundleParser([string]$Name) {
         '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy)\.json$' { return 'Onboarding' }
         '^(SecurityManagementConfiguration|policies|report_.*)\.json$' { return 'Policy' }
         '\.evtx$' { return 'Event log' }
-        '^(MDEClientAnalyzer\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }
+        '^(MDEClientAnalyzer(_User|Result)?\.txt|URLCheckLog\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }
         '^(MDMLogs|ArcLogs)\.zip$' { return 'Nested ZIP' }
         '^WfpDiag\.cab$' { return 'Network CAB' }
         '\.(txt|log|reg|ini|out|inf|jsonl|ndjson)$' { return 'Text signals' }

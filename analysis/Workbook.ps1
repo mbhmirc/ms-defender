@@ -85,6 +85,10 @@ function Export-MsDefenderWorkbook {
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
         AnalyzerOptions=@('Option','Scenario','Coverage','Evidence','RelatedCount','Members','SourceFile')
         AnalyzerFindings=@('Severity','Category','Id','Check','CheckResult','Guidance','SourceFile','SourceHash')
+        ConnectivityTests=@('Test','Target','Context','Status','Methods','Succeeded200','Failed','Absent','Other','SourceFile','Line','SourceHash')
+        ProxyMethods=@('Test','Target','Context','Number','Method','Outcome','Code','SourceFile','Line','SourceHash')
+        CertificateChecks=@('Target','Observation','SourceFile','Line','SourceHash')
+        SecurityCenter=@('Area','Health','SourceFile','Line','SourceHash')
         TraceIndex=@('SourceFile','Scenario','Sampled','Timed','Limit','Limited','FirstUtc','LastUtc','SpanMs','ProviderCount','MissingProvider','ProviderSummary','SourceHash')
         RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
         Components=@('Section','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
@@ -177,6 +181,10 @@ function Export-MsDefenderWorkbook {
             AnalyzerFiles { Get-Prop $bundle Files }
             AnalyzerOptions { Get-Prop $bundle Options }
             AnalyzerFindings { Get-Prop $bundle Findings }
+            ConnectivityTests { Get-Prop (Get-Prop $bundle Connectivity) Tests }
+            ProxyMethods { Get-Prop (Get-Prop $bundle Connectivity) Attempts }
+            CertificateChecks { Get-Prop (Get-Prop $bundle Connectivity) Certificates }
+            SecurityCenter { Get-Prop (Get-Prop $bundle Connectivity) SecurityCenter }
             TraceIndex { Get-Prop $bundle TraceIndex }
             RecordedPerformance { Get-Prop $bundle PerformanceRows }
             Components { Get-Prop $bundle Components }

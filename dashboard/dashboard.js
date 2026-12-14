@@ -337,6 +337,7 @@
   /*@@CONFIGURATION@@*/
   /*@@IMPACTLOG@@*/
   /*@@MDATP@@*/
+  /*@@ANALYZER@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -794,6 +795,7 @@
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
     check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','TraceIndex','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);
+    check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
     check(report.Mdatp,'Mdatp',['Rows','Groups'],true);
     check(report.ScanProfile,'ScanProfile',['Rows']);
     check(report.LoadEvidence,'LoadEvidence',['Matches']);
