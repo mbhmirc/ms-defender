@@ -31,7 +31,10 @@ function Export-MsDefenderWorkbook {
         SuppressedCandidates=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','SuppressedBecause')
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
-        Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group')
+        Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group','NvdState','NvdScore','NvdSeverity')
+        NvdSummary=@('Files','Records','Matched','Missing','Scored','Rejected','Unscored','Duplicates','Revisions','Conflicts','AfterSnapshot','ScoreDifferences','TextIncluded')
+        NvdSources=@('SourceInput','Format','Published','Records','MatchedRows','StartIndex','TotalResults','DecodedBytes','DecodedSha256','VerifiedMetaInput')
+        NvdAdvisories=@('CVE','State','Published','Modified','Origin','Version','Severity','Score','Vector','Weaknesses','CisaAdded','CisaDue','SourceInput','AfterSnapshot','Devices','Findings','ScoreDifferences','Description','Action')
         ExposureSummary=@('Devices','NameOnlyDevices','Cves','CriticalDevices','WithoutUpdate','Records','KevDevices','KevCves','ScoredCves','AsOf')
         Remediations=@('Group','Update','UpdateId','Vendor','Records','Devices','Cves','CriticalDevices','KevDevices','MaxEpss')
         ExposureChanges=@('State','Device','DeviceId','Identity','CVE','Vendor','Software','BeforeVersions','AfterVersions','VersionChanged')
@@ -141,6 +144,9 @@ function Export-MsDefenderWorkbook {
             WorkloadGroups { Get-Prop (Get-Prop $Report ResourceActivity) Groups }
             ASR { Get-Prop $endpoint ASR }
             Exposure { Get-Prop (Get-Prop $Report Exposure) Records }
+            NvdSummary { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Nvd) Summary }
+            NvdSources { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Nvd) Sources }
+            NvdAdvisories { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Nvd) Rows }
             ExposureSummary { Get-Prop (Get-Prop $Report Exposure) Summary }
             Remediations { Get-Prop (Get-Prop $Report Exposure) Remediations }
             ExposureChanges { Get-Prop (Get-Prop (Get-Prop $Report Exposure) Comparison) Changes }

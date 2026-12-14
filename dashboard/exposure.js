@@ -50,6 +50,97 @@
       filters:[['Change types',x=>x.State],['Identity sources',x=>x.Identity]]}));
   }
 
+  function referenceComparison(x) {
+    if(number(x.NvdScore)==null) return x.NvdState||'No match';
+    if(number(x.Score)==null) return 'No inventory score';
+    return x.Score===x.NvdScore?'Same score':'Different score';
+  }
+  function validNvd(exposure) {
+    const n=exposure.Nvd,s=n.Summary;
+    if(!s||!Array.isArray(exposure.Records)||!Array.isArray(exposure.Inputs)||s.Files!==n.Sources.length||
+      !s.Files||typeof s.TextIncluded!=='boolean') return false;
+    const source=new Set(),meta=new Set(),lookup=new Map(),counts=new Map();
+    const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/i.test(v);
+    const count=v=>Number.isSafeInteger(v)&&v>=0;
+    const input=(i,kind)=>Number.isInteger(i)&&exposure.Inputs[i-1]?.Kind===kind&&digest(exposure.Inputs[i-1].Sha256);
+    let records=0,matched=0,different=0,later=0;
+    for(const f of n.Sources) {
+      if(!input(f.SourceInput,'NVD')||source.has(f.SourceInput)||!count(f.Records)||
+        !count(f.MatchedRows)||f.MatchedRows>f.Records||!count(f.DecodedBytes)||!f.DecodedBytes||!digest(f.DecodedSha256)) return false;
+      if(f.VerifiedMetaInput!=null) {
+        if(f.Format!=='NVD CVE 2.0'||!input(f.VerifiedMetaInput,'NVD META')||meta.has(f.VerifiedMetaInput)) return false;
+        meta.add(f.VerifiedMetaInput);
+      }
+      source.add(f.SourceInput);
+      records+=f.Records;
+      matched+=f.MatchedRows;
+    }
+    for(const a of n.Rows) {
+      if(typeof a.CVE!=='string'||lookup.has(a.CVE)||!['Scored','Rejected','Conflict','No match','Unscored'].includes(a.State)||
+        (a.State==='Scored'?(!Number.isFinite(a.Score)||a.Score<0||a.Score>10):a.Score!=null)||
+        (!s.TextIncluded&&(a.Action!=null||a.Description!=null))||
+        (['Conflict','No match'].includes(a.State)?a.SourceInput!=null:!source.has(a.SourceInput))) return false;
+      const after=a.Modified&&exposure.AsOf?a.Modified>exposure.AsOf.slice(0,10):null;
+      if(a.AfterSnapshot!==after) return false;
+      if(after) later++;
+      lookup.set(a.CVE,{a,devices:new Set(),rows:0,diffs:0});
+      counts.set(a.State,1+(counts.get(a.State)||0));
+    }
+    for(const x of exposure.Records) {
+      const match=lookup.get(x.CVE);
+      if(!match||match.a.Score!==x.NvdScore||match.a.Severity!==x.NvdSeverity||match.a.State!==x.NvdState) return false;
+      match.devices.add(x.Identity+'\x1f'+lower(x.DeviceId));
+      match.rows++;
+      if(referenceComparison(x)==='Different score') {match.diffs++;different++;}
+    }
+    for(const {a,rows,devices,diffs} of lookup.values())
+      if(!rows||a.Findings!==rows||a.Devices!==devices.size||a.ScoreDifferences!==diffs) return false;
+    return s.Records===records&&s.ScoreDifferences===different&&s.AfterSnapshot===later&&
+      count(s.Revisions)&&count(s.Duplicates)&&count(s.Matched)&&s.Revisions+s.Duplicates+s.Matched+s.Conflicts<=matched&&
+      s.Matched+s.Missing===n.Rows.length&&s.Missing===(counts.get('No match')||0)&&
+      s.Scored===(counts.get('Scored')||0)&&s.Unscored===(counts.get('Unscored')||0)&&
+      s.Conflicts===(counts.get('Conflict')||0)&&s.Rejected===(counts.get('Rejected')||0);
+  }
+
+  function showAdvisories(e,columns) {
+    const n=e.Nvd,s=n.Summary;
+    const when=x=>x.AfterSnapshot===true?'Later than snapshot':x.AfterSnapshot===false?'On or before snapshot':'Date unknown';
+    const version=x=>x.Version?'CVSS '+text(x.Version):'Version unknown';
+    const badge=v=>tag(v,v==='Conflict'?'bad':v==='Scored'?'ok':v==='Rejected'?'warn':'info');
+    main.append(panel(head('Reference coverage',fmt(s.Matched)+' of '+fmt(n.Rows.length)+' inventory identifiers matched · '+fmt(s.Files)+' local files'),
+      body(el('div','run-times',tag(fmt(s.Scored)+' scored','ok'),tag(fmt(s.Unscored)+' without scores'),
+        tag(fmt(s.Rejected)+' rejected'),tag(fmt(s.Conflicts)+' conflicts',s.Conflicts?'bad':'info'),tag(fmt(s.Missing)+' missing')),
+        hint(fmt(s.ScoreDifferences)+' inventory rows have different scores. Different versions or assessment dates can give different results. Scores from each source are kept separately.'))));
+    if(s.AfterSnapshot) main.append(notice(fmt(s.AfterSnapshot)+' reference records were modified after the inventory date. Check the publication and revision dates before using them in a historical comparison.'));
+    if(s.Conflicts) main.append(notice('Some reference revisions conflict. The report withholds their scores until the inputs agree.','bad'));
+    function open(x) {
+      const file=e.Inputs?.[x.SourceInput-1];
+      detail(text(x.CVE),group('Reference evidence',descriptions([
+        ['Status',x.State],['CVSS version',x.Version],['Base score',fmt(x.Score,1)],['Severity',x.Severity],
+        ['Metric source',x.Origin],['Vector',x.Vector],['Weakness codes',x.Weaknesses],
+        ['Published',x.Published],['Last modified',x.Modified],['Chronology',when(x)],
+        ['CISA added',x.CisaAdded],['CISA due',x.CisaDue],['Input SHA-256',file?.Sha256]
+      ])),x.Description?group('Advisory text',el('p','',text(x.Description))):null,
+        x.Action?group('Recorded action',el('p','',text(x.Action))):null,
+        grid('Linked inventory',arr(e.Records).filter(item=>item.CVE===x.CVE),columns,{size:6,sort:3}));
+    }
+    main.append(grid('NVD advisories',arr(n.Rows),[
+      openCol('CVE','CVE',open),col('Status','State',badge),numCol('Base score','Score'),col('Severity','Severity'),
+      col('Version','Version'),numCol('Devices','Devices'),numCol('Findings','Findings'),numCol('Disagreements','ScoreDifferences'),
+      col('Modified','Modified'),col('Published','Published'),col('Source','Origin'),col('Weakness codes','Weaknesses'),
+      col('CISA due','CisaDue'),col('CISA added','CisaAdded'),col('Vector','Vector'),numCol('Source input','SourceInput'),
+      ...(s.TextIncluded?[col('Advisory','Description'),col('Action','Action')]:[])
+    ],{sort:2,size:8,filters:[['NVD record status',x=>x.State],['CVSS version',version],['Revision timing',when]],
+      sub:'Select a CVE to see its device records, original scores and source hash. The reference files only describe identifiers in this inventory.'}),
+    grid('NVD inputs',arr(n.Sources),[
+      numCol('Input','SourceInput'),col('Format','Format'),col('File date','Published'),numCol('Records','Records'),
+      numCol('Matched rows','MatchedRows'),numCol('Page start','StartIndex'),numCol('Reported total','TotalResults'),
+      col('Metadata',x=>x.VerifiedMetaInput!=null?'META matched':'Not checked'),numCol('META input','VerifiedMetaInput'),
+      numCol('Decoded bytes','DecodedBytes'),col('Decoded SHA-256','DecodedSha256'),
+      col('File SHA-256',x=>e.Inputs?.[x.SourceInput-1]?.Sha256)
+    ],{sub:fmt(s.Revisions)+' older revisions and '+fmt(s.Duplicates)+' duplicates reconciled. A page may cover only part of the catalog. A META match checks consistency with a supplied file. Obtain both files from a trusted source.'}));
+  }
+
   function exposure(r) {
     const e=r.Exposure,rows=arr(e.Records),stats=e.Summary,ref=e.Reference||{};
     const distinct=(list,key)=>new Set(list.map(x=>lower(x[key]))).size;
@@ -59,6 +150,7 @@
     const probability=v=>number(v)==null?'—':fmt(100*v,5)+'%';
     const probCol=(title,key)=>col(title,key,probability,true,'',title+' (0 to 1)');
     const columns=[col('Device','Device'),col('CVE','CVE'),col('Severity','Severity'),numCol('CVSS','Score'),
+      ...(e.Nvd?[numCol('NVD score','NvdScore'),col('NVD severity','NvdSeverity'),col('Reference',referenceComparison)]:[]),
       ...(kev?[col('KEV',catalog),col('Date added','KevAdded')]:[]),
       ...(epss?[probCol('EPSS','Epss'),probCol('Percentile','Percentile')]:[]),
       ...['Vendor','Software','Version','Update','UpdateId','Available','OS','FirstSeen','LastSeen','DeviceId'].map(k=>col(k,k))];
@@ -75,6 +167,7 @@
         ...(epss?[['FIRST EPSS',text(ref.EpssModel)+' · '+text(ref.EpssDate)+' · '+fmt(stats?.ScoredCves)+(stats?.ScoredCves===1?' CVE scored':' CVEs scored')]]:[])
       ]),hint('A catalog match is a prioritisation signal. EPSS estimates are probabilities for a CVE over 30 days. Neither indicates compromise of a device. Check the reference dates.'))));
     exposureChanges(e.Comparison);
+    if(e.Nvd) showAdvisories(e,columns);
     function inspect(groupRow) {
       const matched=rows.filter(x=>groupRow.Group!=null?x.Group===groupRow.Group:lower(x.Update)===lower(groupRow.Update));
       detail(text(groupRow.Update||groupRow.UpdateId||'No update supplied'),
@@ -88,7 +181,7 @@
       numCol('CVEs','Cves'),numCol('Records','Records'),col('Vendor','Vendor')
     ],{sort:kev?4:3,sub:'Select an update to inspect its findings. Device counts can overlap across updates. Confirm applicability before scheduling work.'}),
       grid('Exposure records',rows,columns,{sort:3,filters:[['Severity',r=>r.Severity],
-        ...(kev?[['KEV catalog',catalog]]:[]),['Operating systems',r=>r.OS],['Vendors',r=>r.Vendor]]}));
+        ...(e.Nvd?[['Reference comparison',referenceComparison]]:[]),...(kev?[['KEV catalog',catalog]]:[]),['Operating systems',r=>r.OS],['Vendors',r=>r.Vendor]]}));
     if(arr(e.Inputs).length) main.append(grid('Import sources',arr(e.Inputs),[
       col('Source','Kind'),numCol('Bytes','Bytes'),col('SHA-256','Sha256')
     ],{sub:'Digests cover the original files, including any compression. They identify the supplied data without retaining input paths.'}));

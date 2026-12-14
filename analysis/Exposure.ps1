@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'ExposureFiles.ps1')
+. (Join-Path $PSScriptRoot 'Nvd.ps1')
 
 # Repeated versions are inventory records. For trend analysis use a
 # device/CVE/vendor/product group, retaining each version as evidence.
@@ -175,16 +176,21 @@ function Get-ExposureCoverage($Records,$Reference,$Cves) {
 function Import-MsDefenderExposure {
     <#
     .SYNOPSIS
-        Review full exports, optional local CISA KEV and FIRST EPSS files and a previous snapshot.
+        Review full exports, optional local CISA KEV, NVD and FIRST EPSS files and a previous snapshot.
         Supply the collection time with AsOf. Import time is separate. No network requests or asset discovery.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string[]]$Path,[Parameter(Mandatory)][string]$OutputPath,
-        [datetimeoffset]$AsOf,[string]$BaselineReport,[string]$KevPath,[string]$EpssPath
+        [datetimeoffset]$AsOf,[string]$BaselineReport,[string]$KevPath,[string]$EpssPath,
+        [string[]]$NvdPath,[switch]$IncludeAdvisoryText,[switch]$VerifyNvdMeta
     )
     $ErrorActionPreference='Stop'
-    $stamp=if ($PSBoundParameters.ContainsKey('AsOf')) { $AsOf.UtcDateTime.ToString('o') } else { $null }
+    $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
+    if ($VerifyNvdMeta -and -not $NvdPath) { throw 'VerifyNvdMeta requires an NVD reference.' }
+    if ($IncludeAdvisoryText -and -not $NvdPath) { throw 'IncludeAdvisoryText requires an NVD reference.' }
+    $stamp=$null
+    if ($PSBoundParameters.ContainsKey('AsOf')) { $stamp=$AsOf.UtcDateTime.ToString('o') }
     $jsonOptions=@{}
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $jsonOptions.DateKind='String' }
     # This delimiter cannot occur in any of the validated text fields.
@@ -243,6 +249,11 @@ function Import-MsDefenderExposure {
             Reference=$reference.Metadata;Summary=$coverage.Summary;Remediations=$coverage.Remediations
             Inputs=$inputs.ToArray();Comparison=$comparison
         }
+    }
+    if ($NvdPath) {
+        $nvd=Read-NvdReferences $NvdPath $inputs $cves $list $stamp ([bool]$IncludeAdvisoryText) ([bool]$VerifyNvdMeta)
+        $report.Exposure|Add-Member NoteProperty Nvd $nvd
+        $report.Exposure.Inputs=$inputs.ToArray()
     }
     Save-DefenderReport $report $OutputPath 'DefenderPerf_Exposure'
 }

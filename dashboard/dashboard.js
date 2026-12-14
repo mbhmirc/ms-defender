@@ -859,6 +859,8 @@
     check(report.Endpoint?.Readiness,'Endpoint.Readiness',['Checks']);
     check(report.Exposure,'Exposure',['Records','Remediations','Inputs']);
     check(report.Exposure?.Comparison,'Exposure.Comparison',['Changes']);
+    check(report.Exposure?.Nvd,'NVD',['Rows','Sources'],true);
+    if(report.Exposure?.Nvd&&!validNvd(report.Exposure)) throw Error('Invalid NVD reference records.');
     return report;
   }
   async function load(files) {

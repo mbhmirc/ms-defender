@@ -175,6 +175,36 @@ Export-MsDefenderDiagnostics -OutputPath $out -Detailed -Limit 100
 
 The fleet collector uses existing authenticated sessions and leaves them open.  Remote captures need administrative access and local free space.  Budget for traces, reports and support files on the workers.  The dashboard uses the last loaded report for each named machine, displays collection failures and compares selected endpoint settings.  Investigate differences in workload, hardware and time period before attributing an outlier to Defender.  A host is flagged at ten percentage points above the median with three or more measured hosts.  The reference is observational, not a compliance baseline.
 
-Detailed snapshots include recent event messages, firewall policy and proxy information.  Optional `-IncludePurview` reads metadata via an existing authorised Purview session.  `Import-MsDefenderExposure` accepts CSV, JSON, JSONL or NDJSON with optional gzip.  Include a DeviceId or DeviceName plus CveId.  The first row wins for repeated device, CVE, vendor, product and version.  Use one snapshot per import.  Severity and updates come from the supplied data.  There is no active device scanning, automatic vulnerability enrichment or cloud deployment.
+Detailed snapshots include recent event messages, firewall policy and proxy information.  Optional `-IncludePurview` reads metadata via an existing authorised Purview session.
+
+### Compare an inventory with saved advisory files
+
+`Import-MsDefenderExposure` accepts CSV, JSON, JSONL or NDJSON with optional gzip. Supply a DeviceId or DeviceName plus CveId on each row of a [full assessment export](https://learn.microsoft.com/en-us/defender-endpoint/api/get-assessment-software-vulnerabilities). Combine shards from the same collection. The first row wins for repeated device, CVE, vendor, product and version. The report counts conflicting duplicates and keeps original severity, score and update information. A delta export cannot establish a full inventory.
+
+```powershell
+$assessment = @{
+    Path = '.\devices.csv', '.\machines.jsonl.gz'
+    AsOf = '2026-03-10T12:00:00Z'
+    BaselineReport = '.\earlier-snapshot.json'
+    KevPath = '.\known_exploited_vulnerabilities.json'
+    EpssPath = '.\epss_scores.csv.gz'
+    NvdPath = '.\nvdcve-2.0-2025.json.gz', '.\nvdcve-2.0-modified.json.gz'
+    VerifyNvdMeta = $true
+    OutputPath = $out
+}
+$report = Import-MsDefenderExposure @assessment
+Export-MsDefenderWorkbook -ReportPath $report.JsonReport -OutputPath (Join-Path $out 'assessment.xlsx')
+```
+
+Only `Path` and `OutputPath` are required. On Windows choose ordinary local paths outside OneDrive. Linked folders, remote providers and mapped network drives are refused. No API credentials, downloads or device probes are used. Keep the assessment private. The HTML, CSV and workbook can include asset identities.
+
+- Set `AsOf` to the inventory collection time with a UTC offset. Compare an earlier report with `BaselineReport`. A device missing from the new export does not prove that its software was fixed.
+- Use a saved CISA KEV JSON catalog and FIRST EPSS CSV for separate membership and probability fields. A missing catalog is shown as unknown. An advisory's CISA dates never substitute for the supplied KEV file.
+- `NvdPath` reads [NVD CVE 2.0](https://nvd.nist.gov/developers/vulnerabilities) JSON pages, [data feeds](https://nvd.nist.gov/vuln/data-feeds) and `nvd-cve-cache-v1` exports, with optional gzip. Only identifiers present in the device export can appear in the report. An incomplete page can leave gaps. Inspect the input table for page offsets, row counts, dates and SHA-256 digests.
+- With `VerifyNvdMeta`, each NVD feed needs its matching file beside it. For `recent.json.gz` or `recent.json`, supply `recent.meta`. The importer checks uncompressed size and SHA-256, plus compressed length for gzip. A missing or mismatched file stops the import. Obtain both files from a trusted source. The check cannot authenticate their publisher. Omit this switch for API pages and compact caches.
+- Results prefer a primary rating within the highest available CVSS version (4.0, 3.1, 3.0, 2.0). A score of zero is distinct from a missing score. The latest modification day wins. A date-only entry must agree with the latest timestamped revision that day. Unresolved conflicts and rejected advisories have no score. The report flags revisions from a later UTC day than the snapshot.
+- Choose a CVE in **NVD advisories** to inspect its evidence and linked inventory. Use **Reference comparison** to find score differences. Add `-IncludeAdvisoryText` only if descriptions and recorded actions belong in this private report. No advisory links are opened.
+
+Each NVD file is limited to 512 MiB decoded and 500,000 rows, with up to 128 files per import. The reader bounds the depth, values and length of a single record. Inventory data is held in memory. Split inventory shards above 67,108,864 characters and allow room for the combined HTML and JSON.
 
 Use CSV on a filtered table, Excel for multiple sheets or print the current view to PDF.  `-Redact` on performance workbook or dashboard export replaces identifiers, removes absolute times, drops policy and event data and discards decision history.  Distinctive numbers can still identify a workload.

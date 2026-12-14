@@ -2,7 +2,8 @@
 # before moving to the next one and never retain the original inventory.
 function Read-ExposureSource {
     param([string]$Path,[string]$Kind,[Collections.Generic.List[object]]$Inputs,[scriptblock]$Read)
-    $source=Get-Item -LiteralPath $Path -ErrorAction Stop
+    $resolved=Resolve-LocalEvidencePath -Path $Path -InputFile
+    $source=Get-Item -LiteralPath $resolved -ErrorAction Stop
     if ($source -isnot [IO.FileInfo]) { throw 'Expected a local input file.' }
     $stream=$source.OpenRead()
     $reader=$null

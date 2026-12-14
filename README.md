@@ -133,7 +133,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 | Fleet | Check outliers, failed inputs and configuration differences across the last loaded report for each host. |
 | Endpoint | Review available settings, ASR policies, event samples, proxy and firewall evidence. |
 | Support bundle | Review source evidence, coverage and Client Analyzer findings. |
-| Exposure | Filter imported vulnerability records by severity, OS and vendor and compare affected devices per update. |
+| Exposure | Compare full inventories, review affected devices per update, and [cross-check records against saved KEV, EPSS and NVD data](docs/field-guide.md#compare-an-inventory-with-saved-advisory-files). |
 | Scan activity | Inspect the returned scans and their context.  The duration filter and the top-N limit can omit scans. |
 | Compare runs | Look for higher scan frequency or a higher mean duration per scan.  Check warnings about workload, host, filter and recording length. |
 | Exclusions | Keep discovered settings, review candidates and withheld evidence separate.  A failed discovery method can hide existing policy. |
