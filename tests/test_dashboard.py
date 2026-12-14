@@ -1974,11 +1974,32 @@ def insights(page, root):
                       ("SourceHash","A"*64),("IndexFile","changed.db-shm"),("IndexHash","F"*64),("Mapped",4),
                       ("TrailingBytes",1),("Bytes",0),("VerifiedFrames",3),("IndexFrame",4),("IndexPages",7),
                       ("Backfill",9),("Frames",50),("State","Unknown format"),("IndexBytes",3),("Lost",0),("UniquePages",4),("Commits",1),
-                      ("Drop digest",0),("Manifest",0),("IndexState","Commit mismatch")):
+                      ("Drop digest",0),("Manifest",0),("IndexState","Commit mismatch"),
+                      ("Shared index",0),("Uncommitted",1),("False limit",0),("Empty",0),("Limit status",0),
+                      ("Copied header",0),("Copied length",0),("Boundary",2),("Extra commit",0),("Index pages",1)):
         page.reload()
         old=json.loads((root / "journals.json").read_text(encoding="utf-8-sig"))
         rows=old["SupportBundle"]["Inspection"]["Journals"]
+        staged={x["File"]:x for x in old["SupportBundle"]["Files"]}
+        manifest={x["File"]:x for x in old["CABIntelligence"]["Manifest"]["Files"]}
+        journal={x["SourceFile"]:x for x in rows}
         if key=="Lost": rows.pop()
+        elif key=="Shared index": journal["partial.db-wal"]["Backfill"]=value
+        elif key=="Index pages": journal["frame.db-wal"]["IndexPages"]=value
+        elif key=="Uncommitted": journal["fresh.db-wal"]["Backfill"]=value
+        elif key=="Boundary": journal["between.db-wal"]["Backfill"]=value
+        elif key=="Extra commit": journal["between.db-wal"]["IndexState"]="Commit mismatch"
+        elif key=="Empty": staged["little.db-wal"]["Status"]="Empty"
+        elif key=="False limit":
+            staged["little.db-wal"].update(Status="Over limit",Sha256=None)
+            manifest["little.db-wal"].update(ParserStatus="Over limit",Sha256=None)
+            rows[:]=[x for x in rows if x["SourceFile"]!="little.db-wal"]
+        elif key=="Limit status": manifest["large.db-wal"]["ParserStatus"]="Metadata only"
+        elif key=="Copied length":
+            staged["partial.db-shm"]["Bytes"]=manifest["partial.db-shm"]["Bytes"]=65536
+            journal["partial.db-wal"]["IndexBytes"]=65536
+        elif key=="Copied header":
+            journal["partial.db-wal"].update(IndexState="Index checksum",IndexFrame=None,IndexPages=None,Backfill=None,Mapped=None)
         elif key=="Drop digest":
             next(x for x in old["SupportBundle"]["Files"] if x["File"]=="little.db-wal")["Sha256"]=None
             rows[:]=[x for x in rows if x["SourceFile"]!="little.db-wal"]

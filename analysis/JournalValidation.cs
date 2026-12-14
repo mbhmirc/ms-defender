@@ -90,27 +90,98 @@ namespace DefenderEvidence
             Check(file==SavedLog.Value(m,"File") as string && hash==SavedLog.Value(m,"Sha256") as string &&
                 (length is int || length is long) && Convert.ToInt64(length)==bytes,"digest and length");
         }
-        static void ValidateCopies(JournalRow r,Dictionary<string,JournalRow> logs,Dictionary<string,JournalRow> companions)
+        // A WAL may have multiple checkpoint snapshots. Each contributes
+        // facts about the same set of commit frames even when indexes differ.
+        sealed class Boundaries
         {
-            JournalRow prior;
-            if (logs.TryGetValue(r.SourceHash,out prior))
+            readonly HashSet<long> yes=new HashSet<long>(),no=new HashSet<long>();
+            readonly Dictionary<long,long> pages=new Dictionary<long,long>();
+            void Mark(long frame,long? size)
             {
-                Check(prior.Bytes==r.Bytes && prior.State==r.State && prior.PageSize==r.PageSize &&
-                    prior.ChecksumOrder==r.ChecksumOrder && prior.Frames==r.Frames &&
-                    prior.VerifiedFrames==r.VerifiedFrames && prior.TrailingBytes==r.TrailingBytes &&
-                    prior.UniquePages==r.UniquePages && prior.Commits==r.Commits &&
-                    prior.LastCommit==r.LastCommit && prior.DatabasePages==r.DatabasePages,"journal copy");
+                if (frame==0) return;
+                Check(!no.Contains(frame),"checkpoint contradiction");
+                yes.Add(frame);
+                long known;
+                if (!size.HasValue) return;
+                if (pages.TryGetValue(frame,out known)) Check(known==size,"commit size");
+                else pages.Add(frame,size.Value);
             }
-            else logs.Add(r.SourceHash,r);
-            if (r.IndexHash==null) return;
-            string pair=r.SourceHash+r.IndexHash;
-            if (companions.TryGetValue(pair,out prior))
+            public void Observe(JournalRow r)
             {
-                Check(prior.IndexBytes==r.IndexBytes && prior.IndexState==r.IndexState &&
-                    prior.IndexFrame==r.IndexFrame && prior.IndexPages==r.IndexPages &&
-                    prior.Backfill==r.Backfill && prior.Mapped==r.Mapped,"companion copy");
+                if (!r.Frames.HasValue) return;
+                int last=r.LastCommit.Value,total=r.Commits.Value;
+                Mark(last,r.DatabasePages);
+                if (r.IndexState=="Backfill boundary")
+                {
+                    long frame=r.Backfill.Value;
+                    Check(!yes.Contains(frame),"known commit");
+                    if (frame<last) no.Add(frame);
+                }
+                if (r.IndexState=="Last commit" || r.IndexState=="Earlier commit")
+                    Mark(r.IndexFrame.Value,r.IndexPages);
+                if (r.IndexState=="Last commit" || r.IndexState=="Earlier commit" || r.IndexState=="Commit mismatch")
+                {
+                    Check(r.Backfill<=last,"checkpoint after last commit");
+                    Mark(r.Backfill.Value,null);
+                }
+                Check(yes.Count<=total && no.Count<=last-total,"known boundaries");
             }
-            else companions.Add(pair,r);
+        }
+        // Header errors precede the check against the WAL's salt. Later
+        // values are comparable only after both journals match that header.
+        sealed class IndexFacts
+        {
+            string header,format;
+            JournalRow decoded;
+            public void Observe(JournalRow r)
+            {
+                if (r.IndexState=="Not checked") return;
+                var state=r.IndexState;
+                string result=state=="Index length" || state=="Index format" || state=="Header copies" ||
+                    state=="Index checksum"?state:"Read";
+                Check(header==null || header==result,"copied index header");
+                header=result;
+                if (result!="Read" || state=="Different journal") return;
+                string value=r.IndexFrame.HasValue?"Decoded":state;
+                Check(format==null || format==value,"copied index fields");
+                format=value;
+                if (decoded==null) decoded=r;
+                else Check(decoded.IndexFrame==r.IndexFrame && decoded.IndexPages==r.IndexPages &&
+                    decoded.Backfill==r.Backfill && decoded.PageSize==r.PageSize &&
+                    decoded.ChecksumOrder==r.ChecksumOrder,"copied index facts");
+            }
+        }
+        sealed class Copies
+        {
+            readonly Dictionary<string,JournalRow> logs=new Dictionary<string,JournalRow>(),pairs=new Dictionary<string,JournalRow>();
+            readonly Dictionary<string,Boundaries> commits=new Dictionary<string,Boundaries>();
+            readonly Dictionary<string,IndexFacts> indexes=new Dictionary<string,IndexFacts>();
+            public void Observe(JournalRow r)
+            {
+                JournalRow prior;
+                if (logs.TryGetValue(r.SourceHash,out prior))
+                {
+                    Check(prior.Bytes==r.Bytes && prior.State==r.State && prior.PageSize==r.PageSize &&
+                        prior.ChecksumOrder==r.ChecksumOrder && prior.Frames==r.Frames &&
+                        prior.VerifiedFrames==r.VerifiedFrames && prior.TrailingBytes==r.TrailingBytes &&
+                        prior.UniquePages==r.UniquePages && prior.Commits==r.Commits &&
+                        prior.LastCommit==r.LastCommit && prior.DatabasePages==r.DatabasePages,"journal copy");
+                }
+                else
+                {
+                    logs.Add(r.SourceHash,r);
+                    commits.Add(r.SourceHash,new Boundaries());
+                }
+                commits[r.SourceHash].Observe(r);
+                if (r.IndexHash==null) return;
+                IndexFacts index;
+                if (!indexes.TryGetValue(r.IndexHash,out index)) indexes.Add(r.IndexHash,index=new IndexFacts());
+                index.Observe(r);
+                string pair=r.SourceHash+r.IndexHash;
+                if (pairs.TryGetValue(pair,out prior))
+                    Check(prior.IndexState==r.IndexState && prior.Mapped==r.Mapped,"companion comparison");
+                else pairs.Add(pair,r);
+            }
         }
         public static void ValidateReport(PSObject inspection,PSObject report)
         {
@@ -120,8 +191,9 @@ namespace DefenderEvidence
             var members=Members(bundle);
             var manifest=Members(SavedLog.Value(cab,"Manifest") as PSObject);
             var eligible=new HashSet<string>(StringComparer.Ordinal);
-            var logs=new Dictionary<string,JournalRow>(StringComparer.Ordinal);
-            var companions=new Dictionary<string,JournalRow>(StringComparer.Ordinal);
+            var copies=new Copies();
+            var lengths=new Dictionary<string,long>();
+            long stagedLimit=1048576,smallestSkipped=Int64.MaxValue;
             Check(members.Count==manifest.Count,"journal inventories");
             foreach (var item in manifest)
             {
@@ -133,17 +205,27 @@ namespace DefenderEvidence
                 Check(name==SavedLog.Value(record,"File") as string && (len is int || len is long) &&
                     (other is int || other is long) && Convert.ToInt64(len)==Convert.ToInt64(other) &&
                     Object.Equals(hash,SavedLog.Value(record,"Sha256")),"matching inventories");
+                var status=SavedLog.Value(record,"Status") as string;
+                var parsed=SavedLog.Value(item.Value,"ParserStatus") as string;
+                long bytes=Convert.ToInt64(len);
                 if (hash!=null)
                 {
-                    Bound(members,name,hash as string,Convert.ToInt64(len));
+                    Check((status=="Metadata only" && parsed==status) ||
+                        (status=="Unreadable or malformed" && parsed=="Failed"),"staged statuses");
+                    Bound(members,name,hash as string,bytes);
+                    long known;
+                    if (lengths.TryGetValue((string)hash,out known)) Check(known==bytes,"hash length");
+                    else lengths.Add((string)hash,bytes);
+                    stagedLimit=Math.Max(stagedLimit,((bytes+1048575)/1048576)*1048576);
                     if (name.EndsWith("-wal",StringComparison.OrdinalIgnoreCase)) eligible.Add(name);
                 }
                 else
                 {
-                    var status=SavedLog.Value(record,"Status") as string;
-                    Check(status=="Empty"?Convert.ToInt64(len)==0:status=="Over limit" && Convert.ToInt64(len)>0,"unstaged member");
+                    Check(status==parsed && (status=="Empty"?bytes==0:status=="Over limit" && bytes>1048576),"unstaged member");
+                    if (bytes>0) smallestSkipped=Math.Min(smallestSkipped,bytes);
                 }
             }
+            Check(stagedLimit<smallestSkipped,"shared file size threshold");
             foreach (var r in rows)
             {
                 Check(eligible.Remove(r.SourceFile),"journal identity");
@@ -159,7 +241,7 @@ namespace DefenderEvidence
                 else Check(r.IndexFile==null && r.IndexHash==null && !r.IndexBytes.HasValue,"orphan index");
                 ValidateCounts(r);
                 ValidateIndex(r);
-                ValidateCopies(r,logs,companions);
+                copies.Observe(r);
             }
             Check(eligible.Count==0,"complete member set");
         }

@@ -92,10 +92,12 @@ foreach($case in 'frame','salt','zero','checksum','truncated','signature','versi
 $other=[IO.Directory]::CreateDirectory((Join-Path $src 'elsewhere')).FullName
 [IO.File]::Copy((Join-Path $src 'little.db-shm'),(Join-Path $other 'absent.db-shm'))
 [IO.File]::WriteAllBytes((Join-Path $src 'empty.db-wal'),[byte[]]::new(0))
-$result=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'deep') -DeepArchive
+[IO.File]::WriteAllBytes((Join-Path $src 'large.db-wal'),[byte[]]::new(1MB+1))
+$result=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'deep') -DeepArchive -MaxFileMB 1
 $text=[IO.File]::ReadAllText($result.JsonReport)
 $report=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved journals' } $text
 $rows=$report.SupportBundle.Inspection.Journals
+Check-Journal (($report.SupportBundle.Files|Where-Object File -eq 'large.db-wal').Status -ceq 'Over limit') 'valid omission above configured threshold'
 Check-Journal ($rows.Count -eq 23) 'one row per staged nonempty journal'
 $all=@{}
 foreach($row in $rows) {
@@ -128,12 +130,36 @@ foreach($key in $states.Keys){Check-Journal ($all[$key].IndexState -ceq $states[
 Check-Journal ($all.address.Mapped -eq 2 -and $all.older.Mapped -eq 2 -and $all.older.IndexFrame -eq 2 -and $null -eq $all.absent.IndexHash) 'page map tally and same-folder matching'
 Check-Journal (($rows|ConvertTo-Json -Depth 6) -notmatch 'private-text|12345678|76543210') 'no salts or page payload'
 $null=Export-MsDefenderWorkbook -ReportPath $result.JsonReport -OutputPath (Join-Path $dir 'journal.xlsx')
-foreach($bad in 'source','pair','bytes','hash','index','count','length','size','order','tail','commit','beyond','missing','repeated','mapped','page','sequence','state','extra','mark','unresolved','impossible','clash','distinct','dropped','manifest','mapClash') {
+foreach($bad in 'source','pair','bytes','hash','index','count','length','size','order','tail','commit','beyond','missing','repeated','mapped','page','sequence','state','extra','mark','unresolved','impossible','clash','distinct','dropped','manifest','mapClash','sharedIndex','committed','claimedEmpty','falseLimit','limitMismatch','indexLength','headerState','headerPages','boundary','extraCommit') {
     $old=ConvertFrom-Json -InputObject $text
     $collection=$old.SupportBundle.Inspection
     $v=$collection.Journals
     $j=$v|Where-Object SourceFile -eq 'little.db-wal'
     switch($bad){
+        sharedIndex { ($v|Where-Object SourceFile -eq 'partial.db-wal').Backfill=0 }
+        headerPages { ($v|Where-Object SourceFile -eq 'frame.db-wal').IndexPages=1 }
+        committed { ($v|Where-Object SourceFile -eq 'fresh.db-wal').Backfill=1 }
+        boundary { ($v|Where-Object SourceFile -eq 'between.db-wal').Backfill=2 }
+        extraCommit {
+            ($v|Where-Object SourceFile -eq 'between.db-wal').IndexState='Commit mismatch'
+        }
+        claimedEmpty { ($old.SupportBundle.Files|Where-Object File -eq 'little.db-wal').Status='Empty' }
+        falseLimit {
+            $s=$old.SupportBundle.Files|Where-Object File -eq 'little.db-wal'
+            $m=$old.CABIntelligence.Manifest.Files|Where-Object File -eq 'little.db-wal'
+            $s.Sha256=$null;$m.Sha256=$null;$s.Status='Over limit';$m.ParserStatus='Over limit'
+            $collection.Journals=@($v|Where-Object SourceFile -ne 'little.db-wal')
+        }
+        limitMismatch { ($old.CABIntelligence.Manifest.Files|Where-Object File -eq 'large.db-wal').ParserStatus='Metadata only' }
+        indexLength {
+            ($v|Where-Object SourceFile -eq 'partial.db-wal').IndexBytes=65536
+            ($old.SupportBundle.Files|Where-Object File -eq 'partial.db-shm').Bytes=65536
+            ($old.CABIntelligence.Manifest.Files|Where-Object File -eq 'partial.db-shm').Bytes=65536
+        }
+        headerState {
+            $p=$v|Where-Object SourceFile -eq 'partial.db-wal'
+            $p.IndexState='Index checksum';$p.IndexFrame=$null;$p.Backfill=$null;$p.IndexPages=$null;$p.Mapped=$null
+        }
         clash { $j.Commits=1 }
         distinct { $j.UniquePages=4 }
         mapClash { $j.IndexState='Commit mismatch' }

@@ -21,14 +21,24 @@
     }
     const staged=members(bundle.Files),archive=members(manifest);
     if(!staged||!archive||staged.size!==archive.size)return false;
+    const lengths=new Map();
+    let stagedLimit=1048576,smallestSkipped=Infinity;
     for(const [key,x] of archive){
       const other=staged.get(key);
       if(other?.File!==x.File||!Number.isSafeInteger(x.Bytes)||x.Bytes!==other.Bytes||x.Sha256!==other.Sha256)return false;
       if(x.Sha256===null){
-        if(other.Status==='Empty'?x.Bytes!==0:other.Status!=='Over limit'||x.Bytes<=0)return false;
+        if(other.Status!==x.ParserStatus||(other.Status==='Empty'?x.Bytes!==0:other.Status!=='Over limit'||x.Bytes<=1048576))return false;
+        if(x.Bytes)smallestSkipped=Math.min(smallestSkipped,x.Bytes);
         staged.delete(key);
-      }else if(!matches(x.File,x.Sha256,x.Bytes))return false;
+      }else{
+        if(other.Status==='Metadata only'?x.ParserStatus!==other.Status:
+            other.Status!=='Unreadable or malformed'||x.ParserStatus!=='Failed')return false;
+        if(!matches(x.File,x.Sha256,x.Bytes)||lengths.has(x.Sha256)&&lengths.get(x.Sha256)!==x.Bytes)return false;
+        lengths.set(x.Sha256,x.Bytes);
+        stagedLimit=Math.max(stagedLimit,Math.ceil(x.Bytes/1048576)*1048576);
+      }
     }
+    if(stagedLimit>=smallestSkipped)return false;
     const available=new Set([...staged.values()].filter(x=>/-wal$/i.test(x.File)).map(x=>x.File));
     function matches(file,hash,bytes){
       return typeof file==='string'&&file.length<=1024&&!/[\r\n\0]/.test(file)&&typeof hash==='string'&&/^[A-F0-9]{64}$/.test(hash)&&
@@ -38,18 +48,56 @@
         });
     }
     const nat=v=>Number.isSafeInteger(v)&&v>=0;
-    const logCopies=new Map(),indexCopies=new Map();
+    const logCopies=new Map();
     function same(map,key,fields,record){
       const prior=map.get(key);
       if(!prior)map.set(key,record);
       return !prior||fields.every(k=>prior[k]===record[k]);
+    }
+    // Identical log bytes can be paired with different index snapshots.
+    // Reconcile claims about commits and header fields separately.
+    function copies(){
+      const boundaries=new Map(),headers=new Map(),decoded=new Map(),pairs=new Map();
+      for(const x of data){
+        if(x.Frames===null)continue;
+        if(!boundaries.has(x.SourceHash))boundaries.set(x.SourceHash,{yes:new Set(),no:new Set(),pages:new Map()});
+        const {yes,no,pages}=boundaries.get(x.SourceHash);
+        function mark(frame,size){
+          if(!frame)return true;
+          if(no.has(frame)||frame>x.LastCommit)return false;
+          yes.add(frame);
+          if(size==null)return true;
+          if(pages.has(frame)&&pages.get(frame)!==size)return false;
+          pages.set(frame,size);
+          return true;
+        }
+        if(!mark(x.LastCommit,x.DatabasePages))return false;
+        const state=x.IndexState;
+        if(state==='Backfill boundary'){
+          if(yes.has(x.Backfill))return false;
+          if(x.Backfill<x.LastCommit)no.add(x.Backfill);
+        }
+        const matched=state==='Last commit'||state==='Earlier commit';
+        if(matched&&!mark(x.IndexFrame,x.IndexPages))return false;
+        if((matched||state==='Commit mismatch')&&!mark(x.Backfill))return false;
+        if(yes.size>x.Commits||no.size>x.LastCommit-x.Commits)return false;
+        if(!x.IndexHash)continue;
+        if(!same(pairs,x.SourceHash+x.IndexHash,['IndexState','Mapped'],x))return false;
+        const header=['Index length','Index format','Header copies','Index checksum'].includes(state)?state:'Read';
+        if(headers.has(x.IndexHash)&&headers.get(x.IndexHash)!==header)return false;
+        headers.set(x.IndexHash,header);
+        if(header!=='Read'||state==='Different journal')continue;
+        const format=x.IndexFrame===null?state:'Decoded';
+        if(!same(decoded,x.IndexHash,['format','IndexFrame','IndexPages','Backfill','PageSize','ChecksumOrder'],
+            {...x,format}))return false;
+      }
+      return true;
     }
     for(const x of data){
       if(!x||!available.delete(x.SourceFile)||!matches(x.SourceFile,x.SourceHash,x.Bytes))return false;
       if(!same(logCopies,x.SourceHash,['Bytes','State','ChecksumOrder','PageSize','Frames','VerifiedFrames','Commits',
           'LastCommit','DatabasePages','UniquePages','TrailingBytes'],x))return false;
       const sibling=staged.get(fold(x.SourceFile.slice(0,-4))+'-SHM'),status=x.IndexState;
-      if(sibling&&!same(indexCopies,x.SourceHash+x.IndexHash,['IndexBytes','IndexState','IndexFrame','IndexPages','Backfill','Mapped'],x))return false;
       if(sibling?x.IndexFile!==sibling.File||!matches(x.IndexFile,x.IndexHash,x.IndexBytes):
           x.IndexFile!==null||x.IndexHash!==null||x.IndexBytes!==null)return false;
       const read=x.Frames!==null;
@@ -91,7 +139,7 @@
       if(!x.IndexPages||x.IndexFrame>x.LastCommit||(x.IndexFrame===x.LastCommit?
           status!=='Last commit'||x.IndexPages!==x.DatabasePages:status!=='Earlier commit'||x.Commits<2))return false;
     }
-    return !available.size;
+    return !available.size&&copies();
   }
   function showArchiveJournals(rows){
     if(!rows.length)return;
