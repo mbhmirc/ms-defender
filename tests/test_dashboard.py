@@ -1030,6 +1030,62 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_be_visible()
         expect(page.locator("#message")).to_contain_text("Invalid signature history")
+    page.goto((root / "service-logs.html").as_uri())
+    page.get_by_role("button", name="Service logs", exact=True).click()
+    services=page.get_by_role("table", name="Service records", exact=True)
+    expect(services.locator("tbody tr")).to_have_count(15)
+    page.get_by_label("Service record type",exact=True).select_option("Process impact")
+    expect(services.locator("tbody tr")).to_have_count(1)
+    expect(services).to_contain_text("Impact=8")
+    services.get_by_text("Process impact",exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("04:05:06.123456789Z")
+    picker=page.get_by_label("Choose matching service log",exact=True)
+    picker.set_input_files({"name":"wrong.log","mimeType":"text/plain","buffer":b"not this source"})
+    expect(page.locator("dialog")).to_contain_text("Digest mismatch")
+    picker.set_input_files(str(root / "service-example.log"))
+    expect(page.locator("dialog")).to_contain_text("Source digest matches.")
+    expect(page.locator("dialog pre")).to_contain_text("ProcessImageName:")
+    page.keyboard.press("Escape")
+    expect(page.locator("main")).not_to_contain_text("private-value")
+    page.get_by_label("Service record type",exact=True).select_option("Low fidelity command")
+    services.get_by_text("Low fidelity command",exact=True).click()
+    page.get_by_label("Choose matching service log",exact=True).set_input_files(str(root / "service-example.log"))
+    expect(page.locator("dialog")).to_contain_text("Source digest matches.")
+    expect(page.locator("dialog pre")).to_contain_text("[line withheld]")
+    expect(page.locator("dialog pre")).not_to_contain_text("private-value")
+    page.keyboard.press("Escape")
+    page.get_by_label("Service record type",exact=True).select_option("")
+    page.get_by_label("Service clock",exact=True).select_option("Offset")
+    expect(services.locator("tbody tr")).to_have_count(2)
+    expect(services).to_contain_text("2024-02-29 03:45:02Z")
+    page.get_by_role("table",name="Service categories",exact=True).get_by_text("Dynamic signature",exact=True).click()
+    expect(services.locator("tbody tr")).to_have_count(5)
+    expect(page.get_by_label("Service clock",exact=True)).to_have_value("")
+    expect(page.get_by_label("Service record type",exact=True)).to_have_value("Dynamic signature")
+    expect(page.get_by_role("table",name="Service log sources",exact=True)).to_contain_text("Duplicate")
+    page.goto((root / "service-log.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Service logs")
+    page.locator("#files").set_input_files(str(root / "service-typed.json"))
+    expect(page.get_by_label("Active report",exact=True)).to_be_visible()
+    expect(services).to_contain_text("NTFSInstanceCacheHits=34")
+    for group,key,value in (
+        ("Entries",1,"2"),("Entries",2,"1025"),("Entries",3,"Altered"),
+        ("Entries",4,"1900-02-29 00:00:00Z"),("Entries",4,"2026-03-08 10:11:12+15:01"),
+        ("Entries",5,"Malformed"),("Entries",6,"Count=1"),("Entries",6,"BootMs=KEY"),
+        ("Sources","Malformed",0),("Sources","Sha256","A"*64),("Groups","Records",0),
+        ("Groups","FirstLine",4),("Groups","Zoned",0)):
+        page.reload()
+        old=json.loads((root / "service-log.json").read_text(encoding="utf-8-sig"))
+        index=old["SupportBundle"]["ServiceLogs"]
+        if group=="Entries":
+            parts=index[group][0].split("|")
+            parts[key]=value
+            index[group][0]="|".join(parts)
+        else:
+            index[group][0][key]=value
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid service logs")
     page.goto((root / "cmd-attempts.html").as_uri())
     page.get_by_role("button", name="Command logs", exact=True).click()
     cmd = page.get_by_role("table", name="Recorded commands", exact=True)

@@ -86,6 +86,16 @@ Two further runs paired the local mixed workload generator with two ten-second W
 
 Some generated files had only skipped records. The test matched exact file paths within the generator's recorded interval. These observations cannot establish the cost of the same workload without protection. The independent replays checked the window projection. The peer’s scheduler and notifications were outside the comparison.
 
+## Service records on the same input
+
+The pinned [defender-parser MPLog reader](https://github.com/Cyber-Experts/defender-parser/blob/fa49cecd5695234c625a82d250595df284d821bb/lib/defender/mplog.ts) processed the same five UTF-16 files as the service index. The test ran the TypeScript text and MPLog readers in Node with a numeric Windows file-time conversion in place of the separate utility import. It exercised the saved-file parser, excluding the application and quarantine modules. The comparison used line positions, contiguous spans, clock readings and selected scalar fields. Neither reader's load time represents the speed of an antivirus scan.
+
+- All 138,636 shared record positions, spans and millisecond clock readings agreed in both Windows shells. This included when a time or zone was absent. All 35,026 records with named reference types matched their corresponding categories.
+- Of 103,610 entries marked “other” in the reference, the service index assigned 103,593 to message families. These include 42,644 skipped-scan records and 6,527 device-control messages. A family label is a parsing decision, never proof that an operation succeeded.
+- Across 177,308 physical lines, the index retained 162,468 records including blank lines. It classified another 22,901 nonblank lines outside the reference entries. The index left 17 timestamped messages and 173 other fragments unclassified. It identified one interrupted block.
+- The scalar comparison matched 154,503 shared values. A separate check against the input lines verified 116,583 additional values. The checks included all 19,136 process impact records, all 97 five-part version inventories and counters for three cache families in 114 real-time performance blocks. Raw paths, arguments and unrestricted field values were outside the comparison.
+- A disconnected browser checked 230,949 CSV rows per shell across full and filtered views, a JSON reload and the source and category tables. An independent workbook check matched 1,999,540 cells. Synthetic tests cover all 26 named reference families, timestamps with nine fractional digits, clipped blocks, corrupt input, duplicate suppression and rejected edits. Coverage on these inputs does not guarantee coverage on other builds or languages.
+
 ## Command logs on the same input
 
 The pinned [Defender Toolbox command reader](https://github.com/typicaldao/Defender-Toolbox/blob/9793fd41a0c3a1bfece517787e8a40bb9aa363f5/Read-MpCmdRunLog.ps1) read the same five saved logs in both Windows shells. It needed a matching process culture for each log, including German day and month abbreviations for March. This comparison matched timestamps as written, excluding offsets inferred on the reviewing computer. The local reader handled both languages in one pass without a locale change.
@@ -95,6 +105,13 @@ Across 401,436 lines, all 28,467 recorded commands agreed on verb, option names,
 A second comparison used [defender-parser's text and command readers](https://github.com/Cyber-Experts/defender-parser/blob/fa49cecd5695234c625a82d250595df284d821bb/lib/defender/mpcmdrun.ts). All 28,467 header positions agreed. Its narrower categories classified 4,057 verbs separately from “other” and interpreted 33 starts and 28 ends in this bilingual input. The new reader recognised all 28,467 verbs and both clock labels in each block. This comparison covered verb categories and parsed clocks. The original viewer can also show unrestricted command lines.
 
 The combined import matched the six source logs in the separate cabinet, including 85 signature updates. Each shell's offline browser checks covered 33,323 CSV rows including filters and a JSON reload. An independent workbook reader verified 776,847 cells. These tests cover the observed records and the synthetic edge cases in `tests/Test-CommandLog.ps1`. They cannot establish that an operation changed the device.
+
+An alternating timing trial measured the readers directly after module import. The first call used the 33-command log. The five-file totals include that call and one read per remaining file. Six more reads of the small log supplied the warm medians. The standalone reader compiles on first use, which made it slower on the first small input in both shells. Ten of eleven measured reads per shell were faster on this PC. Timings exclude dashboards and export.
+
+| Shell | First small input, new / Toolbox | Warm small median, new / Toolbox | Five-file total, new / Toolbox |
+| --- | ---: | ---: | ---: |
+| PowerShell 7 | 847 / 440 ms | 5.33 / 353.85 ms | 1.83 / 64.72 s |
+| Windows PowerShell 5.1 | 771 / 564 ms | 5.67 / 435.50 ms | 2.40 / 235.93 s |
 
 ## Signature updates on the same input
 

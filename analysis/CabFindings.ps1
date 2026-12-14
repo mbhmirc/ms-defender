@@ -22,7 +22,7 @@ function Get-CabReader([string]$Leaf) {
         '^MpCmdRun(?:-[\w-]+)?\.log(?:\.bak)?$' { return 'MpCmdRun' }
         '^SecurityHealth(?:Appx|Registry)\.txt$' { return 'SecurityHealth' }
         '^TaskSchedulerInfo-[\w-]+\.(?:log|xml|txt)$' { return 'TaskScheduler' }
-        '^(MPDetection|MPScanSkip|MPDeviceControl|MPLog)-.+\.log$' { return $Matches[1] }
+        '^(MPDetection|MPScanSkip|MPDeviceControl|MPLog)(?:-.+)?\.log(?:\.bak)?$' { return $Matches[1] }
         '^(MPRegistry|WindowsProxyInfo|WdatpInfo|MPStateInfo|MPOperationalEvents|FileVersions|FltmcInfo|IFEO|WSCInfo|NetworkProtectionState|DeviceControlInfo)\.txt$' { return $Matches[1] }
         '^MdeAadTenantIdMapping\.json$' { return 'MDE' }
         '^MPOperationalEvents\.txt\.bak$' { return 'OperationalHistory' }
@@ -35,7 +35,7 @@ function Get-BundleParser([string]$Name) {
     switch -Regex ($Name) {
         '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
         '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
-        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log(?:\.bak)?$' { return 'Defender log' }
+        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)(?:-.+)?\.log(?:\.bak)?$|^MpSigStub\.log(?:\.bak)?$' { return 'Defender log' }
         '^MPOperationalEvents\.txt\.bak$' { return 'Defender state' }
         '^MpCmdRun(?:-[\w-]+)?\.log(?:\.bak)?$' { return 'Defender log' }
         '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }

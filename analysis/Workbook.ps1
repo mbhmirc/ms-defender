@@ -55,6 +55,9 @@ function Export-MsDefenderWorkbook {
         SignatureComponents=@('AttemptId','Component','Installed','Sha256','Target','Original','Updated','Change','Mismatch','InventoryLine','TargetLine','ValidationLine')
         SignatureFiles=@('AttemptId','Stage','Name','Version','FromVersion','ToVersion','Sha256','Line')
         SignatureContext=@('AttemptId','Stage','Line','Text')
+        ServiceSources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
+        ServiceGroups=@('SourceId','Kind','Records','Lines','Timed','Zoned','Issues','FirstLine','LastLine')
+        ServiceRecords=@('SourceId','Line','Span','Kind','Stamp','Status','Metrics')
         CommandSources=@('Id','File','Sha256','Verified','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','DuplicateOf')
         CommandAttempts=@('Id','SourceId','Command','Operation','Options','UnknownOptions','HeaderLine','StartLine','EndLine','LastLine','DetailLines','Start','End','Clock','Seconds','Level','ReturnCode','ReturnConflict','FirstCode','WarningLines','ErrorLines','Damaged','RepeatedStart')
         CommandSignals=@('SourceId','AttemptId','Line','Level','Code','ReturnValue')
@@ -190,6 +193,15 @@ function Export-MsDefenderWorkbook {
             SignatureComponents { Get-Prop (Get-Prop $cab SignatureHistory) Components }
             SignatureFiles { Get-Prop (Get-Prop $cab SignatureHistory) Files }
             SignatureContext { Get-Prop (Get-Prop $cab SignatureHistory) Context }
+            ServiceSources { Get-Prop (Get-Prop $bundle ServiceLogs) Sources }
+            ServiceGroups { Get-Prop (Get-Prop $bundle ServiceLogs) Groups }
+            ServiceRecords {
+                foreach ($entry in (Get-Prop (Get-Prop $bundle ServiceLogs) Entries)) {
+                    $cells=$entry.Split('|')
+                    @{SourceId=[int]$cells[0];Line=[int]$cells[1];Span=[int]$cells[2];Kind=$cells[3]
+                      Stamp=$cells[4];Status=$cells[5];Metrics=$cells[6]}
+                }
+            }
             CommandSources { Get-Prop (Get-Prop $cab CommandHistory) Sources }
             CommandAttempts { Get-Prop (Get-Prop $cab CommandHistory) Attempts }
             CommandSignals { Get-Prop (Get-Prop $cab CommandHistory) Signals }

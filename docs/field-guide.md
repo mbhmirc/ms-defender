@@ -13,6 +13,7 @@ $out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\r
 | --- | --- |
 | A Defender support cabinet | `Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out` |
 | A completed Client Analyzer ZIP | `Import-MsDefenderSupportBundle -Path .\MDEClientAnalyzerResult.zip -OutputPath $out` |
+| Saved Defender service log | `Import-MsDefenderSupportBundle -Path .\MPLog-example.log -OutputPath $out` |
 | Saved command log | `Import-MsDefenderSupportBundle -Path .\MpCmdRun.log -OutputPath $out` |
 | Saved intelligence update log | `Import-MsDefenderSupportBundle -Path .\MpSigStub.log -OutputPath $out` |
 | An already extracted directory | `Import-MsDefenderSupportBundle -Path .\Expanded -OutputPath $out` |
@@ -36,6 +37,36 @@ The inventory still shows what the default reader did. Use the extra tables and 
 **Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison exposes the match result only.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
+
+### Inspect Defender service logs
+
+Open a saved `MPLog`, `MPDetection`, `MPScanSkip` or `MPDeviceControl` file with a `.log` or `.log.bak` extension. Dated names also work. A single supported service log opens in **Service logs**. For a cabinet, directory or ZIP, add `-IncludeServiceLogs`. The wider `-DeepArchive` pass also includes the index.
+
+```powershell
+$review = Import-MsDefenderSupportBundle -Path .\MPLog-example.log -OutputPath $out
+$bundle = Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out -IncludeServiceLogs
+```
+
+Choose a category to filter the record table to that file and type. Each row points to one line or a contiguous block. Use the record panel for the original clock and any structured values. An explicit offset or Z permits a separate UTC time. Nine fractional digits are preserved. A clock without a zone, an invalid date and an absent time remain distinct. A timestamped event can interrupt a multi-line block. Check **Record issues** and the source table before drawing conclusions.
+
+The index handles process estimates, scan skips, filter results, cloud queries, memory scans, service and configuration activity, intelligence versions, detection markers and performance blocks. It retains selected counters as recorded. Repeated cache labels are scoped to NTFS, CSVFS or ReFS, with the first value per label and scope. Recorded reasons or service flags do not describe the current policy. Service records can overlap the skip, impact, update and event views. Never sum their counts as independent operations.
+
+Choose the original file in a record panel to see a bounded excerpt after its SHA-256 digest matches. The browser does not save that text to JSON, workbooks or CSV. Selected sensitive lines are hidden but the excerpt and other report sections can include private paths. Only inspect trusted local files. The picker accepts up to 64 MiB. Byte-identical files contribute once. Different files can still overlap.
+
+The index reads up to 500,000 physical lines per file, one million combined, 8,192 characters per line and 1,024 lines per block. Headers have a nine-line limit. It stops accepting lines once the encoded records reach 24 million characters. Check the source status for a sampled or failed read. A source digest covers all bytes, including unread content.
+
+In JSON, `SupportBundle.ServiceLogs.Entries` stores seven pipe-separated values per record in this order.
+
+| Column | Meaning |
+| --- | --- |
+| SourceId | Join to the same report's source ID. |
+| Line and Span | One-based start and number of physical lines. |
+| Kind | Message family, blank line or unclassified content. |
+| Stamp | Source clock with its recorded zone, if present. |
+| Status | Complete, incomplete, invalid clock or damaged. |
+| Metrics | Selected name=value pairs separated by spaces. |
+
+The workbook expands these into **ServiceRecords**, **ServiceGroups** and **ServiceSources**. In the shared source metadata, `Attempts` counts indexed records, `Ignored` counts unclassified records and `WarningLines` counts records with issues. Validation recomputes coverage and totals when reopening a report. It cannot authenticate an edited report or recover missing inputs.
 
 ### Review recorded commands
 

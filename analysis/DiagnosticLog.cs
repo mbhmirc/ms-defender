@@ -119,6 +119,9 @@ namespace DefenderEvidence
             if (source.FirstWarning==0) source.FirstWarning=Line;
             source.WarningLines++;
         }
+        protected virtual bool IsFull {get{return false;}}
+        protected virtual bool KeepEmpty {get{return false;}}
+        protected bool Overlong {get;private set;}
         protected abstract void Consume(string text,bool damaged);
         protected abstract void End();
         bool Accept(StringBuilder buffer,bool over)
@@ -128,6 +131,7 @@ namespace DefenderEvidence
                 Limit(Line>=maxLines?"Member line limit":"Combined line limit");
                 return false;
             }
+            if (IsFull) {Limit("Index size limit");return false;}
             source.Lines++; lines++;
             // Preserve the bounded prefix for damaged record boundaries only.
             string text=buffer.ToString().Trim();
@@ -135,7 +139,8 @@ namespace DefenderEvidence
             bool invalid=text.IndexOf('\u0000')>=0 || text.IndexOf('\ufffd')>=0;
             if (over) source.LongLines++;
             else if (invalid) source.Malformed++;
-            if (over || invalid || text.Length!=0) Consume(text,over || invalid);
+            Overlong=over;
+            if (over || invalid || text.Length!=0 || KeepEmpty) Consume(text,over || invalid);
             return source.Status=="Parsed";
         }
         void Parse(TextReader reader)

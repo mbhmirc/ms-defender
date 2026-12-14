@@ -31,6 +31,13 @@ function ConvertFrom-DefenderReportJson {
             throw "Expected an array for $key in $Path"
         }
     }
+    $service=Get-Prop (Get-Prop $report SupportBundle) ServiceLogs
+    if ($null -ne $service) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        Initialize-DefenderDiagnosticLog
+        try { [DefenderEvidence.ServiceHistory]::ValidateReport($service,$report) }
+        catch { throw "Invalid service logs. $($_.Exception.Message)" }
+    }
     $commandHistory=Get-Prop (Get-Prop $report CABIntelligence) CommandHistory
     if ($null -ne $commandHistory) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
@@ -349,7 +356,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','device','configuration','impactlog','updates','commands','mdatp','analyzer') {
+    foreach ($part in 'insights','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','device','configuration','impactlog','updates','commands','servicelogs','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

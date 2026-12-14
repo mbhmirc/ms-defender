@@ -120,10 +120,10 @@
       [...groups.values()].every((g,i)=>Object.keys(g).every(k=>summary.Operations[i]?.[k]===g[k]));
   }
   // This picker is deliberately separate from JSON import. It reads a file
-  // chosen for one attempt and never persists or exports the selected bytes.
-  function commandSource(x,s) {
+  // chosen for one record and never persists or exports the selected bytes.
+  function commandSource(x,s,service=false) {
     const file=el('input'),status=el('div','muted'),preview=el('pre','');
-    file.type='file';file.accept='.bak,.log';file.setAttribute('aria-label','Choose matching command log');
+    file.type='file';file.accept='.bak,.log';file.setAttribute('aria-label',service?'Choose matching service log':'Choose matching command log');
     status.setAttribute('aria-live','polite');
     let revision=0;
     file.onchange=async()=>{
@@ -160,8 +160,9 @@
           if(++line<x.HeaderLine) continue;
           if(line-x.HeaderLine>=1000||output.length>=128*1024) break;
           const plain=body.slice(start,Math.min(end?end.index:body.length,start+8193));
-          const hidden=line===x.HeaderLine||plain.length>8192||/command line:|accesskey|password|credential|bearer|privatekey|secret|token/i.test(plain);
-          if(line===x.HeaderLine&&!/^\s*MpCmdRun:\s*Command Line:/i.test(plain)) throw Error();
+          const hidden=!service&&line===x.HeaderLine||plain.length>8192||
+            service&&/command line|lowfi:|threat:|quarantine|\u0000/i.test(plain)||/command line:|accesskey|password|credential|bearer|privatekey|secret|token/i.test(plain);
+          if(!service&&line===x.HeaderLine&&!/^\s*MpCmdRun:\s*Command Line:/i.test(plain)) throw Error();
           output+=line+'    '+(hidden?'[line withheld]':plain)+'\n';
         }
         status.textContent='Source digest matches. '+(line<x.LastLine?'Showing a limited excerpt. ':'')+

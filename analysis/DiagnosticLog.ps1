@@ -1,10 +1,18 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs') {
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs') {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
     }) -join [environment]::NewLine
-    Add-Type -TypeDefinition $code -ErrorAction Stop
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        Add-Type -TypeDefinition $code -CompilerOptions '/optimize+' -ErrorAction Stop
+    } else {
+        $parameters=[System.CodeDom.Compiler.CompilerParameters]::new()
+        $parameters.GenerateInMemory=$true
+        $parameters.CompilerOptions='/optimize+'
+        $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll',[Management.Automation.PSObject].Assembly.Location))
+        Add-Type -TypeDefinition $code -CompilerParameters $parameters -ErrorAction Stop
+    }
 }
 
 function Read-DefenderDiagnosticLog($Reader,$Entry) {
@@ -18,6 +26,30 @@ function Read-DefenderDiagnosticLog($Reader,$Entry) {
         if ($Reader.Sources.Count -eq $before) { $Reader.Unavailable($Entry.File,$Entry.Sha256) }
         throw
     } finally { if ($stream) { $stream.Dispose() } }
+}
+
+function Get-DefenderServiceIndex($Inventory) {
+    $reader=$null
+    foreach ($entry in $Inventory) {
+        if ($entry.Nested -or -not $entry.Location -or $entry.Parser -ne 'Defender log' -or
+            $entry.File -notmatch '(?:^|/)MP(?:Log|DeviceControl|ScanSkip|Detection)(?:-[^/]+)?\.log(?:\.bak)?$') {continue}
+        if ($null -eq $reader) {
+            Initialize-DefenderDiagnosticLog
+            $reader=[DefenderEvidence.ServiceHistory]::new()
+        }
+        try { $null=Read-DefenderDiagnosticLog $reader $entry }
+        catch {
+            if ($reader.Sources.Count -eq 0 -or $reader.Sources[-1].File -cne $entry.File -or $reader.Sources[-1].Status -ne 'Failed') {throw}
+        }
+    }
+    if ($reader) {
+        [pscustomobject]@{
+            Format='ServiceIndex/1'
+            Sources=$reader.Sources.ToArray()
+            Groups=$reader.Groups.ToArray()
+            Entries=$reader.Entries.ToArray()
+        }
+    }
 }
 
 function Set-SignatureSummary($Intel,$History) {
