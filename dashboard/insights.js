@@ -91,6 +91,16 @@
     return {count:times.length,min:sorted[0],max:sorted.at(-1),median:mid,
       mad:median(times.map(v=>Math.abs(v-mid))),p95:sorted[Math.ceil(times.length*.95)-1]};
   }
+  function timingMatches(measure,stats){
+    if(!stats)return false;
+    const names={Count:'count',MinimumMs:'min',MedianMs:'median',MaximumMs:'max',P95Ms:'p95',MadMs:'mad'};
+    for(const [key,field] of Object.entries(names)){
+      if(!Object.hasOwn(measure,key))continue;
+      const v=measure[key],expected=stats[field];
+      if(!Number.isFinite(v)||v<0||(key==='Count'&&v!==expected)||Math.abs(v-expected)>Math.max(1e-8,1e-12*expected))return false;
+    }
+    return true;
+  }
   function verification(a,b) {
     const x=a.ReportMetadata,y=b.ReportMetadata,issues=[];
     const string=v=>typeof v==='string'&&v.trim().length>0;
@@ -101,6 +111,7 @@
     for(const k of ['SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','LogicalProcessors','PowerShellVersion'])
       if((x[k]??null)!==(y[k]??null)) issues.push('Different '+k+'.');
     for(const m of [x,y]) {
+      if(m.SyntheticWorkloadMode!=null&&typeof m.SyntheticWorkloadMode!=='string')issues.push('Different SyntheticWorkloadMode.');
       if(!digest(m.WorkloadHash)||!positive(m.LogicalProcessors)||(m.PowerShellVersion!=null&&!string(m.PowerShellVersion))||
         (m.Demo!=null&&typeof m.Demo!=='boolean')) issues.push('Incomplete workload identity or environment.');
       if(m.SyntheticWorkload!==false) issues.push('Synthetic or unknown workload.');
@@ -120,7 +131,9 @@
     const [left,right]=[a,b].map(r=>{
       const w=r.WorkloadMeasurement;
       if(w?.Succeeded!==true||!Number.isInteger(w.Warmup)||w.Warmup<0||w.Warmup>10) issues.push('Invalid warm-up count or unsuccessful operation.');
-      return elapsedStats(w?.ElapsedMs);
+      const stats=elapsedStats(w?.ElapsedMs);
+      if(stats&&!timingMatches(w,stats))issues.push('The timing summary disagrees with the original repetitions.');
+      return stats;
     });
     if(!left||!right) issues.push('Need 3 to 100 positive, finite elapsed times per run.');
     if(left?.count!==right?.count||a.WorkloadMeasurement?.Warmup!==b.WorkloadMeasurement?.Warmup)
@@ -163,7 +176,7 @@
       const before=number(a.ResourceSummary?.[key+'Mean']),after=number(b.ResourceSummary?.[key+'Mean']);
       return {label,u,before,after,delta:before!=null&&after!=null?after-before:null};
     }),[col('Mean','label'),col('Unit','u'),numCol('Baseline','before'),numCol('Current','after'),numCol('Difference','delta')],
-    {sub:'Differences in CPU and RAM are percentage points. Gaps mean no reading was available.'}));
+    {sub:'Recorded summaries use each available sample, including unpaired readings. Host impact uses time-weighted paired readings. Differences in CPU and RAM are percentage points.'}));
   }
 
   function treemap(report) {

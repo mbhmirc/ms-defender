@@ -7,6 +7,7 @@
     const int=(v,lo,hi=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=lo&&v<=hi;
     const run={StartMs:null,DurationMs:null,IntervalMs:null,Readings:0,JointSamples:0,CoveragePct:null,LongestGapMs:null,
       Reasons:[],Metrics:[],Ready:false};
+    if(typeof meta.PowerShellVersion!=='string'||!meta.PowerShellVersion.trim())run.Reasons.push('Missing PowerShell version.');
     if(meta.Kind!=='Benchmark'||meta.RealTimeProtectionEnd!==true)run.Reasons.push('Need a benchmark with protection verified at the end.');
     if(!int(start,1,253402300799999)||!int(interval,1,3600)||!int(meta.LogicalProcessors,1)||
         !Number.isFinite(seconds)||seconds<=0||seconds>253402300799||!Array.isArray(samples)||samples.length>100000){
@@ -14,12 +15,14 @@
     }
     run.StartMs=start;run.DurationMs=Math.floor(seconds*1000+.5);run.IntervalMs=interval*1000;run.Readings=samples.length;
     const end=start+run.DurationMs,times=report.WorkloadMeasurement?.ElapsedMs;
-    if(elapsedStats(times)){
+    const timings=elapsedStats(times);
+    if(timings){
+      if(!timingMatches(report.WorkloadMeasurement,timings))run.Reasons.push('The timing summary disagrees with the original repetitions.');
       const sum=times.reduce((prev,value)=>prev+value,0);
-      if(sum>run.DurationMs+2||run.DurationMs-sum>Math.max(1000,.1*run.DurationMs))run.Reasons.push('The task times do not fit the sampling window.');
+      if(sum>run.DurationMs+2||run.DurationMs-sum>Math.max(2,Math.min(1000,.05*run.DurationMs)))run.Reasons.push('The task times do not fit the sampling window.');
     }else run.Reasons.push('No complete set of timed repetitions.');
     if(run.DurationMs<1||end>253402300799999){run.Reasons.push('Invalid recording window.');return run;}
-    let previous=null,last=start,covered=0,gap=0,badClock=false,invalid=false;
+    let previous=null,last=start,covered=0,gap=0,clustered=false,badClock=false,invalid=false;
     const raw={HostCpu:[],HostRam:[]},fields=Object.fromEntries(hostCounters.map(k=>[k,[]]));
     for(const point of samples){
       const at=point?.AtMs;
@@ -36,10 +39,14 @@
       }
       if(values.HostCpu==null||values.HostRam==null)continue;
       if(values.DefenderCpu!=null&&values.DefenderCpu<=values.HostCpu)values.OtherCpu=values.HostCpu-values.DefenderCpu;
-      for(const key of Object.keys(values))fields[key].push(values[key]);
-      covered+=Math.min(run.IntervalMs,at-last);
+      const span=Math.min(run.IntervalMs,at-last);
+      if(2*span<run.IntervalMs)clustered=true;
+      if(span<=0)continue;
+      for(const key of Object.keys(values))fields[key].push({value:values[key],span});
+      covered+=span;
       gap=Math.max(gap,at-last);last=at;run.JointSamples++;
     }
+    if(clustered)run.Reasons.push('A reading covers less than half the sampling period.');
     if(badClock)run.Reasons.push('Invalid sample order, time or core count.');
     if(invalid)run.Reasons.push('Invalid counter type or value.');
     run.LongestGapMs=Math.max(gap,end-last);
@@ -58,9 +65,20 @@
       if(!consistent)run.Reasons.push('The host summary disagrees with the original readings.');
     }
     run.Metrics=hostCounters.map(key=>{
-      const v=fields[key],n=v.length,avg=n?mean(v):null;
-      v.sort((a,b)=>a-b);
-      return {Metric:key,Count:n,Mean:avg,Median:median(v),P95:v[Math.ceil(n*.95)-1]??null,Peak:v.at(-1)??null};
+      const v=fields[key],n=v.length;
+      let total=0,sum=0;
+      for(const row of v){sum+=row.value*row.span;total+=row.span;}
+      v.sort((a,b)=>a.value-b.value);
+      let mid=null,p95=null,seen=0;
+      for(let i=0;i<n;i++){
+        seen+=v[i].span;
+        if(mid==null&&2*seen>=total){
+          mid=v[i].value;
+          if(2*seen===total)mid+=(v[i+1].value-mid)/2;
+        }
+        if(seen*20>=19*total){p95=v[i].value;break;}
+      }
+      return {Metric:key,Count:n,CoveredMs:total,Mean:n?sum/total:null,Median:mid,P95:p95,Peak:v.at(-1)?.value??null};
     });
     run.Ready=!run.Reasons.length;
     return run;
@@ -71,7 +89,7 @@
     return !!t&&Object.keys(hostDefaults).every(k=>Number.isFinite(t[k])&&t[k]>=.1&&t[k]<=100);
   }
   function hostResult(cpu,afterCpu,ram,afterRam,limits){
-    const drop=cpu-afterCpu,rise=afterRam-ram,pct=cpu>0?100*drop/cpu:null,eps=1e-10;
+    const drop=cpu-afterCpu,rise=afterRam-ram,pct=cpu>0&&Number.isFinite(100*drop/cpu)?100*drop/cpu:null,eps=1e-10;
     const absolute=drop+eps>=limits.MinCpuImprovementPoints;
     const relative=cpu>0&&drop+eps>=1&&pct+eps>=limits.MinCpuImprovementPct;
     const cpuWorse=-drop+eps>=limits.MinCpuImprovementPoints,ramWorse=rise+eps>=limits.MaxRamIncreasePoints;
@@ -97,9 +115,11 @@
       result.TradeOff=result.Outcome==='Better'&&trial.status==='Slower'||result.Outcome==='Worse'&&trial.status==='Faster';
     }
     if(a.Metrics.length&&b.Metrics.length)result.Metrics=a.Metrics.map((v,i)=>{
-      const w=b.Metrics[i],change=!result.Reasons.length&&v.Count&&w.Count?w.Mean-v.Mean:null;
+      const w=b.Metrics[i],usable=(row,run)=>row.Count>=3&&row.CoveredMs*10>=run.DurationMs*7;
+      const change=!result.Reasons.length&&usable(v,a)&&usable(w,b)?w.Mean-v.Mean:null;
+      const pct=change!=null&&v.Mean>0?100*change/v.Mean:null;
       return {Metric:v.Metric,BeforeCount:v.Count,AfterCount:w.Count,BeforeMean:v.Mean,AfterMean:w.Mean,Delta:change,
-        ChangePct:change!=null&&v.Mean>0?100*change/v.Mean:null,BeforeMedian:v.Median,AfterMedian:w.Median,
+        BeforeMs:v.CoveredMs,AfterMs:w.CoveredMs,ChangePct:Number.isFinite(pct)?pct:null,BeforeMedian:v.Median,AfterMedian:w.Median,
         BeforeP95:v.P95,AfterP95:w.P95,BeforePeak:v.Peak,AfterPeak:w.Peak};
     });
     return result;
@@ -143,8 +163,9 @@
         numCol('Baseline mean','BeforeMean'),numCol('Current mean','AfterMean'),numCol('Mean change','Delta'),
         numCol('Change (%)','ChangePct'),numCol('Baseline median','BeforeMedian'),numCol('Current median','AfterMedian'),
         numCol('Baseline P95','BeforeP95'),numCol('Current P95','AfterP95'),numCol('Baseline peak','BeforePeak'),
-        numCol('Current peak','AfterPeak'),numCol('Baseline readings','BeforeCount'),numCol('Current readings','AfterCount')
-      ],{sub:'Changes are current minus baseline. Percentage counters use point differences. Remaining CPU subtracts Defender CPU only when both values are usable.'}));
+        numCol('Current peak','AfterPeak'),numCol('Baseline readings','BeforeCount'),numCol('Current readings','AfterCount'),
+        timeCol('Baseline covered','BeforeMs'),timeCol('Current covered','AfterMs')
+      ],{sub:'Means and percentiles are weighted by covered time. Changes use current minus baseline, in points for percentages. Each counter needs three readings and 70% coverage in both runs. Remaining CPU subtracts Defender CPU when available and no greater than host CPU.'}));
     }
     for(const [key,label] of [['MinCpuImprovementPoints','Minimum CPU drop in points'],
       ['MinCpuImprovementPct','Minimum relative CPU drop (%)'],['MaxRamIncreasePoints','RAM increase limit in points']]){
@@ -158,6 +179,6 @@
     main.append(grid('Benchmark counter windows',[{label:'Baseline',...a},{label:'Current',...b}],[
       col('Run','label'),numCol('Readings','Readings'),numCol('Paired','JointSamples'),pctCol('Time covered','CoveragePct'),
       timeCol('Largest gap','LongestGapMs'),timeCol('Sample period','IntervalMs'),timeCol('Window','DurationMs')
-    ],{compact:true,sub:'Each reading can cover at most the preceding sampling period. At least three paired readings and 70% time coverage are required.'}),included);
+    ],{compact:true,sub:'Each CPU and RAM reading covers up to one preceding sample period. Runs require three pairs, at least 70% coverage and no pair closer than half a period.'}),included);
     draw();
   }

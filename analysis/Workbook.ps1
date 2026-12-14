@@ -5,7 +5,10 @@ function Export-MsDefenderWorkbook {
     param(
         [Parameter(Mandatory)][string[]]$ReportPath,
         [Parameter(Mandatory)][string]$OutputPath,
-        [switch]$Redact
+        [switch]$Redact,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
     )
     $ErrorActionPreference='Stop'
     $dest=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
@@ -18,6 +21,12 @@ function Export-MsDefenderWorkbook {
         $report=Read-DefenderReport $path
         if ($Redact) { ConvertTo-RedactedReport $report $aliases $index } else { $report }
     })
+    $windowsByInput=@{}
+    if (-not $Redact) {
+        for ($i=0;$i -lt $reports.Count;$i++) {
+            if (Get-Prop $reports[$i] WorkloadMeasurement) { $windowsByInput[($i+1)]=Get-WorkloadHostWindow $reports[$i] }
+        }
+    }
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
@@ -146,7 +155,7 @@ function Export-MsDefenderWorkbook {
         TimedRepetitions=@('Iteration','ElapsedMs')
         BenchmarkWindows=@('StartMs','DurationMs','IntervalMs','Readings','JointSamples','CoveragePct','LongestGapMs','Ready','Reasons')
         BenchmarkChanges=@('BaselineInput','Timing','Outcome','TradeOff','TailWorse','CpuDropPoints','CpuDropPct','RamRisePoints',
-            'Metric','BeforeCount','AfterCount','BeforeMean','AfterMean','Delta','ChangePct','BeforeMedian','AfterMedian',
+            'Metric','BeforeCount','AfterCount','BeforeMs','AfterMs','BeforeMean','AfterMean','Delta','ChangePct','BeforeMedian','AfterMedian',
             'BeforeP95','AfterP95','BeforePeak','AfterPeak','MinCpuImprovementPoints','MinCpuImprovementPct','MaxRamIncreasePoints','Reasons')
         ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
     }
@@ -173,11 +182,11 @@ function Export-MsDefenderWorkbook {
                 foreach ($owner in $endpoint,$cab) { Get-Prop (Get-Prop $owner DeviceControlPolicy) $Name.Substring(6) }
             }
             BenchmarkWindows {
-                if (-not $Redact -and (Get-Prop $Report WorkloadMeasurement)) { Get-WorkloadHostWindow $Report }
+                if ($windowsByInput.ContainsKey($ordinal)) { $windowsByInput[$ordinal] }
             }
             BenchmarkChanges {
-                if (-not $Redact -and $ordinal -gt 1 -and (Get-Prop $reports[0] WorkloadMeasurement) -and (Get-Prop $Report WorkloadMeasurement)) {
-                    $comparison=Get-DefenderVerification $reports[0] $Report
+                if ($ordinal -gt 1 -and $windowsByInput.ContainsKey(1) -and $windowsByInput.ContainsKey($ordinal)) {
+                    $comparison=Get-DefenderVerification $reports[0] $Report $MinCpuImprovementPoints $MinCpuImprovementPct $MaxRamIncreasePoints $windowsByInput[1] $windowsByInput[$ordinal]
                     $h=$comparison.HostAssessment
                     if ($null -ne $h) {
                         $metrics=$h.Metrics

@@ -26,6 +26,19 @@ function Get-DefenderTimingSummary($Values) {
     }
 }
 
+function Test-MeasurementSummary($Measure,$Stats) {
+    if ($null -eq $Stats) { return $false }
+    foreach ($key in 'Count','MinimumMs','MedianMs','MaximumMs','P95Ms','MadMs') {
+        $provided=if ($Measure -is [Collections.IDictionary]) { $Measure.Contains($key) } else { [bool]$Measure.PSObject.Properties[$key] }
+        if (-not $provided) {continue}
+        $value=Get-ReportNumber (Get-MeasurementField $Measure $key)
+        if ($null -eq $value -or $value -lt 0 -or
+            ($key -eq 'Count' -and $value -ne $Stats.Count) -or
+            [math]::Abs([double]$value-$Stats.$key) -gt [math]::Max(1e-8,1e-12*$Stats.$key)) { return $false }
+    }
+    return $true
+}
+
 # Bind the comparison to exactly the files the caller named. Hashing is
 # outside the timed interval. Names, file contents and per-file hashes stay
 # out of the report. An unchanged pair of snapshots is not continuous proof.
@@ -71,13 +84,15 @@ function Get-DefenderVerification {
     param($Baseline,$Current,
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
-        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5,
+        $BaselineWindow,$CurrentWindow
     )
     $a=$Baseline.ReportMetadata
     $b=$Current.ReportMetadata
     $issues=[Collections.Generic.List[string]]::new()
-    $left=Get-Prop $Baseline 'WorkloadMeasurement'
-    $right=Get-Prop $Current 'WorkloadMeasurement'
+    $left=Get-MeasurementField $Baseline WorkloadMeasurement
+    $right=Get-MeasurementField $Current WorkloadMeasurement
+    if ($left -is [array] -or $right -is [array]) { $issues.Add('Expected a single workload measurement per report.') }
     foreach ($field in 'ComputerName','WorkloadId','WorkloadHash','Platform') {
         $x=Get-MeasurementField $a $field
         $y=Get-MeasurementField $b $field
@@ -87,7 +102,10 @@ function Get-DefenderVerification {
     foreach ($field in 'SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','Demo','LogicalProcessors','PowerShellVersion') {
         $x=Get-MeasurementField $a $field
         $y=Get-MeasurementField $b $field
-        if ($x -ne $y -or $y -ne $x) { $issues.Add("Different $field.") }
+        if ($field -in 'PowerShellVersion','SyntheticWorkloadMode') {
+            if (($null -ne $x -and $x -isnot [string]) -or ($null -ne $y -and $y -isnot [string]) -or
+                -not [object]::Equals($x,$y)) { $issues.Add("Different $field.") }
+        } elseif ($x -ne $y -or $y -ne $x) { $issues.Add("Different $field.") }
     }
     foreach ($m in $a,$b) {
         $synthetic=Get-MeasurementField $m SyntheticWorkload
@@ -107,7 +125,7 @@ function Get-DefenderVerification {
         if ($synthetic -isnot [bool] -or $synthetic) { $issues.Add('Synthetic or unknown workload.') }
         if ($null -ne $redacted -and ($redacted -isnot [bool] -or $redacted)) { $issues.Add('Redacted or unknown report.') }
         if ($rtp -isnot [bool] -or -not $rtp) { $issues.Add('Protection state unknown or disabled.') }
-        if ((Get-MeasurementField $m WorkloadHash) -notmatch '^[a-fA-F0-9]{64}$' -or
+        if ((Get-MeasurementField $m WorkloadHash) -cnotmatch '\A[a-fA-F0-9]{64}\z' -or
             -not (Test-MeasurementInteger (Get-MeasurementField $m LogicalProcessors) 1) -or
             ($null -ne $version -and ($version -isnot [string] -or -not $version.Trim())) -or
             ($null -ne $demo -and $demo -isnot [bool])) { $issues.Add('Incomplete workload identity or environment.') }
@@ -118,14 +136,17 @@ function Get-DefenderVerification {
     $lastCount=Get-MeasurementField $b InputCount
     $inputState='Not recorded'
     if ($null -ne $firstHash -or $null -ne $lastHash -or $null -ne $firstCount -or $null -ne $lastCount) {
-        if ($firstHash -is [string] -and $lastHash -is [string] -and $firstHash -match '^[a-f0-9]{64}$' -and
-            $firstHash -eq $lastHash -and (Test-MeasurementInteger $firstCount 1) -and
+        if ($firstHash -is [string] -and $lastHash -is [string] -and $firstHash -cmatch '\A[a-fA-F0-9]{64}\z' -and
+            [string]::Equals($firstHash,$lastHash,[StringComparison]::OrdinalIgnoreCase) -and (Test-MeasurementInteger $firstCount 1) -and
             (Test-MeasurementInteger $lastCount 1) -and $firstCount -eq $lastCount) { $inputState='Matched' }
         else { $inputState='Mismatch';$issues.Add('Different or incomplete workload inputs.') }
     }
     $before=Get-DefenderTimingSummary (Get-MeasurementField $left ElapsedMs)
     $after=Get-DefenderTimingSummary (Get-MeasurementField $right ElapsedMs)
     if (-not $before -or -not $after) { $issues.Add('Need 3 to 100 positive, finite elapsed times per run.') }
+    elseif (-not (Test-MeasurementSummary $left $before) -or -not (Test-MeasurementSummary $right $after)) {
+        $issues.Add('The timing summary disagrees with the original repetitions.')
+    }
     foreach ($measure in $left,$right) {
         $success=Get-MeasurementField $measure Succeeded
         if ($success -isnot [bool] -or -not $success -or -not (Test-MeasurementInteger (Get-MeasurementField $measure Warmup) 0 10)) {
@@ -147,7 +168,7 @@ function Get-DefenderVerification {
     $hostAssessment=$null
     if ($left -and $right) {
         $criteria=[pscustomobject]@{MinCpuImprovementPoints=$MinCpuImprovementPoints;MinCpuImprovementPct=$MinCpuImprovementPct;MaxRamIncreasePoints=$MaxRamIncreasePoints}
-        $hostAssessment=Get-WorkloadHostAssessment $Baseline $Current ($null -ne $gain) $inputState $status $criteria
+        $hostAssessment=Get-WorkloadHostAssessment $Baseline $Current ($null -ne $gain) $inputState $status $criteria $BaselineWindow $CurrentWindow
     }
     $resources=@(foreach ($key in 'DefenderCpu','EngineCpu','HostCpu','DefenderMiB','HostRam','DefenderIoMiBs') {
         $old=Get-ReportNumber (Get-MeasurementField (Get-Prop $Baseline 'ResourceSummary') ($key+'Mean'))
@@ -195,7 +216,10 @@ function Measure-MsDefenderWorkload {
         [ValidateRange(3,100)][int]$Iterations=5,
         [ValidateRange(0,10)][int]$Warmup=1,
         [string]$BaselineReport,
-        [ValidateNotNullOrEmpty()][string[]]$InputPath
+        [ValidateNotNullOrEmpty()][string[]]$InputPath,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
+        [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
     )
     $ErrorActionPreference='Stop'
     if (-not $WorkloadId.Trim()) { throw 'WorkloadId cannot be blank.' }
@@ -264,7 +288,7 @@ function Measure-MsDefenderWorkload {
     $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_Benchmark'
     if ($source) {
         $baseline=$source.Report
-        $check=Get-DefenderVerification $baseline $report
+        $check=Get-DefenderVerification $baseline $report $MinCpuImprovementPoints $MinCpuImprovementPct $MaxRamIncreasePoints
         $check | Add-Member NoteProperty BaselineSha256 $source.Sha256
         $check | Add-Member NoteProperty CurrentSha256 (Get-FileHash -LiteralPath $saved.JsonReport -Algorithm SHA256).Hash
         $file=[IO.Path]::ChangeExtension($saved.JsonReport,'.verification.json')

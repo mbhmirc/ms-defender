@@ -107,6 +107,65 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         Confirm-HostResult ($r.Outcome -ceq 'Inconclusive' -and $r.Reasons.Count -gt 0 -and $null -eq $r.CpuDropPoints -and
             -not $r.TradeOff -and -not $r.TailWorse) "withhold unsupported comparison $case"
     }
+    # A reading needs positive support within the measured operation.
+    $zero=New-CounterTrial 1 40 60 4
+    $extra=$zero.ResourceSamples[0].PSObject.Copy()
+    $extra.AtMs-=1000
+    $extra.HostCpu=0
+    $zero.ResourceSamples=@($extra)+$zero.ResourceSamples
+    $zero.ResourceSummary=$null
+    $answer=Compare-CounterTrial (New-CounterTrial 0 40 60 4) $zero
+    Confirm-HostResult ($answer.Outcome -ceq 'Inconclusive' -and $answer.After.JointSamples -eq 4 -and $answer.Metrics[0].AfterMean -eq 40) 'a reading at the window start cannot manufacture a drop'
+    $burst=New-CounterTrial 1 40 60 4
+    $burst.ResourceSamples[1].AtMs=$burst.ResourceSamples[0].AtMs+1
+    $burst.ResourceSamples[1].HostCpu=0
+    $burst.ResourceSummary=$null
+    $answer=Compare-CounterTrial (New-CounterTrial 0 40 60 4) $burst
+    Confirm-HostResult ($answer.Outcome -ceq 'Inconclusive' -and $answer.Metrics[0].AfterMean -gt 39) 'one millisecond is not a full interval'
+    $uneven=New-CounterTrial 1 40 60 4
+    $uneven.ResourceSamples[0].AtMs-=500
+    $uneven.ResourceSamples[0].HostCpu=12
+    $uneven.ResourceSummary=$null
+    $answer=Compare-CounterTrial (New-CounterTrial 0 40 60 4) $uneven
+    Confirm-HostResult ($answer.Outcome -ceq 'No clear change' -and $answer.Metrics[0].AfterMean -eq 36 -and
+        $answer.Metrics[0].AfterMedian -eq 40 -and $answer.Metrics[0].AfterP95 -eq 40 -and
+        $answer.After.CoveragePct -eq 87.5 -and $answer.Metrics[0].AfterMs -eq 3500) 'use covered time to weight means and percentiles'
+    $jitter=New-CounterTrial 1 30 60 14
+    $jitter.ResourceSamples[0].AtMs-=500
+    $jitter.ResourceSamples[0].HostCpu=99
+    $jitter.ResourceSummary=$null
+    $answer=Compare-CounterTrial $a $jitter
+    Confirm-HostResult ($answer.Outcome -ceq 'Better' -and $answer.Metrics[0].AfterP95 -eq 30 -and $answer.Metrics[0].AfterPeak -eq 99 -and -not $answer.TailWorse) 'brief spike kept in peak, time-weighted P95'
+    $tiny=Compare-CounterTrial (New-CounterTrial 0 1e-310 60 4) (New-CounterTrial 1 17 60 4)
+    Confirm-HostResult ($tiny.Outcome -ceq 'Worse' -and $null -eq $tiny.CpuDropPct -and $null -eq $tiny.Metrics[0].ChangePct) 'unrepresentable percent is unavailable'
+    $trial=New-CounterTrial 1 32 61 8
+    $trial.WorkloadMeasurement=@($trial.WorkloadMeasurement)
+    Confirm-HostResult ((Compare-CounterTrial $a $trial).Outcome -eq 'Inconclusive') 'reject singleton list standing in for workload'
+    foreach ($field in 'WorkloadHash','InputSha256','SyntheticWorkloadMode','PowerShellVersion') {
+        $pairA=New-CounterTrial 0 40 60 10
+        $pairB=New-CounterTrial 1 32 61 8
+        foreach ($part in $pairA,$pairB) {
+            switch ($field) {
+                SyntheticWorkloadMode { $part.ReportMetadata[$field]=@('Invalid') }
+                PowerShellVersion { $part.ReportMetadata.Remove($field) }
+                default { $part.ReportMetadata[$field]+=[char]10 }
+            }
+        }
+        Confirm-HostResult ((Compare-CounterTrial $pairA $pairB).Outcome -ceq 'Inconclusive') "invalid benchmark identity $field"
+    }
+    $slack=New-CounterTrial 1 32 61 3
+    $slack.WorkloadMeasurement.ElapsedMs=@(400.0)*5
+    Confirm-HostResult ((Compare-CounterTrial $a $slack).Outcome -eq 'Inconclusive') 'timings cannot omit a third of a short recording'
+    foreach ($field in 'Count','MedianMs','MadMs','MinimumMs','P95Ms','MaximumMs') {
+        $inconsistent=New-CounterTrial 1 32 61 8
+        $inconsistent.WorkloadMeasurement[$field]=50
+        $m=Get-DefenderVerification $a $inconsistent
+        Confirm-HostResult ($m.HostAssessment.Outcome -ceq 'Inconclusive' -and $m.Verdict -ceq 'Inconclusive') "contradictory timing summary $field"
+    }
+    $limited=New-CounterTrial 1 32 61 8
+    for ($i=0;$i -lt 6;$i++) {$limited.ResourceSamples[$i].EngineCpu=$null}
+    $m=(Compare-CounterTrial $a $limited).Metrics|Where-Object Metric -eq 'EngineCpu'
+    Confirm-HostResult ($m.AfterCount -eq 2 -and $m.AfterMs -eq 2000 -and $null -eq $m.Delta -and $null -eq $m.ChangePct) 'report sparse optional counter, withhold its trend'
     $untracked=New-CounterTrial 0 40 60
     $second=New-CounterTrial 2 32 60 8
     foreach($d in $untracked,$second){$d.ReportMetadata.Remove('InputCount');$d.ReportMetadata.Remove('InputSha256')}
@@ -132,7 +191,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $bad=New-CounterTrial 5 24 60
     $bad.ResourceSamples=$bad.ResourceSamples[0..1]
     $bad.ResourceSummary=(Get-DefenderResourceReview -Samples $bad.ResourceSamples -IntervalSeconds 1).Summary
-    $trials=@($a,$b,(New-CounterTrial 3 28 65 8 3),$x,$bad)
+    $trials=@($a,$b,(New-CounterTrial 3 28 65 8 3),$x,$bad,$zero,$burst,$uneven,$jitter,$slack,$inconsistent,$limited)
     $reports=@(foreach($trial in $trials){
         $run=Save-DefenderReport $trial $folder 'HostTrial'
         $run.JsonReport
@@ -145,13 +204,23 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $pair=(Get-Content $cmp.FullName -Raw -Encoding utf8|ConvertFrom-Json).Verification.HostAssessment
     Confirm-HostResult ($pair.Outcome -ceq 'No clear change' -and $pair.Metrics.Count -eq 7 -and $pair.Before.JointSamples -eq 10) 'saved comparison includes evidence'
     [IO.File]::Copy([IO.Path]::ChangeExtension($cmp.FullName,'html'),(Join-Path $Root 'host-criteria.html'),$true)
-    $xlsx=Export-MsDefenderWorkbook -ReportPath $reports -OutputPath (Join-Path $folder 'host.xlsx')
+    $xlsx=Export-MsDefenderWorkbook -ReportPath $reports -OutputPath (Join-Path $folder 'host.xlsx') -MinCpuImprovementPoints 9 -MinCpuImprovementPct 21 -MaxRamIncreasePoints 4
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($xlsx.FullName),[IO.Compression.ZipArchiveMode]::Read)
     try{
         $reader=[IO.StreamReader]::new($zip.GetEntry('xl/workbook.xml').Open())
         try {$names=@(([xml]$reader.ReadToEnd()).workbook.sheets.sheet.name)} finally {$reader.Dispose()}
         Confirm-HostResult ($names -contains 'BenchmarkWindows' -and $names -contains 'BenchmarkChanges') 'counter coverage and changes in workbook'
+        $id=[array]::IndexOf($names,'BenchmarkChanges')+1
+        $reader=[IO.StreamReader]::new($zip.GetEntry("xl/worksheets/sheet$id.xml").Open())
+        try { $records=([xml]$reader.ReadToEnd()).worksheet.sheetData.row } finally { $reader.Dispose() }
+        $columns=@($records[0].c | ForEach-Object {$_.is.t.InnerText})
+        $sample=$records[1].c
+        $result=$sample[[array]::IndexOf($columns,'Outcome')].is.t.InnerText
+        $points=$sample[[array]::IndexOf($columns,'MinCpuImprovementPoints')].v
+        $pct=$sample[[array]::IndexOf($columns,'MinCpuImprovementPct')].v
+        $ram=$sample[[array]::IndexOf($columns,'MaxRamIncreasePoints')].v
+        Confirm-HostResult ($result -ceq 'No clear change' -and $points -eq '9' -and $pct -eq '21' -and $ram -eq '4') 'Excel reproduces saved custom thresholds'
     } finally {$zip.Dispose()}
     Write-Host "[PASS] $($checks.Count) matched host CPU, memory, coverage and trade-off checks."
 } $OutputRoot
