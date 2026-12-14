@@ -83,7 +83,7 @@ function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {
 function Import-MsDefenderSupportBundle {
     <#
     .SYNOPSIS
-        Read a Defender support CAB, Client Analyzer result ZIP, EVTX or extracted directory.
+        Read a Defender support CAB, Client Analyzer result ZIP, EVTX, MpSigStub log or extracted directory.
         Produce a standalone local evidence report. No collection or elevation required.
     #>
     [CmdletBinding()]
@@ -96,7 +96,8 @@ function Import-MsDefenderSupportBundle {
         [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(1,512)][int]$MaxFileMB=64,
         [ValidateRange(1,2048)][int]$MaxTotalMB=512,
-        [switch]$DeepArchive
+        [switch]$DeepArchive,
+        [switch]$IncludeLogContext
     )
     $ErrorActionPreference='Stop'
     if (-not $ScanLimit) { $ScanLimit=$TopN }
@@ -191,13 +192,14 @@ function Import-MsDefenderSupportBundle {
         [void][IO.Directory]::CreateDirectory($staging)
         $base=$source.FullName
         if (-not $source.PSIsContainer) {
-            if ($source.Extension -notin '.zip','.cab','.evtx') { throw 'Expected a ZIP, CAB, EVTX or directory.' }
+            $log=$source.Name -match '^MpSigStub\.log(?:\.bak)?$'
+            if (-not $log -and $source.Extension -notin '.zip','.cab','.evtx') { throw 'Expected a ZIP, CAB, EVTX, supported Defender log or directory.' }
             if ($source.Length -gt 2GB) { throw 'Support archive exceeds 2 GiB.' }
             $digest=(Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
-            if ($source.Extension -eq '.evtx') {
-                $kind='EVTX'
+            if ($log -or $source.Extension -eq '.evtx') {
+                $kind=if ($log) {'Log'} else {'EVTX'}
                 Stage-Entry $source $source.Name $false
-                if ($inventory[0].Sha256 -and $inventory[0].Sha256 -ne $digest) { throw 'Event log changed while reading.' }
+                if ($inventory[0].Sha256 -and $inventory[0].Sha256 -ne $digest) { throw 'Source log changed while reading.' }
             } elseif ($source.Extension -eq '.cab') {
                 $kind='CAB'
                 $base=Join-Path $folder 'cab'
@@ -207,7 +209,7 @@ function Import-MsDefenderSupportBundle {
                 Read-ZipEntries $base ''
             }
         }
-        if ($kind -notin 'ZIP','EVTX') {
+        if ($kind -notin 'ZIP','EVTX','Log') {
             foreach ($item in (Read-BundleDirectory $base)) {
                 Stage-Entry $item ($item.FullName.Substring($base.Length).TrimStart('\','/')) $false
             }
@@ -256,7 +258,7 @@ function Import-MsDefenderSupportBundle {
         if ($DeepArchive) {
             $details | Add-Member NoteProperty Inspection (Get-ArchiveInspection $inventory)
         }
-        $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -WarningVariable issues -WarningAction SilentlyContinue
+        $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -IncludeLogContext:$IncludeLogContext -WarningVariable issues -WarningAction SilentlyContinue
         $details | Add-Member NoteProperty ParseWarnings (@($issues).Count)
         $report=[pscustomobject]@{
             ReportMetadata=[pscustomobject]@{Kind='Support'; SchemaVersion=3; ComputerName=$SourceHost

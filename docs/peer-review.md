@@ -17,7 +17,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | Reference | Local implementation and scope |
 | --- | --- |
 | [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. Directory-scoped live file recording, a local reference workload, AvProfiler v1 file-operation imports, percentile and failure tables, excess above a supplied reference and comparison of shared groups. File operation latency and antivirus scan duration measure different things. |
-| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
+| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Detailed signature logs, separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
 | [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
 | [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
 | [Defender parser](https://github.com/Cyber-Experts/defender-parser/tree/fa49cecd5695234c625a82d250595df284d821bb) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
@@ -85,6 +85,19 @@ Two further runs paired the local mixed workload generator with two ten-second W
 | 7 | 290 / 290 | 381 | 204 | 274 | 962 |
 
 Some generated files had only skipped records. The test matched exact file paths within the generator's recorded interval. These observations cannot establish the cost of the same workload without protection. The independent replays checked the window projection. The peer’s scheduler and notifications were outside the comparison.
+
+## Signature updates on the same input
+
+The pinned [Defender Toolbox signature reader](https://github.com/typicaldao/Defender-Toolbox/blob/9793fd41a0c3a1bfece517787e8a40bb9aa363f5/Read-MpSigStubLog.ps1) and this reader processed the same saved UTF-16 log in two Windows shells. The 6,006 input lines contained 85 attempts. An independent comparison checked 5,595 shared values in each shell, including timestamps, version pairs, identifiers, flags and recorded package digests. The private comparison enabled log context to check source locations. No differences were found in those values. The default import produced the same structured observations and omitted the 597 private context lines.
+
+The new history covered 765 component observations, 664 file operations and 173 before/after pairs. Three pairs were outside the reference reader's two delta categories. Each of those three was checked against its original line. Synthetic tests include contradictory statuses, truncation, duplicate sources and a downgrade. They cannot establish how every localized or historical log format behaves.
+
+| Reader timing on this PC | New reader median | Toolbox median | First call, new / Toolbox |
+| --- | ---: | ---: | ---: |
+| Windows PowerShell 5.1 | 32.46 ms | 16,797.19 ms | 340.69 / 17,475.92 ms |
+| PowerShell 7 | 15.05 ms | 4,047.78 ms | 678.35 / 7,980.90 ms |
+
+Each shell ran an initial pair and six more pairs in alternating order. Reader calls included the original script's internal work with console output discarded and this reader's source hash check and private context. Every pair agreed on 340 selected fields. The new reader had a lower elapsed time in each measured pair. File caching, runtime compilation and the two implementations' output structures affect the result. HTML, workbook and CAB extraction were outside this timing. Separate browser checks covered filtered CSV exports including focused attempts. Workbook validation covered 97,322 cells across four reports.
 
 ## Saved advisory conversion
 

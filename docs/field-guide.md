@@ -13,6 +13,7 @@ $out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\r
 | --- | --- |
 | A Defender support cabinet | `Import-MsDefenderSupportBundle -Path .\MpSupportFiles.cab -OutputPath $out` |
 | A completed Client Analyzer ZIP | `Import-MsDefenderSupportBundle -Path .\MDEClientAnalyzerResult.zip -OutputPath $out` |
+| Saved intelligence update log | `Import-MsDefenderSupportBundle -Path .\MpSigStub.log -OutputPath $out` |
 | An already extracted directory | `Import-MsDefenderSupportBundle -Path .\Expanded -OutputPath $out` |
 | An existing trace or directory of traces on Windows | `Import-MsDefenderRecording -Path .\build.etl -SourceHost Build01 -RecordingSeconds 300 -OutputPath $out` |
 | Saved JSON reports | `Invoke-MsDefenderFleet -ReportPath .\before.json,.\after.json -OutputPath $out` |
@@ -34,6 +35,21 @@ The inventory still shows what the default reader did. Use the extra tables and 
 **Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison exposes the match result only.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
+
+### Trace a security intelligence update
+
+Import a saved `MpSigStub.log`, its `.bak` copy, a support bundle or an extracted directory. The **Intelligence updates** view links each attempt to its product, package, installed and target versions, patched files and the original and updated pairs recorded during validation. Select an outcome, then **Focus this attempt** to restrict both the component and package tables. The CSV button exports the filtered rows. Workbook sheets retain source IDs, SHA-256, line numbers and the two failure flags.
+
+```powershell
+$history = Import-MsDefenderSupportBundle -Path .\MpSigStub.log -OutputPath $out
+$history.HtmlReport
+```
+
+**Updated** requires an explicit success message in the validation phase and a complete, consistent time span. **Failed** requires a recorded failure. A zero flag or an end marker alone leaves the result **Unconfirmed**. Missing boundaries or damaged lines can make it **Incomplete**. A contradictory result, repeated field, inconsistent version or package identity can make it **Conflict**. Numeric version changes are checked separately, including downgrades. The recorded file digests describe the log. No package is downloaded or independently verified. These historical details cannot establish current protection.
+
+The reader handles English phase labels, four-part version numbers and UTC markers. Unsupported lines appear in the unclassified count. Up to 100,000 lines per source and 250,000 total, 4,000 attempts, 50,000 file observations and 8,192 characters per line are considered. Byte-identical files contribute once. Different logs can include the same attempt. Each history has a separate source table with coverage details.
+
+By default, the history and its compatibility summary omit command arguments, process strings and package directories. `-IncludeLogContext` explicitly includes selected private lines from signature logs, including raw commands, process identifiers and update locations. Use it only with trusted local storage. This also applies to the HTML, JSON, CSV and workbook. The context limit is 20,000 lines, 4,096 characters per line and 8,388,608 characters in total. Other support evidence can contain sensitive fields even with this option off.
 
 ### Check a saved performance export
 

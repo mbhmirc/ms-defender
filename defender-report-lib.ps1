@@ -1162,13 +1162,15 @@ function Get-DefenderRecommendationResult {
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
 . (Join-Path $PSScriptRoot 'analysis/CacheReferences.ps1')
+. (Join-Path $PSScriptRoot 'analysis/DiagnosticLog.ps1')
 . (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')
 
 function Get-DefenderCabIntelligenceFromExtractedDirectory {
     param(
         [Parameter(Mandatory)][string]$ExtractedDirectory,
         [ValidateSet('Standard','None')][string]$RedactionLevel='Standard',
-        [object[]]$EvidenceInventory
+        [object[]]$EvidenceInventory,
+        [switch]$IncludeLogContext
     )
 
     if (-not (Test-Path -LiteralPath $ExtractedDirectory -PathType Container)) {
@@ -1603,35 +1605,6 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $mpSigStubFile = $cabFiles | Where-Object Name -eq 'MpSigStub.log' | Select-Object -First 1
-    if ($mpSigStubFile) {
-        $mpSigStubContent = Read-NormalizedTextFile $mpSigStubFile.FullName
-        $signatureUpdateStub = [ordered]@{}
-
-        if ($mpSigStubContent -match 'Start time:\s*([^\r\n]+)') {
-            $signatureUpdateStub['StartTime'] = $Matches[1].Trim()
-        }
-        if ($mpSigStubContent -match 'Command:\s*([^\r\n]+)') {
-            $signatureUpdateStub['Command'] = $Matches[1].Trim()
-        }
-        if ($mpSigStubContent -match 'Administrator:\s*([^\r\n]+)') {
-            $signatureUpdateStub['Administrator'] = $Matches[1].Trim()
-        }
-        if ($mpSigStubContent -match 'Version:\s*([^\r\n]+)') {
-            $signatureUpdateStub['StubVersion'] = $Matches[1].Trim()
-        }
-        if ($mpSigStubContent -match 'Status:\s*([^\r\n]+)') {
-            $signatureUpdateStub['ProductStatus'] = $Matches[1].Trim()
-        }
-        if ($mpSigStubContent -match 'Engine:\s*[0-9a-fA-F]+\s+([^\r\n]+)') {
-            $signatureUpdateStub['ProductEngineVersion'] = $Matches[1].Trim()
-        }
-
-        if ($signatureUpdateStub.Count -gt 0) {
-            $cabIntel['SignatureUpdateStub'] = [PSCustomObject]$signatureUpdateStub
-        }
-    }
-
     $scanSkipFiles = $cabFiles | Where-Object Name -Like 'MPScanSkip-*.log'
     if ($scanSkipFiles) {
         $cabIntel['ScanSkips']=Get-DefenderSkipHistory $scanSkipFiles
@@ -1695,6 +1668,6 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     $cabIntel['ExclusionEvidence']=$origin.Evidence
     $cabIntel['ChangeHistory']=$origin.History
     $cabIntel['PolicySummary']=$origin.Summary
-    Add-CabFindings -Intel $cabIntel -Inventory $EvidenceInventory -RedactionLevel $RedactionLevel
+    Add-CabFindings -Intel $cabIntel -Inventory $EvidenceInventory -RedactionLevel $RedactionLevel -IncludeLogContext:$IncludeLogContext
     return [PSCustomObject]$cabIntel
 }

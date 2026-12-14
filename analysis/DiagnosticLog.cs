@@ -1,0 +1,138 @@
+// Shared limits for untrusted support text. Verify the digest and parse on
+// one read-only handle. Do not allocate an entire line from an opaque blob.
+namespace DefenderEvidence
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Security.Cryptography;
+    using System.Text;
+    using System.Text.RegularExpressions;
+
+    public sealed class LogSource
+    {
+        public int Id,Lines,Attempts,LongLines,Malformed,Ignored,WarningLines,FirstWarning,ContextOmitted;
+        public int? DuplicateOf;
+        public string File,Sha256,Copy,Status,Limit;
+    }
+    public sealed class LogContext
+    {
+        public int AttemptId,Line;
+        public string Stage,Text;
+    }
+    public abstract class DiagnosticLog
+    {
+        public readonly List<LogSource> Sources=new List<LogSource>();
+        public readonly List<LogContext> Context=new List<LogContext>();
+        public bool IncludesContext { get; private set; }
+        readonly Dictionary<string,int> seen=new Dictionary<string,int>(StringComparer.Ordinal);
+        protected LogSource source;
+        readonly int maxLines,maxTotal;
+        int characters,lines;
+        protected int Line { get {return source.Lines;} }
+        protected DiagnosticLog(bool context,int maxLines,int maxTotal)
+        {
+            IncludesContext=context;
+            this.maxLines=maxLines;
+            this.maxTotal=maxTotal;
+        }
+        protected static Regex Pattern(string expression)
+        {
+            return new Regex(expression,RegexOptions.CultureInvariant|RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
+        }
+        protected void Limit(string why)
+        {
+            source.Status="Sampled";
+            source.Limit=why;
+        }
+        protected void SaveContext(int id,string phase,string text)
+        {
+            if (!IncludesContext) return;
+            if (Context.Count>=20000 || text.Length>4096 || characters+text.Length>8388608)
+            {
+                source.ContextOmitted++; return;
+            }
+            characters+=text.Length;
+            Context.Add(new LogContext {AttemptId=id,Line=Line,Stage=phase,Text=text});
+        }
+        protected void Warning()
+        {
+            if (source.FirstWarning==0) source.FirstWarning=Line;
+            source.WarningLines++;
+        }
+        protected abstract void Consume(string text,bool damaged);
+        protected abstract void End();
+        bool Accept(StringBuilder buffer,bool over)
+        {
+            if (Line>=maxLines || lines>=maxTotal)
+            {
+                Limit(Line>=maxLines?"Member line limit":"Combined line limit");
+                return false;
+            }
+            source.Lines++; lines++;
+            string text=over?"":buffer.ToString().Trim();
+            buffer.Length=0;
+            bool invalid=text.IndexOf('\u0000')>=0 || text.IndexOf('\ufffd')>=0;
+            if (over) source.LongLines++;
+            if (invalid) source.Malformed++;
+            if (over || invalid || text.Length!=0) Consume(text,over || invalid);
+            return source.Status=="Parsed";
+        }
+        void Parse(TextReader reader)
+        {
+            var block=new char[32768];
+            var buffer=new StringBuilder(160);
+            bool cr=false,over=false;
+            int n;
+            while ((n=reader.Read(block,0,block.Length))>0)
+            {
+                for (int i=0;i<n;i++)
+                {
+                    char c=block[i];
+                    bool paired=c=='\n' && cr;
+                    cr=c=='\r';
+                    if (paired) continue;
+                    if (cr || c=='\n')
+                    {
+                        if (!Accept(buffer,over)) return;
+                        over=false;
+                    }
+                    else if (buffer.Length<8192) buffer.Append(c);
+                    else over=true;
+                }
+            }
+            if (buffer.Length>0) Accept(buffer,over);
+        }
+        public LogSource Read(Stream input,Encoding encoding,string file,string expected)
+        {
+            source=new LogSource { Id=Sources.Count+1,File=file,Sha256=expected,Status="Parsed",
+                Copy=file.EndsWith(".bak",StringComparison.OrdinalIgnoreCase)?"Backup":"Current" };
+            Sources.Add(source);
+            try
+            {
+                input.Position=0;
+                string hash;
+                using (var sha=SHA256.Create()) hash=BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
+                if (!String.Equals(hash,expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+                int prior;
+                if (seen.TryGetValue(hash,out prior))
+                {
+                    source.DuplicateOf=prior; source.Status="Duplicate";
+                    return source;
+                }
+                input.Position=0;
+                using (var reader=new StreamReader(input,encoding,true,32768,true)) Parse(reader);
+                seen.Add(hash,source.Id);
+            }
+            catch (Exception e)
+            {
+                if (!(e is IOException || e is InvalidDataException || e is DecoderFallbackException ||
+                    e is RegexMatchTimeoutException)) throw;
+                source.Status="Failed";
+            }
+            finally { End(); }
+            return source;
+        }
+    }
+}

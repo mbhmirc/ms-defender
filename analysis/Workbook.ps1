@@ -50,6 +50,11 @@ function Export-MsDefenderWorkbook {
         SkipGroups=@('File','Date','Reason','ErrorCode','TargetType','Count','FirstLine','LastLine','FirstRecorded','LastRecorded')
         SkipSources=@('File','Sha256','Count','FirstLine','Unrecognised')
         CacheReferences=@('Family','Reference','ReferenceHash','Status','Variants','Target','TargetHash','Bytes','GeoMappings','SamplingBuckets','ProcessBuckets','ProcessPatterns','ForceServiceDetermination')
+        SignatureSources=@('Id','File','Sha256','Copy','Status','Limit','Lines','Attempts','LongLines','Malformed','Ignored','WarningLines','FirstWarning','ContextOmitted','DuplicateOf')
+        SignatureAttempts=@('Id','SourceId','StartUtc','EndUtc','Seconds','Outcome','Product','ProductId','ProductStatus','EngineVersion','StubVersion','Administrator','PayloadVersion','CommandStub','WindowsUpdateStub','Package','PackageId','UpdateId','ResultPackage','PhaseCount','Validated','Mismatches','Downgrades','DeltaFailure','BddFailure','ErrorCode','Warnings','LocationChanged','SignaturesUpdated','ClockIssue','Conflict','Partial','StartLine','EndLine','LastLine','SuccessLine','FailureLine')
+        SignatureComponents=@('AttemptId','Component','Installed','Sha256','Target','Original','Updated','Change','Mismatch','InventoryLine','TargetLine','ValidationLine')
+        SignatureFiles=@('AttemptId','Stage','Name','Version','FromVersion','ToVersion','Sha256','Line')
+        SignatureContext=@('AttemptId','Stage','Line','Text')
         CommandHistory=@('Operation','Commands','Ended','WithMarkers','FailureLines','SourceFile','SourceHash','Copy','FirstLine','LastLine','FirstMarker','Limited')
         LogMarkers=@('SourceFile','Line','Timestamp','Clock','LogType','Marker','TestLabel','DigestStatus','Sha256','TestDigest','SourceHash')
         LogDigests=@('Sha256','TestDigest','Sources','Records','MPLog','MPDetection','Mismatches')
@@ -177,6 +182,11 @@ function Export-MsDefenderWorkbook {
             SkipGroups { Get-Prop (Get-Prop $cab ScanSkips) Groups }
             SkipSources { Get-Prop (Get-Prop $cab ScanSkips) Sources }
             CacheReferences { Get-Prop $cab CacheReferences }
+            SignatureSources { Get-Prop (Get-Prop $cab SignatureHistory) Sources }
+            SignatureAttempts { Get-Prop (Get-Prop $cab SignatureHistory) Attempts }
+            SignatureComponents { Get-Prop (Get-Prop $cab SignatureHistory) Components }
+            SignatureFiles { Get-Prop (Get-Prop $cab SignatureHistory) Files }
+            SignatureContext { Get-Prop (Get-Prop $cab SignatureHistory) Context }
             CommandHistory { Get-Prop (Get-Prop $cab MpCmdRunLogs) Operations }
             LogMarkers { Get-Prop (Get-Prop $cab DetectionLogs) Rows }
             LogDigests { Get-Prop (Get-Prop $cab DetectionLogs) Digests }

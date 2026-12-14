@@ -26,7 +26,7 @@ function Get-CabReader([string]$Leaf) {
         '^(MPRegistry|WindowsProxyInfo|WdatpInfo|MPStateInfo|MPOperationalEvents|FileVersions|FltmcInfo|IFEO|WSCInfo|NetworkProtectionState|DeviceControlInfo)\.txt$' { return $Matches[1] }
         '^MdeAadTenantIdMapping\.json$' { return 'MDE' }
         '^MPOperationalEvents\.txt\.bak$' { return 'OperationalHistory' }
-        '^MpSigStub\.log$' { return 'MpSigStub' }
+        '^MpSigStub\.log(?:\.bak)?$' { return 'MpSigStub' }
         default { return $null }
     }
 }
@@ -35,7 +35,7 @@ function Get-BundleParser([string]$Name) {
     switch -Regex ($Name) {
         '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
         '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
-        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
+        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log(?:\.bak)?$' { return 'Defender log' }
         '^MPOperationalEvents\.txt\.bak$' { return 'Defender state' }
         '^MpCmdRun(?:-[\w-]+)?\.log\.bak$' { return 'Text signals' }
         '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
@@ -141,7 +141,8 @@ function Get-RecordedCommand([string]$Arguments) {
 }
 
 function Add-CabFindings {
-    param([Collections.IDictionary]$Intel,[object[]]$Inventory,[string]$RedactionLevel)
+    param([Collections.IDictionary]$Intel,[object[]]$Inventory,[string]$RedactionLevel,[switch]$IncludeLogContext)
+    $signatures=$null
     $observations=[Collections.Generic.List[object]]::new()
     $files=[Collections.Generic.List[object]]::new()
     $health=[Collections.Generic.List[string]]::new()
@@ -273,7 +274,23 @@ function Add-CabFindings {
             }
             continue
         }
-        if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents','MpSigStub') { continue }
+        if ($parser -eq 'MpSigStub') {
+            if (-not $signatures) {
+                Initialize-DefenderDiagnosticLog
+                $signatures=[DefenderEvidence.SignatureHistory]::new($IncludeLogContext.IsPresent)
+            }
+            try { $parsed=Read-DefenderDiagnosticLog $signatures $entry }
+            catch { $item.ParserStatus='Failed';continue }
+            $item.ParserStatus=$parsed.Status
+            if ($parsed.Status -eq 'Sampled') { $truncated++ }
+            if ($parsed.WarningLines) {
+                $key='MpSigStub.WarningSignals'
+                $definition=$script:CabObservations[$key]
+                Add-Observation $key $definition[0] $definition[1] $definition[2] 'Update warning' $definition[3] -Line $parsed.FirstWarning -Count $parsed.WarningLines
+            }
+            continue
+        }
+        if ($parser -notin 'MpCmdRun','SecurityHealth','WdatpInfo','WindowsProxyInfo','TaskScheduler','MPRegistry','MPDetection','MPDeviceControl','MPLog','MPOperationalEvents') { continue }
         $lineNo=0
         $lineLimit=if ($parser -eq 'MpCmdRun') {250000} else {100000}
         $commandGroups=@{}
@@ -384,11 +401,6 @@ function Add-CabFindings {
                     'MPOperationalEvents' {
                         if ($line -match 'used cloud protection to get additional security intelligence') { $key='MPOperationalEvents.CloudProtectionUsed';$label='Cloud intelligence event' }
                     }
-                    'MpSigStub' {
-                        if ($line -match '\b(?:warning|failed|failure)\b|\b0x[89a-f][0-9a-f]{7}\b') {
-                            $key='MpSigStub.WarningSignals';$label='Update warning'
-                        }
-                    }
                 }
                 if ($key) {
                     if (-not $first.ContainsKey($key)) { $first[$key]=@{Line=$lineNo;Text=$line;Label=$label} }
@@ -417,6 +429,7 @@ function Add-CabFindings {
             Add-Observation $key $definition[0] $definition[1] $definition[2] -Next $definition[3] -Count $counts[$key] @argsForFinding
         }
     }
+    if ($signatures) { Set-SignatureSummary $Intel $signatures }
     $indexes=@(Get-CacheReferences $Inventory)
     if ($indexes.Count) { $Intel['CacheReferences']=$indexes }
     $Intel['SchemaVersion']=2

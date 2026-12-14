@@ -255,7 +255,8 @@ function Get-MsDefenderCabIntelligence {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ExtractedDirectory,
-        [ValidateSet('Standard','None')][string]$RedactionLevel='Standard'
+        [ValidateSet('Standard','None')][string]$RedactionLevel='Standard',
+        [switch]$IncludeLogContext
     )
 
     Get-DefenderCabIntelligenceFromExtractedDirectory @PSBoundParameters

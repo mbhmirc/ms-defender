@@ -48,6 +48,7 @@ try {
     .\tests\Test-ImpactLog.ps1
     .\tests\Test-ScanSkips.ps1
     .\tests\Test-DetectionLogs.ps1
+    .\tests\Test-SignatureHistory.ps1
     .\tests\Test-CommandHistory.ps1
     .\tests\Test-CacheReferences.ps1
     .\tests\Test-DeviceControl.ps1
