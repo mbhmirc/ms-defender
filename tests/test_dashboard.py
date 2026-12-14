@@ -1966,6 +1966,43 @@ def insights(page, root):
             page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(item).encode()})
             expect(page.locator("#message")).to_be_visible()
             expect(page.locator("#message")).to_contain_text("Invalid mdatp")
+    def linux_input(basename="linux-ebpf"):
+        return json.loads((root / (basename + ".json")).read_text(encoding="utf-8-sig"))
+    def drop_linux(data, good=False):
+        page.locator("#files").set_input_files({"name":"reader.json","mimeType":"application/json","buffer":json.dumps(data).encode()})
+        if not good:
+            expect(page.locator("#message")).to_be_visible()
+            expect(page.locator("#message")).to_contain_text("Invalid mdatp")
+    changed = linux_input()
+    changed["Mdatp"]["syscallRows"] = changed["Mdatp"].pop("SyscallRows")
+    drop_linux(changed)
+    changed = linux_input("linux-files")
+    changed["Mdatp"]["Metric"] = "Executable events"
+    drop_linux(changed)
+    changed = linux_input("linux-structured")
+    changed["Mdatp"]["Rows"][0]["Source"] = "/a|/b"
+    changed["Mdatp"]["Groups"][0].update(Source="/b", Identity="Path|/a")
+    drop_linux(changed)
+    changed = linux_input("mdatp-stats")
+    del changed["Mdatp"]["InputKind"]
+    for row in changed["Mdatp"]["Rows"]:
+        del row["Line"]
+    changed["Mdatp"]["Count"] = 999999
+    drop_linux(changed)
+    changed["Mdatp"]["Count"] = 200
+    drop_linux(changed, True)
+    expect(linux_groups).to_contain_text("78.5%")
+    precise = linux_input("mdatp-text")
+    precise_data = precise["Mdatp"]
+    record = dict(precise_data["Rows"][0], Count=1, Source="/many/timed", Identity="Path", DurationMs=0.1)
+    precise_data.update(Count=20001, RowCount=20001, TimedRows=20001, SourceCount=1, DurationMs=1050576,
+             Groups=[dict(Source=record["Source"], Identity="Path", Rows=20001, Count=20001, DurationMs=1050576, SharePct=100)],
+             Rows=[dict(record, Row=i+1) for i in range(20001)])
+    precise_data["Rows"][0]["DurationMs"] = 1048576
+    drop_linux(precise, True)
+    expect(linux_groups).to_contain_text("/many/timed", timeout=15000)
+    precise_data["DurationMs"] += 0.1
+    drop_linux(precise)
     page.locator("#files").set_input_files(str(root / "linux-ebpf.json"))
     expect(sys_groups).to_contain_text("80%")
     expect(page.locator("#message")).not_to_be_visible()

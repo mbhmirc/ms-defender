@@ -133,7 +133,58 @@ foreach ($enc in [Text.UTF8Encoding]::new($true,$true),[Text.UnicodeEncoding]::n
         Confirm-Linux $blocked "strict malformed bytes $($enc.CodePage)"
     }
 }
+function Confirm-LinuxSaved($Value,[bool]$Expected,[string]$Case) {
+    $ok=$true
+    $src=$Value|ConvertTo-Json -Depth 15 -Compress
+    try { & (Get-Module MSDefender) {param($src) ConvertFrom-DefenderReportJson $src 'saved'} $src|Out-Null }
+    catch { if ($_.Exception.Message -like '*Invalid mdatp*') {$ok=$false} else { throw } }
+    Confirm-Linux ($ok -eq $Expected) $Case
+}
+$record=Get-Content (Join-Path $OutputRoot 'linux-ebpf.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$list=$record.Mdatp.SyscallRows
+$record.Mdatp.PSObject.Properties.Remove('SyscallRows')
+$record.Mdatp|Add-Member NoteProperty syscallRows $list
+Confirm-LinuxSaved $record $false 'mis-cased syscall table'
+$record=Get-Content (Join-Path $OutputRoot 'linux-structured.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$record.Mdatp.Rows[0].Source='/a|/b'
+$record.Mdatp.Groups[0].Source='/b'
+$record.Mdatp.Groups[0].Identity='Path|/a'
+Confirm-LinuxSaved $record $false 'separator cannot hide mismatched identity'
+$record.Mdatp.Groups[0].Identity='Path'
+$record.Mdatp.Groups[0].Source='/a|/b'
+Confirm-LinuxSaved $record $true 'pipe character in Unix path'
+$record.SourceInfo.Format='MdatpHotExecutables'
+Confirm-LinuxSaved $record $false 'mismatched format'
+$record.SourceInfo.Format='mDatPHOTfiLES'
+Confirm-LinuxSaved $record $true 'case-insensitive parameter value'
+$record.SourceInfo.File='other.txt'
+Confirm-LinuxSaved $record $false 'mismatched text source'
+$record.SourceInfo.File='original.json'
+$record.SourceInfo.Sha256='invalid'
+Confirm-LinuxSaved $record $false 'malformed digest'
+$record.SourceInfo.Sha256='5'*64
+foreach ($key in 'InputKind','RemainingEvents','ListedPct') { $record.Mdatp.PSObject.Properties.Remove($key) }
+$record.Mdatp.Rows[0].PSObject.Properties.Remove('Line')
+Confirm-LinuxSaved $record $true 'legacy hot source export'
+$record.Mdatp.Count=1000
+Confirm-LinuxSaved $record $false 'legacy hot source totals'
+$record=Get-Content (Join-Path $OutputRoot 'linux-structured.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$record.SourceInfo.Format='MdatpStatistics'
+$record.Mdatp.Metric='Real-time scans'
+$record.Mdatp.ReportedEvents=$null
+$record.Mdatp.Rows[0].Name='App'
+$record.Mdatp.Rows[0].Pid=14
+$record.Mdatp.Rows[0].Auth=$record.Mdatp.Rows[0].Notify=$record.Mdatp.Rows[0].PidCount=$null
+foreach ($key in 'InputKind','RemainingEvents','ListedPct') { $record.Mdatp.PSObject.Properties.Remove($key) }
+$record.Mdatp.Rows[0].PSObject.Properties.Remove('Line')
+Confirm-LinuxSaved $record $true 'legacy real-time export'
+$record.Mdatp.Count=999999
+Confirm-LinuxSaved $record $false 'legacy real-time totals'
+$record.Mdatp.Count=8
+$record.Mdatp.Groups=@([pscustomobject]@{})
+Confirm-LinuxSaved $record $false 'legacy bogus group'
 $corrupt=@(
+    @('linux-ebpf','SourceCount',@(3)),@('linux-files','Metric','Executable events'),@('linux-ebpf','SyscallIdCount',@(3)),
     @('linux-ebpf','SyscallCount',1000),@('linux-ebpf','SourceCount',2),@('linux-ebpf','Metric','File events'),
     @('linux-ebpf','InputKind','Other text'),@('linux-ebpf','Rows.1.Source','/other/renamed'),@('linux-ebpf','Groups.0.Rows',1),
     @('linux-ebpf','Groups.1.SharePct',100),@('linux-ebpf','SyscallRows.0.Id','80'),@('linux-ebpf','SyscallRows.0.Line',6),

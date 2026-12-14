@@ -6,22 +6,49 @@
     const near=(v,expected,epsilon=.00000051)=>expected==null?v==null:
       Number.isFinite(v)&&v>=0&&Math.abs(v-expected)<=epsilon;
     const matchesTime=(v,ms)=>near(v,ms,Math.max(.00000051,1e-12*ms));
-    if(!int(m.TopN,1,1000)||m.Kind!=='Mdatp'||!object(data)) return false;
-    function profile(d) {
+    const shape=(d,keys)=>object(d)&&Object.keys(d).length===keys.length&&keys.every(k=>Object.hasOwn(d,k));
+    const source=report.SourceInfo;
+    if(!int(m.TopN,1,1000)||m.Kind!=='Mdatp'||!object(data)||!shape(source,['Format','File','Sha256'])||
+       typeof source.Format!=='string'||!/^[a-zA-Z]+$/.test(source.Format)||
+       typeof source.File!=='string'||!/^[^/\x00-\x1f]+\.[A-Za-z]+$/.test(source.File)||
+       typeof source.Sha256!=='string'||!/^[a-fA-F0-9]{64}$/.test(source.Sha256)) return false;
+    const extension=source.File.slice(source.File.lastIndexOf('.')).toLowerCase();
+    // Compensation preserves a long run of tiny durations following a large
+    // first reading, both in the total and in each path's own running sum.
+    const addTime=(item,value)=>{
+      const next=value-item.error,total=item.ms+next;
+      item.error=(total-item.ms)-next;
+      item.ms=total;
+    };
+    function profile(d,format,isText) {
       if(!object(d)) return false;
-      const {InputKind:kind,Metric:metric,ReportedEvents:reported}=d;
-      const fields=Object.keys(d);
-      if(!Object.hasOwn(d,'InputKind')) return ['Real-time scans','File events','Executable events'].includes(metric)&&
-        !fields.some(k=>/^(Syscall|DeclaredSources|ReportedRate|ReportedSeconds|ListedPct|RemainingEvents|Steps|InputKind)/i.test(k))&&
-        Array.isArray(d.Rows)&&Array.isArray(d.Groups);
-      if(!['Hot JSON','Hot text','RTP JSON','RTP text','eBPF text'].includes(kind)) return false;
-      const ebpf=kind==='eBPF text',scans=kind.startsWith('RTP'),timed=kind==='RTP text',hot=kind.startsWith('Hot');
-      const plain=ebpf||kind==='Hot text';
+      const {Metric:metric,ReportedEvents:reported}=d;
+      const expected=new Map([['mdatpstatistics','Real-time scans'],['mdatphotfiles','File events'],
+        ['mdatphotexecutables','Executable events'],['mdatpebpf','eBPF initiators']]);
+      if(!expected.has(format)||metric!==expected.get(format)) return false;
+      const ebpf=metric==='eBPF initiators',scans=metric==='Real-time scans',hot=!ebpf&&!scans;
+      const timed=scans&&isText,plain=ebpf||(hot&&isText);
+      const kind=ebpf?'eBPF text':(hot?'Hot':'RTP')+(isText?' text':' JSON');
+      const legacy=!Object.hasOwn(d,'InputKind');
+      const keys=['Metric','Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs','Groups','Rows'];
+      if(legacy) {
+        if(plain) return false;
+      } else {
+        if(d.InputKind!==kind) return false;
+        keys.push('InputKind');
+        if(ebpf) {
+          if(!isText) return false;
+          keys.push('SyscallCount','SyscallIdCount','SyscallRowCount','SyscallRows','SyscallGroups');
+        } else if(hot) {
+          keys.push('ListedPct','RemainingEvents');
+          if(isText) keys.push('ReportedSeconds','ReportedRate','DeclaredSources');
+        }
+      }
+      if(!shape(d,keys)) return false;
       if(hot) {
-        if(!['File events','Executable events'].includes(metric)) return false;
         if(reported!=null) {
-          if(!int(reported)||!int(d.Count,0,reported)||d.RemainingEvents!==reported-d.Count||
-             !near(d.ListedPct,reported?d.Count*100/reported:null)) return false;
+          if(!int(reported)||!int(d.Count,0,reported)) return false;
+          if(!legacy&&(d.RemainingEvents!==reported-d.Count||!near(d.ListedPct,reported?d.Count*100/reported:null))) return false;
         } else if(kind==='Hot JSON'||d.ListedPct!=null||d.RemainingEvents!=null) return false;
         if(plain) {
           if(!int(d.DeclaredSources,d.Rows?.length??1)) return false;
@@ -29,10 +56,7 @@
             if(!Number.isFinite(d.ReportedRate)||d.ReportedRate<0||d.ReportedRate>1e15||!int(d.ReportedSeconds,0,9999999999)) return false;
           } else if(d.ReportedRate!=null||d.ReportedSeconds!=null) return false;
         }
-      } else if(reported!=null||metric!==(ebpf?'eBPF initiators':'Real-time scans')) return false;
-      if(!ebpf&&fields.some(k=>/^Syscall/i.test(k))) return false;
-      if(!hot&&fields.some(k=>/^(ListedPct|RemainingEvents)$/i.test(k))) return false;
-      if(kind!=='Hot text'&&fields.some(k=>/^(DeclaredSources|ReportedSeconds|ReportedRate)$/i.test(k))) return false;
+      } else if(reported!=null) return false;
       if(d.TimedRows!==(timed?d.Rows?.length:0)||(!timed&&d.DurationMs!=null)) return false;
       let minLine=ebpf?2:reported==null?3:4;
       function ranking(calls) {
@@ -42,10 +66,15 @@
         if(!Array.isArray(rows)||!Array.isArray(groups)||!int(n,1,50000)||rows.length!==n||!int(count)||
            !int(distinct,1,n)||groups.length!==Math.min(m.TopN,distinct)) return false;
         const seen=new Map();
-        let sum=0,ms=0;
+        const rowKeys=calls?['Row','Line','Id','Count']:
+          ['Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount'];
+        if(!calls&&!legacy) rowKeys.push('Line');
+        const groupKeys=calls?['Id','Rows','Count','SharePct']:['Source','Identity','Rows','Count','DurationMs','SharePct'];
+        const time={ms:0,error:0};
+        let sum=0;
         if(calls) minLine++;
         for(const [i,row] of rows.entries()) {
-          if(!object(row)||row.Row!==i+1||!int(row.Count)) return false;
+          if(!shape(row,rowKeys)||row.Row!==i+1||!int(row.Count)||(!plain&&row.Line!=null)) return false;
           if(plain) {
             if(!int(row.Line,minLine,110000)) return false;
             minLine=row.Line+1;
@@ -63,21 +92,21 @@
             } else if(row.Name!=null||row.Pid!=null) return false;
             if(timed) {
               if(!Number.isFinite(row.DurationMs)||row.DurationMs<0||row.DurationMs>1e12) return false;
-              ms+=row.DurationMs;
+              addTime(time,row.DurationMs);
             } else if(row.DurationMs!=null) return false;
           }
           const key=calls?row.Id:row.Identity+'|'+row.Source;
-          const item=seen.get(key)||{n:0,count:0,ms:0};
+          const item=seen.get(key)||{n:0,count:0,ms:0,error:0};
           item.n++;item.count+=row.Count;
-          if(timed) item.ms+=row.DurationMs;
+          if(timed) addTime(item,row.DurationMs);
           seen.set(key,item);
           sum+=row.Count;
           if(sum>count) return false;
         }
-        if(sum!==count||seen.size!==distinct||(timed&&!matchesTime(d.DurationMs,ms))) return false;
+        if(sum!==count||seen.size!==distinct||(timed&&!matchesTime(d.DurationMs,time.ms))) return false;
         let previous=sum;
         for(const group of groups) {
-          if(!object(group)||(!calls&&(typeof group.Source!=='string'||typeof group.Identity!=='string'))) return false;
+          if(!shape(group,groupKeys)||(!calls&&(typeof group.Source!=='string'||!['Path','Name only'].includes(group.Identity)))) return false;
           const key=calls?group.Id:group.Identity+'|'+group.Source,item=seen.get(key);
           if(!item||item.count>previous||item.count!==group.Count||item.n!==group.Rows||
              !near(group.SharePct,sum?item.count*100/sum:null)||
@@ -90,7 +119,7 @@
       }
       return ranking(false)&&(!ebpf||ranking(true));
     }
-    return profile(data);
+    return ['.txt','.log','.json'].includes(extension)&&profile(data,source.Format.toLowerCase(),extension!=='.json');
   }
 
   function showSyscalls(data,hidden) {
