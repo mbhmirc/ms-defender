@@ -78,7 +78,7 @@
     let unparsed=Number(conflict);
     for(const g of dc.Groups){
       if(!id(g.GroupId)||groups.has(g.GroupId)||!bound(g)||!label(g.Name)||typeof g.Type!=='string'||
-          !bool(g.Supported)||!count(g.Properties,10000)||g.Supported&&(!deviceModes.includes(g.MatchType)||!g.Properties))return false;
+          !label(g.MatchType)||!bool(g.Supported)||!count(g.Properties,10000)||g.Supported&&(!deviceModes.includes(g.MatchType)||!g.Properties))return false;
       if(!g.Supported)unparsed++;
       groups.set(g.GroupId,g);described.set(g.GroupId,0);
     }
@@ -119,7 +119,7 @@
         for(const ref of e.ParameterGroups)refs.add(ref);
         for(let j=1;j<=e.ConditionCount;j++){
           const c=dc.Conditions[condition++];
-          if(!c||!bound(c,e)||c.RuleId!==r.RuleId||c.EntryId!==e.EntryId||c.Order!==j||!bool(c.Supported)||!ids(c.GroupIds)||
+          if(!c||!bound(c,e)||c.RuleId!==r.RuleId||c.EntryId!==e.EntryId||c.Order!==j||!bool(c.Supported)||!label(c.Type)||!label(c.MatchType)||!ids(c.GroupIds)||
               e.EntryKnown&&!c.Supported||c.Supported&&(!deviceTypes.has(c.Type)||c.Type==='Device'||
               !deviceModes.includes(c.MatchType)||!c.GroupIds.length))return false;
           for(const k of c.GroupIds){
@@ -156,21 +156,27 @@
     return pos<=value.length-last.length;
   }
   function deviceUsb(values){
-    const data={VID:values.VID||'',PID:values.PID||'',invalid:false};
+    const data={VID:'',PID:'',invalid:false};
+    function record(field,code){
+      if(!code)return;
+      if(!/^[A-F0-9]{4}$/.test(code)||data[field]&&data[field]!==code)data.invalid=true;
+      else data[field]=code;
+    }
+    record('VID',values.VID);record('PID',values.PID);
+    function pathIds(text,required){
+      const path=/^(?:USB[\\/])?VID[_:]?([A-F0-9]{4})&PID[_:]?([A-F0-9]{4})(?:&(?:REV|MI)_[A-F0-9]{2,4})*(?:[\\/][^\\/*?]+)?$/.exec(text);
+      if(path){record('VID',path[1]);record('PID',path[2]);}
+      else if(required||/^USB[\\/]VID[_:]/.test(text))data.invalid=true;
+    }
     const pair=(values.VID_PID||'').replace(/&AMP;/g,'&');
-    let vid,pid;
     if(pair){
       const simple=/^([A-F0-9]{4})[_:\- ]?([A-F0-9]{4})$/.exec(pair);
       const single=/^(VID|PID)[_:]?([A-F0-9]{4})$/.exec(pair);
-      const path=/^(?:USB[\\/])?VID[_:]?([A-F0-9]{4})&PID[_:]?([A-F0-9]{4})(?:&(?:REV|MI)_[A-F0-9]{2,4})*(?:[\\/][^\\/*?]+)?$/.exec(pair);
-      if(simple||path)[,vid,pid]=simple||path;
-      else if(single){if(single[1]==='VID')vid=single[2];else pid=single[2];}
-      else data.invalid=true;
+      if(simple){record('VID',simple[1]);record('PID',simple[2]);}
+      else if(single)record(single[1],single[2]);
+      else pathIds(pair,true);
     }
-    for(const [field,code] of [['VID',vid],['PID',pid]]){
-      if(data[field]&&(!/^[A-F0-9]{4}$/.test(data[field])||code&&data[field]!==code))data.invalid=true;
-      if(code)data[field]=code;
-    }
+    for(const key of ['DeviceId','InstancePathId'])if(values[key])pathIds(values[key],false);
     return data;
   }
   function deviceField(kind,property){return kind==='Device'?property:kind+' · '+property;}
@@ -191,6 +197,7 @@
         });
         return deviceCombine('MatchAll',tests);
       }
+      if(usb.invalid&&['InstancePathId','DeviceId'].includes(p.Property))return null;
       const actual=values[deviceField(kind,p.Property)];
       if(!actual||actual.length>1024||/[*?\x00-\x1f]/.test(actual)||!deviceDescriptor(kind,p.Property,actual))return null;
       const path=['InstancePathId','HardwareId','DeviceId','PathId','PrintDocumentNameId','PrintOutputFileNameId'].includes(p.Property);
@@ -289,18 +296,20 @@
       const actions=new Set(selected.map(x=>x.e.Action));
       let decision,basis;
       if(!applicable){decision='Not applicable';basis='Device type';}
-      else if(primary&&!declared){decision='Needs evidence';basis='Unknown device type';}
+      else if(!declared){decision='Needs evidence';basis=primary?'Unknown device type':'Supply PrimaryId';}
       else if(actions.size>1){decision='Conflicting rules';basis='Rule order unresolved';}
       else if(pending.length||incomplete){decision='Needs evidence';basis='Scope or conditions';}
       else if(selected.length){decision=selected[0].e.Action;basis='First match in '+selected.length+(selected.length===1?' rule':' rules');}
       else if(!complete){decision='Needs evidence';basis='Incomplete policy';}
       else if(dc.DefaultEnforcement){decision=dc.DefaultEnforcement==='DefaultDeny'?'Default deny':'Default allow';basis='Reported default';}
       else {decision='No default';basis='No matching entry';}
-      const auditStates=new Set(),certain=decision==='Allow'||decision==='Deny';
+      const auditStates=new Set();
+      const outcome=decision==='Default allow'?'Allow':decision==='Default deny'?'Deny':decision;
       for(const row of audits){
-        if(!certain||row.evaluation==='Conditional audit')row.audit='Needs evidence';
-        else if((row.e.Action==='AuditAllowed')!==(decision==='Allow'))row.audit='Other outcome';
-        else if(selected.every(x=>x.e.Options==='4'))row.audit='Suppressed';
+        if(outcome!=='Allow'&&outcome!=='Deny')row.audit='Needs evidence';
+        else if((row.e.Action==='AuditAllowed')!==(outcome==='Allow'))row.audit='Other outcome';
+        else if(selected.length&&selected.every(x=>x.e.Options==='4'))row.audit='Suppressed';
+        else if(row.evaluation==='Conditional audit')row.audit='Needs evidence';
         else if(selected.some(x=>x.e.Options==='4'))row.audit='Needs evidence';
         else{
           const code=Number(row.e.Options||0);

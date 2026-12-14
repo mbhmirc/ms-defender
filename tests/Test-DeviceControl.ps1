@@ -358,4 +358,37 @@ $old=& $module {param($p) Read-DefenderReport $p} $dated.JsonReport
 $v=$old.Endpoint.DeviceControlPolicy
 Confirm-Device ($v.Rules[0].Name -is [string] -and $v.Rules[0].Name -ceq $dateName -and
     $v.Descriptors[5].Value -is [string] -and $v.Descriptors[5].Value -ceq $dateName) 'ISO-shaped names remain exact strings'
+# A known matching audit can accompany the reported default. An audit for
+# the opposite outcome does not become applicable because it has a condition.
+$auditXml=$access.Replace('<Type>AuditDenied</Type><AccessMask>2</AccessMask><Options>3</Options>',
+    '<Type>AuditDenied</Type><AccessMask>4</AccessMask><Options>2</Options>').Replace(
+    '<Type>AuditAllowed</Type><AccessMask>9</AccessMask>',
+    '<Type>AuditAllowed</Type><Sid>S-1-5-21-1-2-3-444</Sid><AccessMask>4</AccessMask>')
+[IO.File]::WriteAllText($accessLog,$auditXml)
+$audited=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+Copy-Item -LiteralPath $audited.HtmlReport -Destination (Join-Path $OutputRoot 'device-default.html') -Force
+$damagedPath=Join-Path $root 'malformed.json'
+foreach ($mutation in 'EntryRule','EmptyEntry','PartEntry','PartRule','GroupKey','ParentKey','MaskArray','Subject','ModeArray','ActionCase','Origin','DigestArray') {
+    $old=ConvertFrom-Json -InputObject $accessText
+    $v=$old.Endpoint.DeviceControlPolicy
+    switch ($mutation) {
+        EntryRule { $v.Entries[0].RuleId=@() }
+        EmptyEntry { $v.Entries[0].EntryId=@() }
+        PartEntry { $v.Conditions[0].EntryId=@($v.Entries[4].EntryId) }
+        PartRule { $v.Conditions[0].RuleId=@() }
+        GroupKey { $v.Descriptors[0].GroupId=$v.Groups[0].GroupId.ToUpperInvariant().Replace('1111','aaaa') }
+        ParentKey { $v.Descriptors[0].GroupId=@($v.Groups[0].GroupId) }
+        MaskArray { $v.Entries[2].Operations[0]=@('Disk write') }
+        Subject { $v.Entries[4].Sid=@() }
+        ModeArray { $v.Conditions[0].MatchType=@('MatchAny') }
+        ActionCase { $v.Entries[0].Action=@('Allow') }
+        Origin { $old.ReportMetadata.SourceSha256=@() }
+        DigestArray { $v.Entries[0].SourceHash=$v.Sources[0].SourceHash.ToLowerInvariant() }
+    }
+    [IO.File]::WriteAllText($damagedPath,($old|ConvertTo-Json -Depth 20))
+    $refused=$false
+    try { $null=Export-MsDefenderDashboard -ReportPath $damagedPath -OutputPath (Join-Path $root 'malformed.html') -Force }
+    catch { $refused=$_.Exception.Message -like 'Invalid device policy*' }
+    Confirm-Device $refused "invalid keys do not reach dashboard $mutation"
+}
 Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

@@ -28,15 +28,26 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
     function Test-PolicyCount($Value,[long]$Limit=100000) {
         ($Value -is [int] -or $Value -is [long]) -and $Value -ge 0 -and $Value -le $Limit
     }
+    function Confirm-PolicyKey($Value) {
+        if ($Value -isnot [string] -or $Value -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z' -or
+            $Value -eq '00000000-0000-0000-0000-000000000000') {throw 'Expected one canonical identifier.'}
+    }
+    function Confirm-PolicyStrings($Row,$Fields) {
+        foreach ($field in $Fields) {
+            $s=$Row.$field
+            if ($null -ne $s -and ($s -isnot [string] -or $s.Length -gt 2048)) {throw 'Expected policy text.'}
+        }
+    }
     function Confirm-PolicyIds($Values) {
         if ($Values -isnot [array] -or $Values.Count -gt 100000) {throw 'Expected identifiers.'}
         foreach ($value in $Values) {
-            if ($value -isnot [string] -or (Get-DevicePolicyId $value) -cne $value) {throw 'Invalid identifier.'}
+            Confirm-PolicyKey $value
         }
     }
     function Confirm-PolicyLink($Row,$Parent) {
         if ($Row.SourceFile -isnot [string] -or $Row.SourceHash -isnot [string] -or
-            -not $sources.ContainsKey($Row.SourceHash) -or $sources[$Row.SourceHash] -cne $Row.SourceFile -or
+            $Row.SourceHash -cnotmatch '\A[0-9A-F]{64}\z' -or -not $sources.ContainsKey($Row.SourceHash) -or
+            -not [object]::Equals($sources[$Row.SourceHash],$Row.SourceFile) -or
             ($Parent -and $Parent.SourceHash -cne $Row.SourceHash)) {throw 'Invalid source link.'}
     }
     if (-not (Test-PolicyCount $Policy.AccessModel 1) -or $Policy.AccessModel -ne 1 -or
@@ -81,7 +92,7 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
             if ($matching.Count -ne 1) {throw 'Missing policy member.'}
         }
     }
-    if (-not $FromArchive -and $Report.ReportMetadata.SourceSha256 -cne $Policy.Sources[0].SourceHash) {throw 'Invalid primary source.'}
+    if (-not $FromArchive -and -not [object]::Equals($Report.ReportMetadata.SourceSha256,$Policy.Sources[0].SourceHash)) {throw 'Invalid primary source.'}
     if ($hasGroups -ne $Policy.GroupsCollected -or $hasRules -ne $Policy.RulesCollected) {throw 'Unexpected document coverage.'}
     if ($conflict) { $default=$null }
     if (-not [object]::Equals($default,$Policy.DefaultEnforcement)) {throw 'Contradictory defaults.'}
@@ -89,7 +100,8 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
     $groups=@{}
     $described=@{}
     foreach ($g in $Policy.Groups) {
-        Confirm-PolicyIds @($g.GroupId)
+        Confirm-PolicyKey $g.GroupId
+        Confirm-PolicyStrings $g @('Name','MatchType')
         Confirm-PolicyLink $g $null
         if ($g.Supported -isnot [bool] -or -not (Test-PolicyCount $g.Properties 10000) -or $g.Type -isnot [string] -or
             ($g.Supported -and (-not $g.Properties -or $g.MatchType -cnotin $modes))) {throw 'Invalid group.'}
@@ -98,6 +110,7 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
         $described.Add($g.GroupId,0)
     }
     foreach ($p in $Policy.Descriptors) {
+        Confirm-PolicyKey $p.GroupId
         $g=$groups[$p.GroupId]
         if (-not $g -or -not [object]::Equals($p.Group,$g.Name) -or $p.Supported -isnot [bool] -or
             $p.Property -isnot [string] -or ($p.Supported -and ($p.Value -isnot [string] -or $p.Value.Length -gt 1024 -or
@@ -112,7 +125,8 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
     $missing=@{}
     $paramsByRule=@{}
     foreach ($r in $Policy.Rules) {
-        Confirm-PolicyIds @($r.RuleId)
+        Confirm-PolicyKey $r.RuleId
+        Confirm-PolicyStrings $r @('Name')
         Confirm-PolicyLink $r $null
         if (-not (Test-PolicyCount $r.Entries) -or $r.ScopeKnown -isnot [bool] -or
             ($r.ScopeKnown -and -not $r.Included.Count)) {throw 'Invalid rule.'}
@@ -136,7 +150,9 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
         for ($order=1;$order -le $r.Entries;$order++) {
             $e=$Policy.Entries[$index++]
             Confirm-PolicyLink $e $r
-            Confirm-PolicyIds @($e.EntryId)
+            Confirm-PolicyKey $e.EntryId
+            Confirm-PolicyKey $e.RuleId
+            Confirm-PolicyStrings $e @('Action','Sid','ComputerSid','Options','ConditionMode')
             Confirm-PolicyIds $e.ParameterGroups
             if ($e.RuleId -cne $r.RuleId -or -not [object]::Equals($e.Rule,$r.Name) -or
                 -not (Test-PolicyCount $e.Order) -or $e.Order -ne $order -or $e.EntryKnown -isnot [bool] -or
@@ -144,7 +160,10 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
             if (-not (Test-PolicyCount $e.AccessMask 4294967295) -or -not (Test-PolicyCount $e.UnknownBits 4294967295) -or
                 ($e.AccessMask -band (-bnot 127L)) -ne $e.UnknownBits -or $e.Operations -isnot [array]) {throw 'Invalid mask.'}
             $ops=@(for ($i=0;$i -lt 7;$i++) { if ($e.AccessMask -band (1 -shl $i)) { $rights[$i] } })
-            if ($ops.Count -ne $e.Operations.Count -or ($ops -join ',') -cne ($e.Operations -join ',')) {throw 'Invalid rights.'}
+            if ($ops.Count -ne $e.Operations.Count) {throw 'Invalid rights count.'}
+            for ($n=0;$n -lt $ops.Count;$n++) {
+                if (-not [object]::Equals($ops[$n],$e.Operations[$n])) {throw 'Invalid right.'}
+            }
             if ($e.EntryKnown) {
                 if (-not $e.AccessMask -or $e.UnknownBits -or $e.Action -cnotin 'Allow','Deny','AuditAllowed','AuditDenied' -or
                     ($e.ConditionCount -and $e.ConditionMode -cnotin $modes) -or (-not $e.ConditionCount -and $null -ne $e.ConditionMode) -or
@@ -170,6 +189,9 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
         for ($order=1;$order -le $e.ConditionCount;$order++) {
             $c=$Policy.Conditions[$index++]
             Confirm-PolicyLink $c $e
+            Confirm-PolicyKey $c.RuleId
+            Confirm-PolicyKey $c.EntryId
+            Confirm-PolicyStrings $c @('Type','MatchType')
             Confirm-PolicyIds $c.GroupIds
             if ($c.RuleId -cne $e.RuleId -or $c.EntryId -cne $e.EntryId -or -not (Test-PolicyCount $c.Order) -or
                 $c.Order -ne $order -or $c.Supported -isnot [bool] -or ($e.EntryKnown -and -not $c.Supported) -or
