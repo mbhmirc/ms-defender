@@ -101,7 +101,8 @@
     add('Security events',e.Events,['When','Area','Id','Level','Source','Message'],'Select a message for details. Mitigation records show the result without private command lines.',['Area','Level','Source']);
     add('Firewall profiles',e.Firewall,['Name','Enabled','DefaultInboundAction','DefaultOutboundAction','LogAllowed','LogBlocked','LogFileName']);
     add('Firewall rules',e.FirewallRules,['Name','Direction','Action','Enabled','Profile','Protocol','LocalPort','RemotePort','Program'],e.FirewallRulesTruncated?'Sample limited by the collection cap.':'Active policy store.',['Direction','Action','Enabled']);
-    add('Firewall log',e.FirewallLog,['Time','Action','Protocol','Source','Destination','SourcePort','DestinationPort'],'Recent rows of the local default log.',['Action','Protocol']);
+    add('Firewall log',e.FirewallLog,['Time','Action','Protocol','Source','Destination','SourcePort','DestinationPort','Clock','Direction','Pid','PacketBytes','SourceId','Line'],
+      [e.FirewallLogTruncated?'Sample limited to the last records in file order.':'Traffic in file order.',e.FirewallLogGaps?'Log coverage is incomplete.':''].join(' '),['Action','Protocol']);
     add('Purview policies',e.Purview?.Policies,['Name','Enabled','Mode','Workload','WhenChangedUTC']);
     add('Purview rules',e.Purview?.Rules,['Name','Policy','Disabled','Mode','Workload','BlockAccess','EndpointDlpRestriction']);
   }

@@ -47,6 +47,12 @@ function Write-DefenderWorkbookData {
     }
     $sheets=[ordered]@{
         Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
+        FirewallSources=@('SourceId','File','Profiles','Status','DuplicateOf','Bytes','Sha256','Lines','Comments','BlankLines','Records','Rejected','LossMarkers')
+        FirewallHeaders=@('SourceId','Line','Kind','Value')
+        FirewallRecords=@('SourceId','Line','LayoutLine','Timestamp','Clock','Action','Protocol','SourceIp','DestinationIp','SourcePort','DestinationPort','PacketBytes','TcpFlags','TcpSyn','TcpAck','TcpWin','IcmpType','IcmpCode','Info','Direction','Pid')
+        FirewallIssues=@('SourceId','Line','Kind','Timestamp','Clock','Reported')
+        FirewallGroups=@('Action','Protocol','Direction','Records')
+        FirewallCoverage=@('Files','Unavailable','Duplicates','Gaps','Rejected','LossMarkers','Reported','Records')
         VersionReference=@('Component','Observed','Published','Relation','Reading','Observation','Released','Origin','ReadUnixMs','Bytes','Sha256')
         VersionChecks=@('Component','Start','End','State','Source','StatusValue','Clock','StartMs','EndMs','Protection')
         VersionChanges=@('BaselineInput','Comparison','Baseline','Current','Component','BaselineStart','BaselineEnd','CurrentStart','CurrentEnd','WithinBaseline','BetweenRuns','WithinCurrent','StartDifference')
@@ -212,6 +218,12 @@ function Write-DefenderWorkbookData {
     # lookup per input, without dispatching a switch or serialising any rows.
     $rowPaths=@{
         Runs='ReportMetadata'
+        FirewallSources='FirewallLog.Sources'
+        FirewallHeaders='FirewallLog.Headers'
+        FirewallRecords='FirewallLog.Rows'
+        FirewallIssues='FirewallLog.Issues'
+        FirewallGroups='FirewallLog.Groups'
+        FirewallCoverage='FirewallLog.Coverage'
         ImportContext='SourceInfo.Context'
         MdatpSession='Mdatp.Steps'
         MdatpSummary='Mdatp'

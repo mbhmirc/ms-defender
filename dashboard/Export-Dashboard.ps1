@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -72,6 +72,13 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['FirewallLog'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Firewall' -or
+        (Test-VersionField $report.ReportMetadata FirewallOrigin)) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        Initialize-DefenderDiagnosticLog
+        try { [DefenderEvidence.FirewallLog]::ValidateReport($report.FirewallLog,$report) }
+        catch { throw "Invalid firewall log. $($_.Exception.Message)" }
     }
     $inspection=Get-Prop (Get-Prop $report SupportBundle) Inspection
     if ($inspection -and $inspection.PSObject.Properties['Journals']) {
@@ -219,6 +226,36 @@ function ConvertTo-RedactedReport {
         Redacted     = $true
         ComputerName = Get-ReportAlias $Aliases 'Host' (Get-Prop $source 'ComputerName')
         GeneratedAt  = "Run $Index"
+    }
+    if ((Get-Prop $source Kind) -ceq 'Firewall') {
+        # Only known labels, counts and a host alias may cross this boundary.
+        # Group unknown protocols together so labels cannot leak arbitrary text.
+        $log=$Report.FirewallLog
+        $safe=[ordered]@{}
+        foreach ($group in $log.Groups) {
+            $protocol=if ($group.Protocol -cin 'TCP','UDP','ICMP','ICMPV6','IGMP','GRE','ESP','AH' -or
+                $group.Protocol -cmatch '\A[0-9]{1,3}\z') { $group.Protocol } else { 'Other' }
+            $key=$group.Action+'|'+$protocol+'|'+$group.Direction
+            if (-not $safe.Contains($key)) {
+                $safe[$key]=[pscustomobject]@{Action=$group.Action;Protocol=$protocol;Direction=$group.Direction;Records=0}
+            }
+            $safe[$key].Records+=$group.Records
+        }
+        $totals=[ordered]@{Files=$log.Sources.Count;Unavailable=0;Duplicates=0;Gaps=0;Rejected=0;LossMarkers=0;Reported=[long]0;Records=$log.Rows.Count}
+        foreach ($file in $log.Sources) {
+            if ($file.Status -eq 'Unavailable') { $totals.Unavailable++ }
+            if ($file.Status -eq 'Duplicate') { $totals.Duplicates++ }
+            if ($file.Status -eq 'Gaps') { $totals.Gaps++ }
+            $totals.Rejected+=$file.Rejected
+            $totals.LossMarkers+=$file.LossMarkers
+        }
+        foreach ($issue in $log.Issues) { $totals.Reported+=[long]$issue.Reported }
+        $metadata.Kind='Firewall'
+        return [pscustomobject]@{
+            ReportMetadata=[pscustomobject]$metadata
+            PerformanceImpactTable=@()
+            FirewallLog=[pscustomobject]@{Groups=@($safe.Values);Coverage=[pscustomobject]$totals}
+        }
     }
     foreach ($key in 'RecordDuration','TopN','MinDurationMs','HighThresholdMs','MediumThresholdMs','DuplicateStartWarnings','ReplayDuplicateStartWarnings') {
         $metadata[$key] = Get-ReportNumber (Get-Prop $source $key)
@@ -422,7 +459,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
@@ -437,7 +474,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

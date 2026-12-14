@@ -63,7 +63,7 @@ function Select-DefenderFields {
 }
 
 function Get-DefenderEndpointEvidence {
-    param($Status,$Preferences,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50)
+    param($Status,$Preferences,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,$FirewallEvidence)
     $available=Select-DefenderFields $Status @(
         'AMProductVersion','AMEngineVersion','AMServiceVersion','AMRunningMode','AMServiceEnabled','AntivirusEnabled',
         'AntispywareEnabled','NISEnabled','NISEngineVersion','NISSignatureVersion','AntivirusSignatureVersion',
@@ -162,11 +162,25 @@ function Get-DefenderEndpointEvidence {
         })
     } catch { $missing.Add('Firewall rules') }
     try {
-        $firewallLog=Join-Path $env:SystemRoot 'System32\LogFiles\Firewall\pfirewall.log'
-        $result.FirewallLog=@(Get-Content -LiteralPath $firewallLog -Tail $Limit -ErrorAction Stop | Where-Object { $_ -notmatch '^#' } | ForEach-Object {
-            $p=$_ -split '\s+'
-            if ($p.Count -ge 8) { [pscustomobject]@{Time=$p[0]+' '+$p[1];Action=$p[2];Protocol=$p[3];Source=$p[4];Destination=$p[5];SourcePort=$p[6];DestinationPort=$p[7]} }
+        $firewall=$FirewallEvidence
+        if (-not $firewall) {
+            # Retain the historical default-file sample. Use the same named
+            # columns, path restrictions and loss handling as the full import.
+            $path=Join-Path $env:SystemRoot 'System32\LogFiles\Firewall\pfirewall.log'
+            $inputFile=Read-DefenderFirewallBytes $path 64MB $true
+            Initialize-DefenderDiagnosticLog
+            $firewall=[DefenderEvidence.FirewallLog]::new()
+            $firewall.Add($inputFile.File,$null,$inputFile.Hash,$inputFile.Size,$inputFile.Text)
+        }
+        $result.FirewallLog=@(for ($i=[Math]::Max(0,$firewall.Rows.Count-$Limit);$i -lt $firewall.Rows.Count;$i++) {
+            $r=$firewall.Rows[$i]
+            [pscustomobject]@{Time=$r.Timestamp;Clock=$r.Clock;Action=$r.Action;Protocol=$r.Protocol
+                Source=$r.SourceIp;Destination=$r.DestinationIp;SourcePort=$r.SourcePort;DestinationPort=$r.DestinationPort
+                Direction=$r.Direction;Pid=$r.Pid;PacketBytes=$r.PacketBytes;SourceId=$r.SourceId;Line=$r.Line}
         })
+        $result.FirewallLogTruncated=$firewall.Rows.Count -gt $Limit
+        $result.FirewallLogGaps=@($firewall.Sources|Where-Object Status -in 'Gaps','Unavailable').Count -gt 0
+        if (-not $result.FirewallLog.Count) { $missing.Add('Firewall log') }
     } catch { $missing.Add('Firewall log') }
     $result.UnavailableOrEmpty=$missing.ToArray()
     [pscustomobject]$result
@@ -177,6 +191,9 @@ function Export-MsDefenderDiagnostics {
     .SYNOPSIS
         Snapshot the local endpoint without starting ETW or altering settings.
         Optionally include policy metadata from an existing Purview PowerShell session.
+    .PARAMETER IncludeFirewallLog
+        Read existing local firewall logs referenced by the active policy store.
+        This does not enable logging. Save private reports outside the checkout.
     .PARAMETER IncludeMitigations
         Save the Windows mitigation XML beside the report and project its
         system and per-application flags. Treat both as private evidence.
@@ -185,11 +202,17 @@ function Export-MsDefenderDiagnostics {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$OutputPath,[switch]$Detailed,[ValidateRange(1,500)][int]$Limit=50,
-        [switch]$IncludePurview,[switch]$IncludeMitigations,[ValidateNotNull()]$VersionReference)
+        [switch]$IncludePurview,[switch]$IncludeMitigations,[switch]$IncludeFirewallLog,[ValidateNotNull()]$VersionReference)
     if ($PSBoundParameters.ContainsKey('VersionReference')) { Assert-DefenderVersionReference $VersionReference }
+    $additional=@{}
+    if ($IncludeFirewallLog) {
+        $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
+        $additional.FirewallEvidence=Get-DefenderFirewallEvidence $null $true
+        $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
+    }
     $status=Get-MpComputerStatus -ErrorAction Stop
     $prefs=Get-MpPreference -ErrorAction Stop
-    $evidence=Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$Detailed -Limit $Limit
+    $evidence=Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$Detailed -Limit $Limit @additional
     if ($IncludeMitigations) {
         $folder=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
         $file=Join-Path $folder.FullName ('MitigationPolicies-'+[guid]::NewGuid().ToString('N')+'.xml')
@@ -209,5 +232,10 @@ function Export-MsDefenderDiagnostics {
         Endpoint=$evidence
     }
     if ($PSBoundParameters.ContainsKey('VersionReference')) { Add-DefenderVersionReference $report $VersionReference }
-    Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics'
+    if ($IncludeFirewallLog) {
+        $report.ReportMetadata | Add-Member NoteProperty FirewallOrigin 'Active profiles'
+        $report | Add-Member NoteProperty FirewallLog $additional.FirewallEvidence
+        $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
+    }
+    Save-DefenderReport $report $OutputPath 'DefenderPerf_Diagnostics' -Compact:$IncludeFirewallLog -PrivateOutput:$IncludeFirewallLog
 }

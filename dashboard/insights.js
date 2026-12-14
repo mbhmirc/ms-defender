@@ -5,6 +5,7 @@
     if(r.IoTrace) return 'fileio';
     if(r.TraceStream) return 'stream';
     if(r.Mdatp) return 'mdatp';
+    if(r.FirewallLog&&r.ReportMetadata.Kind==='Firewall') return 'firewall';
     if(r.FleetErrors) return 'fleet';
     if(!r.ReportMetadata.Redacted && r.ReportMetadata.BundleType==='Log' && r.CABIntelligence?.SignatureHistory) return 'updates';
     if(!r.ReportMetadata.Redacted && r.ReportMetadata.BundleType==='Log' && r.SupportBundle?.OperationalLog) return 'operational';
@@ -24,6 +25,7 @@
     if(key==='fileio'||r.IoTrace) return key==='fileio'&&!!r.IoTrace;
     if(key==='stream') return !!r.TraceStream;
     if(r.TraceStream) return (key==='resources'&&!!r.ResourceSamples?.length)||(key==='map'&&!!r.TraceStream.Rows?.length);
+    if(key==='firewall'||(r.FirewallLog&&m.Kind==='Firewall')) return key==='firewall'&&!!r.FirewallLog;
     if(key==='mdatp'||r.Mdatp) return key==='mdatp'&&!!r.Mdatp;
     if(key==='updates') return !!r.CABIntelligence?.SignatureHistory && !m.Redacted;
     if(key==='operational') return !!r.SupportBundle?.OperationalLog && !m.Redacted;

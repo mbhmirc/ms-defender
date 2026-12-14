@@ -23,6 +23,8 @@
         'Export-MsDefenderHistory'
         'Measure-MsDefenderWorkload'
         'Export-MsDefenderDiagnostics'
+        'Import-MsDefenderFirewallLog'
+        'Get-MsDefenderFirewallEvent'
         'Invoke-MsDefenderFleet'
         'Import-MsDefenderRecording'
         'Import-MsDefenderPerformanceReport'

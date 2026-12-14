@@ -16,6 +16,7 @@
   }
   const paths = {
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
+    firewall:'M3 4h18v16H3z M3 9h18 M3 15h18 M10 4v5 M15 9v6 M9 15v5',
     mdatp:'M3 5h14 M3 11h10 M3 17h6 M20 4v2 M16 10v2 M12 16v2',
     watch:'M4 4v16h17 M6 13h3l3-7 4 11 2-5h4',
     fileio:'M14 2H5v20h14V7l-5-5v5h5 M7 14h2l2-4 2 8 2-4h2',
@@ -178,9 +179,15 @@
       const control=select(label,[['','All '+label.toLowerCase()],...values.map(v=>[v,v])],initial||'',reset);
       return {control,fn};
     });
+    const inputs=(options.inputs||[]).map(([label,matches])=>{
+      const control=el('input');
+      control.type='search';control.placeholder=label;control.setAttribute('aria-label',label);
+      control.oninput=reset;
+      return {control,matches};
+    });
     const output=button('CSV',()=>csv(active,cols,title),'','download');
     output.title='Export all filtered rows';
-    const controls=el('div','filters',search,...fields.map(f=>f.control),output);
+    const controls=el('div','filters',search,...fields.map(f=>f.control),...inputs.map(f=>f.control),output);
     const status=empty('No matching rows. Clear the filters to see all records.');
     const root=panel(head(title,sub,action),controls,el('div','table-box',table),status,pager);
     controls.hidden=compact; pager.hidden=compact;
@@ -205,7 +212,8 @@
     function reset(){page=0;update();}
     function update(){
       const needle=search.value.toLowerCase().trim();
-      active=rows.filter(row=>fields.every(({control,fn})=>!control.value||control.value===text(fn(row))) &&
+      const queries=inputs.map(f=>[f.matches,f.control.value.toLowerCase().trim()]).filter(pair=>pair[1]);
+      active=rows.filter(row=>(!queries.length||queries.every(([matches,q])=>matches(row,q)))&&fields.every(({control,fn})=>!control.value||control.value===text(fn(row))) &&
         (!needle||cols.some(c=>lower(c.value(row)).includes(needle))||lower(row).includes(needle)));
       headers.forEach(([th,b],i)=>{
         if (sortBy===i) th.setAttribute('aria-sort',direction===1?'ascending':'descending');
@@ -231,7 +239,7 @@
         next.disabled=start+size>=active.length;
         output.disabled=!active.length;
         status.hidden=active.length>0;
-        const clear=button('Reset',()=>{search.value='';fields.forEach(f=>f.control.value='');reset();},'link');
+        const clear=button('Reset',()=>{search.value='';[...fields,...inputs].forEach(f=>f.control.value='');reset();},'link');
         pager.replaceChildren(results,el('div','actions',active.length!==rows.length?clear:null,active.length>size?prev:null,active.length>size?next:null));
       }
       paint();
@@ -249,7 +257,7 @@
     }
     root.setQuery=(value,clear=false)=>{
       search.value=value;
-      if(clear) fields.forEach(f=>f.control.value='');
+      if(clear) [...fields,...inputs].forEach(f=>f.control.value='');
       reset();
     };
     search.oninput=reset;
@@ -262,7 +270,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -306,7 +314,7 @@
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
       reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
-    const length=report.WatchHistory?fmt(report.WatchHistory.Summary.RecordSeconds)+' s requested':report.IoTrace&&!m.RecordDuration?'File operations':report.Mdatp?'Saved statistics':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
+    const length=report.WatchHistory?fmt(report.WatchHistory.Summary.RecordSeconds)+' s requested':report.IoTrace&&!m.RecordDuration?'File operations':report.Mdatp?'Saved statistics':m.Kind==='Firewall'?'Firewall snapshot':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
       policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
       (report.TraceStream?.Mode==='Replay'||report.TraceStream?.IsReplay===true)?
         (number(report.TraceStream.SpanMs)!=null?duration(report.TraceStream.SpanMs)+' retained span':'Replay'):
@@ -343,7 +351,7 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -369,6 +377,7 @@
   /*@@REGISTRY@@*/
   /*@@OPERATIONALLOG@@*/
   /*@@JOURNAL@@*/
+  /*@@FIREWALL@@*/
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
 
@@ -830,7 +839,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','Mdatp','FirewallLog'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -886,6 +895,9 @@
     if(report.SupportBundle?.Inspection?.Journals!==undefined&&!validArchiveJournals(report))throw Error('Invalid journal index.');
     check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
+    if((Object.hasOwn(report,'FirewallLog')||String(report.ReportMetadata.Kind).toLowerCase()==='firewall'||
+        Object.keys(report.ReportMetadata).some(k=>k.toLowerCase()==='firewallorigin'))&&!validFirewall(report))
+      throw Error('Invalid firewall log. Check fields, source coverage and totals.');
     if((Object.hasOwn(report,'Mdatp')||report.ReportMetadata.Kind==='Mdatp')&&!validMdatpReport(report))
       throw Error('Invalid mdatp report. Check row values, totals and rankings.');
     check(report.Mdatp,'Mdatp',['Rows','Groups'],true);
@@ -937,7 +949,7 @@
         baseline=reports.length;
         reports.push(...added);
         const last=added.at(-1);
-        if(last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        if(last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
           current=reports.length-1;
           baseline=previous.current;
           go(startPage(last));

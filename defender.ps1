@@ -142,6 +142,8 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 . (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
 . (Join-Path $PSScriptRoot 'analysis/TraceProfile.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
+. (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
+. (Join-Path $PSScriptRoot 'analysis/Firewall.ps1')
 . (Join-Path $PSScriptRoot 'dashboard\Export-Dashboard.ps1')
 
 # ===============================================================================

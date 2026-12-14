@@ -44,6 +44,7 @@ try {
     .\tests\Test-Mdatp.ps1
     .\tests\Test-LinuxStatistics.ps1
     .\tests\Test-LinuxSession.ps1
+    .\tests\Test-FirewallLog.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1
     .\tests\Test-WindowsEvidence.ps1
