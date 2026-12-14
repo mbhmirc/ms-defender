@@ -47,6 +47,9 @@ namespace DefenderEvidence
             else if (block)
             {
                 int details=(row[6].Length==0?0:row[6].Split(' ').Length)+(time.Length!=0 || status=="Invalid clock"?1:0);
+                if (kind=="Real-time performance")
+                    foreach (string family in new string[]{"NTFS","CSVFS","REFS"})
+                        if (Contains(" "+row[6]," "+family)) details++;
                 Check(span>=1+details+(status=="Incomplete"?0:1),"block details");
             }
         }

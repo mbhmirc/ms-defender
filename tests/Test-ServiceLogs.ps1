@@ -237,7 +237,7 @@ $startup=Import-MsDefenderSupportBundle -Path $init -OutputPath (Join-Path $dir 
 $startupLog=(& $module { param($text) ConvertFrom-DefenderReportJson $text 'startup service' } ([IO.File]::ReadAllText($startup.JsonReport))).SupportBundle.ServiceLogs
 Check-ServiceLog ($startupLog.Entries.Count -eq 12 -and $startupLog.Sources[0].Ignored -eq 1 -and $startupLog.Entries[9].Split('|')[3] -eq 'Other' -and $startupLog.Entries[-1].Split('|')[3] -eq 'Device control') 'source-specific startup records and opaque nested labels'
 
-foreach ($bad in 'shape','line','span','time','status','fields','source','secret','type','member','counts','order','limit','missing','repeated','scope','anchor','clock','marker','fake','parts','incomplete','short','crowded') {
+foreach ($bad in 'shape','line','span','time','status','fields','source','secret','type','member','counts','order','limit','missing','repeated','scope','anchor','clock','marker','fake','parts','incomplete','short','crowded','cacheFamily') {
     $old=ConvertFrom-Json -InputObject $raw
     $log=$old.SupportBundle.ServiceLogs
     $row=$log.Entries[0].Split('|')
@@ -265,6 +265,11 @@ foreach ($bad in 'shape','line','span','time','status','fields','source','secret
         parts {$row[6]='BootMs=2|hidden'}
         incomplete {$log.Entries[-1]+='Pid=123'}
         short {$log.Entries[-1]=$log.Entries[-1].Replace('||Incomplete','|2024-01-01 01:23:45Z|Incomplete')}
+        cacheFamily {
+            $i=0
+            while (-not $log.Entries[$i].StartsWith('1|36|')) { $i++ }
+            $log.Entries[$i]+='NTFSInstanceCacheHits=34'
+        }
         crowded {
             $i=0
             while (-not $log.Entries[$i].StartsWith('1|32|')) { $i++ }

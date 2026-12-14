@@ -1101,13 +1101,17 @@ def insights(page, root):
         index["Groups"]=[r for r in index["Groups"] if r["SourceId"]==1]
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid service logs")
-    for mode in ("typed","incomplete","crowded"):
+    for mode in ("typed","incomplete","crowded","cache"):
         page.reload()
         old=json.loads((root / "service-log.json").read_text(encoding="utf-8-sig"))
         rows=old["SupportBundle"]["ServiceLogs"]["Entries"]
         i=next((j for j,x in enumerate(rows) if "|Behavior telemetry|" in x),0) if mode=="crowded" else -1
         parts=rows[i].split("|")
-        if mode=="incomplete":
+        if mode=="cache":
+            i=next(j for j,x in enumerate(rows) if "|Real-time performance|" in x)
+            parts=rows[i].split("|")
+            parts[6]="NTFSInstanceCacheHits=34"
+        elif mode=="incomplete":
             parts[4]="2025-01-01 01:00:00Z"
         else:
             parts[6]="Pid=7 Session=0 Level=3" if mode=="crowded" else "Pid=123"

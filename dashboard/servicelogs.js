@@ -126,7 +126,10 @@
       if(k==='Header'){
         if(status==='Incomplete'&&(t||fields))return false;
       }else if(block){
-        const details=(fields?fields.split(' ').length:0)+Number(!!t||status==='Invalid clock');
+        let details=(fields?fields.split(' ').length:0)+Number(!!t||status==='Invalid clock');
+        if(k==='Real-time performance')for(const family of ['NTFS','CSVFS','REFS']){
+          if((' '+fields).includes(' '+family))details++;
+        }
         if(span<1+details+Number(status!=='Incomplete'))return false;
       }
       const key=id+'|'+k;
