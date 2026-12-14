@@ -83,7 +83,7 @@
       kpi('I/O throughput',unit(s.DefenderIoMiBsMean,'MiB/s'),'Defender · mean reads + writes','impact','ok')));
     if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+percent(pressure.CoveragePct)+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
     resourceEvidence(r,stamp,all.length);
-    const scans=arr(r.TopScanContexts).filter(p=>number(p.StartUnixMs)!=null&&number(p.DurationMs)!=null);
+    const scans=arr(r.TopScanContexts).filter(p=>measuredContext(p)&&number(p.StartUnixMs)!=null);
     const holder=el('div','chart-zone'),legend=el('div','run-times'),cursor=el('input','scrub'),value=el('div','readings');
     cursor.type='range';cursor.min=0;cursor.setAttribute('aria-label','Inspect sample');
     const captured=el('div','comparison'),table=el('div','comparison');
@@ -92,7 +92,7 @@
     main.append(panel(head('Resource timeline','Select a point or use the slider. Gaps indicate missing readings.',
       select('Time window',options,0,v=>{minutes=+v;draw();})),body(
       el('div','plot-tools',segments('Metric',['CPU','RAM','I/O'],mode,v=>{mode=v;draw();}),legend),holder,cursor,value,
-      hint(scans.length?'Amber ticks mark ranked scan starts on the same clock. Coincidence alone cannot establish cause.':'No timed scan contexts available for this window.'),
+      hint(scans.length?'Amber ticks mark measured scan starts on the same clock. Coincidence alone cannot establish cause.':'No timed scan contexts available for this window.'),
       all[0].Readings?hint(r.ResourceActivity||m.OriginalReadingSummary?'Points show averages within chart buckets. The cards use the original readings.':'This older report uses bucket averages for summary means. The peak card uses individual readings.'):null)),captured,table);
     function draw() {
       const end=all.at(-1).AtMs,start=end-minutes*60000;
@@ -136,7 +136,7 @@
         cursor.value=i;cursor.setAttribute('aria-valuetext',stamp(p.AtMs));
         value.replaceChildren(el('strong','',stamp(p.AtMs)),...metrics.map(([k,label,u])=>el('span','',label+' ',el('b','',unit(p[k],u)))));
         const near=active.filter(s=>Math.abs(s.StartUnixMs-p.AtMs)<=cadence/2);
-        if(near.length) value.append(button(fmt(near.length)+' nearby scans',()=>detail('Nearby scan starts',...near.map(row=>button(file(row.TargetPath)+' · '+duration(row.DurationMs),()=>showScan(row),'link'))),'link'));
+        if(near.length) value.append(button(fmt(near.length)+(near.length===1?' nearby scan':' nearby scans'),()=>detail('Nearby scan starts',...near.map(row=>button(file(row.TargetPath)+' · '+duration(row.DurationMs),()=>showScan(row),'link'))),'link'));
         captured.replaceChildren();
         const processCols=[pctCol('CPU','Cpu'),numCol('Working set MiB','MiB'),numCol('I/O MiB/s','IoMiBs')];
         if(arr(p.Groups).length) captured.append(grid('Workload groups at selected time',p.Groups,[col('Group','Group'),numCol('Processes','Count'),...processCols],{compact:true,sort:2}));

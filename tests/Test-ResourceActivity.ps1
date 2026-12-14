@@ -73,6 +73,22 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Check-Reading ($h.ReportMetadata.RecordDuration -eq 61 -and $h.ResourceActivity.Malformed -eq 2 -and $h.ResourceActivity.WindowCount -eq 3) 'clock and journal quality'
     Check-Reading ($text -notmatch 'private-name|private-process|[a]{32}' -and $h.ResourceActivity.Groups.Count -eq 1) 'no raw process names or session IDs projected'
     Copy-Item -LiteralPath $file.HtmlReport -Destination (Join-Path $Root 'resource-activity.html') -Force
+    # One timestamp includes four modern states and two old-style records.
+    # Only the two confirmed measurements belong in CPU alignment or timing.
+    $timed=$h.PSObject.Copy()
+    $at=$timed.ResourceSamples[-1].AtMs
+    $contexts=@(foreach ($state in 'Measured','Skipped','Unspecified','Unknown','Legacy','LegacySkip','Invalid') {
+        $row=[ordered]@{StartUnixMs=$at;StartTimeLocal='2026-03-01 09:00:00';DurationMs=1.5;TargetPath="$state.example";ProcessPath='source.exe'}
+        if ($state -eq 'Legacy') { $row.SkipReason='Not skipped' }
+        elseif ($state -eq 'LegacySkip') { $row.SkipReason='Optimization' }
+        elseif ($state -eq 'Invalid') { $row.ScanState='Measured';$row.DurationMs=-1 }
+        else { $row.ScanState=$state }
+        [pscustomobject]$row
+    })
+    $timed|Add-Member NoteProperty TopScanContexts $contexts -Force
+    $timedPath=Join-Path $dir 'timed.json'
+    [IO.File]::WriteAllText($timedPath,($timed|ConvertTo-Json -Depth 20))
+    Export-MsDefenderDashboard -ReportPath $timedPath -OutputPath (Join-Path $Root 'timed-resources.html') -Force | Out-Null
     $params.MaxPoints=5000
     $other=Read-DefenderReport (Export-MsDefenderHistory @params).JsonReport
     Check-Reading ($other.ResourceSummary.DefenderCpuMean -eq $h.ResourceSummary.DefenderCpuMean -and $other.ResourceSamples.Count -eq $rows.Count -and $other.ResourceActivity.Groups.Count -eq 0) 'same statistics with full resolution and no group opt-in'

@@ -474,10 +474,16 @@
       ...arr(r.RelatedFolders).map(f=>group(text(f.FolderPath),descriptions([['Duration',duration(f.TotalDurationMs)],['Examples',arr(f.ExamplePaths).join('\n')]]))),
       ...arr(r.CommentSamples).map(c=>el('pre','',text(c))));
   }
+  function measuredContext(row) {
+    if(number(row.DurationMs)==null||row.DurationMs<0||/^(Skipped|SkippedScan|ScanSkipped)$/i.test(row.ScanType)) return false;
+    const skip=row.SkipReason;
+    if(skip!=null&&!/^(0|None|Not skipped|NotSkipped)$/i.test(skip)) return false;
+    return row.ScanState==='Measured'||(row.ScanState==null&&skip!=null);
+  }
   function activity(report,opts) {
     const scans=arr(report.TopScanContexts);
     // Calendar arithmetic without converting the endpoint's wall time to browser time.
-    const dated=scans.filter(r=>!r.ScanState||r.ScanState==='Measured').map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([r,t])=>Number.isFinite(t)&&number(r.DurationMs)!=null);
+    const dated=scans.filter(measuredContext).map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([,t])=>Number.isFinite(t));
     if(dated.length>1) {
       const volumes=new Map();
       const by=r=>text(r.ProcessPath||r.ProcessImage||'Unattributed');

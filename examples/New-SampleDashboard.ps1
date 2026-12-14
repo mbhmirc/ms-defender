@@ -79,7 +79,7 @@ $paths = foreach ($run in 0..2) {
             $rating = if ($duration -ge 1000) { 'MEDIUM' } else { 'LOW' }
             $contexts += [ordered]@{
                 TargetPath=$file; ProcessPath=$processes[$i]; ScanType=$scanType; DurationMs=$duration
-                EstimatedImpact=$rating; Reason='RealTime'
+                EstimatedImpact=$rating; Reason='RealTime'; ScanState='Measured'; SkipReason='Not skipped'
                 StartUnixMs=$origin+1000*(3+($i*9)+($j*58))
                 StartTimeLocal=$time.AddSeconds(-$seconds[$run]+3+($i*9)+($j*58)).ToString('yyyy-MM-dd HH:mm:ss')
             }
