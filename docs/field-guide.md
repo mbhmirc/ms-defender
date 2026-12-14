@@ -160,6 +160,25 @@ Use **Search all** to search the impact rows, individual scans and extension evi
 
 To retain collector labels, include `-IncludeSourceContext` with `-Format DefenderLens`. This includes the application, description, platform, version, reported time and per-scan start and end labels in the private report and workbook. The session ID and account fields are omitted. User-entered descriptions can still contain sensitive information. The application label describes the recording session and does not prove which process caused a scan. The labels never supply clock offsets for correlation.
 
+### Trace build costs
+
+Open **Build costs** on a full report with file or process rankings. Select a folder to see which files contribute to it. Inspect the original rows for a process image by selecting its recorded name. Each table supports search, filters and CSV. The reader works from the saved evidence, including reports dropped into the offline dashboard. It never opens a recorded target or changes Defender.
+
+```powershell
+$build = Get-MsDefenderBuildProfile -ReportPath .\report.json
+$build.Summary
+$build.Folders | Select-Object -First 10 Rank,Target,Label,DurationMs,SharePct,Match
+$build.Processes | Select-Object -First 10 Rank,Target,Label,Scans,MeanMs
+$build.Omitted | Select-Object Kind,Row,Item,DurationMs,Reason
+```
+
+- **Time and counts** use one parent per file and one group per recorded image. The same work can appear in both views. Each share uses the grouped time for that category. Equal costs share a rank and cumulative share. Mean time uses the sum of durations divided by the sum of counts. A missing or inconsistent count withholds the group mean.
+- **Unassigned time** includes measured costs without usable paths. Process references, PowerShell labels and placeholders remain visible as individual rows. Their shares use unassigned time in the same category. Repeated IDs may belong to different processes. Invalid durations have no rank.
+- **Workload hints** use complete directory components or an exact executable name. The closest marker wins, with a longer marker winning a tie. Windows drive and share names fold ASCII case. Absolute POSIX paths retain case. Bare executable names stay separate from full paths. Relative paths, traversal, device paths and unusually deep names cannot establish ordinary parent folders.
+- **List evidence** reflects literal entries in a reported list. An ancestor must end at a component boundary. File entries are counted separately from folder entries. A process name match has less context than a complete path. The reader never expands variables or evaluates wildcard expressions. Unresolved expressions and unavailable lists remain distinct. A match cannot establish effective policy, a causal slowdown or the safety of an exclusion.
+
+The private workbook includes **BuildSummary**, **BuildFolders**, **BuildProcesses**, **BuildMembers** and **BuildOmissions** when populated. Join a member to a group using **Input**, **Kind** and **FirstRow**. **Row** numbers start at one in the original performance table, including empty slots. Redacted exports omit these sheets and this dashboard view.
+
 ### Read the comparison and workbook
 
 **Compare runs** shows which sections each file supplied. A missing, unreadable or misaligned list cannot establish that an entry was removed. Use **Configuration coverage** and **Reported configuration changes** to distinguish changed values and changed source labels from evidence visible on only one side. Device Control rules, groups, descriptors and entries are separate observations. The workbook **Input** column numbers the reports in command-line order, including repeated hosts with identical time labels. **AsOf** records the exposure snapshot date where available.

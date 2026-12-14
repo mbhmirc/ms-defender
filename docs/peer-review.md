@@ -24,7 +24,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | [xancatos](https://github.com/xancatos/windows_defender_performance_tool/tree/62ecc590c506abe24edf1b4a8158082db982e98b) and [michael-hawker](https://github.com/michael-hawker/windows_defender_performance_tool/tree/8bef84d54e52ff1db3eaefc4c8bb7f85ef4be591) | Review process and file rankings in the context of trace coverage and overlapping scans. The native request viewer supports time selection and per-process, folder, extension and file summaries. |
 | [Defender Performance Analysis](https://github.com/corbett-npo/defender-performance/tree/d8662723b35506bbc49738c9cdbe7d9dca0507c6) and [Defender Performance Analyzer logs](https://github.com/sudheerroy/Defender--Performance-Analyzer-logs-/tree/223f37633400cba2fcc1466220cd86288a58c8b3) | Compare host status, capture prerequisites, ranked recordings and per-process costs. Two recordings taken under different conditions cannot establish a change in latency. |
 | [MDE Troubleshooter for Linux](https://github.com/v3rtho/MDE-Troubleshooter-for-Linux/tree/ae80f69a16347c2f76562e6ae01a675b83ab47ee) | Review saved real-time protection statistics, hot files and hot executables. Statistics collection and eBPF diagnostics still require an authorised Linux host. |
-| [CheckDevHealth](https://github.com/marcpems/CheckDevHealth/tree/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2) | Review build hotspots with CPU, memory, process and path evidence. Developer workstation configuration checks and Dev Drive administration have separate scope. |
+| [CheckDevHealth](https://github.com/marcpems/CheckDevHealth/tree/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2) | [Group file and process costs](#developer-folders-and-process-costs), inspect workload labels, saved list entries and supporting rankings. Workstation administration, Dev Drive configuration and third-party installers remain outside the read-only comparison. |
 | [Meteor on Windows](https://github.com/ayewo/meteor-windows-performance/tree/0eb69677dc2d29a720800ebb839f5608fe0d39a0) and [CsCmdLine](https://github.com/citelao/CsCmdLine/tree/b5974e75ad4b9e231120ed28ad85512a584cd2f7) | The workload examples motivate repeated timings and distinct generated targets. A file-intensive build, command launch and synthetic generator exercise different operations. |
 
 ## Direct reader comparison
@@ -102,6 +102,19 @@ A separate in-memory timing run alternated the readers over all five files, with
 | --- | ---: | ---: |
 | PowerShell 7 | 1,617 / 874 ms | 291 / 864 ms |
 | Windows PowerShell 5.1 | 1,379 / 773 ms | 715 / 936 ms |
+
+## Developer folders and process costs
+
+The test used CheckDevHealth's [folder and process aggregation](https://github.com/marcpems/CheckDevHealth/blob/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2/src/CheckDevHealth/Services/DefenderHotspot/DefenderHotspotService.cs#L136-L194), [name classifier](https://github.com/marcpems/CheckDevHealth/blob/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2/src/CheckDevHealth/Services/DefenderHotspot/DefenderHotspotClassifier.cs), data models and tick conversion in isolation. No collector, settings operation or installer from the reference ran. An independent calculation grouped inputs using Windows directory components, literal matches and integer ticks.
+
+| Check | Result |
+| --- | --- |
+| 174 generated recordings with 16,608 file and 6,090 process rows | Same names, scan counts and times on all 3,822 shared folders and 6,090 process groups. Another 330 folders remained visible past the reference's first 25 per report. |
+| Ordinary cases | All 7,080 comparable rows agreed on both labels and list flags. |
+| Deliberate boundary cases | The reference tagged 192 similarly named sibling directories and missed 176 markers. It also reported 192 literal prefix matches without a directory boundary. The local reader matched the independently specified results. |
+| Browser parity | 337,524 values agreed on the generated reports. A separate set of 282 cases included all 59 folder and 127 executable markers, unsupported expressions, malformed numbers and missing evidence. |
+
+On 16 saved Windows 11 reports, 1,600 file rows and 214 process rows reconciled to their respective durations. Totals and counts agreed on the 100 common folders and 156 common processes. Eight shared groups received additional workload hints. The reference also emitted 12 folder and 58 process results for labels that could not establish a parent or executable. The local view retained the underlying 94 rows separately, including process references, PowerShell labels and placeholders. These reports supplied no comparable exclusion lists. Literal matches were tested on the generated data only. For each of Windows PowerShell 5.1 and PowerShell 7, a separate reader checked 23,554 cells and an offline browser checked 8,268 exported fields from the saved reports.
 
 ## Capacity across recorded workers
 
