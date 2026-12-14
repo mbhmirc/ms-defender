@@ -164,12 +164,12 @@ function Import-MsDefenderPerformanceReport {
     <#
     .SYNOPSIS
         Convert a saved Get-MpPerformanceReport -Raw object, DefenderLens
-        1.0 export, mdatp statistics or hot event sources into an offline report.
+        1.0 export, mdatp statistics, hot event sources or eBPF tables into an offline report.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][ValidateSet('DefenderRaw','DefenderLens','MdatpStatistics','MdatpHotFiles','MdatpHotExecutables')][string]$Format,
+        [Parameter(Mandatory)][ValidateSet('DefenderRaw','DefenderLens','MdatpStatistics','MdatpHotFiles','MdatpHotExecutables','MdatpEbpf')][string]$Format,
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateRange(1,1000)][int]$TopN=100,
         [ValidateRange(0,86400)][int]$RecordingSeconds=0,
@@ -178,9 +178,10 @@ function Import-MsDefenderPerformanceReport {
     )
     $ErrorActionPreference='Stop'
     if ($IncludeSourceContext -and $Format -ne 'DefenderLens') { throw 'IncludeSourceContext is for DefenderLens exports.' }
-    $file=Get-Item -LiteralPath $Path -ErrorAction Stop
     $activity=$Format -like 'Mdatp*'
-    $formatted=$activity -and $file.Extension -eq '.txt'
+    if ($activity) { $Path=Resolve-LocalEvidencePath -Path $Path -InputFile }
+    $file=Get-Item -LiteralPath $Path -ErrorAction Stop
+    $formatted=$activity -and $file.Extension -in '.txt','.log'
     if ($file.PSIsContainer -or $file.Length -gt 64MB -or ($file.Extension -ne '.json' -and -not $formatted)) {
         throw 'Expected a JSON file or a formatted mdatp text export up to 64 MiB.'
     }

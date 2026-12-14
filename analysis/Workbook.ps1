@@ -174,9 +174,12 @@ function Write-DefenderWorkbookData {
         Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
         UpdateReferences=@('KB','Mentions','SourceFile')
         Reviews=@('Ticket','Owner','Decision','Reason','AtUtc','ReviewByUtc','RollbackPlan','ReportSha256','BaselineSha256')
-        MdatpSummary=@('Metric','Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs')
+        MdatpSummary=@('Metric','Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs','InputKind','DeclaredSources',
+            'ReportedSeconds','ReportedRate','ListedPct','RemainingEvents','SyscallCount','SyscallIdCount','SyscallRowCount')
+        MdatpSyscalls=@('Id','Rows','Count','SharePct')
+        MdatpSyscallRows=@('Row','Line','Id','Count')
         MdatpSources=@('Source','Identity','Rows','Count','SharePct','DurationMs')
-        MdatpRecords=@('Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount')
+        MdatpRecords=@('Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount','Line')
         WorkloadMeasurement=@('Warmup','Succeeded','Count','MinimumMs','MedianMs','MaximumMs','P95Ms','MadMs')
         TimedRepetitions=@('Iteration','ElapsedMs')
         BenchmarkWindows=@('StartMs','DurationMs','IntervalMs','Readings','JointSamples','CoveragePct','LongestGapMs','Ready','Reasons')
@@ -210,6 +213,8 @@ function Write-DefenderWorkbookData {
         Runs='ReportMetadata'
         ImportContext='SourceInfo.Context'
         MdatpSummary='Mdatp'
+        MdatpSyscalls='Mdatp.SyscallGroups'
+        MdatpSyscallRows='Mdatp.SyscallRows'
         MdatpSources='Mdatp.Groups'
         MdatpRecords='Mdatp.Rows'
         CpuWindows='ResourceActivity.Windows'

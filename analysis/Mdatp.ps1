@@ -1,4 +1,5 @@
 # Saved Defender for Endpoint statistics. This path does not invoke mdatp.
+. (Join-Path $PSScriptRoot 'LinuxStatistics.ps1')
 function Get-ActivityInteger($Value,[long]$Maximum=9007199254740991L) {
     if (($Value -isnot [long] -and $Value -isnot [int] -and $Value -isnot [string]) -or
         [string]$Value -notmatch '\A[0-9]{1,18}\z' -or [long]$Value -gt $Maximum) {
@@ -40,11 +41,17 @@ function Read-MdatpText([string]$Text) {
 function ConvertFrom-MdatpStatistics {
     param([string]$Text,[string]$Format,[bool]$Formatted,[int]$TopN)
     $scans=$Format -eq 'MdatpStatistics'
-    $reported=$null
+    $ebpf=$Format -eq 'MdatpEbpf'
+    $reported=$consoleData=$null
     if ($Formatted) {
-        if (-not $scans) { throw 'Hot event sources require JSON.' }
-        $inputRows=@(Read-MdatpText $Text)
+        if ($scans) { $inputRows=@(Read-MdatpText $Text) }
+        else {
+            $consoleData=Read-MdatpConsole $Text $Format $TopN
+            $inputRows=$consoleData.Rows
+            $reported=$consoleData.Reported
+        }
     } else {
+        if ($ebpf) { throw 'eBPF statistics require an English text export.' }
         if (-not $Text.TrimStart().StartsWith('{')) { throw 'Expected one mdatp JSON object.' }
         $opts=@{}
         if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $opts.DateKind='String' }
@@ -88,6 +95,8 @@ function ConvertFrom-MdatpStatistics {
                 $ns+=$time
                 $timed++
             }
+        } elseif ($Formatted) {
+            $count=$item.Events
         } else {
             if ([string]::IsNullOrWhiteSpace($target)) {throw 'A hot event source requires a path.'}
             $auth=Get-ActivityInteger $item.authCount
@@ -108,28 +117,49 @@ function ConvertFrom-MdatpStatistics {
         if ($null -ne $time) { $group.DurationMs=[decimal]$group.DurationMs+$duration }
         $items.Add([pscustomobject]@{
             Row=$items.Count+1;Source=$target;Identity=$identity;Name=$name;Pid=$processId;Count=$count;DurationMs=$duration
-            Auth=$auth;Notify=$notify;PidCount=$processCount
+            Auth=$auth;Notify=$notify;PidCount=$processCount;Line=if ($consoleData) { $item.Line } else { $null }
         })
     }
-    if (-not $scans -and $reported -eq 0 -and $sum) { throw 'Event counts disagree with an empty report.' }
+    if ($null -ne $reported -and $sum -gt $reported) { throw 'Listed events exceed the reported total.' }
     $ranked=@($groups.Values | Sort-Object -Property @{Expression='Count';Descending=$true},Source -CaseSensitive | Select-Object -First $TopN)
     if ($sum) {foreach ($g in $ranked) { $g.SharePct=[math]::Round($g.Count*100.0/$sum,6) }}
-    [pscustomobject]@{
-        Metric=if ($scans) {'Real-time scans'} elseif ($Format -eq 'MdatpHotFiles') {'File events'} else {'Executable events'}
+    $result=[ordered]@{
+        InputKind=if ($scans) { if ($Formatted) {'RTP text'} else {'RTP JSON'} }
+            elseif ($ebpf) {'eBPF text'} elseif ($Formatted) {'Hot text'} else {'Hot JSON'}
+        Metric=if ($scans) {'Real-time scans'} elseif ($ebpf) {'eBPF initiators'} elseif ($Format -eq 'MdatpHotFiles') {'File events'} else {'Executable events'}
         Count=$sum;ReportedEvents=$reported;TimedRows=$timed;SourceCount=$groups.Count;RowCount=$items.Count
         DurationMs=if ($timed) { $ns/1000000D } else { $null }
         Groups=$ranked;Rows=$items.ToArray()
     }
+    if ($ebpf) {
+        foreach ($name in 'SyscallCount','SyscallIdCount','SyscallRowCount','SyscallRows','SyscallGroups') {
+            $result[$name]=$consoleData.$name
+        }
+    } elseif (-not $scans) {
+        $result.RemainingEvents=if ($null -ne $reported) { $reported-$sum } else { $null }
+        $result.ListedPct=if ($reported) { [math]::Round($sum*100.0/$reported,6) } else { $null }
+        if ($consoleData) {
+            $result.DeclaredSources=$consoleData.Declared
+            $result.ReportedSeconds=$consoleData.Seconds
+            $result.ReportedRate=$consoleData.Rate
+        }
+    }
+    [pscustomobject]$result
 }
 
 function ConvertTo-RedactedMdatp($Data,[hashtable]$Aliases) {
-    if ($Data.Metric -isnot [string] -or $Data.Metric -cnotin 'Real-time scans','File events','Executable events') {
+    if ($Data.Metric -isnot [string] -or [array]::IndexOf(@('Real-time scans','File events','Executable events','eBPF initiators'),$Data.Metric) -lt 0) {
         throw 'Unknown mdatp data type.'
     }
     # Case-sensitive aliases preserve the original UNIX grouping.
     if (-not $Aliases.ContainsKey('Origin')) { $Aliases.Origin=[hashtable]::new([StringComparer]::Ordinal) }
     $safe=[ordered]@{Metric=$Data.Metric;Rows=@()}
-    foreach ($k in 'Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs') {
+    $kind=Get-Prop $Data InputKind
+    if ($kind -is [string] -and [array]::IndexOf(@('Hot JSON','Hot text','RTP JSON','RTP text','eBPF text'),$kind) -ge 0) {
+        $safe.InputKind=$kind
+    }
+    foreach ($k in 'Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs','DeclaredSources',
+        'ReportedRate','ReportedSeconds','ListedPct','RemainingEvents','SyscallCount','SyscallRowCount','SyscallIdCount') {
         $safe[$k]=Get-ReportNumber (Get-Prop $Data $k)
     }
     $safe.Groups=@(foreach ($group in (Get-Prop $Data Groups)) {
@@ -140,5 +170,13 @@ function ConvertTo-RedactedMdatp($Data,[hashtable]$Aliases) {
         }
         [pscustomobject]$entry
     })
+    if ($Data.Metric -ceq 'eBPF initiators') {
+        $safe.SyscallRows=@()
+        $safe.SyscallGroups=@(foreach ($group in (Get-Prop $Data SyscallGroups)) {
+            $entry=[ordered]@{}
+            foreach ($k in 'Id','Rows','Count','SharePct') { $entry[$k]=Get-ReportNumber (Get-Prop $group $k) }
+            [pscustomobject]$entry
+        })
+    }
     [pscustomobject]$safe
 }
