@@ -32,14 +32,38 @@ function Get-DefenderScanProfile {
     $skipped=0
     $unknown=0
     $total=0L
+    $disposition=$null
+    $previousType=$null
+    $previousReason=$null
     foreach ($scan in $Scans) {
         if ($null -eq $scan) { continue }
-        $ticks=Get-Prop $scan Duration
-        $start=Get-Prop $scan StartTime
-        $type=[string](Get-Prop $scan ScanType)
-        $reason=[string](Get-Prop $scan SkipReason)
+        # A native report or JSON import can contain 100,000 rows. Read its
+        # common fields directly, keeping optional properties safe in strict mode.
+        $fields=$scan.PSObject.Properties
+        if ($scan -is [Collections.IDictionary]) {
+            $ticks=$scan['Duration']
+            $start=$scan['StartTime']
+            $type=[string]$scan['ScanType']
+            $reason=[string]$scan['SkipReason']
+            $process=$scan['ProcessPath']
+            $target=$scan['Path']
+            $processId=$scan['ProcessId']
+        } else {
+            $ticks=if ($fields['Duration']) { $scan.Duration } else { $null }
+            $start=if ($fields['StartTime']) { $scan.StartTime } else { $null }
+            $type=if ($fields['ScanType']) { [string]$scan.ScanType } else { '' }
+            $reason=if ($fields['SkipReason']) { [string]$scan.SkipReason } else { '' }
+            $process=if ($fields['ProcessPath']) { $scan.ProcessPath } else { $null }
+            $target=if ($fields['Path']) { $scan.Path } else { $null }
+            $processId=if ($fields['ProcessId']) { $scan.ProcessId } else { $null }
+        }
         $valid=$null -ne $ticks -and [string]$ticks -match '^\d{1,18}$'
-        $disposition=Get-DefenderScanState $type $reason
+        # Only the immediately preceding type and skip reason can reuse a classification.
+        if (-not $disposition -or $type -cne $previousType -or $reason -cne $previousReason) {
+            $disposition=Get-DefenderScanState $type $reason
+            $previousType=$type
+            $previousReason=$reason
+        }
         $state=if ($disposition -eq 'Skipped') {
             $skipped++;'Skipped'
         } elseif (-not $valid -or $disposition -ne 'Measured') {
@@ -63,15 +87,13 @@ function Get-DefenderScanProfile {
                 $events[$stop]--
             }
         }
-        $process=Get-Prop $scan ProcessPath
         if (-not $process) { $process=Get-Prop $scan Process }
         if (-not $process) { $process=Get-Prop $scan Image }
         if (-not $process) { $process=Get-Prop $scan ProcessName }
-        $target=Get-Prop $scan Path
         if (-not $target) { $target=Get-Prop $scan File }
         $rows.Add([pscustomobject]@{
             OffsetMs=$at;DurationMs=$duration;State=$state;Type=$type;Skip=$reason
-            Target=$target;Process=$process;Pid=Get-Prop $scan ProcessId
+            Target=$target;Process=$process;Pid=$processId
         })
     }
 

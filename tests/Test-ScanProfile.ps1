@@ -69,6 +69,25 @@ $odd=(Convert-Fixture ([pscustomobject]@{TopScans=@(
     [pscustomobject]@{Path='D:\sample';Duration=20000;ScanType='FileScan';SkipReason='0';Process='Tool'}
 )})).ScanProfile
 Confirm-Trace ($odd.Unknown -eq 1 -and $odd.Skipped -eq 1 -and $odd.Measured -eq 1 -and $odd.Rows[2].Process -eq 'Tool') 'unrecognised skip reason stays unknown'
+# Input records can come from the provider, older reports or a partial import.
+$batch=@(
+    [pscustomobject]@{Duration=10;StartTime=$epoch;ScanType='FileScan';SkipReason='0';ProcessId=0;ProcessPath='reader';Path='alpha'}
+    @{Duration=0;StartTime=$epoch;ScanType='FileScan';SkipReason='0';Image='beta';File='bravo'}
+    [pscustomobject]@{Duration=30;StartTime=($epoch+10);ScanType='SkippedScan';SkipReason='0'}
+    [ordered]@{Duration=50;StartTime=($epoch+40);ScanType='FileScan';SkipReason='Excluded'}
+    [pscustomobject]@{Duration=10;ScanType='FileScan';SkipReason='None';ProcessName='worker'}
+    @{Duration=100;ScanType='FileScan';SkipReason='Unexpected'}
+    [pscustomobject]@{}
+    @{}
+)
+$batchView=& $module { param($records) Get-DefenderScanProfile -Scans $records } ($batch*64)
+Confirm-Trace ($batchView.SourceRows -eq 512 -and $batchView.Measured -eq 192 -and $batchView.Timed -eq 128 -and
+    $batchView.Unknown -eq 192 -and $batchView.Skipped -eq 128) 'mixed sparse records with changing type and skip reason'
+Confirm-Trace ($batchView.Rows[0].Pid -eq 0 -and $batchView.Rows[1].Process -ceq 'beta' -and $batchView.Rows[1].Target -ceq 'bravo' -and
+    $batchView.Rows[4].Process -ceq 'worker' -and $batchView.TotalMs -eq 0.128 -and $batchView.BusyMs -eq 0.001) 'zero, alternative names and identical intervals'
+$last=@($batchView.Rows | Select-Object -Last 2) | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+Confirm-Trace (@($last | Where-Object { $null -ne $_.OffsetMs -or $null -ne $_.DurationMs -or $null -ne $_.Target -or
+    $null -ne $_.Process -or $null -ne $_.Pid -or $_.State -ne 'Unknown' }).Count -eq 0) 'absent fields stay empty after populated records'
 $rawPath=Join-Path $dir.FullName 'raw.json'
 $raw | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $rawPath -Encoding utf8
 $saved=Import-MsDefenderPerformanceReport -Path $rawPath -Format DefenderRaw -OutputPath $dir.FullName
