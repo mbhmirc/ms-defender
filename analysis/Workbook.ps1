@@ -184,7 +184,7 @@ function Write-DefenderWorkbookData {
         $sheets.FleetProcesses=@('Name','Rank','ObservedRank','ObservedCpuSeconds','ObservedCoveragePct','ObservedSharePct')+$sheets.FleetGroups
         $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','FamilyConflict','Observed','OutsideWindow','HasGroups',
             'HasProcesses','Defender','Office','Citrix','Browsers','Windows','FSLogix','Other')
-        $sheets.FleetMatrix=@('Defender','Citrix','FSLogix','Office','Browsers','Windows','Other')
+        $sheets.FleetMatrix=@('Latest','State','Defender','Citrix','FSLogix','Office','Browsers','Windows','Other')
         $sheets.FleetMetrics=@('Metric','Label','Unit','Hosts','Mean','Median','P95','Minimum','Maximum')
         $sheets.FleetDefender=@('Name','Hosts','TopHosts','MeanSharePct','MedianSharePct','P95SharePct','MaxSharePct','MedianCoveragePct')
         $sheets.FleetGroupSummary=@('Group','Hosts','MeanCpuSharePct','MedianCpuSharePct','P95CpuSharePct','MaxCpuSharePct')
@@ -202,7 +202,16 @@ function Write-DefenderWorkbookData {
             FleetGroups { $Profile.Workers[$ordinal-1].Groups }
             FleetProcesses { $Profile.Workers[$ordinal-1].Processes }
             FleetTimeline { $Profile.Workers[$ordinal-1].Timeline }
-            FleetMatrix { $Profile.Workers[$ordinal-1].Matrix }
+            FleetMatrix {
+                $worker=$Profile.Workers[$ordinal-1]
+                $matrix=@{Latest=$worker.Summary.Latest;State=$worker.Summary.State}
+                if ($worker.Matrix) {
+                    foreach ($key in 'Defender','Citrix','FSLogix','Office','Browsers','Windows','Other') {
+                        $matrix[$key]=$worker.Matrix.$key
+                    }
+                }
+                $matrix
+            }
             FleetMetrics { if ($ordinal -eq 1) { $Profile.Metrics } }
             FleetDefender { if ($ordinal -eq 1) { $Profile.DefenderFamilies } }
             FleetGroupSummary { if ($ordinal -eq 1) { $Profile.GroupSummary } }

@@ -101,10 +101,10 @@
         return;
       }
       if(section==='Worker matrix'){
-        const rows=workers().map(w=>({...w.Matrix,Host:w.Summary.Host,Input:w.Summary.Input,State:w.Summary.State}));
+        const rows=workers().map(w=>({...w.Matrix,Host:w.Summary.Host,Input:w.Summary.Input,State:w.Summary.State,Latest:w.Summary.Latest}));
         replace(detailBox,grid('Worker share matrix',rows,[
           ...sourceCols,...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k,k)),
-          col('Evidence','State')
+          col('Evidence','State'),col('Latest',r=>r.Latest?'Yes':'No')
         ],{sort:2,filters:[['Matrix states',r=>r.State]],
           sub:'Share of busy CPU by group. Blank cells mean unavailable, inconsistent or incomplete evidence. Open a host to inspect its readings.'}));
         return;

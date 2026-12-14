@@ -325,5 +325,35 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             }
         } finally { $zip.Dispose() }
     }
+    $emptyRun=New-CapacityReport 'WEST.unit'
+    $emptyRun.ResourceSamples=@()
+    $missing=Join-Path $folder 'latest.json'
+    $emptyRun|ConvertTo-Json -Depth 10 -Compress|Set-Content -LiteralPath $missing -Encoding UTF8
+    $older=Invoke-MsDefenderFleet -ReportPath $paths[0],$missing -OutputPath $folder -IncludeWorkbook
+    [IO.File]::Copy($older.HtmlReport,(Join-Path $OutputRoot 'fleet-missing.html'),$true)
+    $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($older.Workbook),[IO.Compression.ZipArchiveMode]::Read)
+    try {
+        $reader=[IO.StreamReader]::new($zip.GetEntry('xl/workbook.xml').Open())
+        try { $sheets=@(([xml]$reader.ReadToEnd()).workbook.sheets.sheet.name) } finally { $reader.Dispose() }
+        $i=[array]::IndexOf($sheets,'FleetMatrix')+1
+        $reader=[IO.StreamReader]::new($zip.GetEntry("xl/worksheets/sheet$i.xml").Open())
+        try { $rows=@(([xml]$reader.ReadToEnd()).worksheet.sheetData.row) } finally { $reader.Dispose() }
+        Assert-FleetValue ($rows.Length -eq 3) 'preserve matrix row for latest unavailable input'
+        $cells=@{}
+        foreach ($row in $rows) {
+            foreach ($value in $row.c) { $cells[$value.r]=$value.InnerText }
+        }
+        Assert-FleetValue ($cells['C1'] -eq 'Latest' -and $cells['D1'] -eq 'State' -and $cells['E1'] -eq 'Defender' -and
+            $cells['C2'] -eq '0' -and $cells['D2'] -eq 'Measured' -and [double]$cells['E2'] -gt 66 -and
+            $cells['C3'] -eq '1' -and $cells['D3'] -eq 'Unavailable' -and -not $cells.ContainsKey('E3')) 'older evidence distinct from the latest blank row'
+    } finally { $zip.Dispose() }
+    $special=@(foreach($name in 'Count','Values','Keys','psbase','GetEnumerator') {
+        $item=New-CapacityReport $name
+        foreach($sample in $item.ResourceSamples) { $sample.Processes[0].Name=$name }
+        $item
+    })
+    $labels=Get-DefenderFleetProfile $special
+    Assert-FleetValue ($labels.Measured -eq 5 -and $labels.Hosts -eq 5 -and $labels.DefenderFamilies.Count -eq 6 -and
+        $labels.DefenderFamilies.Name -ccontains 'Keys' -and $labels.DefenderFamilies.Name -ccontains 'Values') 'data keys cannot shadow collection properties'
     Write-Host "[PASS] $($checks.Count) fleet share, accounting and coverage checks."
 } $OutputRoot

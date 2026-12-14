@@ -70,7 +70,7 @@ function Get-DefenderFleetFamilies([object[]]$Measured) {
             if ($row.ObservedRank -eq 1) { $rec.Leading++ }
         }
     }
-    $names=[string[]]@($labels.Keys)
+    $names=[string[]]@($labels.get_Keys())
     [array]::Sort($names,[StringComparer]::Ordinal)
     foreach ($name in $names) {
         $rec=$labels[$name]
@@ -104,7 +104,7 @@ function Get-DefenderFleetProfile {
         } else { $unassigned++ }
         $worker
     })
-    $measured=@($last.Values|Where-Object {$_.Summary.State -ceq 'Measured'})
+    $measured=@($last.get_Values()|Where-Object {$_.Summary.State -ceq 'Measured'})
     $eligible=@($measured|Where-Object {$null -ne $_.Summary.CpuSharePct})
     $flagged=@($eligible|Where-Object {$_.Summary.Attention -ceq 'Review'})
     $groups=@{}
@@ -125,7 +125,7 @@ function Get-DefenderFleetProfile {
         }
     })
     [pscustomobject]@{
-        Inputs=$Reports.Count;Hosts=$last.Count+$unassigned;Unassigned=$unassigned;Measured=$measured.Count;Eligible=$eligible.Count
+        Inputs=$Reports.Count;Hosts=$last.get_Count()+$unassigned;Unassigned=$unassigned;Measured=$measured.Count;Eligible=$eligible.Count
         Review=$flagged.Count;ShareWarningPct=$ShareWarningPct;GroupSummary=$byGroup;Workers=$workers
         Metrics=@(Get-DefenderFleetStatistics $measured)
         DefenderFamilies=@(Get-DefenderFleetFamilies $measured)
