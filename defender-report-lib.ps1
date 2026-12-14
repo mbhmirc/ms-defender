@@ -546,7 +546,7 @@ function Get-DefenderTopScanContexts {
                 Duration         = Format-Duration $durationMs
                 StartUnixMs      = $(try {
                     $rawStart=Get-Prop $scan 'StartTime'
-                    if ($rawStart) { [datetimeoffset]::FromFileTime([long]$rawStart).ToUnixTimeMilliseconds() }
+                    if ($rawStart) { [datetimeoffset]::FromFileTime([long]$rawStart).ToUnixTimeMilliseconds() } else { $null }
                 } catch { $null })
                 StartTimeLocal   = Convert-FileTimeValueToLocalText (Get-Prop $scan 'StartTime')
                 ScanState        = Get-DefenderScanState (Get-Prop $scan ScanType) (Get-Prop $scan SkipReason)

@@ -104,6 +104,7 @@ $lensOut=Import-MsDefenderPerformanceReport -Path $lensPath -Format DefenderLens
 $converted=Get-Content -LiteralPath $lensOut.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Confirm-Trace ($converted.ReportMetadata.ComputerName -eq 'Lab' -and $converted.PerformanceImpactTable.Count -eq 4) 'singletons and arrays in Lens 1.0'
 Confirm-Trace (($converted.PerformanceImpactTable | Where-Object Category -eq 'Process').DurationMs -eq 12.34 -and $converted.ScanProfile.TotalMs -eq 2.35) 'milliseconds remain milliseconds'
+Confirm-Trace ($converted.TopScanContexts.Count -eq 1 -and $null -eq $converted.TopScanContexts[0].StartUnixMs) 'no timestamp object when the source has no reliable scan clock'
 Confirm-Trace ($null -eq $converted.ScanProfile.BusyMs -and $null -eq $converted.ReportMetadata.RecordDuration) 'ambiguous local dates are never guessed'
 Confirm-Trace ([IO.File]::ReadAllText($lensOut.JsonReport) -notmatch 'do-not-copy|secret-session') 'identity metadata omitted'
 Copy-Item -LiteralPath $lensOut.HtmlReport -Destination (Join-Path $OutputRoot 'scan-untimed.html') -Force

@@ -28,6 +28,13 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             PerformanceImpactTable=@()
         }
     }
+    $audit=[pscustomobject]@{ReportMetadata=@{Kind='Diagnostics';Demo=$true}}
+    $missing=Get-DefenderVerification $audit $audit
+    $absent=$missing | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    Confirm-Benchmark ($null -eq $absent.Before -and $null -eq $absent.After -and $absent.Verdict -eq 'Inconclusive') 'missing timings round trip as null'
+    Confirm-Benchmark ($absent.Resources.Count -eq 6 -and @($absent.Resources | Where-Object {
+        $null -ne $_.Before -or $null -ne $_.After -or $null -ne $_.Delta
+    }).Count -eq 0) 'unobserved resource values round trip as null'
     $a=New-Benchmark @(100,80,105,95,115)
     $b=New-Benchmark @(70,66,74,63,79)
     $bad=New-Benchmark @(70,66,74,63,79)

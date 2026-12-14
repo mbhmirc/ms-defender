@@ -11,9 +11,9 @@ function Test-MeasurementInteger($Value,[long]$Minimum,[long]$Maximum=9007199254
 }
 
 function Get-DefenderTimingSummary($Values) {
-    if ($Values -isnot [array] -or $Values.Length -lt 3 -or $Values.Length -gt 100) { return }
+    if ($Values -isnot [array] -or $Values.Length -lt 3 -or $Values.Length -gt 100) { return $null }
     foreach ($v in $Values) {
-        if ((Get-ReportNumber $v) -le 0) { return }
+        if ((Get-ReportNumber $v) -le 0) { return $null }
     }
     $sorted=[double[]]$Values.Clone()
     [array]::Sort($sorted)

@@ -39,6 +39,8 @@ function Get-ReportNumber($Value) {
     if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) {
         if (-not [double]::IsNaN($Value) -and -not [double]::IsInfinity($Value)) { return $Value }
     }
+    # Windows PowerShell serializes a missing pipeline result as {} inside a report.
+    return $null
 }
 
 function ConvertTo-RedactedReport {
