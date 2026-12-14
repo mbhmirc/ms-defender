@@ -2108,6 +2108,12 @@ def insights(page, root):
     fields.get_by_label("Either address").fill("FE80::1%12")
     expect(flow.locator("tbody tr")).to_have_count(1)
     fields.get_by_role("button", name="Reset").click()
+    for key in ["Coverage","coverage"]:
+        firewall=json.loads((root / "firewall.json").read_text(encoding="utf-8-sig"))
+        firewall["FirewallLog"][key]={"Files":4,"Records":0,"Gaps":0,"LossMarkers":0,"Reported":0,"Unavailable":0,"Duplicates":0,"Rejected":0}
+        page.locator("#files").set_input_files({"name":"fw.json","mimeType":"application/json","buffer":json.dumps(firewall).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid firewall")
     for table, field, value in [("Rows","Timestamp","2026-02-29 12:00:00"),("Rows","Pid",False),("Rows","SourceIp","300.1.1.2"),
         ("Rows","DestinationIp","2001:::1"),("Rows","DestinationPort",65536),("Rows","Line",9),("Rows","LayoutLine",3),
         ("Rows","Direction",None),("Rows","SourceId",2),("Issues","Reported",None),("Issues","Line",6),
@@ -2135,6 +2141,18 @@ def insights(page, root):
         expect(flow.locator("tbody tr")).to_have_count(6)
         expect(page.get_by_role("table", name="Log sources",exact=True)).to_contain_text("Domain,Private")
         expect(page.get_by_role("table", name="Log sources",exact=True)).to_contain_text("Unavailable")
+        for field in ["FirewallLogGaps","FirewallLogTruncated","Source","Line","Clipped"]:
+            firewall=json.loads((root / "firewall-combined.json").read_text(encoding="utf-8-sig"))
+            ep=firewall["Endpoint"]
+            if field in ["FirewallLogGaps","FirewallLogTruncated"]:
+                ep[field]=False
+            elif field=="Clipped":
+                ep["FirewallLog"].pop()
+            else:
+                ep["FirewallLog"][0][field]="192.0.2.188" if field=="Source" else 2
+            page.locator("#files").set_input_files({"name":"fw.json","mimeType":"application/json","buffer":json.dumps(firewall).encode()})
+            expect(page.locator("#message")).to_be_visible()
+            expect(page.locator("#message")).to_contain_text("Invalid firewall")
         page.locator("#files").set_input_files(str(root / "firewall-combined.json"))
         expect(page.get_by_label("Active report")).to_have_value("1")
     page.goto((root / "stream.html").as_uri())

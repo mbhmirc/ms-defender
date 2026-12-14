@@ -34,7 +34,7 @@ namespace DefenderEvidence
                 }
             }
             else Check(input.Profiles==null,"saved source profiles");
-            bool missing=input.Status=="Unavailable";
+            bool missing=input.Status=="Unavailable" || input.Status=="Limit reached";
             if (missing)
             {
                 Check(live && input.Bytes==null && input.File==null && input.Sha256==null && input.DuplicateOf==null,"unavailable source");
@@ -68,8 +68,9 @@ namespace DefenderEvidence
         static void CheckHeader(Coverage state,FirewallHeader h)
         {
             state.Headers++;
-            if (h.Kind=="Version")
+            if (h.Kind=="Version" || h.Kind=="Invalid version")
             {
+                if (h.Kind=="Invalid version") state.Invalid=true;
                 Check(h.Value==null,"version header");
                 state.Clock="Unspecified";
                 state.Fields=null;
@@ -100,6 +101,12 @@ namespace DefenderEvidence
                     ValidTime(issue.Timestamp),"loss marker");
                 state.LossMarkers++;
             }
+            else if (issue.Kind=="Incomplete live line")
+            {
+                Check(state.Input.Profiles!=null && issue.Line==state.Input.Lines && issue.Reported==null &&
+                    issue.Timestamp==null,"incomplete live line");
+                state.Rejected++;
+            }
             else
             {
                 Check(Array.IndexOf(rejectedKinds,issue.Kind)>=0 && issue.Reported==null && issue.Timestamp==null &&
@@ -116,6 +123,7 @@ namespace DefenderEvidence
             bool live=origin=="Active profiles";
             Check((live || origin=="Saved logs") && (kind=="Firewall" || (kind=="Diagnostics" && live && SavedLog.Value(report,"Endpoint") is PSObject)),"report type");
             Check(SavedLog.Value(report,"FirewallLog") is PSObject,"report field");
+            Check(log.Properties["Coverage"]==null,"unexpected coverage on a full report");
             var sources=SavedLog.Rows<FirewallInput>(log,"Sources",32);
             var headers=SavedLog.Rows<FirewallHeader>(log,"Headers",4096);
             var rows=SavedLog.Rows<FirewallRow>(log,"Rows",maxRows);
@@ -165,9 +173,10 @@ namespace DefenderEvidence
                 var s=state.Input;
                 Check(s.Comments>=state.Headers && s.Records==state.Records && s.Rejected==state.Rejected &&
                     s.LossMarkers==state.LossMarkers,"coverage");
-                if (s.Status!="Duplicate" && s.Status!="Unavailable")
+                if (s.Status!="Duplicate" && s.Status!="Unavailable" && s.Status!="Limit reached")
                     Check(s.Status==(state.Invalid || state.Rejected>0 || state.LossMarkers>0?"Gaps":state.Records>0?"Parsed":"Empty"),"status");
             }
+            if (kind=="Diagnostics") ValidatePreview((PSObject)SavedLog.Value(report,"Endpoint"),sources,rows);
             Check(expected.Groups.Count==groups.Length,"group count");
             for (int k=0;k<groups.Length;k++)
             {

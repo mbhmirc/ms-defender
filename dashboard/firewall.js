@@ -19,7 +19,7 @@
     const log=report.FirewallLog,m=report.ReportMetadata;
     const live=m.FirewallOrigin==='Active profiles';
     const obj=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
-    if(!obj(log)||!(live||m.FirewallOrigin==='Saved logs')||
+    if(!obj(log)||Object.keys(log).some(k=>k.toLowerCase()==='coverage')||!(live||m.FirewallOrigin==='Saved logs')||
        !(m.Kind==='Firewall'||(m.Kind==='Diagnostics'&&live&&obj(report.Endpoint))))return false;
     const uint=(n,max=4294967295)=>Number.isInteger(n)&&n>=0&&n<=max;
     const fits=(n,max)=>n===null||uint(n,max);
@@ -42,7 +42,7 @@
           profiles.add(label);last=id;
         }
       }else if(f.Profiles!==null)return false;
-      if(f.Status==='Unavailable'){
+      if(f.Status==='Unavailable'||f.Status==='Limit reached'){
         if(!live||f.Lines||f.Bytes!==null||f.Sha256!==null||f.File!==null||f.DuplicateOf!==null)return false;
       }else{
         if(!uint(f.Bytes,67108864)||f.Bytes<f.Lines||typeof f.File!=='string'||!f.File.trim()||f.File.length>1024||
@@ -77,7 +77,8 @@
       const {type,row:x,state:t}=events.get(key);
       if(type==='header'){
         t.headers++;
-        if(x.Kind==='Version'){
+        if(x.Kind==='Version'||x.Kind==='Invalid version'){
+          if(x.Kind==='Invalid version')t.invalid=true;
           if(x.Value!==null)return false;
           t.clock='Unspecified';t.layout=null;t.fields=0;
         }else if(x.Kind==='Clock'){
@@ -101,6 +102,9 @@
         if(x.Kind==='INFO-EVENTS-LOST'){
           if(!t.layout||!stamp(x.Timestamp)||!uint(x.Reported)||x.Reported===0)return false;
           t.loss++;
+        }else if(x.Kind==='Incomplete live line'){
+          if(!live||x.Line!==t.f.Lines||x.Timestamp!==null||x.Reported!==null)return false;
+          t.rejected++;
         }else{
           if(!reasons.includes(x.Kind)||x.Timestamp!==null||x.Reported!==null||
             (x.Kind==='No supported fields')!==!t.layout)return false;
@@ -127,7 +131,21 @@
       const f=t.f;
       if(t.headers>f.Comments||t.records!==f.Records||t.rejected!==f.Rejected||t.loss!==f.LossMarkers)return false;
       const expected=t.invalid||t.loss||t.rejected?'Gaps':t.records?'Parsed':'Empty';
-      if(!['Duplicate','Unavailable',expected].includes(f.Status))return false;
+      if(!['Duplicate','Unavailable','Limit reached',expected].includes(f.Status))return false;
+    }
+    if(m.Kind==='Diagnostics'){
+      const ep=report.Endpoint;
+      const keys=['FirewallLog','FirewallLogTruncated','FirewallLogGaps','Detailed'];
+      if(Object.keys(ep).some(k=>keys.some(n=>n!==k&&n.toLowerCase()===k.toLowerCase())))return false;
+      if(keys.slice(0,3).some(k=>Object.hasOwn(ep,k))){
+        const preview=ep.FirewallLog,gaps=s.some(f=>['Unavailable','Gaps','Limit reached'].includes(f.Status));
+        if(ep.Detailed!==true||!Array.isArray(preview)||preview.length>500||preview.length>r.length||
+          (r.length&&!preview.length)||ep.FirewallLogTruncated!==(r.length>preview.length)||ep.FirewallLogGaps!==gaps)return false;
+        const names={Time:'Timestamp',Source:'SourceIp',Destination:'DestinationIp'};
+        const fields=['Time','Source','Destination','SourceId','Line','Clock','Protocol','SourcePort','DestinationPort',
+          'Action','Direction','Pid','PacketBytes'];
+        if(!preview.every((x,i)=>obj(x)&&fields.every(k=>x[k]===r[r.length-preview.length+i][names[k]||k])))return false;
+      }else if(Object.hasOwn(ep,'Detailed')&&ep.Detailed!==false)return false;
     }
     return groups.size===g.length&&[...groups.values()].every((a,i)=>Object.keys(a).every(k=>g[i][k]===a[k]));
   }
@@ -135,8 +153,8 @@
   function showFirewall(report){
     const data=report.FirewallLog,sources=arr(data.Sources),issues=arr(data.Issues);
     const count=status=>sources.filter(f=>f.Status===status).length;
-    const c=data.Coverage||{
-      Files:sources.length,Records:data.Rows.length,Unavailable:count('Unavailable'),Duplicates:count('Duplicate'),Gaps:count('Gaps'),
+    const c=report.ReportMetadata.Redacted?data.Coverage:{
+      Files:sources.length,Records:data.Rows.length,Unavailable:count('Unavailable')+count('Limit reached'),Duplicates:count('Duplicate'),Gaps:count('Gaps'),
       Rejected:sum(sources,'Rejected'),LossMarkers:sum(sources,'LossMarkers'),
       Reported:issues.reduce((n,x)=>n+(x.Reported??0),0)
     };

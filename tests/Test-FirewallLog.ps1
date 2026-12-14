@@ -133,6 +133,64 @@ if ($env:OS -eq 'Windows_NT') {
         Confirm-Firewall ($blocked -and -not [IO.Directory]::Exists($failureDirectory)) 'reject simulated synced destination'
     } finally { $env:OneDrive=$saved }
 }
+foreach ($key in 'Coverage','coverage') {
+    $changed=$raw|ConvertFrom-Json
+    $changed.FirewallLog|Add-Member NoteProperty $key ([pscustomobject]@{Records=0;Files=4;Gaps=0;Unavailable=0;LossMarkers=0;Reported=0;Rejected=0;Duplicates=0})
+    $file=Save-Log 'falsified.json' ($changed|ConvertTo-Json -Depth 14 -Compress)
+    $blocked=$false
+    try { Export-MsDefenderWorkbook -ReportPath $file -OutputPath (Join-Path $dir 'forged.xlsx')|Out-Null }
+    catch { if ($_.Exception.Message -like '*Invalid firewall*') {$blocked=$true} else { throw } }
+    Confirm-Firewall $blocked "reject forged $key on full report"
+}
+$unknownFields=$header.Replace('#Fields:','#Fields').Replace('src-ip dst-ip','dst-ip src-ip')
+$boundary=Save-Log 'broken-directives.log' (@(
+    '#Time Format: Local',$header,$datagram,$unknownFields,$packet,
+    $header,'#Time   Format UTC',$packet,'#Time Format: UTC',$packet,
+    '#Version 1.5',$packet,$header,$control,'#Fields=bad',$control
+) -join [environment]::NewLine)
+$guarded=Import-MsDefenderFirewallLog -Path $boundary -OutputPath $dir
+$sampleLog=& (Get-Module MSDefender) {param($Path) (Read-DefenderReport $Path).FirewallLog} $guarded.JsonReport
+Confirm-Firewall (($sampleLog.Rows.Line -join ',') -ceq '3,8,10,14') 'no stale layout for malformed fields or version directive'
+Confirm-Firewall (($sampleLog.Rows.Clock -join ',') -ceq 'Local,Unspecified,UTC,Unspecified') 'no stale clock after malformed time or version'
+Confirm-Firewall (($sampleLog.Issues.Line -join ',') -ceq '5,12,16' -and $sampleLog.Sources[0].Status -ceq 'Gaps') 'account for three malformed layout lines'
+$truncated=$header+[environment]::NewLine+$datagram.Substring(0,$datagram.Length-2)
+$tail=[DefenderEvidence.FirewallLog]::new()
+$tail.Add('live.log','Domain,Private,Public',('2'*64),$truncated.Length,$truncated)
+Confirm-Firewall ($tail.Rows.Count -eq 0 -and $tail.Issues.Count -eq 1 -and $tail.Issues[0].Kind -ceq 'Incomplete live line') 'incomplete live PID'
+$tail.Add('live2.log','Domain',('3'*64),($truncated.Length+4),($truncated+'21'+[environment]::NewLine))
+Confirm-Firewall ($tail.Rows.Count -eq 1 -and $tail.Rows[0].Pid -eq 521) 'terminated live PID'
+$tail.Add('saved.log',$null,('4'*64),$truncated.Length,$truncated)
+Confirm-Firewall ($tail.Rows.Count -eq 2 -and $tail.Rows[1].Pid -eq 5) 'allow saved file without final newline'
+$largeHeader=('#Time Format: Local'+[environment]::NewLine+$header+[environment]::NewLine)
+$largeText=$largeHeader+(($datagram+[environment]::NewLine)*100001)+$packet+[environment]::NewLine+$datagram.Substring(0,$datagram.Length-2)
+$large=Save-Log 'large.log' $largeText
+$preview=& (Get-Module MSDefender) {param($Path) Get-DefenderFirewallPreview -Path $Path -Limit 2} $large
+Confirm-Firewall ($preview.Rows.Count -eq 2 -and $preview.Truncated -and $preview.Gaps) 'streaming log preview with incomplete tail'
+Confirm-Firewall ($preview.Rows[1].Line -eq 100004 -and $preview.Rows[1].Pid -eq 0 -and $preview.Rows[1].Action -ceq 'ALLOW') 'last complete record of a long log'
+Confirm-Firewall ($preview.Rows[0].Source -ceq '192.0.2.4' -and $preview.Rows[0].Line -eq 100003 -and $preview.Rows[0].Clock -ceq 'Local') 'line positions and fields beyond full report cap'
+$limitTrial=[DefenderEvidence.FirewallLog]::new()
+$limitTrial.AddActive('first.log','Domain',('1'*64),$largeHeader.Length,$largeHeader)
+$limitTrial.AddActive('large.log','Private',('2'*64),$largeText.Length,$largeText)
+$lastSource=$largeHeader+$packet+[environment]::NewLine
+$limitTrial.AddActive('last.log','Public',('3'*64),$lastSource.Length,$lastSource)
+Confirm-Firewall (($limitTrial.Sources.Status -join ',') -ceq 'Empty,Limit reached,Parsed') 'one oversized active source cannot hide other sources'
+Confirm-Firewall ($limitTrial.Rows.Count -eq 1 -and $limitTrial.Rows[0].SourceId -eq 3 -and $limitTrial.Groups[0].Records -eq 1 -and $limitTrial.Headers.Count -eq 4) 'no partial rows or totals on limit'
+$limitedReport=[pscustomobject]@{
+    ReportMetadata=[pscustomobject]@{Kind='Firewall';FirewallOrigin='Active profiles'}
+    PerformanceImpactTable=@()
+    FirewallLog=$limitTrial
+}
+$limitedJson=$limitedReport|ConvertTo-Json -Depth 20 -Compress
+$limitRead=& (Get-Module MSDefender) {param($Text) ConvertFrom-DefenderReportJson $Text 'saved'} $limitedJson
+Confirm-Firewall ($limitRead.FirewallLog.Rows[0].SourceId -eq 3) 'round-trip coverage after a limited live source'
+$largeText=$null
+foreach ($encoding in [Text.Encoding]::Unicode,[Text.Encoding]::UTF8,[Text.Encoding]::BigEndianUnicode,[Text.Encoding]::UTF32) {
+    $streamFile=Join-Path $dir 'encoded.log'
+    [IO.File]::WriteAllText($streamFile,($plain+[environment]::NewLine),$encoding)
+    $preview=& (Get-Module MSDefender) {param($Path) Get-DefenderFirewallPreview -Path $Path -Limit 2} $streamFile
+    Confirm-Firewall ($preview.Rows.Count -eq 2 -and $preview.Truncated -and $preview.Gaps) 'preview across rotated field declarations'
+    Confirm-Firewall (($preview.Rows.Clock -join ',') -ceq 'UTC,Unspecified' -and ($preview.Rows.Line -join ',') -ceq '13,16') 'preview preserves clock and header resets'
+}
 $reopened=Export-MsDefenderDashboard -ReportPath $report.JsonReport -OutputPath (Join-Path $dir 'reopen.html')
 $hidden=Export-MsDefenderDashboard -ReportPath $report.JsonReport -OutputPath (Join-Path $OutputRoot 'firewall-hidden.html') -Redact -Force
 $privatePattern='sample-private|firewall-example|2025-03-16|fe80::1|192\.0\.2\.4|51012|earlier\.log|'+$log.Sources[0].Sha256
@@ -176,6 +234,7 @@ foreach ($redact in $true,$false) {
 if ($env:OS -eq 'Windows_NT') {
     # Use the pure module functions and local fixtures only. No firewall
     # provider or Defender cmdlet runs in this test.
+    $activeFile=Save-Log 'active.log' ($plain+[environment]::NewLine+$datagram.Substring(0,$datagram.Length-2))
     $snapshots=& (Get-Module MSDefender) {
         param($Output,$Sample)
         $oldRoot=$script:RepositoryRoot
@@ -190,7 +249,12 @@ if ($env:OS -eq 'Windows_NT') {
             }
             function Get-MpComputerStatus { @{RealTimeProtectionEnabled=$true} }
             function Get-MpPreference { @{} }
-            function Get-DefenderEndpointEvidence { param($Status,$Preferences,[switch]$Detailed,$Limit,$FirewallEvidence) [pscustomobject]@{ASR=@()} }
+            function Get-DefenderEndpointEvidence {
+                param($Status,$Preferences,[switch]$Detailed,$Limit,$FirewallEvidence)
+                $preview=Get-DefenderFirewallPreview -FirewallEvidence $FirewallEvidence -Limit 4
+                [pscustomobject]@{ASR=@();Detailed=$true;FirewallLog=$preview.Rows.ToArray()
+                    FirewallLogTruncated=$preview.Truncated;FirewallLogGaps=$preview.Gaps}
+            }
             foreach ($mode in 'Logs','Diagnostics') {
                 $blocked=$false
                 try {
@@ -202,13 +266,14 @@ if ($env:OS -eq 'Windows_NT') {
             Import-MsDefenderFirewallLog -FromActiveProfiles -OutputPath $Output
             Export-MsDefenderDiagnostics -IncludeFirewallLog -OutputPath $Output
         } finally { $script:RepositoryRoot=$oldRoot }
-    } $dir $src
+    } $dir $activeFile
     Confirm-Firewall ($snapshots.Count -eq 2) 'standalone and combined mock'
     foreach ($item in $snapshots) {
         $checked=& (Get-Module MSDefender) {param($Path) Read-DefenderReport $Path} $item.JsonReport
         $data=$checked.FirewallLog
         Confirm-Firewall ($checked.ReportMetadata.FirewallOrigin -ceq 'Active profiles' -and $data.Sources.Count -eq 2) 'shared source counted once'
         Confirm-Firewall ($data.Sources[0].Profiles -ceq 'Domain,Private' -and $data.Rows.Count -eq 6) 'preserve both profile names'
+        Confirm-Firewall ($data.Issues[-1].Kind -ceq 'Incomplete live line' -and $data.Issues[-1].Line -eq 17) 'exclude partial trailing line'
         Confirm-Firewall ($data.Sources[1].Status -ceq 'Unavailable' -and $data.Sources[1].Profiles -ceq 'Public' -and $null -eq $data.Sources[1].File) 'redirect unavailable'
         Confirm-Firewall (@(Get-MsDefenderFirewallEvent -ReportPath $item.JsonReport -Port 53).Count -eq 2) 'query based on live fixture'
         if ($checked.ReportMetadata.Kind -eq 'Diagnostics') {
@@ -220,6 +285,24 @@ if ($env:OS -eq 'Windows_NT') {
             $blocked=$false
             try {Export-MsDefenderDashboard -ReportPath $dest -OutputPath (Join-Path $dir 'private.html') -Redact|Out-Null} catch {$blocked=$true}
             Confirm-Firewall $blocked 'preserve redaction boundary for diagnostics'
+            foreach ($fault in 'address','identity','clock','missing','gaps','trace','drop','earlier') {
+                $forged=Get-Content -LiteralPath $dest -Raw -Encoding UTF8|ConvertFrom-Json
+                $ep=$forged.Endpoint
+                switch ($fault) {
+                    'address' {$ep.FirewallLog[0].Source='192.0.2.188'}
+                    'identity' {$ep.FirewallLog[0].SourceId=2}
+                    'clock' {$ep.FirewallLog[-1].Clock='Local'}
+                    'missing' {$ep.PSObject.Properties.Remove('FirewallLogGaps')}
+                    'gaps' {$ep.FirewallLogGaps=$false}
+                    'trace' {$ep.FirewallLogTruncated=$false}
+                    'drop' {$ep.FirewallLog=@()}
+                    'earlier' {$ep.FirewallLog=@($ep.FirewallLog[0..2])}
+                }
+                $rejected=$false
+                try { & (Get-Module MSDefender) {param($Text) ConvertFrom-DefenderReportJson $Text 'saved'} ($forged|ConvertTo-Json -Depth 20 -Compress)|Out-Null }
+                catch { if ($_.Exception.Message -like '*Invalid firewall*') {$rejected=$true} else { throw } }
+                Confirm-Firewall $rejected "reject combined preview $fault"
+            }
         }
     }
 }

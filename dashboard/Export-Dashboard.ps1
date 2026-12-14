@@ -243,7 +243,7 @@ function ConvertTo-RedactedReport {
         }
         $totals=[ordered]@{Files=$log.Sources.Count;Unavailable=0;Duplicates=0;Gaps=0;Rejected=0;LossMarkers=0;Reported=[long]0;Records=$log.Rows.Count}
         foreach ($file in $log.Sources) {
-            if ($file.Status -eq 'Unavailable') { $totals.Unavailable++ }
+            if ($file.Status -in 'Unavailable','Limit reached') { $totals.Unavailable++ }
             if ($file.Status -eq 'Duplicate') { $totals.Duplicates++ }
             if ($file.Status -eq 'Gaps') { $totals.Gaps++ }
             $totals.Rejected+=$file.Rejected

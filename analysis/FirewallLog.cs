@@ -159,6 +159,8 @@ namespace DefenderEvidence
             long n;
             return Numeric(part,UInt32.MaxValue,out n)?n:-1L;
         }
+        static readonly Regex directive=new Regex(@"\A(?:version|time[\s_-]*format|fields)\b",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         static FirewallHeader ReadHeader(string text,int id,int line)
         {
             string key=text.Substring(1);
@@ -166,7 +168,7 @@ namespace DefenderEvidence
             string label=(separator<0?key:key.Substring(0,separator)).Trim();
             string value=separator<0?"":key.Substring(separator+1).Trim();
             string kind=null,result=null;
-            if (label.Equals("Version",StringComparison.OrdinalIgnoreCase)) kind="Version";
+            if (label.Equals("Version",StringComparison.OrdinalIgnoreCase)) kind=value.Length>0?"Version":"Invalid version";
             else if (label.Equals("Time Format",StringComparison.OrdinalIgnoreCase))
             {
                 kind="Clock";
@@ -180,7 +182,15 @@ namespace DefenderEvidence
                 string names=String.Join(" ",value.ToLowerInvariant().Split(spaces,StringSplitOptions.RemoveEmptyEntries));
                 if (Layout(names)!=null) result=names;
             }
-            if (kind==null) return null;
+            if (kind==null)
+            {
+                // A missing colon must not let an old layout or time basis
+                // survive a new, unrecognized declaration.
+                Match found=directive.Match(key.TrimStart());
+                if (!found.Success) return null;
+                char initial=Char.ToUpperInvariant(found.Value[0]);
+                kind=initial=='F'?"Fields":initial=='T'?"Clock":"Invalid version";
+            }
             return new FirewallHeader { SourceId=id,Line=line,Kind=kind,Value=result };
         }
         void Reject(FirewallInput input,string clock,string reason)
@@ -230,6 +240,35 @@ namespace DefenderEvidence
             input.Records++;
             AddGroup(row);
         }
+        public void Limited(string profiles)
+        {
+            Unavailable(profiles);
+            Sources[Sources.Count-1].Status="Limit reached";
+        }
+        // Keep each live source isolated. A parser limit must not discard
+        // earlier sources, commit a partial one or suppress later profiles.
+        public void AddActive(string name,string profiles,string hash,long bytes,string text)
+        {
+            Check(!String.IsNullOrEmpty(profiles) && Sources.Count<32,"active profile");
+            if (seen.ContainsKey(hash)) { Add(name,profiles,hash,bytes,text);return; }
+            var part=new FirewallLog();
+            try
+            {
+                part.Add(name,profiles,hash,bytes,text);
+                Check(Rows.Count+Issues.Count+part.Rows.Count+part.Issues.Count<=maxRows &&
+                    Headers.Count+part.Headers.Count<=4096 && totalBytes+bytes<=67108864L,"combined limits");
+            }
+            catch (InvalidDataException) { Limited(profiles);return; }
+            int id=Sources.Count+1;
+            var input=part.Sources[0];
+            input.SourceId=id;
+            Sources.Add(input);
+            seen.Add(hash,id);
+            totalBytes+=bytes;
+            foreach (var h in part.Headers) { h.SourceId=id;Headers.Add(h); }
+            foreach (var issue in part.Issues) { issue.SourceId=id;Issues.Add(issue); }
+            foreach (var r in part.Rows) { r.SourceId=id;Rows.Add(r);AddGroup(r); }
+        }
         public void Add(string name,string profiles,string hash,long bytes,string text)
         {
             Check(Sources.Count<32 && bytes>=0 && bytes<=67108864L && totalBytes+bytes<=67108864L,"input size or count");
@@ -249,6 +288,7 @@ namespace DefenderEvidence
             int layoutLine=0;
             string clock="Unspecified";
             bool invalid=false;
+            bool incomplete=input.Profiles!=null && text.Length!=0 && text[text.Length-1]!='\n' && text[text.Length-1]!='\r';
             using (var reader=new StringReader(text))
             {
                 string raw;
@@ -256,6 +296,12 @@ namespace DefenderEvidence
                 {
                     input.Lines++;
                     Check(input.Lines<=250000,"line count");
+                    if (incomplete && reader.Peek()<0)
+                    {
+                        Check(Rows.Count+Issues.Count<maxRows,"record count");
+                        Reject(input,clock,"Incomplete live line");
+                        break;
+                    }
                     string line=raw.Trim(' ','\t');
                     if (line.Length==0) {input.BlankLines++;continue;}
                     if (line[0]=='#')
@@ -266,7 +312,7 @@ namespace DefenderEvidence
                         if (header==null) continue;
                         Check(Headers.Count<4096,"header count");
                         Headers.Add(header);
-                        if (header.Kind=="Version") {indices=null;layoutLine=0;clock="Unspecified";}
+                        if (header.Kind=="Version" || header.Kind=="Invalid version") {indices=null;layoutLine=0;clock="Unspecified";}
                         else if (header.Kind=="Fields") { indices=Layout(header.Value);layoutLine=header.Line; }
                         else clock=header.Value??"Unspecified";
                         if (header.Kind!="Version" && header.Value==null) invalid=true;

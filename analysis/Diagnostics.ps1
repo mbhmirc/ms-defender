@@ -162,26 +162,20 @@ function Get-DefenderEndpointEvidence {
         })
     } catch { $missing.Add('Firewall rules') }
     try {
-        $firewall=$FirewallEvidence
-        if (-not $firewall) {
-            # Retain the historical default-file sample. Use the same named
-            # columns, path restrictions and loss handling as the full import.
+        $preview=if ($FirewallEvidence) {
+            Get-DefenderFirewallPreview -FirewallEvidence $FirewallEvidence -Limit $Limit
+        } else {
             $path=Join-Path $env:SystemRoot 'System32\LogFiles\Firewall\pfirewall.log'
-            $inputFile=Read-DefenderFirewallBytes $path 64MB $true
-            Initialize-DefenderDiagnosticLog
-            $firewall=[DefenderEvidence.FirewallLog]::new()
-            $firewall.Add($inputFile.File,$null,$inputFile.Hash,$inputFile.Size,$inputFile.Text)
+            Get-DefenderFirewallPreview -Path $path -Limit $Limit
         }
-        $result.FirewallLog=@(for ($i=[Math]::Max(0,$firewall.Rows.Count-$Limit);$i -lt $firewall.Rows.Count;$i++) {
-            $r=$firewall.Rows[$i]
-            [pscustomobject]@{Time=$r.Timestamp;Clock=$r.Clock;Action=$r.Action;Protocol=$r.Protocol
-                Source=$r.SourceIp;Destination=$r.DestinationIp;SourcePort=$r.SourcePort;DestinationPort=$r.DestinationPort
-                Direction=$r.Direction;Pid=$r.Pid;PacketBytes=$r.PacketBytes;SourceId=$r.SourceId;Line=$r.Line}
-        })
-        $result.FirewallLogTruncated=$firewall.Rows.Count -gt $Limit
-        $result.FirewallLogGaps=@($firewall.Sources|Where-Object Status -in 'Gaps','Unavailable').Count -gt 0
+        $result.FirewallLog=$preview.Rows.ToArray()
+        $result.FirewallLogTruncated=$preview.Truncated
+        $result.FirewallLogGaps=$preview.Gaps
         if (-not $result.FirewallLog.Count) { $missing.Add('Firewall log') }
-    } catch { $missing.Add('Firewall log') }
+    } catch {
+        if ($FirewallEvidence) {throw}
+        $missing.Add('Firewall log')
+    }
     $result.UnavailableOrEmpty=$missing.ToArray()
     [pscustomobject]$result
 }

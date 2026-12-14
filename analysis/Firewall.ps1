@@ -6,7 +6,7 @@ function Read-DefenderFirewallBytes([string]$Path,[long]$Remaining,[bool]$Live) 
     $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
     try {
         $length=$stream.Length
-        if ($length -gt $Remaining) {throw 'Firewall inputs together must fit in 64 MiB.'}
+        if ($length -gt $Remaining) {throw [IO.InvalidDataException]::new('Firewall inputs together must fit in 64 MiB.')}
         $bin=[IO.BinaryReader]::new($stream)
         $sha=[Security.Cryptography.SHA256]::Create()
         try {
@@ -27,6 +27,24 @@ function Read-DefenderFirewallBytes([string]$Path,[long]$Remaining,[bool]$Live) 
     try { $text=Read-DefenderBoundedText $memory 64MB }
     finally { $memory.Dispose() }
     [pscustomobject]@{File=[IO.Path]::GetFileName($file);Hash=$hash;Size=$length;Text=$text}
+}
+
+function Get-DefenderFirewallPreview {
+    [CmdletBinding(DefaultParameterSetName='File')]
+    param(
+        [Parameter(Mandatory,ParameterSetName='File')][string]$Path,
+        [Parameter(Mandatory,ParameterSetName='Captured')]$FirewallEvidence,
+        [ValidateRange(1,500)][int]$Limit=50
+    )
+    if ($PSCmdlet.ParameterSetName -eq 'Captured') { return $FirewallEvidence.Preview($Limit) }
+    Initialize-DefenderDiagnosticLog
+    $file=Resolve-LocalEvidencePath -Path $Path -InputFile
+    $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    try {
+        $encoding=Get-DefenderTextEncoding $stream -Strict
+        $stream.Position=$encoding.GetPreamble().Length
+        [DefenderEvidence.FirewallLog]::PreviewFile($stream,$encoding,$Limit)
+    } finally { $stream.Dispose() }
 }
 
 function Get-DefenderFirewallProfiles {
@@ -66,13 +84,19 @@ function Get-DefenderFirewallEvidence([string[]]$Paths,[bool]$Live) {
     foreach ($entry in $inputs) {
         if ($Live -and -not $entry.Path) { $log.Unavailable($entry.Profiles);continue }
         try { $inputFile=Read-DefenderFirewallBytes $entry.Path $remaining $Live }
+        catch [IO.InvalidDataException] {
+            if (-not $Live) {throw}
+            $log.Limited($entry.Profiles)
+            continue
+        }
         catch {
             if (-not $Live) {throw}
             $log.Unavailable($entry.Profiles)
             continue
         }
         $remaining-=$inputFile.Size
-        $log.Add($inputFile.File,$entry.Profiles,$inputFile.Hash,$inputFile.Size,$inputFile.Text)
+        if ($Live) { $log.AddActive($inputFile.File,$entry.Profiles,$inputFile.Hash,$inputFile.Size,$inputFile.Text) }
+        else { $log.Add($inputFile.File,$null,$inputFile.Hash,$inputFile.Size,$inputFile.Text) }
     }
     $log
 }
