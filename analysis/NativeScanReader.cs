@@ -302,7 +302,7 @@ namespace DefenderEvidence
         Thread worker;
         Timer timer;
         volatile bool sessionActive, finished, discard;
-        uint processStatus, closeStatus;
+        uint processStatus, closeStatus, interrupted;
         Func<ulong,string,IntPtr,uint,uint> controlTrace=ControlTraceW;
         Func<ulong,uint> closeTrace=CloseTrace;
         long events;
@@ -455,6 +455,7 @@ namespace DefenderEvidence
                 }
                 else
                 {
+                    if (interrupted==0) interrupted=StopStatus;
                     // A control error must not extend collection past the
                     // deadline. Closing the consumer is independent of stopping
                     // the session. Ignore even already-buffered private data.
@@ -483,6 +484,9 @@ namespace DefenderEvidence
         {
             EndOwnedSession();
             if (sessionActive) throw StopFailure();
+            if (interrupted!=0)
+                throw new InvalidOperationException("ETW capture interrupted for " + Name +
+                    " (Windows error " + interrupted + "). Buffered requests may have been discarded.");
             if (worker != null && worker.IsAlive && !worker.Join(10000))
                 throw new TimeoutException("Timed out draining the event session.");
             if (processStatus != 0) throw new Win32Exception((int)processStatus);

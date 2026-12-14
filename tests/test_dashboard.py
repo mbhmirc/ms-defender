@@ -939,6 +939,21 @@ def insights(page, root):
     expect(page.get_by_role("button", name="Resume live updates")).to_be_visible()
     page.locator("nav").get_by_text("Scan stream", exact=True).click()
     expect(page.get_by_role("button", name="Resume live updates")).to_be_visible()
+    page.goto((root / "stream-whole.html").as_uri())
+    expect(pairs).to_contain_text("test.dat")
+    short_utc = json.loads((root / "stream-whole.json").read_text(encoding="utf-8-sig"))
+    at = short_utc["TraceStream"]["Rows"][0]
+    at["StartUtc"] = "2026-03-02T03:04:05Z"
+    at["EndUtc"] = "2026-03-02T03:04:05.001Z"
+    page.locator("#files").set_input_files({"name": "utc.json", "mimeType": "application/json",
+                                           "buffer": json.dumps(short_utc).encode()})
+    expect(page.locator("#run option")).to_have_count(2)
+    impossible = json.loads((root / "stream-empty.json").read_text(encoding="utf-8-sig"))
+    impossible["TraceStream"]["TotalMs"] = 1000
+    page.locator("#files").set_input_files({"name": "empty.json", "mimeType": "application/json",
+                                           "buffer": json.dumps(impossible).encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid TraceStream")
+    expect(page.locator("#run option")).to_have_count(2)
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

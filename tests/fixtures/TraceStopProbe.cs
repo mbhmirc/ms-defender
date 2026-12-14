@@ -3,7 +3,7 @@ namespace ScanShutdownTest
 {
     public sealed partial class ScanReader
     {
-        public static string CheckStop(int failures, uint closeCode)
+        public static string CheckStop(int failures, uint closeCode, bool timerFirst=false)
         {
             int stops=0, closes=0;
             bool discarded=false;
@@ -30,6 +30,12 @@ namespace ScanShutdownTest
                 return closeCode;
             };
             string message="";
+            if (timerFirst)
+            {
+                reader.EndOwnedSession();
+                try { reader.Stop(); }
+                catch (Exception ex) { message=ex.Message; }
+            }
             try { reader.Dispose(); }
             catch (Exception ex) { message=ex.Message; }
             reader.Dispose();

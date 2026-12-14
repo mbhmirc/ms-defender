@@ -140,6 +140,8 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         }
         Check-ScanStream ([ScanShutdownTest.ScanReader]::CheckStop(0,0) -eq '1|1|') 'normal drain and idempotent disposal'
         Check-ScanStream ([ScanShutdownTest.ScanReader]::CheckStop(1,7007) -eq '2|1|') 'transient stop failure then successful close pending'
+        $timerError=[ScanShutdownTest.ScanReader]::CheckStop(1,0,$true)
+        Check-ScanStream ($timerError -match '2\|1\|.*interrupted.*5') 'successful retry cannot hide the lost buffer window'
         $failed=[ScanShutdownTest.ScanReader]::CheckStop(9,0)
         Check-ScanStream ($failed -match '^[34]\|1\|.*DefenderEvidence-Synthetic.*5') 'bounded retry includes session name and Windows error'
         $closeFailed=[ScanShutdownTest.ScanReader]::CheckStop(0,6)
@@ -167,6 +169,16 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $nil=New-ScanStreamReport -Snapshot ($empty.Snapshot(1)) -Name 'empty' -RunId 'sample' -Mode 'Live' -Seconds 1 -Samples @()
     Check-ScanStream ($null -eq $nil.TraceStream.BusyMs -and $null -eq $nil.TraceStream.P95Ms -and $nil.TraceStream.Rows.Count -eq 0) 'no invented timings'
     $report | Add-Member NoteProperty EngineTime $time
+    # PS 7.4 reserializes DateTime values without insignificant trailing zeros.
+    $whole=[DefenderEvidence.ScanWindow]::new(1,1)
+    $exact=[datetimeoffset]::Parse('2026-03-02T03:04:05Z').ToFileTime()
+    $whole.Track($true,$a,19,$exact,'C:\test.dat','compiler.exe',7)
+    $whole.Track($false,$a,19,($exact+10000),'','',7)
+    $round=New-ScanStreamReport -Snapshot ($whole.Snapshot(1)) -Name 'Synthetic' -RunId 'sample' -Mode 'Replay' -Seconds 0 -Samples @()
+    $wholeFile=Join-Path $Root 'stream-whole.json'
+    $round|ConvertTo-Json -Depth 10 |Set-Content -LiteralPath $wholeFile -Encoding UTF8
+    Export-MsDefenderDashboard -ReportPath $wholeFile -OutputPath (Join-Path $Root 'stream-whole.html') -Force | Out-Null
+    $nil|ConvertTo-Json -Depth 10 |Set-Content -LiteralPath (Join-Path $Root 'stream-empty.json') -Encoding UTF8
     $json=Join-Path $Root 'stream.json'
     $report|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $json -Encoding UTF8
     Check-ScanStream ([IO.File]::ReadAllText($json) -match '"RecordDuration"\s*:\s*null') 'serialize unknown replay duration as JSON null'

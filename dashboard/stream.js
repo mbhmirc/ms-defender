@@ -7,14 +7,17 @@
     if(!Array.isArray(rows)||rows.length>100000||rows.length!==t.Retained||t.Retained+t.Omitted!==t.Pairs||
         !Number.isSafeInteger(t.Omitted)||t.Omitted<0||!Number.isSafeInteger(t.Pairs)) return false;
     const matches=(value,expected)=>expected==null?value==null:scanTicks(value)===Math.round(expected*10000);
-    if(!rows.length) return t.RetainedMs===0&&[t.BusyMs,t.OverlapMs,t.SpanMs,t.Peak,t.P50Ms,t.P95Ms].every(x=>x==null);
+    if(!rows.length) return t.Pairs===0&&t.TotalMs===0&&t.RetainedMs===0&&[t.BusyMs,t.OverlapMs,t.SpanMs,t.Peak,t.P50Ms,t.P95Ms].every(x=>x==null);
     const origin=rows.reduce((low,row)=>Math.min(low,row?.AtMs),Infinity);
     if(!Number.isSafeInteger(origin)) return false;
     function parse(v) {
-      if(typeof v!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$/.test(v)) return NaN;
-      const ms=Date.parse(v);
-      if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,23)!==v.slice(0,23)) return NaN;
-      return (ms-origin)*10000+Number(v.slice(23,27));
+      // PowerShell 7.4 can remove insignificant trailing zeros.
+      const m=typeof v==='string'&&/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?Z$/.exec(v);
+      if(!m) return NaN;
+      const digits=(m[2]||'').padEnd(7,'0');
+      const iso=m[1]+'.'+digits.slice(0,3)+'Z',ms=Date.parse(iso);
+      if(!Number.isFinite(ms)||new Date(ms).toISOString()!==iso) return NaN;
+      return (ms-origin)*10000+Number(digits.slice(3));
     }
     const items=[];
     let first=Infinity,last=-Infinity;
