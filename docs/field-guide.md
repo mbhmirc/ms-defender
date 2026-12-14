@@ -21,6 +21,16 @@ $out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\r
 
 Use the [Client Analyzer result package](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) generated on the endpoint.  The Microsoft tool download itself has no collected device evidence.  A bundle import makes no network requests and starts no endpoint recording.  Files are staged in a new temporary directory and removed on exit.  The report shows a SHA-256 digest for an archive.  An optional `-SourceHost` names the source machine.  Leave it blank if unknown.
 
+### Read more than the default event sample
+
+Add `-DeepArchive` to a support import when a limited trace or event log could hide activity. The option makes another pass over staged files. It can take longer and uses more memory. It does not start collection.
+
+- **Deep event index** reads ETL, EVTX and supported MpWpp binary trace headers on Windows. The rows retain time bounds and counts even when a read stops early. Check the read status and ungrouped count. Reaching the end of a stream says nothing about loss before the file was saved.
+- **Archive event groups** groups by file, provider ID, event ID and level. A missing provider stays unknown. The reader retains up to 500,000 records and 4,096 groups per file, with archive limits of 2,000,000 records and 16,384 groups. The index omits messages. These counts overlap the trace sample and the event review. Never add them together.
+- **Archive structures** counts filter actions in WFP snapshots and complete diagnostic rowsets in fragmented logs. Configured filter counts do not measure blocked traffic. The length check for opaque 40-character hexadecimal members verifies a framing pattern observed in support files. It cannot determine the format or meaning of the payload.
+
+The inventory still shows what the default reader did. Use the extra tables and the corresponding workbook sheets for the additional pass. A complete index does not establish that every source was collected.
+
 **Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison exposes the match result only.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.

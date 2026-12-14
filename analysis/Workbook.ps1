@@ -89,6 +89,9 @@ function Export-MsDefenderWorkbook {
         ProxyMethods=@('Test','Target','Context','Number','Method','Outcome','Code','SourceFile','Line','SourceHash')
         CertificateChecks=@('Target','Observation','SourceFile','Line','SourceHash')
         SecurityCenter=@('Area','Health','SourceFile','Line','SourceHash')
+        ArchiveIndex=@('SourceFile','Kind','State','Records','Timed','MissingProvider','Groups','Ungrouped','FirstUtc','LastUtc','SpanMs','SourceHash')
+        ArchiveEventGroups=@('SourceFile','Kind','ProviderId','Id','Level','Count','Timed','FirstUtc','LastUtc','SourceHash')
+        ArchiveStructures=@('SourceFile','Format','State','Bytes','Records','Detail','SourceHash')
         TraceIndex=@('SourceFile','Scenario','Sampled','Timed','Limit','Limited','FirstUtc','LastUtc','SpanMs','ProviderCount','MissingProvider','ProviderSummary','SourceHash')
         RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
         Components=@('Section','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
@@ -185,6 +188,9 @@ function Export-MsDefenderWorkbook {
             ProxyMethods { Get-Prop (Get-Prop $bundle Connectivity) Attempts }
             CertificateChecks { Get-Prop (Get-Prop $bundle Connectivity) Certificates }
             SecurityCenter { Get-Prop (Get-Prop $bundle Connectivity) SecurityCenter }
+            ArchiveIndex { Get-Prop (Get-Prop $bundle Inspection) Sources }
+            ArchiveEventGroups { Get-Prop (Get-Prop $bundle Inspection) EventGroups }
+            ArchiveStructures { Get-Prop (Get-Prop $bundle Inspection) Structures }
             TraceIndex { Get-Prop $bundle TraceIndex }
             RecordedPerformance { Get-Prop $bundle PerformanceRows }
             Components { Get-Prop $bundle Components }

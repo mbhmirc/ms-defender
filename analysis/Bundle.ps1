@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'ArchiveInspection.ps1')
 # Local support bundles are untrusted. Only stage recognised evidence in a fresh
 # directory. Do not follow links, run embedded HTML or load a supplied stylesheet.
 function Test-BundleName([string]$Name) {
@@ -94,7 +95,8 @@ function Import-MsDefenderSupportBundle {
         [ValidateRange(1,1000)][int]$TopN=25,
         [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(1,512)][int]$MaxFileMB=64,
-        [ValidateRange(1,2048)][int]$MaxTotalMB=512
+        [ValidateRange(1,2048)][int]$MaxTotalMB=512,
+        [switch]$DeepArchive
     )
     $ErrorActionPreference='Stop'
     if (-not $ScanLimit) { $ScanLimit=$TopN }
@@ -251,6 +253,9 @@ function Import-MsDefenderSupportBundle {
         Set-DefenderSnapshotStatus $inventory.ToArray()
         $issues=@()
         $details=Get-SupportBundleDetails $inventory
+        if ($DeepArchive) {
+            $details | Add-Member NoteProperty Inspection (Get-ArchiveInspection $inventory)
+        }
         $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -WarningVariable issues -WarningAction SilentlyContinue
         $details | Add-Member NoteProperty ParseWarnings (@($issues).Count)
         $report=[pscustomobject]@{

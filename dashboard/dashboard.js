@@ -826,6 +826,7 @@
     check(report.CABIntelligence?.Manifest,'CABIntelligence.Manifest',['Files','ParserCoverage']);
     check(report.SupportBundle,'SupportBundle',['Files','Findings','Options','TraceIndex','PerformanceRows','Components','Diagnostics','Policies',
       'Software','Packages','UpdateReferences']);
+    check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
     check(report.Mdatp,'Mdatp',['Rows','Groups'],true);
     check(report.ScanProfile,'ScanProfile',['Rows']);

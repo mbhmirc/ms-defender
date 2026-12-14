@@ -370,6 +370,34 @@
       numCol('Bytes','Bytes'),col('SHA-256','Sha256',v=>v?text(v).slice(0,12)+'…':'—')],
       {filters:[['Inventory results',x=>x.ParserStatus]],sub:'Select a member to inspect its complete digest and linked observations.'}));
   }
+  function showArchiveInspection(info) {
+    if(!info) return;
+    const sources=arr(info.Sources),groups=arr(info.EventGroups),formats=arr(info.Structures);
+    const complete=sources.filter(x=>x.State==='Indexed').length;
+    const label=x=>x.Level==null?'Unknown':text(x.Level);
+    const view=row=>detail(text(row.SourceFile),
+      group('Recorded event range',descriptions([
+        ['File type',row.Kind],['Result',row.State],['SHA-256',row.SourceHash],
+        ['First (UTC)',row.FirstUtc],['Last (UTC)',row.LastUtc],['Timestamped',fmt(row.Timed)],
+        ['Missing provider IDs',fmt(row.MissingProvider)],['Outside the group limit',fmt(row.Ungrouped)]])),
+      hint('Indexed means this reader reached the end of the event stream. Missing providers remain unknown. Records without timestamps do not affect the time range.'));
+    if(sources.length) main.append(grid('Deep event index',sources,[
+      openCol('Member','SourceFile',view),col('Format','Kind'),col('Read status','State'),
+      numCol('Records','Records'),numCol('Timed','Timed'),numCol('Groups','Groups'),numCol('Ungrouped','Ungrouped'),
+      timeCol('Span','SpanMs'),col('First (UTC)','FirstUtc'),col('Last (UTC)','LastUtc'),col('SHA-256','SourceHash')
+    ],{filters:[['Indexed file type',x=>x.Kind],['Event read status',x=>x.State]],size:6,
+      sub:fmt(info.Records)+' header records. Reached the end of '+fmt(complete)+' of '+fmt(sources.length)+' streams. These counts can overlap the trace sample, replay and event review. Event messages are omitted.'}));
+    if(groups.length) main.append(grid('Archive event groups',groups,[
+      col('Format','Kind'),col('Event ID','Id'),col('Level',label),numCol('Records','Count'),numCol('Timed','Timed'),
+      col('Provider ID','ProviderId'),col('First (UTC)','FirstUtc'),col('Last (UTC)','LastUtc'),col('Member','SourceFile'),col('SHA-256','SourceHash')
+    ],{filters:[['Indexed group format',x=>x.Kind],['Indexed event level',label]],size:6,
+      sub:'Groups use member, provider ID, event ID and level. Levels depend on the provider. Unidentified providers share a missing ID within each file.'}));
+    if(formats.length) main.append(grid('Archive structures',formats,[
+      col('Format','Format'),col('Read result','State'),numCol('Records','Records'),col('Details','Detail'),
+      numCol('Bytes','Bytes'),col('Member','SourceFile'),col('SHA-256','SourceHash')
+    ],{size:6,filters:[['Structure format',x=>x.Format],['Structure result',x=>x.State]],
+      sub:'Structural checks supplement the file inventory. A verified length says only that the recorded boundary matches the file. Filter actions describe configuration. Raw values and opaque payloads stay out of this table.'}));
+  }
   function showTraceIndex(rows) {
     if(!rows.length) return;
     const coverage=x=>x.Limited?'More records':x.Sampled?'End reached':'No records';
@@ -460,6 +488,7 @@
     if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
       col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],
       {sub:'Grouped by file name and folder. Limited includes samples, metadata, empty files and unsupported or unreadable contents.'}));
+    showArchiveInspection(s.Inspection);
     showTraceIndex(arr(s.TraceIndex));
     if(arr(s.PerformanceRows).length) main.append(grid('Recorded performance rows',s.PerformanceRows,[
       col('Group','Category'),numCol('Rank','Rank'),numCol('Count','Count'),col('Duration','DurationMs',scanLabel,true,'','Duration (ms)'),

@@ -22,6 +22,7 @@ try {
     .\tests\Test-AnalyzerEvidence.ps1
     .\tests\Test-AnalyzerConnectivity.ps1
     .\tests\Test-TraceIndex.ps1
+    .\tests\Test-ArchiveInspection.ps1
     .\tests\Test-CabFindings.ps1
     .\tests\Test-DashboardReplace.ps1
     .\tests\Test-ScanProfile.ps1
