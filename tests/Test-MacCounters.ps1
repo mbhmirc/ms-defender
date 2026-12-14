@@ -110,6 +110,45 @@ $arg.Before=@()
 $arg.After=@()
 $sample=ConvertFrom-MsDefenderMacSample @arg
 Check-MacCounters ($null -eq $sample.EngineCpu -and $sample.HostRam -eq 75) 'host data remains useful without ps'
+$observers=& (Get-Module MSDefender) {
+    param($frame,$beforeRows,$afterRows,$t)
+    $start=@($beforeRows)+@("  998 $t 0:00.01 800 /bin/ps","  9980 $t 0:00.01 800 /bin/ps")
+    $end=@($afterRows)+@("  999 $t 0:00.01 800 /bin/ps","  9980 $t 0:00.01 800 /bin/ps")
+    $first=@(Select-MacProcessLine $start 998)
+    $last=@(Select-MacProcessLine $end 999)
+    ConvertFrom-MsDefenderMacSample -Before $first -After $last -TopLines $frame -ElapsedMs 1000 -Cores 8 -AtMs 1797240123456L -Detail
+} $top $before $after $t
+Check-MacCounters ($observers.ProcessPairs -eq 5 -and $observers.ProcessGaps -eq 0 -and
+    ($observers.Groups|Where-Object Group -eq Other).Cpu -eq 1) 'omit only the two actual collecting PIDs'
+$departed=$before+@("  999 $t 0:00.01 800 /usr/bin/Finished")
+$result=ConvertFrom-MsDefenderMacSample -Before $departed -After $after -TopLines $top -Cores 8 -AtMs 1797240123456L -ElapsedMs 1000 -Detail
+Check-MacCounters ($result.ProcessGaps -eq 1 -and $null -eq ($result.Groups|Where-Object Group -eq Other).Cpu -and
+    $result.EngineCpu -eq 12 -and $result.DefenderCpu -eq 14) 'departed unrelated app affects its own group only'
+foreach ($side in 'Before','After') {
+    foreach ($order in 'First','Last') {
+        $mix=$arg.Clone()
+        $mix.Before=$before
+        $mix.After=$after
+        $mix.Detail=$true
+        $bad=" 101 $t   8:00.23 5512 /opt/mdatp/wdavdaemon_unprivileged"
+        if ($order -eq 'First') { $mix[$side]=@($bad)+$mix[$side] } else { $mix[$side]+=$bad }
+        $result=ConvertFrom-MsDefenderMacSample @mix
+        Check-MacCounters ($result.ProcessPairs -eq 3 -and $result.ProcessGaps -gt 0 -and
+            -not ($result.Top|Where-Object Name -eq 'wdavdaemon_unprivileged')) "quarantine ambiguous process $side $order"
+    }
+}
+$over=@{
+    Before=@(" 100 $t 0:00.00 400 /opt/wdavdaemon"," 101 $t 0:00.00 100 /opt/another")
+    After=@(" 100 $t 0:00.90 410 /opt/wdavdaemon"," 101 $t 0:00.90 140 /opt/another")
+    Detail=$true;Cores=1;TopLines=$top;AtMs=1797240123456L;ElapsedMs=1000
+}
+$result=ConvertFrom-MsDefenderMacSample @over
+Check-MacCounters ($result.ProcessPairs -eq 0 -and $result.ProcessGaps -eq 2 -and $result.Top.Count -eq 0 -and
+    $null -eq $result.EngineCpu -and $null -eq $result.DefenderCpu -and $result.DefenderMiB -gt 0 -and
+    $result.HostCpu -eq 18.25) 'combined CPU cannot exceed logical capacity'
+$over.After[1]=$over.After[1].Replace('0:00.90','0:00.11')
+$result=ConvertFrom-MsDefenderMacSample @over
+Check-MacCounters ($result.ProcessPairs -eq 2 -and $result.ProcessGaps -eq 0 -and $result.EngineCpu -eq 90) 'account for centisecond display precision'
 $pipeline=& (Get-Module MSDefender) {
     param($frame,$apps)
     $log=[Collections.Generic.List[string]]::new()

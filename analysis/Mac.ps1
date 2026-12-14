@@ -65,16 +65,22 @@ function ConvertFrom-MacTopFrame([string[]]$Lines) {
 function Read-MacIntervalProcesses([string[]]$Lines) {
     $table=@{}
     $malformed=0
+    $seen=[Collections.Generic.HashSet[int]]::new()
     $pattern='^\s*([0-9]{1,9})\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+[0-9]{1,2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+[0-9]{4})\s+'+
         '([0-9]{1,10}):([0-5][0-9])\.([0-9]{2})\s+([0-9]{1,13})\s+([^\x00-\x1f]+)$'
     foreach ($line in $Lines) {
         if ([string]::IsNullOrWhiteSpace($line)) {continue}
         if ($line.Length -gt 32768 -or $line -cnotmatch $pattern) { $malformed++;continue }
         $id=[int]$Matches[1]
+        if (-not $seen.Add($id)) {
+            $table.Remove($id)
+            $malformed++
+            continue
+        }
         $stamp=$Matches[2] -replace '\s+',' '
         $date=[datetime]::MinValue
         if (-not [datetime]::TryParseExact($stamp,'ddd MMM d HH:mm:ss yyyy',[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$date) -or
-            $table.ContainsKey($id) -or [long]$Matches[6] -gt 8796093022207L) { $malformed++;continue }
+            [long]$Matches[6] -gt 8796093022207L) { $malformed++;continue }
         $exe=$Matches[7]
         $name=$exe.Substring($exe.LastIndexOf('/')+1)
         if ([string]::IsNullOrWhiteSpace($name)) { $malformed++;continue }
@@ -115,9 +121,11 @@ function ConvertFrom-MsDefenderMacSample {
     $last=Read-MacIntervalProcesses $After
     $pairs=0
     $gaps=$first.Malformed+$last.Malformed
-    $missingAv=$missingEngine=$gaps -gt 0
+    $missingAv=$missingEngine=$missingOther=$gaps -gt 0
     $engineSeen=$false
     $avRss=0L
+    $totalCpu=0.0
+    $positive=0
     $processes=@(foreach ($id in $last.Rows.Keys) {
         $current=$last.Rows[$id]
         $prior=$first.Rows[$id]
@@ -129,9 +137,14 @@ function ConvertFrom-MsDefenderMacSample {
         }
         if ($null -eq $pct) {
             $gaps++
+            if (-not $current.Component -or ($prior -and -not $prior.Component)) { $missingOther=$true }
             if ($current.Component -or ($prior -and $prior.Component)) { $missingAv=$true }
             if ($current.Engine -or ($prior -and $prior.Engine)) { $missingEngine=$true }
-        } else { $pairs++ }
+        } else {
+            $pairs++
+            $totalCpu+=$delta
+            if ($delta -gt 0) { $positive++ }
+        }
         if ($current.Engine) { $engineSeen=$true }
         if ($current.Component) { $avRss+=$current.Bytes }
         if ($Detail -or $current.Component) {
@@ -144,9 +157,19 @@ function ConvertFrom-MsDefenderMacSample {
     foreach ($id in $first.Rows.Keys) {
         if (-not $last.Rows.ContainsKey($id)) {
             $gaps++
-            if ($first.Rows[$id].Component) { $missingAv=$true }
+            if ($first.Rows[$id].Component) { $missingAv=$true } else { $missingOther=$true }
             if ($first.Rows[$id].Engine) { $missingEngine=$true }
         }
+    }
+    # Each nonzero CPU delta can vary by one centisecond because ps
+    # rounds both observations. Bound that allowance even on busy hosts.
+    $capacity=$ElapsedMs*$Cores
+    $tolerance=[math]::Min(10.0*$positive,[math]::Max(10.0,0.05*$capacity))
+    if ($totalCpu -gt $capacity+$tolerance) {
+        $missingAv=$missingEngine=$missingOther=$true
+        $gaps+=$pairs
+        $pairs=0
+        foreach ($row in $processes) { $row.PercentProcessorTime=$null }
     }
     $sample=ConvertTo-DefenderSample -AtMs $AtMs -Cores $Cores -Cpu $hostFrame.Cpu -Memory $hostFrame.Memory -Processes $processes -Detail:$Detail -Mac
     if ($missingAv) { $sample.DefenderCpu=$null }
@@ -154,6 +177,7 @@ function ConvertFrom-MsDefenderMacSample {
     $sample.DefenderMiB=if ($engineSeen -and -not $last.Malformed) { [math]::Round($avRss/1MB,3) } else { $null }
     if ($Detail) {
         foreach ($group in $sample.Groups) {
+            if ($group.Group -eq 'Other' -and $missingOther) { $group.Cpu=$null }
             if ($group.Group -eq 'Defender' -and $missingAv) { $group.Cpu=$null }
             if ($last.Malformed) { $group.MiB=$null }
         }
@@ -163,6 +187,13 @@ function ConvertFrom-MsDefenderMacSample {
     $sample | Add-Member NoteProperty ProcessPairs $pairs
     $sample | Add-Member NoteProperty ProcessGaps $gaps
     $sample
+}
+
+function Select-MacProcessLine([string[]]$Lines,[int]$Observer) {
+    # ps reports itself. Keep unrelated ps tasks and processes whose IDs
+    # merely share a prefix with the short-lived reader.
+    $self='^\s*'+$Observer+'\s'
+    foreach ($line in $Lines) { if ($line -notmatch $self) { $line } }
 }
 
 function Read-MacCounterText([string]$Path,[string]$Arguments) {
@@ -180,7 +211,11 @@ function Read-MacCounterText([string]$Path,[string]$Arguments) {
         if (-not $p.WaitForExit(5000)) { $p.Kill();return }
         if ($p.ExitCode -eq 0) {
             $data=$output.GetAwaiter().GetResult()
-            if (-not [string]::IsNullOrWhiteSpace($data)) { $data -split '\r?\n' }
+            if (-not [string]::IsNullOrWhiteSpace($data)) {
+                $lines=$data -split '\r?\n'
+                if ($Path -ceq '/bin/ps') { Select-MacProcessLine $lines $p.Id }
+                else { $lines }
+            }
         }
     } catch { Write-Verbose 'A macOS counter source was unavailable.' }
     finally { $p.Dispose() }
