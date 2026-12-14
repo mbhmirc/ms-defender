@@ -243,6 +243,22 @@ details p,details li {margin:9px 0}
 .readings strong,.readings b{color:var(--ink)}
 .panel-head{flex-wrap:wrap}
 @media print{.scrub{display:none}.chart-zone,.mosaic{break-inside:avoid}}
+.watch-plot{display:grid;grid-template-columns:42px minmax(0,1fr);gap:10px;margin-top:8px}
+.watch-plot .chart-scale{padding:0 0 27px}
+.watch-plot .scrub{grid-column:2;margin:0}
+.watch-sample{grid-column:1/-1;flex-wrap:wrap;overflow-wrap:anywhere}
+.watch-sample strong{min-width:0}
+.watch-plot svg{width:100%;height:185px;overflow:visible}
+.watch-window{cursor:zoom-in}
+.watch-window:hover rect{opacity:.35}
+.watch-key i{width:12px;height:4px;border-radius:4px}
+.watch-key .row:first-child i{height:10px;opacity:.5}
+.watch-timeline .line{flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.watch-timeline .hint{font-variant-numeric:tabular-nums}
+.watch-summary:empty{display:none}
+.watch-summary .hint{margin:0}
+.watch-summary+div:empty{display:none}
+.watch-summary+div .notice+.notice{margin-top:8px}
 .timing-summary{display:grid;gap:12px}
 .timing-caption{flex-wrap:wrap}
 .time-plot svg{display:block;width:100%;height:145px;margin-top:12px}

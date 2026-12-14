@@ -10,25 +10,25 @@ namespace DefenderEvidence
 
     public sealed partial class FileIoTrace
     {
-        static object Get(PSObject row,string field)
+        internal static object Get(PSObject row,string field)
         {
             var p=row==null?null:row.Properties[field];
             if (p==null || p.Name!=field || !(p is PSNoteProperty)) throw Bad(field);
             return p.Value;
         }
-        static PSObject Obj(object value)
+        internal static PSObject Obj(object value)
         {
             var o=value as PSObject;
             if (o==null) throw Bad("object");
             return o;
         }
-        static object[] ArrayOf(PSObject obj,string key,int max)
+        internal static object[] ArrayOf(PSObject obj,string key,int max)
         {
             var a=Get(obj,key) as object[];
             if (a==null || a.Length>max) throw Bad(key);
             return a;
         }
-        static long Integer(PSObject obj,string key,long limit)
+        internal static long Integer(PSObject obj,string key,long limit)
         {
             object v=Get(obj,key);
             if (!(v is long || v is int)) throw Bad(key);
@@ -36,7 +36,7 @@ namespace DefenderEvidence
             if (n<0 || n>limit) throw Bad(key);
             return n;
         }
-        static double? Real(PSObject obj,string key,bool optional)
+        internal static double? Real(PSObject obj,string key,bool optional)
         {
             object v=Get(obj,key);
             if (v==null && optional) return null;
@@ -45,7 +45,7 @@ namespace DefenderEvidence
             if (Double.IsNaN(x) || Double.IsInfinity(x) || x<0) throw Bad(key);
             return x;
         }
-        static string Str(PSObject obj,string key,int max,bool optional)
+        internal static string Str(PSObject obj,string key,int max,bool optional)
         {
             object v=Get(obj,key);
             if (v==null && optional) return null;
@@ -55,7 +55,7 @@ namespace DefenderEvidence
                 if (c<32 && (key!="Description" || (c!='\n' && c!='\r' && c!='\t'))) throw Bad(key);
             return s;
         }
-        static string Utc(PSObject obj,string key)
+        internal static string Utc(PSObject obj,string key)
         {
             object x=Get(obj,key);
             if (x is DateTime && ((DateTime)x).Kind==DateTimeKind.Utc)

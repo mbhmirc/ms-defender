@@ -1453,6 +1453,100 @@ def insights(page, root):
             bad["IoTrace"]["Capture"]["InvalidNames"]=0
         page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid file operation")
+    page.goto((root / "watch.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Scan history")
+    expect(page.locator("main")).to_contain_text("2 windows")
+    expect(page.locator("main")).to_contain_text("1 episode")
+    chart=page.locator("svg.watch-chart")
+    expect(chart).to_be_visible()
+    expect(page.locator(".watch-plot .chart-scale span")).to_have_count(3)
+    sample_control=page.get_by_role("slider",name="Inspect history sample")
+    sample_control.focus()
+    page.keyboard.press("Home")
+    expect(page.locator(".watch-sample")).to_contain_text("Insufficient")
+    page.keyboard.press("End")
+    expect(page.locator(".watch-sample")).to_contain_text("High")
+    expect(page.locator("main")).to_contain_text("1 measurement has no")
+    windows=page.get_by_role("table", name="Recording windows", exact=True)
+    ranks=page.get_by_role("table", name="Ranked activity", exact=True)
+    cpu_rows=page.get_by_role("table", name="CPU samples", exact=True)
+    expect(windows.locator("tbody tr")).to_have_count(2)
+    expect(ranks.locator("tbody tr")).to_have_count(2)
+    expect(ranks).to_contain_text("AMSI memory scans")
+    expect(ranks).to_contain_text("D:\\sample")
+    expect(ranks).to_contain_text("9 s")
+    page.get_by_label("Folder depth", exact=True).select_option("4")
+    expect(ranks.locator("tbody tr")).to_have_count(3)
+    ranks.get_by_role("button", name="D:\\sample\\app\\lib", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Window contributions")
+    expect(page.locator("dialog")).to_contain_text("4.5 s")
+    page.keyboard.press("Escape")
+    page.get_by_label("Rank by source").select_option("Process")
+    expect(ranks).to_contain_text("Builder.exe")
+    expect(ranks).to_contain_text("Unlabelled")
+    page.get_by_label("History range").select_option("last")
+    expect(ranks.locator("tbody tr")).to_have_count(1)
+    expect(ranks).not_to_contain_text("Builder.exe")
+    expect(cpu_rows.locator("tbody tr")).to_have_count(8)
+    page.get_by_label("Rank by source").select_option("Extension")
+    expect(ranks).to_contain_text("(none)")
+    page.get_by_label("Range start in seconds").fill("0")
+    page.get_by_label("Range end in seconds").fill("35")
+    page.get_by_role("button",name="Apply range").click()
+    expect(ranks).to_contain_text(".obj")
+    expect(windows.locator("tbody tr")).to_have_count(1)
+    page.get_by_label("Range end in seconds").fill("-1")
+    page.get_by_role("button",name="Apply range").click()
+    expect(page.locator("main")).to_contain_text("Choose an ordered range")
+    page.get_by_label("History range").select_option("all")
+    page.get_by_label("Sample state").select_option("High")
+    expect(cpu_rows.locator("tbody tr")).to_have_count(7)
+    page.locator("input[aria-label='Search ranked activity']").fill(".obj")
+    with page.expect_download() as save:
+        ranks.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    rows=list(csv.DictReader(io.StringIO(save.value.path().read_text(encoding="utf-8-sig"))))
+    assert len(rows)==1 and rows[0]["Item"]==".obj" and float(rows[0]["Scan time (s)"])==4
+    page.get_by_role("button",name="History details").click()
+    expect(page.locator("dialog")).to_contain_text("Requested recording")
+    expect(page.locator("dialog")).to_contain_text("88 s")
+    page.keyboard.press("Escape")
+    for case in ("chart","mean","peak","ids","label","ticks","samples","sha","overlap","timing","kind","copies","source","series","clock"):
+        bad=json.loads((root / "watch.json").read_text(encoding="utf-8-sig"))
+        history=bad["WatchHistory"]
+        if case=="chart": history["Samples"][5]["State"]="High"
+        if case=="mean": history["Windows"][0]["MeanCpu"]=99
+        if case=="peak": history["Summary"]["PeakCpu"]=99
+        if case=="ids": history["Series"][0]["WindowIds"][0]=9
+        if case=="label": history["Series"][0]["Item"]=42
+        if case=="ticks": history["Series"][0]["Totals"][0]+=1
+        if case=="samples": history["Samples"].pop()
+        if case=="sha": history["Sources"][0]["Sha256"]="fake"
+        if case=="overlap": history["Summary"]["GapTicks"]-=2
+        if case=="timing": history["Windows"][1]["EndUtc"]=history["Windows"][0]["EndUtc"]
+        if case=="kind": bad["ReportMetadata"]["Kind"]="History"
+        if case=="copies": history["Sources"][0]["Copies"]=100000
+        if case=="source": history["Sources"][1]["Rows"]+=2
+        if case=="series": history["Series"][0]["Peaks"][0]=999999999
+        if case=="clock": history["Samples"][1]["OffsetTicks"]=-30
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid scan history")
+    page.locator("#files").set_input_files(str(root / "watch.json"))
+    expect(page.get_by_label("Active report")).to_have_value("1")
+    expect(ranks.locator("tbody tr")).to_have_count(2)
+    page.goto((root / "watch-redacted.html").as_uri())
+    expect(ranks).to_contain_text("Segment")
+    expect(page.locator("main")).not_to_contain_text("2026-03")
+    expect(page.locator("main")).not_to_contain_text("Builder.exe")
+    expect(page.locator("main")).not_to_contain_text("D:\\")
+    page.goto((root / "watch-quiet.html").as_uri())
+    expect(page.locator("main")).to_contain_text("No CPU journal")
+    expect(windows.locator("tbody tr")).to_have_count(1)
+    page.goto((root / "watch-overlap.html").as_uri())
+    expect(page.locator("main")).to_contain_text("Overlapping windows")
+    page.set_viewport_size({"width":390,"height":840})
+    expect(chart).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    page.set_viewport_size({"width":1440,"height":920})
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

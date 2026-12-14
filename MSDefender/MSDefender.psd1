@@ -12,6 +12,7 @@
         'Get-MsDefenderResourceSample'
         'Watch-MsDefenderPerformance'
         'Watch-MsDefenderScan'
+        'Import-MsDefenderWatchHistory'
         'Import-MsDefenderFileIo'
         'Watch-MsDefenderFileIo'
         'Measure-MsDefenderFileBaseline'

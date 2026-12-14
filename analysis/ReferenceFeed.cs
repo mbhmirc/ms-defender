@@ -98,7 +98,29 @@ namespace DefenderEvidence
             }
             return value;
         }
-        public int Units(int places,int limit)
+        public int Units(int places,int limit) { return checked((int)ExactUnits(places,limit)); }
+        // Windows PowerShell may emit the 17-digit round-trip spelling of
+        // a rounded Double. Accept only the spelling regenerated from the
+        // exact candidate units, never an arbitrary nearby decimal.
+        public long WatchUnits(int places,long limit)
+        {
+            try { return ExactUnits(places,limit); }
+            catch (InvalidDataException)
+            {
+                if (places!=2 && places!=7) throw;
+                decimal value;
+                if (!Decimal.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out value) ||
+                    value<0 || value>limit) throw;
+                int scale=places==2?100:10000000;
+                decimal adjusted=Decimal.Round(value*scale,0);
+                if (adjusted<=0 || adjusted>limit) throw;
+                long units=(long)adjusted;
+                string canonical=(units/(double)scale).ToString("G17",CultureInfo.InvariantCulture);
+                if (!String.Equals(token,canonical,StringComparison.OrdinalIgnoreCase)) throw;
+                return units;
+            }
+        }
+        public long ExactUnits(int places,long limit)
         {
             int e=token.IndexOfAny(new[] {'e','E'});
             int exponent=0;
@@ -114,12 +136,12 @@ namespace DefenderEvidence
             if (digits.Length==0) return 0;
             int n=digits.Length;
             while (n>0 && digits[n-1]=='0') { n--; power++; }
-            if (negative || power<0 || n+power>10) throw new InvalidDataException("Invalid numeric range or precision.");
+            if (negative || power<0 || n+power>16) throw new InvalidDataException("Invalid numeric range or precision.");
             long value=0;
             for (int i=0;i<n;i++) value=value*10+(digits[i]-'0');
             while (power-- > 0) value*=10;
             if (value>limit) throw new InvalidDataException("Reference value out of range.");
-            return (int)value;
+            return value;
         }
     }
 
@@ -166,9 +188,18 @@ namespace DefenderEvidence
     internal sealed partial class FeedDocument
     {
         readonly TextReader reader;
-        readonly char[] block=new char[32768];
+        readonly char[] block;
         int offset,end,nodes,chars;
-        public FeedDocument(TextReader source) { reader=source; }
+        public FeedDocument(TextReader source) : this(source,new char[32768]) {}
+        internal FeedDocument(TextReader source,char[] buffer) { reader=source; block=buffer; }
+        internal JsonFields Descriptor()
+        {
+            Space();
+            var value=ReadValue(0) as JsonFields;
+            Space();
+            if (value==null || Peek()!=-1) throw Invalid();
+            return value;
+        }
         public readonly JsonFields Header=new JsonFields();
         public string ArrayName {get; private set;}
         public int Rows {get; private set;}

@@ -79,6 +79,8 @@ Watch-MsDefenderPerformance -HistoryDirectory C:\DefenderReports -LiveDashboard 
 
 For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` and stop collection with Ctrl+C.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
 
+For saved [Defender Watch history](docs/field-guide.md#reopen-defender-watch-history), use `Import-MsDefenderWatchHistory -DataDirectory C:\DefenderWatchHistory -OutputPath $out`. Review the CPU timeline and the recording windows together, then select an item to see which windows contributed its scan time.
+
 ## Capture a real workload
 
 Use an elevated PowerShell session on a Windows machine with Microsoft Defender Antivirus, `New-MpPerformanceRecording` and `Get-MpPerformanceReport` available.  Keep the `dashboard` folder, module and supporting scripts in their original locations.  Run from the repository root and use an access-controlled output directory.

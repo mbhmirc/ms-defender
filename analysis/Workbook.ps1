@@ -94,6 +94,12 @@ function Export-MsDefenderWorkbook {
         CertificateChecks=@('Target','Observation','SourceFile','Line','SourceHash')
         SecurityCenter=@('Area','Health','SourceFile','Line','SourceHash')
         EngineTime=@('Status','Source','Cores','SpanMs','KernelMs','UserMs','TotalMs','HostPercent')
+        WatchSummary=@('BaseUtc','RecordSeconds','Windows','Samples','Series','Measurements','DuplicateSources','DuplicateSamples','MissingLabels','CadenceSeconds','ThresholdPct','AverageMinutes','HighSamples','Episodes','InsufficientSamples','ScanTicks','ListedTicks','AmsiTicks','CoveredTicks','OverlapTicks','GapTicks','MeanCpu','PeakCpu')
+        WatchSources=@('Id','Kind','Sha256','Bytes','Rows','Copies')
+        WatchWindows=@('Id','SourceId','StartUtc','EndUtc','OffsetTicks','SpanTicks','RecordSeconds','ScanTicks','ListedTicks','CollectorTicks','CpuSamples','MeanCpu','PeakCpu')
+        WatchSeries=@('Id','Category','Item','WindowsSeen','Count','TotalTicks','PeakTicks')
+        WatchMeasurements=@('SeriesId','WindowId','Count','TotalTicks','PeakTicks')
+        WatchSamples=@('OffsetTicks','CpuPct','WindowSamples','SpanTicks','RollingPct','State')
         IoSummary=@('Origin','Clock','SourceHash','CapturedUtc','Description','ProcessFilter','Retained','MissingPaths','MissingNames','AvailableGroups','ImportedGroups','ImportedDirectories','ImportedProcesses','ImportedExtensions','ReportedFraction','BaselineSource','CreateUs','ReadUs','WriteUs','DeleteUs','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio')
         IoGroups=@('Dimension','Rank','Key','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio','SourceRatio')
         IoOperations=@('Ordinal','Utc','ProcessId','ProcessName','Operation','Path','DurationUs','StatusCode','Status','OffsetTicks','DurationTicks','Directory','Extension')
@@ -209,6 +215,19 @@ function Export-MsDefenderWorkbook {
             CertificateChecks { Get-Prop (Get-Prop $bundle Connectivity) Certificates }
             SecurityCenter { Get-Prop (Get-Prop $bundle Connectivity) SecurityCenter }
             EngineTime { Get-Prop $Report EngineTime }
+            WatchSummary { Get-Prop (Get-Prop $Report WatchHistory) Summary }
+            WatchSources { Get-Prop (Get-Prop $Report WatchHistory) Sources }
+            WatchWindows { Get-Prop (Get-Prop $Report WatchHistory) Windows }
+            WatchSeries { Get-Prop (Get-Prop $Report WatchHistory) Series }
+            WatchMeasurements {
+                foreach ($row in (Get-Prop (Get-Prop $Report WatchHistory) Series)) {
+                    for ($k=0;$k -lt $row.WindowIds.Length;$k++) {
+                        @{SeriesId=$row.Id;WindowId=$row.WindowIds[$k];Count=$row.Counts[$k]
+                          TotalTicks=$row.Totals[$k];PeakTicks=$row.Peaks[$k]}
+                    }
+                }
+            }
+            WatchSamples { Get-Prop (Get-Prop $Report WatchHistory) Samples }
             IoSummary { Get-Prop (Get-Prop $Report IoTrace) Summary }
             IoGroups { Get-Prop (Get-Prop $Report IoTrace) Groups }
             IoOperations { Get-Prop (Get-Prop $Report IoTrace) Rows }

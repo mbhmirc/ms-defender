@@ -31,6 +31,12 @@ function ConvertFrom-DefenderReportJson {
             throw "Expected an array for $key in $Path"
         }
     }
+    if ($fields['WatchHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'WatchHistory') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { $null=[DefenderEvidence.WatchHistory]::ValidateReport($report) }
+        catch { throw "Invalid window history. $($_.Exception.Message)" }
+    }
     if ($fields['IoTrace'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'FileIo') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
@@ -189,6 +195,16 @@ function ConvertTo-RedactedReport {
         }
         $view.EngineTime=[pscustomobject]$summary
     }
+    if (Get-Prop $Report WatchHistory) {
+        $metadata.Kind='WatchHistory'
+        $metadata.SchemaVersion=1
+        if (-not $Aliases.ContainsKey('Watch')) {
+            $Aliases.Watch=@{Segment=[hashtable]::new([StringComparer]::Ordinal);Suffix=[hashtable]::new([StringComparer]::Ordinal)}
+        }
+        $projection=[DefenderEvidence.WatchHistory]::ValidateReport($Report)
+        $projection.Redact($Aliases.Watch)
+        $view.WatchHistory=$projection
+    }
     $io=Get-Prop $Report IoTrace
     if ($io) {
         $metadata.Kind='FileIo'
@@ -300,7 +316,7 @@ function Write-DefenderDashboard {
         foreach ($report in $Reports) {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
-                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace',
+                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
                 'Endpoint','WorkloadMeasurement','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
@@ -316,7 +332,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','rankings','stream','fileio','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
+    foreach ($part in 'insights','timing','rankings','stream','fileio','watch','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

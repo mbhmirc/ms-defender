@@ -121,6 +121,22 @@ Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow
 
 Open `DefenderHistory\DefenderDashboard_Live_<host>.html` while watching.  It shows the last 720 samples and reloads at most once every five seconds.  Pause updates to investigate.  `-AlertCpu` defaults to 30%, with a five-minute warning cooldown.  Activity runs in the foreground until stopped or `-DurationSeconds` is reached.  No service is installed.  Retention applies to the host's own dated journals during collection.  Keep one writer for a host's live page.  A history export buckets readings to fit `-MaxPoints`, keeping the Defender CPU peak.  Averages in the history chart weight populated buckets equally.  History exports omit process detail.  macOS requires PowerShell 7 and uses process CPU estimates and resident memory.  Windows CIM I/O, host RAM and ETW are unavailable there.
 
+### Reopen Defender Watch history
+
+Use one computer at a time. The [v1 window format](https://github.com/theTd/defender-watch/blob/6eb62489a850ace4c550f5baa816856578b24ccf/collector/collector.ps1) does not identify a machine. Point the importer at a private, local copy. It opens only window and CPU files. It ignores settings, exclusions and status.
+
+```powershell
+$history = Import-MsDefenderWatchHistory -DataDirectory C:\DefenderWatchHistory -OutputPath $out -SourceHost Build01
+Export-MsDefenderDashboard -ReportPath $history.JsonReport -Redact -OutputPath (Join-Path $out 'history-private.html')
+Export-MsDefenderWorkbook -ReportPath $history.JsonReport -OutputPath (Join-Path $out 'history.xlsx')
+```
+
+- Supply `windows/*.json` and optional `cpu/*.jsonl`. For individual files use `-WindowPath` and optionally `-CpuPath` instead of `-DataDirectory`. The inputs must share a clock. Identical bytes contribute once. Different files claiming the same window start or conflicting CPU values for the same instant are rejected.
+- Use **Scan history** to focus on the latest recording, a preset ending at the last window or a range in seconds from the first observation. A time range includes every window that intersects it, including its endpoints. Selecting a window number isolates that recording. The input supplies no exact within-window scan times. Overlapping recordings can count the same activity more than once.
+- Use **Ranked activity** to group folders by depth 1 through 12 or keep the full path. Switch to files, extensions or processes. Selecting a row shows contributions by recording. The scan totals use the reported roots. The listed paths, files and processes may cover different subsets. An unlabelled measurement still contributes its count and scan time. The workbook joins **WatchMeasurements** to **WatchWindows** and **WatchSeries** by input and ID.
+- The CPU mean is an arithmetic mean of the samples in range. Rolling history uses prior samples too. The default threshold is strictly above 5% over five minutes at a five-second cadence. Change the interpretation with `-ThresholdPct`, `-AverageMinutes` and `-CadenceSeconds`. A decision needs at least two samples, 70% of the expected count and a span of at least 80% of the requested interval with no more than 30 seconds missing from the span. A gap longer than three expected sample intervals also prevents a decision until it leaves the rolling window. These are local review rules. The reader sends no notifications.
+- Each source has a SHA-256 digest. The redacted view replaces names, removes digests and uses elapsed time. The report retains detailed timing and relative folder structure. Treat it as sensitive. The reader accepts up to 12,000 distinct windows, 200,000 distinct CPU samples, 400,000 sample lines, 100,000 distinct names by category, one million measurements, 13,000 input files and 512 MiB in total over 366 days. Each window is limited to 8 MiB and each CPU file to 32 MiB. Both use UTF-8.
+
 ### Follow Windows stream requests
 
 Use 64-bit PowerShell on Windows. The live reader needs administrator rights. It subscribes to `Microsoft-Antimalware-Engine` for the duration requested. It writes local HTML snapshots and a final JSON report under a new `ScanStream_<id>` directory. No web server or persistent trace is required.
