@@ -6,6 +6,27 @@ Find which processes, files and extensions account for Defender scan time during
 
 ![Offline dashboard showing a fictional five-minute build with ranked processes, time by extension and attribution coverage](docs/dashboard.png)
 
+## Investigate a saved recording
+
+Use the original audit JSON and its ETL from the same recording. The example creates a new local directory, keeps the original rankings and adds a deeper replay. It requires the Windows Defender performance cmdlets. Replace the two input paths with your files.
+
+```powershell
+Import-Module .\MSDefender\MSDefender.psd1 -Force
+$local = Join-Path $env:LOCALAPPDATA ('Defender2\review-' + [guid]::NewGuid().ToString('N'))
+$deep = Import-MsDefenderRecording -Path .\capture.etl -TopN 100 -ScanLimit 50000 -OutputPath $local
+$review = Join-MsDefenderTrace -AuditPath .\audit.json -ReplayPath $deep.JsonReport -OutputPath $local
+Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath (Join-Path $local 'review.xlsx')
+Invoke-Item -LiteralPath $review.HtmlReport
+```
+
+- **Scan timing** separates summed durations from elapsed time covered by one or more scans. Overlapping scans can make the sum exceed the duration of a recording. Check coverage, skipped rows, P95 and peak concurrency before interpreting a ranking.
+- **Workload evidence** matches inventoried files inside both the workload and recording windows. Deep replay includes qualifying ranked rows. Adding the two counts would double-count scans. A custom scan is a separate control.
+- **Event review** links native detection and response events by identifier, log, source and record order. It also distinguishes completed scans, update failures and [Windows mitigation events](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection). Text logs, digest matches and recorded blocks cannot establish a successful antivirus response.
+- **Support bundles** show file digests, settings and their reported sources, command history, skipped scans, process estimates, cache references, event indexes and Client Analyzer coverage. Unknown sources and incomplete samples remain visible. Use `Import-MsDefenderSupportBundle` with a local CAB, ZIP, EVTX or directory.
+- **Local policy review** supports `Import-MsDefenderPolicy -Format ExploitProtection` and `-Format DeviceControl`. Supply a saved XML file with `-Path`, a private `-OutputPath` and, for separate group definitions, `-GroupPath`. Policy snapshots cannot establish which settings applied when a past event occurred.
+
+Treat the JSON, HTML, workbook and source files as private. Keep them outside version control and synced folders. The [Windows validation guide](docs/windows-validation.md) explains how to verify the evidence manifest and replay an existing EICAR pair without generating another alert.
+
 ## Try it without administrator rights
 
 Download the demo and open the HTML file locally in a modern browser.  The three fictional builds have numbered aliases.  This preview includes Overview, Impact explorer, Treemap, Resources, Compare runs and Fleet.  Select **Compare runs**, choose two recordings and switch between processes, files and extensions.  The report works offline without a server, CDN or installed dashboard software.
