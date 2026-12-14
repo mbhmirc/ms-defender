@@ -139,11 +139,17 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         $n=[array]::IndexOf($names,'TimedRepetitions')+1
         $rows=(Read-Part "xl/worksheets/sheet$n.xml").worksheet.sheetData.row
         Confirm-Benchmark ($rows.Count -eq 7) 'one row per timed operation'
+        $elapsedColumn=($rows[0].c | Where-Object InnerText -eq 'ElapsedMs').r -replace '[0-9]+$',''
+        $inputColumn=($rows[0].c | Where-Object InnerText -eq 'Input').r -replace '[0-9]+$',''
+        Confirm-Benchmark ($elapsedColumn -and $inputColumn -and $elapsedColumn -ne $inputColumn) 'distinct elapsed time and source columns'
         $times=@($inputReport.WorkloadMeasurement.ElapsedMs)+@($other.WorkloadMeasurement.ElapsedMs)
         # Windows PowerShell can read a non-integral JSON number as Decimal.
         # A Double conversion can discard digits present in both files.
         for ($i=0;$i -lt $times.Count;$i++) {
-            $cell=$rows[$i+1].c[-1]
+            $cell=$rows[$i+1].c | Where-Object r -eq ($elapsedColumn+($i+2))
+            $source=$rows[$i+1].c | Where-Object r -eq ($inputColumn+($i+2))
+            $ordinal=if ($i -lt $inputReport.WorkloadMeasurement.ElapsedMs.Count) {1} else {2}
+            Confirm-Benchmark ([int]$source.v -eq $ordinal) "input number for repetition $i"
             $expected=$times[$i]
             $actual=if ($expected -is [decimal]) {
                 [decimal]::Parse($cell.v,[Globalization.NumberStyles]::Float,[cultureinfo]::InvariantCulture)
