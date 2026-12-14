@@ -136,8 +136,12 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
     # The test accepts synthetic fixtures in the checkout. Live checks below
     # exercise the production output guard before switching to test paths.
     if ($env:OS -eq 'Windows_NT') {
-        Reject-Recorded 'checkout for live output' { Write-RecordedText $script:RepositoryRoot 'never.json' '{}' }
-        Reject-Recorded 'remote output for live recording' { Write-RecordedText '\\example.invalid\evidence' 'never.json' '{}' }
+        $reason=''
+        try { $null=Write-RecordedText $script:RepositoryRoot 'never.json' '{}' } catch { $reason=$_.Exception.Message }
+        Check-Recorded ($reason -eq 'Keep evidence outside the blocked directories and OneDrive.') 'checkout refused before any write'
+        $reason=''
+        try { $null=Write-RecordedText '\\example.invalid\evidence' 'never.json' '{}' } catch { $reason=$_.Exception.Message }
+        Check-Recorded ($reason -eq 'Use a private local filesystem path.') 'non-local location refused before any write'
     }
     $scriptRoot=$script:RepositoryRoot
     try {
@@ -172,6 +176,14 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
         $fresh.Read((Join-Path $first '001.json'),$false)
         Reject-Recorded 'duplicate ETL during collection' { Write-RecordedText $first '003.json' ($again|ConvertTo-Json -Depth 15 -Compress) -Builder $fresh }
         Check-Recorded (-not (Test-Path -LiteralPath (Join-Path $first '003.json'))) 'invalid source kept outside committed windows'
+        $pending=[pscustomobject]@{Trace=(Join-Path $Folder ('window-'+('c'*32)+'.etl'));Window=(New-RecordedWatchWindow -Native $raw @options)}
+        [IO.File]::WriteAllText($pending.Trace,'synthetic',$utf)
+        $notes=@()
+        $caught=$false
+        try {
+            Publish-RecordedWindow $pending $null $fresh $first $cpu $Folder '001' -Final -WarningVariable notes -WarningAction SilentlyContinue
+        } catch { $caught=$_.Exception.Message -like 'Refusing to overwrite*' }
+        Check-Recorded ($caught -and ($notes -join '') -match 'private traces directory' -and [IO.File]::Exists($pending.Trace)) 'notify when failed publication preserves the private trace'
         foreach ($case in 'journal date','future window','scan sum','category count','category ticks') {
             $fresh=[DefenderEvidence.WatchHistory+Builder]::new()
             $fresh.Read((Join-Path $first '001.json'),$false)

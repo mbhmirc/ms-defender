@@ -352,6 +352,8 @@
     const stats=el('div','metrics'),timeline=el('div','watch-timeline'),message=el('div'),groups=el('div');
     const capture=el('div'),samples=el('div'),source=el('div');
     const native=windows.filter(w=>w.TraceBytes!=null),warnings=native.reduce((a,w)=>a+w.DuplicateStartWarnings,0);
+    const timing=(label,local)=>col(label,w=>(w.TraceBytes!=null)===local?w.CollectorTicks/watchSecond:null,
+      v=>v==null?'—':fmt(v,7)+' s',true,'',label+' (s)');
     const details=()=>detail('History details',
       group('Observation and coverage',descriptions([['First observation',labelTime(0)],['Last observation',labelTime(limit)],
         ['Requested recording',fmt(s.RecordSeconds)+' s'],['Combined window coverage',watchSeconds(s.CoveredTicks)],
@@ -359,7 +361,7 @@
         ['Root scan time',watchSeconds(s.ScanTicks)],['Reported paths',watchSeconds(s.ListedTicks)],
         ['AMSI memory scans',watchSeconds(s.AmsiTicks)],['Unlabelled records',fmt(s.MissingLabels)],
         ['Duplicate start warnings',native.length?fmt(warnings):null],['Source files',fmt(h.Sources.length)],['Duplicate files skipped',fmt(s.DuplicateSources)],['Repeated samples skipped',fmt(s.DuplicateSamples)]]),
-        hint('The window includes collector overhead. Recordings may run together. Each selected window contributes its full reported counters. Rankings show the items returned by each recorder. They may cover only part of the total.')),
+        hint('Projection measures conversion of native rankings after the window. Collector is the value supplied by an imported recorder. Recordings may run together. Each selected window contributes its full reported counters. Rankings show the items returned by each recorder. They may cover only part of the total.')),
       group('Processor pressure',descriptions([['Expected cadence',s.CadenceSeconds+' s'],['Average interval',s.AverageMinutes+' min'],
         ['Threshold',percent(s.ThresholdPct)],['High samples',fmt(s.HighSamples)],['Episodes',fmt(s.Episodes)],
         ['Insufficient history',fmt(s.InsufficientSamples)]]),
@@ -470,7 +472,8 @@
       windowTable=grid('Recording windows',selected,[
         col('Window','Id',id=>button('#'+id,()=>focus(windows[id-1]),'link'),true),col('Start',w=>labelTime(w.OffsetTicks)),
         col('End',w=>labelTime(w.OffsetTicks+w.SpanTicks)),numCol('Recorded (s)','RecordSeconds'),watchDuration('Scan time','ScanTicks'),
-        watchDuration('Listed paths','ListedTicks'),watchDuration('Projection','CollectorTicks'),pctCol('CPU mean','MeanCpu'),
+        watchDuration('Listed paths','ListedTicks'),...native.length?[timing('Projection',true)]:[],
+        ...native.length<windows.length?[timing('Collector',false)]:[],pctCol('CPU mean','MeanCpu'),
         pctCol('CPU peak','PeakCpu'),numCol('Samples','CpuSamples'),numCol('Source','SourceId'),
         ...(native.length?[numCol('Duplicate warnings','DuplicateStartWarnings'),numCol('Trace bytes','TraceBytes')]:[]),
         ...(native.some(w=>w.CpuStatus!=null)?[col('Sampler','CpuStatus'),numCol('Omitted','CpuDrops'),

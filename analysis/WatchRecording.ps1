@@ -283,6 +283,23 @@ function Complete-RecordedTrace($Capture,[string]$Folder) {
     Remove-Item -LiteralPath $trace -ErrorAction Stop
 }
 
+function Publish-RecordedWindow {
+    [CmdletBinding()]
+    param($Capture,$Sample,$Builder,[string]$WindowDir,[string]$CpuDir,[string]$TraceDir,[string]$Id,[switch]$Final,[switch]$KeepTraces)
+    try {
+        $entry=$Capture.Window
+        $dropped=if ($Sample) { $Sample.Dropped } else {0}
+        if ($Final -or ($Sample -and $Sample.Async.IsCompleted)) {Stop-RecordedCpuSession $Sample}
+        Save-RecordedCpuSamples $Sample $Builder $CpuDir $Id
+        Add-RecordedCpuStatus $entry $Sample $dropped
+        $null=Write-RecordedText $WindowDir ($Id+'.json') (ConvertTo-Json -InputObject $entry -Depth 16 -Compress) -Builder $Builder
+    } catch {
+        if (-not $KeepTraces) { Write-Warning 'Window publication failed. Check the private traces directory for the preserved ETL.' }
+        throw
+    }
+    if (-not $KeepTraces) { Complete-RecordedTrace $Capture $TraceDir }
+}
+
 function Watch-MsDefenderScanHistory {
     <#
     .SYNOPSIS
@@ -346,12 +363,7 @@ function Watch-MsDefenderScanHistory {
             $id=$i.ToString('00000',[cultureinfo]::InvariantCulture)
             $warnings+=$entry.duplicateStartWarnings
             $final=$i -eq $WindowCount
-            $dropped=if ($sample) { $sample.Dropped } else {0}
-            if ($final -or ($sample -and $sample.Async.IsCompleted)) {Stop-RecordedCpuSession $sample}
-            Save-RecordedCpuSamples $sample $builder $cpuDir $id
-            Add-RecordedCpuStatus $entry $sample $dropped
-            $null=Write-RecordedText $windowDir ($id+'.json') (ConvertTo-Json -InputObject $entry -Depth 16 -Compress) -Builder $builder
-            if (-not $KeepTraces) { Complete-RecordedTrace $capture $traceDir }
+            Publish-RecordedWindow $capture $sample $builder $windowDir $cpuDir $traceDir $id -Final:$final -KeepTraces:$KeepTraces
             if ($final -or $i % $PreviewEveryWindows -eq 0) {
                 $history=$builder.Finish($AverageMinutes,$ThresholdPct,$CadenceSeconds)
                 $report=New-RecordedHistoryReport $history $machine

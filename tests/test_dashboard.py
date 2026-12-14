@@ -1593,6 +1593,20 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("2 duplicate start warnings")
     expect(page.locator("main")).to_contain_text("Windows recording")
     expect(page.get_by_role("table",name="Recording windows",exact=True)).to_contain_text("BBBBBBBBBB")
+    timings = page.get_by_role("table",name="Recording windows",exact=True)
+    expect(timings).to_contain_text("Projection")
+    expect(timings).not_to_contain_text("Collector")
+    mixed = json.loads((root / "watch-recorded.json").read_text(encoding="utf-8-sig"))
+    for source_count in (1, 0):
+        old = mixed["WatchHistory"]["Windows"][source_count]
+        for key in ("TraceHash","TraceBytes","DuplicateStartWarnings","CpuStatus","CpuDrops","CpuTailTicks"):
+            old.pop(key, None)
+        page.locator("#files").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
+        expect(timings).to_contain_text("Collector")
+        if source_count:
+            expect(timings).to_contain_text("Projection")
+        else:
+            expect(timings).not_to_contain_text("Projection")
     for mode in ("hash","trace","warnings","repeat","status","tail"):
         bad=json.loads((root / "watch-recorded.json").read_text(encoding="utf-8-sig"))
         item=bad["WatchHistory"]["Windows"][0]
