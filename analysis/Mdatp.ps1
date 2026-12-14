@@ -1,5 +1,6 @@
 # Saved Defender for Endpoint statistics. This path does not invoke mdatp.
 . (Join-Path $PSScriptRoot 'LinuxStatistics.ps1')
+. (Join-Path $PSScriptRoot 'LinuxSession.ps1')
 function Get-ActivityInteger($Value,[long]$Maximum=9007199254740991L) {
     if (($Value -isnot [long] -and $Value -isnot [int] -and $Value -isnot [string]) -or
         [string]$Value -notmatch '\A[0-9]{1,18}\z' -or [long]$Value -gt $Maximum) {
@@ -148,6 +149,17 @@ function ConvertFrom-MdatpStatistics {
 }
 
 function ConvertTo-RedactedMdatp($Data,[hashtable]$Aliases) {
+    if ($Data.Metric -ceq 'Session') {
+        # The input validator has checked the enumerated labels and outcomes.
+        # Omit timestamps and logging settings in the shareable view.
+        $steps=@(foreach ($step in $Data.Steps) {
+            $profile=if ($null -ne $step.Data) { ConvertTo-RedactedMdatp $step.Data $Aliases }
+            [pscustomobject]@{Step=$step.Step;Check=$step.Check;Status=$step.Status;Data=$profile}
+        })
+        return [pscustomobject]@{
+            Metric='Session';Imported=$Data.Imported;RowCount=$Data.RowCount;Steps=$steps;Rows=@();Groups=@()
+        }
+    }
     if ($Data.Metric -isnot [string] -or [array]::IndexOf(@('Real-time scans','File events','Executable events','eBPF initiators'),$Data.Metric) -lt 0) {
         throw 'Unknown mdatp data type.'
     }

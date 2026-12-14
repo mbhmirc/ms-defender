@@ -164,12 +164,12 @@ function Import-MsDefenderPerformanceReport {
     <#
     .SYNOPSIS
         Convert a saved Get-MpPerformanceReport -Raw object, DefenderLens
-        1.0 export, mdatp statistics, hot event sources or eBPF tables into an offline report.
+        1.0 export, mdatp statistics, Linux Troubleshooter session, hot event sources or eBPF tables into an offline report.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][ValidateSet('DefenderRaw','DefenderLens','MdatpStatistics','MdatpHotFiles','MdatpHotExecutables','MdatpEbpf')][string]$Format,
+        [Parameter(Mandatory)][ValidateSet('DefenderRaw','DefenderLens','MdatpStatistics','MdatpHotFiles','MdatpHotExecutables','MdatpEbpf','MdatpSession')][string]$Format,
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateRange(1,1000)][int]$TopN=100,
         [ValidateRange(0,86400)][int]$RecordingSeconds=0,
@@ -185,21 +185,28 @@ function Import-MsDefenderPerformanceReport {
     }
     $file=Get-Item -LiteralPath $Path -ErrorAction Stop
     $formatted=$activity -and $file.Extension -in '.txt','.log'
-    if ($file.PSIsContainer -or $file.Length -gt 64MB -or ($file.Extension -ne '.json' -and -not $formatted)) {
+    $session=$Format -eq 'MdatpSession'
+    if ($session) {
+        if ($file.PSIsContainer -or $file.Extension -ne '.html' -or $file.Length -gt 16MB) {
+            throw 'Expected a saved Linux Troubleshooter HTML report up to 16 MiB.'
+        }
+    } elseif ($file.PSIsContainer -or $file.Length -gt 64MB -or ($file.Extension -ne '.json' -and -not $formatted)) {
         throw 'Expected a JSON file or a formatted mdatp text export up to 64 MiB.'
     }
     # Hash the bytes read from the same open stream. A renamed or rewritten
     # source must not attach an unrelated digest to the report.
     $stream=[IO.File]::OpenRead($file.FullName)
     try {
-        if ($stream.Length -gt 64MB) {throw 'Input exceeds 64 MiB.'}
+        $limit=if ($session) {16MB} else {64MB}
+        if ($stream.Length -gt $limit) {throw 'Input exceeds the supported size.'}
         $hash=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
         $stream.Position=0
-        $text=Read-DefenderBoundedText $stream 64MB
+        $text=Read-DefenderBoundedText $stream $limit
     } finally { $stream.Dispose() }
     if ($activity) {
         if ($RecordingSeconds) { throw 'Saved mdatp activity does not establish a recording duration.' }
-        $profile=ConvertFrom-MdatpStatistics $text $Format $formatted $TopN
+        if ($session) { $profile=ConvertFrom-MdatpSession $text $TopN }
+        else { $profile=ConvertFrom-MdatpStatistics $text $Format $formatted $TopN }
         $report=[pscustomobject]@{
             ReportMetadata=[pscustomobject]@{
                 SchemaVersion=3;Kind='Mdatp';GeneratedAt=[datetime]::UtcNow.ToString('u')
@@ -210,7 +217,7 @@ function Import-MsDefenderPerformanceReport {
             Mdatp=$profile
         }
         $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
-        return Save-DefenderReport $report $OutputPath 'DefenderPerf_Mdatp'
+        return Save-DefenderReport $report $OutputPath 'DefenderPerf_Mdatp' -Compact:$session
     }
     if (-not $text.TrimStart().StartsWith('{')) { throw 'Expected one report object.' }
     $options=@{}

@@ -174,12 +174,13 @@ function Write-DefenderWorkbookData {
         Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
         UpdateReferences=@('KB','Mentions','SourceFile')
         Reviews=@('Ticket','Owner','Decision','Reason','AtUtc','ReviewByUtc','RollbackPlan','ReportSha256','BaselineSha256')
+        MdatpSession=@('Step','Check','Captured','Status','Level')
         MdatpSummary=@('Metric','Count','ReportedEvents','TimedRows','SourceCount','RowCount','DurationMs','InputKind','DeclaredSources',
-            'ReportedSeconds','ReportedRate','ListedPct','RemainingEvents','SyscallCount','SyscallIdCount','SyscallRowCount')
-        MdatpSyscalls=@('Id','Rows','Count','SharePct')
-        MdatpSyscallRows=@('Row','Line','Id','Count')
-        MdatpSources=@('Source','Identity','Rows','Count','SharePct','DurationMs')
-        MdatpRecords=@('Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount','Line')
+            'ReportedSeconds','ReportedRate','ListedPct','RemainingEvents','SyscallCount','SyscallIdCount','SyscallRowCount','Step')
+        MdatpSyscalls=@('Id','Rows','Count','SharePct','Step')
+        MdatpSyscallRows=@('Row','Line','Id','Count','Step')
+        MdatpSources=@('Source','Identity','Rows','Count','SharePct','DurationMs','Step')
+        MdatpRecords=@('Row','Source','Identity','Name','Pid','Count','DurationMs','Auth','Notify','PidCount','Line','Step')
         WorkloadMeasurement=@('Warmup','Succeeded','Count','MinimumMs','MedianMs','MaximumMs','P95Ms','MadMs')
         TimedRepetitions=@('Iteration','ElapsedMs')
         BenchmarkWindows=@('StartMs','DurationMs','IntervalMs','Readings','JointSamples','CoveragePct','LongestGapMs','Ready','Reasons')
@@ -212,6 +213,7 @@ function Write-DefenderWorkbookData {
     $rowPaths=@{
         Runs='ReportMetadata'
         ImportContext='SourceInfo.Context'
+        MdatpSession='Mdatp.Steps'
         MdatpSummary='Mdatp'
         MdatpSyscalls='Mdatp.SyscallGroups'
         MdatpSyscallRows='Mdatp.SyscallRows'
@@ -332,6 +334,7 @@ function Write-DefenderWorkbookData {
         $metadata=Get-Prop $report ReportMetadata
         $endpoint=Get-Prop $report Endpoint
         $bundle=Get-Prop $report SupportBundle
+        $activity=Get-Prop $report Mdatp
         $cab=Get-Prop $report CABIntelligence
         $build=$versions=$null
         if (-not $Redact) {
@@ -342,6 +345,7 @@ function Write-DefenderWorkbookData {
         @{
             Report=$report;Identity=@((Get-Prop $metadata ComputerName),(Get-Prop $metadata GeneratedAt))
             Endpoint=$endpoint;Bundle=$bundle;Cab=$cab;Build=$build;Versions=$versions
+            Session=if ((Get-Prop $activity Metric) -ceq 'Session') { $activity } else { $null }
             Release=if (-not $Redact) { Get-ConfigurationSection $report VersionReference } else { $null }
             Evidence=if ($bundle) { $bundle } else { $endpoint }
             HasPolicy=$null -ne $endpoint -or $null -ne $cab
@@ -349,6 +353,26 @@ function Write-DefenderWorkbookData {
             Watch=$null -ne (Get-Prop $report WatchHistory);Fleet=$null -ne $Profile
         }
     })
+    function Get-MdatpSessionRows($Session,[string]$Table) {
+        $path=$rowPaths[$Table]
+        foreach ($step in $Session.Steps) {
+            if ($null -eq $step.Data) {continue}
+            $items=$step.Data
+            if ($path -ne 'Mdatp') {
+                $items=Get-ConfigurationSection $items $path.Substring(6)
+            }
+            foreach ($value in $items) {
+                if ($null -eq $value) {continue}
+                $copy=@{Step=$step.Step}
+                foreach ($field in $sheets[$Table]) {
+                    if ($field -eq 'Step') {continue}
+                    $property=$value.PSObject.Properties[$field]
+                    if ($property) { $copy[$field]=$property.Value }
+                }
+                $copy
+            }
+        }
+    }
     function Get-DerivedRows([string]$Name,$Report,$Context) {
         $endpoint=$Context.Endpoint
         $bundle=$Context.Bundle
@@ -543,7 +567,9 @@ function Write-DefenderWorkbookData {
                 foreach ($context in $contexts) {
                     $ordinal++
                     $report=$context.Report
-                    if ($required) {
+                    if ($context.Session -and $name -in 'MdatpSummary','MdatpSources','MdatpRecords','MdatpSyscalls','MdatpSyscallRows') {
+                        $rows=Get-MdatpSessionRows $context.Session $name
+                    } elseif ($required) {
                         if (-not $context[$required]) { continue }
                         $rows=Get-DerivedRows $name $report $context
                     } else {

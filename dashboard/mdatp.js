@@ -119,14 +119,70 @@
       }
       return ranking(false)&&(!ebpf||ranking(true));
     }
+    if(source.Format.toLowerCase()==='mdatpsession') {
+      if(extension!=='.html'||!shape(data,['Metric','Imported','RowCount','Steps','Rows','Groups'])||data.Metric!=='Session'||
+         ![data.Rows,data.Groups].every(list=>Array.isArray(list)&&!list.length)||
+         !Array.isArray(data.Steps)||!int(data.Steps.length,1,64)) return false;
+      const modes=new Map([['RTP JSON','mdatpstatistics'],['RTP text','mdatpstatistics'],
+        ['Hot files','mdatphotfiles'],['Hot executables','mdatphotexecutables'],['eBPF','mdatpebpf']]);
+      let imported=0,rows=0;
+      for(const [index,s] of data.Steps.entries()) {
+        if(!shape(s,['Step','Check','Captured','Status','Level','Data'])||s.Step!==index+1||
+           !(modes.has(s.Check)||['Log level','Other'].includes(s.Check))||
+           !['Imported','Unsupported','Failed','Empty','Invalid'].includes(s.Status)||
+           (s.Check==='Other')!==(s.Status==='Unsupported')||
+           typeof s.Captured!=='string'||!/^([0-9]{4})-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/.test(s.Captured)||
+           s.Captured.startsWith('0000')) return false;
+        const stamp=s.Captured.replace(' ','T')+'Z',t=Date.parse(stamp);
+        if(!Number.isFinite(t)||new Date(t).toISOString()!==stamp.replace('Z','.000Z')) return false;
+        if(s.Status!=='Imported') {
+          if(s.Level!=null||s.Data!=null) return false;
+          continue;
+        }
+        imported++;
+        if(s.Check==='Log level') {
+          if(s.Data!=null||!['default','debug','info','verbose','warning','error'].includes(s.Level)) return false;
+        } else {
+          if(s.Level!=null||!s.Data?.InputKind||!profile(s.Data,modes.get(s.Check),s.Check!=='RTP JSON')) return false;
+          rows+=s.Data.RowCount+(s.Data.SyscallRowCount??0);
+          if(rows>100000) return false;
+        }
+      }
+      return data.Imported===imported&&data.RowCount===rows;
+    }
     return ['.txt','.log','.json'].includes(extension)&&profile(data,source.Format.toLowerCase(),extension!=='.json');
   }
 
-  function showSyscalls(data,hidden) {
+  function showLinuxSession(report,opts) {
+    const {Imported,RowCount,Steps}=report.Mdatp,hidden=report.ReportMetadata.Redacted;
+    const available=Steps.filter(s=>s.Data);
+    const current=available.find(s=>s.Step===opts.linuxStep)||available[0];
+    const selectStep=step=>render({linuxStep:Number(step)});
+    const fields=[
+      numCol('Step','Step'),col('Check','Check',(v,r)=>r.Data?button(v,()=>selectStep(r.Step),'link'):text(v)),
+      col('Outcome','Status'),...(hidden?[]:[col('Recorded','Captured'),col('Reported log level','Level')]),
+      numCol('Rows',s=>s.Data?.RowCount),numCol('Listed count',s=>s.Data?.Count),numCol('Syscall rows',s=>s.Data?.SyscallRowCount)
+    ];
+    main.append(grid('Session checks',Steps,fields,{sub:fmt(Imported)+' of '+fmt(Steps.length)+' checks imported · '+
+      fmt(RowCount)+' source and syscall records. Each check has its own measurement window. Times are as reported, with no time zone.',
+      filters:[['Outcome',s=>s.Status]]}));
+    if(Imported<Steps.length) main.append(notice('Some checks have no usable results. The session keeps their outcomes and omits the original log text.','info'));
+    if(!current) {
+      main.append(hint('This session contains no usable activity tables.'));
+      return;
+    }
+    const selector=select('Session measurement',available.map(s=>[String(s.Step),'Step '+s.Step+' · '+s.Check]),
+      String(current.Step),selectStep);
+    main.append(panel(head('Step '+current.Step+' · '+current.Check,
+      'Select a measurement to inspect its own contributions.'),body(selector)));
+    showMdatp({...report,Mdatp:current.Data},{step:current.Step});
+  }
+
+  function showSyscalls(data,hidden,stepCols) {
     const source=arr(data.SyscallRows),groups=arr(data.SyscallGroups),details=el('div','');
     function focus(group) {
       const shown=group?source.filter(r=>r.Id===group.Id):source;
-      const table=grid('Syscall records',shown,[
+      const table=grid('Syscall records',shown,[...stepCols,
         numCol('Row','Row'),numCol('Line','Line'),numCol('Syscall ID','Id'),numCol('Count','Count')
       ],{sub:group?'Rows for syscall ID '+group.Id+'.':'Each line belongs to the syscall ranking.',
         action:button('All syscall IDs',()=>focus())});
@@ -136,16 +192,16 @@
     }
     const id=hidden?numCol('Syscall ID','Id'):
       col('Syscall ID','Id',(v,row)=>button(String(v),()=>focus(row),'link'),true);
-    main.append(grid('Ranked syscall IDs',groups,[
+    main.append(grid('Ranked syscall IDs',groups,[...stepCols,
       id,numCol('Count','Count'),col('Share','SharePct',percent,true),numCol('Rows','Rows')
     ],{sub:fmt(data.SyscallIdCount)+' distinct IDs in '+fmt(data.SyscallRowCount)+
       ' rows. Each share uses all listed syscall counts. The ID depends on the system architecture.'}));
     if(!hidden) { main.append(details);focus(); }
   }
 
-  function showEventCoverage(data) {
+  function showEventCoverage(data,stepCols) {
     const rate=v=>number(v)==null?'—':fmt(v,9);
-    main.append(grid('Event coverage',[data],[
+    main.append(grid('Event coverage',[data],[...stepCols,
       numCol('Listed events','Count'),numCol('Reported total','ReportedEvents'),numCol('Unlisted','RemainingEvents'),
       col('Listed share','ListedPct',percent,true),numCol('Declared sources','DeclaredSources'),
       numCol('Input rows','RowCount'),numCol('Reported seconds','ReportedSeconds'),
@@ -153,7 +209,9 @@
     ],{sub:'The console can show a subset of the sources. The rate is transcribed from the summary. Missing fields are left blank.'}));
   }
 
-  function showMdatp(report) {
+  function showMdatp(report,opts={}) {
+    if(report.Mdatp.Metric==='Session') return showLinuxSession(report,opts);
+    const stepCols=opts.step?[numCol('Step',()=>opts.step)]:[];
     const data=report.Mdatp,groups=arr(data.Groups),rows=arr(data.Rows);
     const scans=data.Metric==='Real-time scans',timed=number(data.DurationMs)!=null,hidden=report.ReportMetadata.Redacted;
     const precise=ms=>number(ms)==null?'—':fmt(ms,6)+' ms';
@@ -174,7 +232,7 @@
     else {
       main.append(notice((hotText?'The console shows event counts without a breakdown. ':'Listed events combine authorization and notification counts. ')+
         'Event counts cannot establish how many files were scanned.','info'));
-      if(data.InputKind) showEventCoverage(data);
+      if(data.InputKind) showEventCoverage(data,stepCols);
     }
     if(!hidden&&report.SourceInfo?.Sha256) main.append(hint('Saved input · '+text(report.SourceInfo.File)+' · SHA-256 '+text(report.SourceInfo.Sha256)));
     const details=el('div','');
@@ -192,7 +250,7 @@
       const fields=scans?[col('PID','Pid',(v,row)=>button(fmt(v),()=>view(row),'link'),true),col('Process','Name')]:
         ebpf||hotText?[openCol('Row','Row',view),numCol('Line','Line')]:
         [openCol('Row','Row',view),numCol('Auth','Auth'),numCol('Notify','Notify'),numCol('PID count','PidCount')];
-      const table=grid('Source records',shown,[...fields,col('Source','Source'),numCol(countLabel,'Count'),
+      const table=grid('Source records',shown,[...stepCols,...fields,col('Source','Source'),numCol(countLabel,'Count'),
         ...(timed?[col('Scan time','DurationMs',precise,true,'','Scan time (ms)')]:[]),col('Identity','Identity')],
         {sub:group?text(group.Source):'All original rows. Select '+(scans?'a PID':'a row number')+' to inspect a record.',
           action:button('All sources',()=>focus()),filters:[['Source identity',x=>x.Identity]]});
@@ -209,12 +267,12 @@
       bars.append(bar);
     }
     main.append(panel(head(title,'Share of the counts shown in the input, including rows outside the ranking.'),body(bars)));
-    main.append(grid('Ranked sources',groups,[
+    main.append(grid('Ranked sources',groups,[...stepCols,
       hidden?col('Source','Source'):openCol('Source','Source',focus),
       numCol(countLabel,'Count'),col('Share','SharePct',percent,true),
       numCol('Rows','Rows'),...(timed?[col('Scan time','DurationMs',precise,true,'','Scan time (ms)')]:[]),
       col('Identity','Identity')
     ],{sub:hidden?'Only grouped values and aliases are included.':'Select a source to see its input rows. Exact paths are case-sensitive. Entries with no path are grouped separately by name.'}));
     if(!hidden) { main.append(details);focus(); }
-    if(ebpf) showSyscalls(data,hidden);
+    if(ebpf) showSyscalls(data,hidden,stepCols);
   }

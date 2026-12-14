@@ -198,6 +198,52 @@ function Assert-MdatpProfile($Data,[int]$TopN,[string]$Format,[bool]$Text) {
     if ($ebpf) { $null=Assert-MdatpRanking $Data $TopN $true $line $kind $legacy }
 }
 
+function Assert-MdatpSession($Data,[int]$TopN) {
+    $fail='Invalid mdatp session.'
+    Assert-MdatpShape $Data @('Metric','Imported','RowCount','Steps','Rows','Groups')
+    if ($Data.Metric -isnot [string] -or $Data.Metric -cne 'Session' -or
+        $Data.Rows -isnot [array] -or $Data.Rows.Count -or $Data.Groups -isnot [array] -or $Data.Groups.Count -or
+        $Data.Steps -isnot [array] -or $Data.Steps.Count -lt 1 -or $Data.Steps.Count -gt 64) {throw $fail}
+    $modes=@{
+        'RTP JSON'='MdatpStatistics'
+        'RTP text'='MdatpStatistics'
+        'Hot files'='MdatpHotFiles'
+        'Hot executables'='MdatpHotExecutables'
+        'eBPF'='MdatpEbpf'
+    }
+    $checks=@('RTP JSON','RTP text','Hot files','Hot executables','eBPF','Log level','Other')
+    $statuses=@('Imported','Unsupported','Failed','Empty','Invalid')
+    $levels=@('default','debug','info','verbose','warning','error')
+    $n=$imported=$rows=0
+    foreach ($step in $Data.Steps) {
+        $n++
+        Assert-MdatpShape $step @('Step','Check','Captured','Status','Level','Data')
+        $date=[datetime]::MinValue
+        if (-not (Test-MeasurementInteger $step.Step $n $n) -or $step.Captured -isnot [string] -or
+            -not [datetime]::TryParseExact($step.Captured,'yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::None,[ref]$date) -or
+            $step.Check -isnot [string] -or [array]::IndexOf($checks,$step.Check) -lt 0 -or
+            $step.Status -isnot [string] -or [array]::IndexOf($statuses,$step.Status) -lt 0 -or
+            ($step.Check -ceq 'Other') -ne ($step.Status -ceq 'Unsupported')) {throw $fail}
+        if ($step.Status -cne 'Imported') {
+            if ($null -ne $step.Data -or $null -ne $step.Level) {throw $fail}
+            continue
+        }
+        $imported++
+        if ($step.Check -ceq 'Log level') {
+            if ($null -ne $step.Data -or $step.Level -isnot [string] -or [array]::IndexOf($levels,$step.Level) -lt 0) {throw $fail}
+            continue
+        }
+        if ($null -ne $step.Level -or -not (Test-VersionField $step.Data InputKind)) {throw $fail}
+        Assert-MdatpProfile $step.Data $TopN $modes[$step.Check] ($step.Check -cne 'RTP JSON')
+        $rows+=$step.Data.RowCount
+        if ($step.Check -ceq 'eBPF') { $rows+=$step.Data.SyscallRowCount }
+        if ($rows -gt 100000) {throw $fail}
+    }
+    if (-not (Test-MeasurementInteger $Data.Imported $imported $imported) -or
+        -not (Test-MeasurementInteger $Data.RowCount $rows $rows)) {throw $fail}
+}
+
 function Assert-MdatpReport($Report) {
     $n=Get-ConfigurationSection $Report 'ReportMetadata.TopN'
     $source=Get-ConfigurationSection $Report SourceInfo
@@ -210,6 +256,11 @@ function Assert-MdatpReport($Report) {
         $source.Sha256 -isnot [string] -or $source.Sha256 -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or
         $source.File -isnot [string] -or $source.File -cnotmatch '\A[^/\x00-\x1f]+\.[A-Za-z]+\z') {throw 'Invalid mdatp source.'}
     $extension=[IO.Path]::GetExtension($source.File).ToLowerInvariant()
+    if ($source.Format -ieq 'MdatpSession') {
+        if ($extension -ne '.html') {throw 'Invalid mdatp session source.'}
+        Assert-MdatpSession (Get-ConfigurationSection $Report Mdatp) $n
+        return
+    }
     if ($extension -notin '.txt','.log','.json') {throw 'Invalid mdatp source format.'}
     Assert-MdatpProfile (Get-ConfigurationSection $Report Mdatp) $n $source.Format ($extension -ne '.json')
 }
