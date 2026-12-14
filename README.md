@@ -84,6 +84,8 @@ For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the li
 
 For saved [Defender Watch history](docs/field-guide.md#reopen-defender-watch-history), use `Import-MsDefenderWatchHistory -DataDirectory C:\DefenderWatchHistory -OutputPath $out`. Review the CPU timeline and the recording windows together, then select an item to see which windows contributed its scan time.
 
+Check whether Defender changed during a recording and [compare the platform, engine and intelligence versions](docs/field-guide.md#check-defender-versions) against a saved release page. Version checks are read-only and can run offline.
+
 ## Capture a real workload
 
 Use an elevated PowerShell session on a Windows machine with Microsoft Defender Antivirus, `New-MpPerformanceRecording` and `Get-MpPerformanceReport` available.  Keep the `dashboard` folder, module and supporting scripts in their original locations.  Run from the repository root and use an access-controlled output directory.

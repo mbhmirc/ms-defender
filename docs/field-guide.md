@@ -411,6 +411,29 @@ Export-MsDefenderWorkbook -ReportPath $a.JsonReport,$b.JsonReport -OutputPath (J
 - With the defaults, **Better** needs a drop of five CPU percentage points, or a drop of 15% relative to the baseline and at least one point. A rise of five points in CPU or RAM takes priority and gives **Worse**. A valid pair within the limits gives **No clear change**. Missing or inconsistent evidence gives **Inconclusive**. Decisions use the measured values before rounding. Each threshold accepts 0.1 to 100.
 - The HTML comparison lets you change thresholds for the current view and restore the saved values. `BenchmarkWindows` in Excel describes each input. `BenchmarkChanges` compares subsequent benchmarks to the first input using the supplied limits. Both sheets are omitted from redacted exports. The original resource summaries include unpaired observations and can differ from the weighted means.
 
+## Check Defender versions
+
+On Windows, new recordings and measured tasks take a reading before the run and another after it. **Defender version observations** separates the antivirus platform, scan engine and security intelligence. The older report key `DefenderEngine` stores the platform. A separate `DefenderCoreEngine` field holds the scan engine. A single status snapshot cannot show stability. Even matching readings can miss an intervening change.
+
+Open **Compare runs** to see changes within either measurement and between the two runs. For a matched version check, both reports must cover their full measurement windows with compatible timestamps, stable versions and real-time protection enabled at both boundaries. A version change, conflicting values or incomplete readings make the timing and host comparisons inconclusive. Two older reports with no recorded component versions retain the earlier rules and a warning that stability is unknown. The workbook sheets `VersionChecks` and `VersionChanges` retain the readings.
+
+### Compare with a published release
+
+Save the original English [Microsoft security intelligence updates page](https://www.microsoft.com/en-us/wdsi/defenderupdates) as UTF-8 HTML in a local directory. Use the same reference for each report to avoid comparing different releases. The reader accepts a single release list in up to 2 MiB of HTML.
+
+```powershell
+$ref = Get-MsDefenderVersionReference -Path .\defenderupdates.html
+Compare-MsDefenderVersion -ReportPath .\report.json -VersionReference $ref
+Export-MsDefenderDashboard -ReportPath .\report.json -OutputPath .\versions.html -VersionReference $ref
+Export-MsDefenderWorkbook -ReportPath .\report.json -OutputPath .\versions.xlsx -VersionReference $ref
+$snapshot = Export-MsDefenderDiagnostics -OutputPath $out -VersionReference $ref
+Compare-MsDefenderVersion -ReportPath $snapshot.JsonReport
+```
+
+As a separate option, `Get-MsDefenderVersionReference -FromMicrosoft` sends one anonymous HTTPS GET to that fixed page. It sends no report, device readings or credentials. The dashboard, workbook and comparison commands never retrieve the reference. An explicit reference takes precedence over an embedded one in that export. The original report stays unchanged.
+
+**Published version comparison** and the `VersionReference` worksheet compare the last covered reading or the single snapshot with each published number. **Older** and **Newer** indicate numeric order only. Missing or conflicting readings show **Unknown**. Release channels and rollout dates can differ. The page supplies no time zone for its release time. The separate read time records when the command read the file or response. The SHA-256 digest identifies those bytes. It cannot authenticate a saved page or an edited report. Redaction omits the version details, and endpoint-only reports remain private.
+
 ## Fleets and additional data
 
 ```powershell
