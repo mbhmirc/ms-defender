@@ -18,7 +18,7 @@ function New-FileIoTrace {
 }
 
 function Write-FileIoReport {
-    param($Trace,[string]$Destination,[int]$TopN,[string]$SourceHost,$Seconds,$Capture,$Reference)
+    param($Trace,[string]$Destination,[int]$TopN,[string]$SourceHost,$Seconds,$Capture,$Reference,$ScanCoverage,[switch]$PrivateOutput)
     $info=[pscustomobject]@{
         Kind='FileIo';SchemaVersion=3;TopN=$TopN;ComputerName=$SourceHost
         GeneratedAt=[datetime]::UtcNow.ToString('u');RecordDuration=$Seconds
@@ -27,6 +27,11 @@ function Write-FileIoReport {
         Summary=$Trace.Summary;Filters=$Trace.Filters.ToArray();Rows=$Trace.Rows;Groups=$Trace.Groups.ToArray()
     }
     if ($Capture) { $section.Capture=$Capture }
+    if ($ScanCoverage) {
+        $section.ScanCoverage=$ScanCoverage
+        $section.Scans=$Trace.Scans
+        $section.Overlap=$Trace.Overlap
+    }
     if ($Reference) {
         $section.Summary.BaselineSource='Local probe'
         $section.Calibration=$Reference.Samples
@@ -34,7 +39,7 @@ function Write-FileIoReport {
     $report=[pscustomobject]@{
         ReportMetadata=$info;PerformanceImpactTable=@();IoTrace=[pscustomobject]$section
     }
-    Save-DefenderReport $report $Destination 'DefenderPerf_FileIO' -Compact
+    Save-DefenderReport $report $Destination 'DefenderPerf_FileIO' -Compact -ValidateFileIo:([bool]$Capture) -PrivateOutput:$PrivateOutput
 }
 
 function Import-MsDefenderFileIo {

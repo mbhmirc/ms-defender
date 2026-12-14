@@ -98,8 +98,11 @@ function Export-MsDefenderWorkbook {
         IoGroups=@('Dimension','Rank','Key','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio','SourceRatio')
         IoOperations=@('Ordinal','Utc','ProcessId','ProcessName','Operation','Path','DurationUs','StatusCode','Status','OffsetTicks','DurationTicks','Directory','Extension')
         IoFilters=@('DriverName','Instances','Altitude','VendorProduct')
-        IoCapture=@('ScopeRoot','ProcessId','DurationSeconds','Limit','FilterStatus','SessionClosed','Eligible','Pairs','TotalTicks','RetainedTicks','Omitted','Pending','CapacityDrops','OpenFiles','ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers')
+        IoCapture=@('ScopeRoot','ProcessId','DurationSeconds','Limit','FilterStatus','SessionClosed','Eligible','Pairs','TotalTicks','RetainedTicks','Omitted','Pending','CapacityDrops','OpenFiles','ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','InvalidNames','StreamRequests','SkippedDirectories','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers')
         IoCalibration=@('Ordinal','CreateUs','ReadUs','WriteUs','DeleteUs')
+        IoScanCoverage=@('Pairs','Omitted','LostEvents','LostBuffers','InvalidTimes','Pending','MissingActivity','OrphanStops','IdConflicts','DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','MatchingScans','OverlappingScans','OverlappingOperations','Intersections','OperationTicks')
+        IoScans=@('FileOrdinal','OffsetTicks','DurationTicks','Operations','OverlapTicks')
+        IoOverlap=@('Ordinal','Scans','OverlapTicks')
         StreamSummary=@('CaptureId','Mode','SourceHash','SnapshotMs','RecordCount','Starts','Stops','Pairs','Retained','Omitted','Pending','OrphanStops','MissingActivity','DuplicateStarts','AmbiguousStops','IdConflicts','InvalidTimes','DroppedStarts','ExpiredStarts','InvalidSchema','LostEvents','LostBuffers','CounterErrors','LateSamples','IsReplay','TotalMs','RetainedMs','SpanMs','BusyMs','OverlapMs','P50Ms','P95Ms','Peak')
         StreamPairs=@('StartUtc','EndUtc','AtMs','RequestId','Activity','Process','Pid','Path','DurationMs','DurationTicks')
         ArchiveIndex=@('SourceFile','Kind','State','Records','Timed','MissingProvider','Groups','Ungrouped','FirstUtc','LastUtc','SpanMs','SourceHash')
@@ -212,6 +215,9 @@ function Export-MsDefenderWorkbook {
             IoFilters { Get-Prop (Get-Prop $Report IoTrace) Filters }
             IoCapture { Get-Prop (Get-Prop $Report IoTrace) Capture }
             IoCalibration { Get-Prop (Get-Prop $Report IoTrace) Calibration }
+            IoScanCoverage { Get-Prop (Get-Prop $Report IoTrace) ScanCoverage }
+            IoScans { Get-Prop (Get-Prop $Report IoTrace) Scans }
+            IoOverlap { Get-Prop (Get-Prop $Report IoTrace) Overlap }
             StreamSummary { Get-Prop $Report TraceStream }
             StreamPairs { Get-Prop (Get-Prop $Report TraceStream) Rows }
             ArchiveIndex { Get-Prop (Get-Prop $bundle Inspection) Sources }

@@ -147,7 +147,7 @@ Open the printed `index.html` path while the command runs. Select an interval or
 In an elevated 64-bit Windows shell, choose an existing working directory. Start the recording and run the workload in another window. Keep the output in a private local folder outside the checkout and OneDrive. Use the directory's exact case.
 
 ```powershell
-$io = Watch-MsDefenderFileIo -ScopeRoot $project -OutputPath $out -DurationSeconds 30 -Calibrate -IncludeFilters
+$io = Watch-MsDefenderFileIo -ScopeRoot $project -OutputPath $out -DurationSeconds 30 -Calibrate -IncludeFilters -IncludeScans
 Export-MsDefenderDashboard -ReportPath $io.JsonReport -Redact -OutputPath (Join-Path $out 'latency.html')
 ```
 
@@ -155,6 +155,14 @@ Export-MsDefenderDashboard -ReportPath $io.JsonReport -Redact -OutputPath (Join-
 - **Timing.** Run for 1 to 300 seconds. `-Limit` retains up to 100,000 recent completions with a second ceiling of 24 Mi characters of paths. Counts and summed ticks cover all pairs. Tables and charts use retained events. Inspect **Capture details** for pending requests, discarded rows, lost events and unsupported records. **Overlapping operations** shows the requests active at the same time. Times use half-open intervals at 100 ns precision. The microsecond tables truncate individual durations for comparison with imported values.
 - **Calibration.** Optional `-Calibrate` measures twenty 4 KiB files in the output folder before recording. Use the same drive as the workload. It times create, write, open-read-close and delete, verifies the bytes and removes its own samples. Each reference value discards one fifth from each tail, rounded down, and takes the integer mean. Inspect the raw samples in the private report, or call `Measure-MsDefenderFileBaseline -Path $out -Iterations 20` separately. Cache effects and all resident filters remain. This is a local reference for a different workload.
 - **Filter inventory.** Optional `-IncludeFilters` reads [Filter Manager's installed list](https://learn.microsoft.com/windows-hardware/drivers/ifs/development-and-testing-tools) using `fltmc filters`. No filter configuration is changed. Missing or unrecognised output is marked unavailable. An installed filter may have had no involvement in a given request.
+
+A [named data stream](https://learn.microsoft.com/windows/win32/fileio/file-streams) remains a distinct path, including the stream label. The reader never opens a path from an event. Capture details count named streams, skipped directory markers and malformed names separately. In a saved comparison, both reports show a warning if a window is incomplete.
+
+With `-IncludeScans`, the file reader starts a second, temporary ETW session. It retains relative scan intervals only for exact file names in the operation window. **Scans on the same files** lists each scan with an offset from the first kept operation. A negative offset means the scan started earlier. Select a scan to see just the requests active at that time. The coverage panel counts all scan pairs across the host separately from same-file intervals.
+
+The overlap calculation counts each instant once within an operation, even under several scans. Separate operations may run concurrently, so adding their covered times does not give elapsed time. The disk, application, cache, filters and scheduler can all contribute to latency. An overlap is evidence of timing only.
+
+**Scan timing margin** tests how sensitive the result is to clock differences. Choose 1, 10, 100 or 1,000 microseconds. The view shortens positive scans by that amount at both ends, then checks the result of extending them instead. **Timing-sensitive operations** lists requests whose overlap status changes. The primary table keeps the recorded values. Different simultaneous ETW sessions can disagree near the edge of a scan.
 
 To review an existing recording, use an [AvProfiler version 1 capture](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/ResultExporter.cs) with raw events in a local directory. The private report contains the operation paths, process names, filter inventory and source digest. The filter text and description are optional. The reader ignores commands in the source.
 

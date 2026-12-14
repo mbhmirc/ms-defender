@@ -1251,6 +1251,13 @@ def insights(page, root):
         io_groups.locator("tbody tr button").first.click()
         expect(ops.locator("tbody tr")).to_have_count(1)
         expect(ops).to_contain_text("15 µs")
+    page.goto((root/"io-variant.html").as_uri())
+    bad=json.loads((root/"io-variant.json").read_text(encoding="utf-8-sig"))
+    changed=bad["IoTrace"]
+    changed["Rows"][3]["Extension"]=".\u00c4"
+    next(g for g in changed["Groups"] if g["Key"]==".\u00e4")["Key"]=".\u00c4"
+    page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid file operation")
     for mode in ("io-native.html","io-native-private.html"):
         page.goto((root/mode).as_uri())
         expect(ops.locator("tbody tr")).to_have_count(5)
@@ -1280,7 +1287,7 @@ def insights(page, root):
     samples=page.get_by_role("table", name="Reference samples", exact=True)
     expect(samples.locator("tbody tr")).to_have_count(11)
     expect(page.get_by_role("table",name="File system filters")).to_contain_text("Driver Name")
-    for field in ("closure","pairs","ticks","duration","offset","time","scope","pid","count","start","probe","mean","filter","hidden","summary","digest","cal","swap"):
+    for field in ("closure","pairs","ticks","duration","offset","time","scope","pid","count","start","probe","mean","filter","hidden","summary","digest","cal","swap","vendor","blank","duplicate"):
         bad=json.loads((root / "io-probe.json").read_text(encoding="utf-8-sig"))
         t=bad["IoTrace"]
         c=t["Capture"]
@@ -1310,6 +1317,12 @@ def insights(page, root):
             t["Summary"]["CreateUs"]+=1
         elif field=="filter":
             c["FilterStatus"]="Unavailable"
+        elif field=="vendor":
+            t["Filters"][1]["VendorProduct"]="invented"
+        elif field=="blank":
+            t["Filters"][0]["DriverName"]=" "
+        elif field=="duplicate":
+            t["Filters"][1]["DriverName"]=t["Filters"][0]["DriverName"].upper()
         elif field=="hidden":
             t["Summary"]["BaselineSource"]="Supplied"
         elif field=="summary":
@@ -1325,6 +1338,96 @@ def insights(page, root):
         expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files(str(root / "io-native.json"))
     expect(page.get_by_role("table",name="Latency comparison")).to_contain_text("Both")
+    for mode in ("io-joint.html","io-joint-private.html"):
+        page.goto((root/mode).as_uri())
+        expect(page.locator("main")).to_contain_text("3 operations during scans")
+        expect(page.locator("main")).to_contain_text("4.7 µs covered")
+        expect(page.locator("main")).to_contain_text("5 intersections")
+        scan_table=page.get_by_role("table", name="Scans on the same files", exact=True)
+        expect(scan_table.locator("tbody tr")).to_have_count(5)
+        page.get_by_label("Scan timing margin").select_option("10")
+        expect(page.locator("main")).to_contain_text("0 remain after trimming")
+        expect(page.locator("main")).to_contain_text("1 additional with extension")
+        page.get_by_role("button", name="Timing-sensitive operations",exact=True).click()
+        expect(ops.locator("tbody tr")).to_have_count(4)
+        page.get_by_label("Scan timing margin").select_option("0")
+        expect(ops.locator("tbody tr")).to_have_count(5)
+        page.get_by_role("button", name="Operations during scans", exact=True).click()
+        expect(ops.locator("tbody tr")).to_have_count(3)
+        page.get_by_role("button", name="All operations").click()
+        scan_table.locator("tbody tr button").first.click()
+        expect(ops.locator("tbody tr")).to_have_count(2)
+        expect(ops).to_contain_text("Write")
+        expect(ops).to_contain_text("Read")
+        page.get_by_role("button", name="All operations").click()
+        page.get_by_role("button", name="Capture details").click()
+        expect(page.locator("dialog")).to_contain_text("Scan stream coverage")
+        if "private" in mode:
+            expect(page.locator("dialog")).not_to_contain_text("Project")
+            expect(scan_table).not_to_contain_text("test.obj")
+        page.keyboard.press("Escape")
+        page.set_viewport_size({"width":390,"height":844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2")
+        page.set_viewport_size({"width":1440,"height":960})
+    page.goto((root / "io-joint.html").as_uri())
+    for key in ("link","row","ordinal","clock","length","negative","links","counts","lost","partial","parent","shape"):
+        bad=json.loads((root / "io-joint.json").read_text(encoding="utf-8-sig"))
+        t=bad["IoTrace"]
+        if key=="link":
+            t["Scans"][0]["FileOrdinal"]=2
+        elif key=="row":
+            t["Scans"][2]["Operations"]+=1
+        elif key=="ordinal":
+            t["Overlap"][1]["Ordinal"]+=1
+        elif key=="clock":
+            t["Scans"][0]["OffsetTicks"]=-9
+        elif key=="length":
+            t["Scans"][2]["DurationTicks"]=0
+        elif key=="negative":
+            t["Scans"][0]["DurationTicks"]=-10
+        elif key=="links":
+            t["Overlap"][0]["OverlapTicks"]+=1
+        elif key=="counts":
+            t["ScanCoverage"]["Intersections"]-=1
+        elif key=="lost":
+            t["ScanCoverage"]["LostEvents"]=-1
+        elif key=="partial":
+            t["ScanCoverage"]["Omitted"]=6
+        elif key=="shape":
+            t["Scans"][0]=None
+        elif key=="parent":
+            del t["ScanCoverage"]
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid file operation")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.goto((root/"io-window.html").as_uri())
+    expect(page.locator("main")).to_contain_text("Baseline coverage")
+    expect(page.locator("main")).to_contain_text("1,000 omitted")
+    page.get_by_label("Active report").select_option("0")
+    expect(page.locator("main")).to_contain_text("Retained operations")
+    expect(page.locator("main")).to_contain_text("Current coverage")
+    for mode in ("limit","total","badName"):
+        bad=json.loads((root / "io-tail.json").read_text(encoding="utf-8-sig"))
+        c=bad["IoTrace"]["Capture"]
+        if mode=="limit":
+            c["Limit"]=6
+        elif mode=="total":
+            c["TotalTicks"]=9007199254740991
+        else:
+            c["InvalidNames"]=-1
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid file operation")
+        expect(page.locator("#run option")).to_have_count(2)
+    page.goto((root/"io-named-streams.html").as_uri())
+    expect(ops.locator("tbody tr")).to_have_count(4)
+    expect(ops).to_contain_text("item.dat:details:$DATA")
+    page.get_by_role("button", name="Capture details").click()
+    expect(page.locator("dialog")).to_contain_text("Data stream operations")
+    page.keyboard.press("Escape")
+    bad=json.loads((root / "io-named-streams.json").read_text(encoding="utf-8-sig"))
+    bad["IoTrace"]["Capture"]["StreamRequests"]=3
+    page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid file operation")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

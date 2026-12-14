@@ -206,13 +206,20 @@ foreach ($case in 'groupCount','clock','outcome','time','driver','type','status'
 $variant=@(New-FileIoRow 'Read' 15 0 ' ' ('D:\sample\alpha.'+[char]0x130)
     New-FileIoRow 'Read' 8 0 '   ' ('D:\sample\beta.A'+[char]0x3a3)
     New-FileIoRow 'Read' 4 0 'WorkerC' ('D:\sample\other.'+[char]0x212a)
+    New-FileIoRow 'Read' 2 0 'WorkerC' ('D:\sample\letter.'+[char]0xc4)
+    New-FileIoRow 'Read' 1 0 'WorkerC' ('D:\sample\script.'+[char]::ConvertFromUtf32(0x104b0))
 )
 $mixedNames.Summary.RawEvents=$variant
-$mixedNames.Summary.TotalLatencyMicroseconds=27
+$mixedNames.Summary.TotalLatencyMicroseconds=30
+$mixedNames.Summary.EventsCaptured=5
 [IO.File]::WriteAllText($file,($mixedNames|ConvertTo-Json -Depth 10 -Compress),$utf8)
 $variantRun=Import-MsDefenderFileIo @options
 [IO.File]::Copy($variantRun.HtmlReport,(Join-Path $OutputRoot 'io-variant.html'),$true)
 Export-MsDefenderDashboard -ReportPath $variantRun.JsonReport -Redact -Force -OutputPath (Join-Path $OutputRoot 'io-variant-private.html')|Out-Null
+[IO.File]::Copy($variantRun.JsonReport,(Join-Path $OutputRoot 'io-variant.json'),$true)
+$exts=([IO.File]::ReadAllText($variantRun.JsonReport)|ConvertFrom-Json).IoTrace.Rows.Extension
+Check-FileIo ($exts[0] -ceq ('.'+[char]0x130) -and $exts[1] -ceq ('.a'+[char]0x3c3) -and $exts[2] -ceq '.k' -and
+    $exts[3] -ceq ('.'+[char]0xe4) -and $exts[4] -ceq ('.'+[char]::ConvertFromUtf32(0x104d8))) 'invariant extension keys agree across editions'
 $aliases=& $module { param($report) ConvertTo-RedactedReport $report @{} 1 } ([IO.File]::ReadAllText($variantRun.JsonReport)|ConvertFrom-Json)
 Check-FileIo ($aliases.IoTrace.Rows[0].ProcessName -and $aliases.IoTrace.Rows[0].ProcessName -cne $aliases.IoTrace.Rows[1].ProcessName) 'distinct whitespace process names remain separate aliases'
 $book=Export-MsDefenderWorkbook -ReportPath $render.JsonReport -OutputPath (Join-Path $folder 'io.xlsx')

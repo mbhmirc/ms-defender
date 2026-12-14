@@ -144,7 +144,7 @@ namespace DefenderEvidence
     public sealed class FileSnapshot
     {
         public long Eligible,Pairs,TotalTicks,Omitted,Pending,CapacityDrops,OpenFiles;
-        public long ReusedRequests,ReusedObjects,InvalidTimes,InvalidSchema,MissingKeys,Unconfirmed,UnknownPids;
+        public long ReusedRequests,ReusedObjects,InvalidTimes,InvalidSchema,InvalidNames,SkippedDirectories,MissingKeys,Unconfirmed,UnknownPids;
         public object[][] Rows;
     }
 
@@ -167,7 +167,7 @@ namespace DefenderEvidence
         }
         readonly Dictionary<ulong,OpenFile> files=new Dictionary<ulong,OpenFile>();
         readonly Dictionary<ulong,Pending> pending=new Dictionary<ulong,Pending>();
-        readonly HashSet<ulong> blocked=new HashSet<ulong>();
+        readonly Dictionary<ulong,long> blocked=new Dictionary<ulong,long>();
         readonly Queue<object[]> completed=new Queue<object[]>();
         internal FileProcessNames NamesAtCapture;
         readonly FileSnapshot stats=new FileSnapshot();
@@ -201,7 +201,7 @@ namespace DefenderEvidence
             devicePrefix=device.TrimEnd('\\')+dosPrefix.Substring(2);
             capacity=limit; pendingLimit=pendingSize; owner=requiredPid;
         }
-        string InScope(string value)
+        internal string InScope(string value)
         {
             if (String.IsNullOrEmpty(value) || value.Length>32768) return null;
             int prefix;
@@ -210,10 +210,7 @@ namespace DefenderEvidence
             else return null;
             if (value.Length<=prefix) return null;
             string tail=value.Substring(prefix);
-            if (tail[0]=='\\' || tail[tail.Length-1]=='\\' || tail.Contains("\\\\") || tail.Contains("/") || tail.Contains(":")) return null;
-            foreach (char c in tail) if (c<32) return null;
-            foreach (var part in tail.Split('\\'))
-                if (part=="." || part==".." || part.EndsWith(" ",StringComparison.Ordinal) || part.EndsWith(".",StringComparison.Ordinal)) return null;
+            if (!FileScopeNames.Valid(tail)) return null;
             return dosPrefix+tail;
         }
         void Forget(ulong id,OpenFile link)
@@ -251,15 +248,30 @@ namespace DefenderEvidence
             {
                 stats.ReusedRequests++;
                 Abandon(irp,prior);
-                blocked.Add(irp);
+                blocked.Add(irp,2);
                 return;
             }
-            if (blocked.Contains(irp)) return;
+            long remaining;
+            if (blocked.TryGetValue(irp,out remaining))
+            {
+                stats.ReusedRequests++;
+                blocked[irp]=remaining+1;
+                return;
+            }
             string path;
             if (code==12)
             {
                 path=InScope(rawName);
-                if (path==null) return;
+                if (path==null)
+                {
+                    if (rawName!=null && (rawName.StartsWith(devicePrefix,StringComparison.Ordinal) ||
+                        rawName.StartsWith(dosPrefix,StringComparison.Ordinal)))
+                    {
+                        if (rawName.EndsWith("\\",StringComparison.Ordinal)) stats.SkippedDirectories++;
+                        else stats.InvalidNames++;
+                    }
+                    return;
+                }
             }
             else
             {
@@ -287,6 +299,14 @@ namespace DefenderEvidence
         public void End(ulong irp,long stamp,uint status)
         {
             if (sealedWindow) throw new InvalidOperationException();
+            // Each ambiguous start needs its own completion before
+            // this identifier can safely be used for a fresh operation.
+            long remaining;
+            if (blocked.TryGetValue(irp,out remaining))
+            {
+                if (remaining==1) blocked.Remove(irp); else blocked[irp]=remaining-1;
+                return;
+            }
             Pending p;
             if (!pending.TryGetValue(irp,out p)) return;
             if (stamp<p.Stamp || stamp>LastFileTime || stamp-p.Stamp>TimeSpan.TicksPerDay)
@@ -403,6 +423,18 @@ namespace DefenderEvidence
             reader=ScanReader.FileController(window);
         }
         public void Start(int seconds) { reader.Start(seconds); }
+        // Keep only paths within the same root. The reporting layer
+        // converts these to references to observed file rows.
+        public object[][] ScopedScans(ScanSnapshot snapshot)
+        {
+            var list=new List<object[]>();
+            foreach (var scan in snapshot.Rows)
+            {
+                string path=window.InScope(scan.Path);
+                if (path!=null) list.Add(new object[]{path,scan.StartFileTime,scan.DurationTicks});
+            }
+            return list.ToArray();
+        }
         public FileSnapshot Complete()
         {
             reader.Stop();

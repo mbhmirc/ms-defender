@@ -5,6 +5,11 @@ function Read-DefenderReport {
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Report not found at $Path" }
     $text = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw -ErrorAction Stop
+    ConvertFrom-DefenderReportJson $text $Path
+}
+
+function ConvertFrom-DefenderReportJson {
+    param([string]$Text,[string]$Path)
     if (-not $text -or $text.TrimStart()[0] -ne '{') { throw "Expected a report object in $Path" }
     # Preserve timestamp spelling and precision on PowerShell editions that
     # otherwise turn incoming ISO strings into local DateTime values.
@@ -94,10 +99,22 @@ function ConvertTo-RedactedFileIo {
     if ($capture) {
         $scope=[ordered]@{SessionClosed=($capture.SessionClosed -is [bool] -and $capture.SessionClosed)}
         foreach ($k in 'DurationSeconds','Limit','Eligible','Pairs','TotalTicks','RetainedTicks','Omitted','Pending','CapacityDrops',
-                'OpenFiles','ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers') {
+                'OpenFiles','ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','InvalidNames','StreamRequests','SkippedDirectories','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers') {
             $scope[$k]=Get-ReportNumber (Get-Prop $capture $k)
         }
         $answer.Capture=[pscustomobject]$scope
+        $matching=Get-Prop $Source ScanCoverage
+        if ($matching) {
+            $counts=[ordered]@{}
+            foreach ($k in 'Pairs','Omitted','LostEvents','LostBuffers','InvalidTimes','Pending','MissingActivity','OrphanStops','IdConflicts',
+                    'DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','MatchingScans','OverlappingScans',
+                    'OverlappingOperations','Intersections','OperationTicks') {
+                $counts[$k]=Get-ReportNumber (Get-Prop $matching $k)
+            }
+            $answer.ScanCoverage=[pscustomobject]$counts
+            $answer.Scans=[DefenderEvidence.FileIoTrace]::NumericScans($Source.Scans)
+            $answer.Overlap=[DefenderEvidence.FileIoTrace]::NumericOverlap($Source.Overlap)
+        }
     }
     [pscustomobject]$answer
 }

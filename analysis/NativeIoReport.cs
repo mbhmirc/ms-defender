@@ -63,7 +63,7 @@ namespace DefenderEvidence
             long pairs=Integer(c,"Pairs",SafeInteger),omitted=Integer(c,"Omitted",SafeInteger);
             long pending=Integer(c,"Pending",32768),capacity=Integer(c,"CapacityDrops",SafeInteger);
             long missing=Integer(c,"MissingKeys",SafeInteger),unknown=Integer(c,"UnknownPids",SafeInteger);
-            foreach (var field in new[]{"ReusedRequests","ReusedObjects","InvalidTimes","InvalidSchema","Unconfirmed"})
+            foreach (var field in new[]{"ReusedRequests","ReusedObjects","InvalidTimes","InvalidSchema","InvalidNames","SkippedDirectories","Unconfirmed"})
                 Integer(c,field,SafeInteger);
             Integer(c,"OpenFiles",32768);
             Integer(c,"LostBuffers",UInt32.MaxValue);
@@ -71,7 +71,8 @@ namespace DefenderEvidence
             if (pairs!=rows.Length+omitted || eligible<pairs+pending+missing+capacity || unknown>pairs ||
                 (rows.Length==0 && pairs!=0) || (pid>0 && unknown!=0)) throw Bad("retention");
             long captured=TicksOf(Utc(summary,"CapturedUtc")),min=Int64.MaxValue,duration=0;
-            int noPid=0;
+            int noPid=0,streams=0;
+            long chars=0,maxTicks=(seconds+15)*TimeSpan.TicksPerSecond;
             foreach (IoRow row in rows) min=Math.Min(min,TicksOf(row.Utc));
             foreach (IoRow row in rows)
             {
@@ -80,17 +81,23 @@ namespace DefenderEvidence
                     row.OffsetTicks.Value!=start-min || row.DurationUs!=ticks/10 || row.Operation=="Other" ||
                     !row.Path.StartsWith(prefix,StringComparison.Ordinal) || (pid!=0 && row.ProcessId!=pid)) throw Bad("scope");
                 string path=row.Path.Substring(3);
-                if (path.IndexOfAny(new[]{'/','*','?',':'})>=0) throw Bad("Path");
-                foreach (string part in path.Split('\\'))
-                    if (part.Length==0 || part.EndsWith(" ",StringComparison.Ordinal) || part.EndsWith(".",StringComparison.Ordinal)) throw Bad("Path");
+                if (!NativeIoNames.Valid(path)) throw Bad("Path");
+                if (path.IndexOf(':')>=0) streams++;
                 if (!row.ProcessId.HasValue)
                 {
                     if (row.ProcessName.Length!=0) throw Bad("ProcessName");
                     noPid++;
                 }
                 duration+=ticks;
+                chars+=row.Path.Length;
             }
+            if (Integer(c,"StreamRequests",rows.Length)!=streams) throw Bad("StreamRequests");
+            // The final eviction is either a capacity eviction or just
+            // crossed the cumulative path budget by at most one path.
+            if (chars>25165824 || (omitted>0 && rows.Length<limit && chars<=25165824-32768))
+                throw Bad("retained paths");
             long total=Integer(c,"TotalTicks",SafeInteger);
+            if (omitted<=SafeInteger/maxTicks && total-duration>omitted*maxTicks) throw Bad("omitted time");
             if (unknown<noPid || unknown>omitted+noPid || total<duration || (omitted==0 && total!=duration) ||
                 Integer(c,"RetainedTicks",SafeInteger)!=duration) throw Bad("duration coverage");
         }

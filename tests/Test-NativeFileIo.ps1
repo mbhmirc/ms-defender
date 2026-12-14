@@ -312,5 +312,145 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $noNames=New-FileIoTrace 100 $null
     $noNames.ReadWindows($view,[datetime]::FromFileTimeUtc($origin-170),$false)
     Check-NativeIo ($noNames.Rows[0].ProcessName -ceq '') 'honor no names even with cached evidence'
+    # Synthetic cross-provider joins. Only a strictly positive intersection
+    # on the very same path counts. Overlapping scans count once per tick.
+    $trace=New-FileIoTrace 100 $null
+    $trace.ReadWindows($snap.Rows,[datetime]::FromFileTimeUtc($origin-170),$false)
+    [object[][]]$scans=@(
+        ,([object[]]@('D:\Project\sub\test.obj',($origin-10),20L))
+        ,([object[]]@('D:\Project\sub\test.obj',($origin+42),8L))
+        ,([object[]]@('D:\Project\sub\test.obj',($origin+65),15L))
+        ,([object[]]@('D:\Project\sub\test.obj',($origin+76),16L))
+        ,([object[]]@('D:\Project\sub\test.obj',($origin+91),0L))
+        ,([object[]]@('D:\Project\sub\Test.obj',($origin+92),50L))
+        ,([object[]]@('D:\Other\test.obj',($origin+90),500L))
+    )
+    $trace.Relate($scans)
+    $coverage=New-FileIoScanCoverage -Trace $trace -Snapshot ([pscustomobject]@{
+        Pairs=7L;Omitted=0L;InvalidTimes=0;Pending=0;MissingActivity=0;OrphanStops=0
+        IdConflicts=0;DuplicateStarts=0;AmbiguousStops=0;DroppedStarts=0;ExpiredStarts=0;InvalidSchema=0
+    }) -LostEvents 0 -LostBuffers 0
+    Check-NativeIo ($coverage.MatchingScans -eq 5 -and $coverage.OverlappingScans -eq 3 -and $coverage.OverlappingOperations -eq 3 -and
+        $coverage.Intersections -eq 5 -and $coverage.OperationTicks -eq 47) 'overlap counts and per-request union across nested intervals'
+    $overlaps=$trace.Overlap
+    Check-NativeIo ($overlaps.Length -eq 3 -and $overlaps[0].Ordinal -eq 1 -and $overlaps[0].OverlapTicks -eq 10 -and
+        $overlaps[1].Ordinal -eq 2 -and $overlaps[1].Scans -eq 2 -and $overlaps[1].OverlapTicks -eq 10 -and
+        $overlaps[2].Scans -eq 2 -and $overlaps[2].OverlapTicks -eq 27) 'operations use exact ticks and a same-path union'
+    $scanRows=$trace.Scans
+    Check-NativeIo ($scanRows.Length -eq 5 -and $scanRows[0].OffsetTicks -eq -10 -and $scanRows[1].Operations -eq 0 -and
+        $scanRows[2].Operations -eq 2 -and $scanRows[2].OverlapTicks -eq 15 -and $scanRows[3].OverlapTicks -eq 16 -and
+        $scanRows[3].FileOrdinal -eq 1 -and $scanRows[4].Operations -eq 0) 'link a scan to the first retained file row and count simultaneous operations once'
+    $fromSnap.FilterStatus='Not collected'
+    $saved=Write-FileIoReport $trace $Folder 100 'Example' 10 $fromSnap $null $coverage
+    $joined=Read-DefenderReport $saved.JsonReport
+    $anonymous=ConvertTo-RedactedReport $joined @{} 1
+    Check-NativeIo ($anonymous.IoTrace.Overlap.Length -eq 3 -and $anonymous.IoTrace.Scans.Length -eq 5 -and
+        $anonymous.IoTrace.ScanCoverage.OperationTicks -eq 47 -and ($anonymous|ConvertTo-Json -Depth 20) -notmatch 'test\.obj|Project|4900|2026-03|C0000001|ProcessId|ScopeRoot|HarddiskVolume|Utc|SourceHash') 'only numeric relative scan evidence retained'
+    [IO.File]::Copy($saved.HtmlReport,(Join-Path $Out 'io-joint.html'),$true)
+    [IO.File]::Copy($saved.JsonReport,(Join-Path $Out 'io-joint.json'),$true)
+    Export-MsDefenderDashboard -ReportPath $saved.JsonReport -Redact -Force -OutputPath (Join-Path $Out 'io-joint-private.html') |Out-Null
+    foreach ($badKey in 'pairs','overlap','ticks','ordinal','file','unknown','negative','offset','link','count','summary','missing','end','extreme') {
+        $bad=[IO.File]::ReadAllText($saved.JsonReport)|ConvertFrom-Json
+        $q=$bad.IoTrace
+        switch ($badKey) {
+            pairs {$q.ScanCoverage.Pairs=3}
+            overlap {$q.ScanCoverage.OperationTicks++}
+            ticks {$q.Overlap[0].OverlapTicks++}
+            ordinal {$q.Scans[0].FileOrdinal=2}
+            file {$q.Scans[0].FileOrdinal=0}
+            unknown {$q.ScanCoverage.LostBuffers=-1}
+            negative {$q.Scans[1].DurationTicks=-1}
+            offset {$q.Scans[0].OffsetTicks=0}
+            link {$q.Overlap[1].Ordinal=3}
+            count {$q.Scans[0].Operations=0}
+            summary {$q.ScanCoverage=$null}
+            missing {$q.Overlap=@()}
+            end {$q.Scans[0].DurationTicks=10}
+            extreme {$q.Scans[1].OffsetTicks=-865000000000L}
+        }
+        $copy=Join-Path $Folder "bad-link-$badKey.json"
+        [IO.File]::WriteAllText($copy,($bad|ConvertTo-Json -Depth 20 -Compress))
+        $failed=$false
+        try { $null=Read-DefenderReport $copy } catch { $failed=$true }
+        Check-NativeIo $failed "reject inconsistent join $badKey"
+    }
+    $namesOnly=New-Window
+    foreach ($part in 'bad?.tmp','bad*.tmp','invalid:drive:bad','tail.','tail ','child\..\outside.bin') {
+        $namesOnly.Begin(12,75,517,77,$origin,('D:\Project\'+$part))
+        $namesOnly.End(75,($origin+30),3221225473)
+    }
+    $rejected=$namesOnly.Finish()
+    Check-NativeIo ($rejected.InvalidNames -eq 6 -and $rejected.Pairs -eq 0) 'do not emit paths that cannot survive a saved review'
+    $full=Join-Path $Folder 'full-window.json'
+    $tail=Join-Path $Out 'io-tail.json'
+    $windowData=$raw|ConvertFrom-Json
+    $cap=$windowData.IoTrace.Capture
+    $cap.Limit=5
+    [IO.File]::WriteAllText($full,($windowData|ConvertTo-Json -Depth 20 -Compress))
+    $cap.Pairs=1005
+    $cap.Eligible=1005
+    $cap.Omitted=1000
+    $cap.TotalTicks=1132
+    [IO.File]::WriteAllText($tail,($windowData|ConvertTo-Json -Depth 20 -Compress))
+    Export-MsDefenderDashboard -ReportPath $tail,$full -Force -OutputPath (Join-Path $Out 'io-window.html')|Out-Null
+    Check-NativeIo ((Read-DefenderReport $tail).IoTrace.Capture.Omitted -eq 1000) 'valid tail at row limit'
+    foreach ($mode in 'shortTail','impossibleTicks','counter') {
+        $broken=[IO.File]::ReadAllText($tail)|ConvertFrom-Json
+        $cap=$broken.IoTrace.Capture
+        if ($mode -eq 'shortTail') { $cap.Limit=100 }
+        if ($mode -eq 'impossibleTicks') { $cap.TotalTicks=9007199254740991L }
+        if ($mode -eq 'counter') { $cap.InvalidNames=-1 }
+        $dest=Join-Path $Folder "bad-retained-$mode.json"
+        [IO.File]::WriteAllText($dest,($broken|ConvertTo-Json -Depth 20 -Compress))
+        $blocked=$false
+        try { $null=Read-DefenderReport $dest } catch { $blocked=$true }
+        Check-NativeIo $blocked "reject $mode"
+    }
+    $reuse=New-Window 8 3
+    $reuse.Begin(12,111,1,1,$origin,$path)
+    $reuse.Begin(12,111,2,1,($origin+1),$path)
+    $reuse.End(111,($origin+2),0)
+    $reuse.Begin(12,111,3,1,($origin+3),$path)
+    $reuse.End(111,($origin+4),0)
+    $reuse.End(111,($origin+5),0)
+    $reuse.Begin(12,111,4,1,($origin+6),$path)
+    $reuse.End(111,($origin+8),0)
+    $r=$reuse.Finish()
+    Check-NativeIo ($r.Pairs -eq 1 -and $r.Rows[0][0] -eq $origin+6 -and $r.Rows[0][4] -eq 2) 'free a reused request only after every ambiguous end'
+    foreach ($case in 'duplicate','product','empty') {
+        $test=[IO.File]::ReadAllText($withProbe.JsonReport)|ConvertFrom-Json
+        $f=$test.IoTrace.Filters
+        switch ($case) {
+            duplicate { $f[1].DriverName=$f[0].DriverName.ToUpperInvariant() }
+            product { $f[1].VendorProduct='Inferred vendor' }
+            empty { $f[0].DriverName=' ' }
+        }
+        $dest=Join-Path $Folder "bad-inventory-$case.json"
+        [IO.File]::WriteAllText($dest,($test|ConvertTo-Json -Depth 20 -Compress))
+        $blocked=$false
+        try { $null=Read-DefenderReport $dest } catch { $blocked=$true }
+        Check-NativeIo $blocked "strict native inventory $case"
+    }
+    $invalid=[IO.Directory]::CreateDirectory((Join-Path $Folder 'invalid-save')).FullName
+    $fromSnap.Pairs++
+    $failed=$false
+    try { Write-FileIoReport $summary $invalid 100 'Example' 10 $fromSnap |Out-Null } catch { $failed=$true }
+    Check-NativeIo ($failed -and @(Get-ChildItem -LiteralPath $invalid -Force).Count -eq 0) 'validate a native report before publishing JSON or HTML'
+    $namesOnly=New-Window
+    foreach ($part in 'item.dat:notes','item.dat:details:$DATA','item.dat::$DATA','child\same.obj:review:$DATA',
+            'folder\','bad:label\else.txt','a:notes:$INDEX','b:one:two:three','.:x:$DATA','one:..:$DATA','two:') {
+        $namesOnly.Begin(12,75,517,77,$origin,('D:\Project\'+$part))
+        $namesOnly.End(75,($origin+30),3221225473)
+    }
+    $streams=$namesOnly.Finish()
+    Check-NativeIo ($streams.Pairs -eq 4 -and $streams.InvalidNames -eq 6 -and $streams.SkippedDirectories -eq 1) 'distinguish named data streams, directory markers and malformed names'
+    $record=New-FileIoTrace 100 $null
+    $record.ReadWindows($streams.Rows,[datetime]::FromFileTimeUtc($origin-170),$false)
+    $coverage=New-FileIoCapture $streams 'D:\Project' 0 10 100 0 0 'Not collected'
+    $streamOut=Write-FileIoReport $record $Folder 100 'Example' 10 $coverage
+    $streamReport=Read-DefenderReport $streamOut.JsonReport
+    Check-NativeIo ($streamReport.IoTrace.Capture.StreamRequests -eq 4 -and $streamReport.IoTrace.Rows[1].Path -ceq 'D:\Project\item.dat:details:$DATA') 'keep stream labels as exact text'
+    [IO.File]::Copy($streamOut.HtmlReport,(Join-Path $Out 'io-named-streams.html'),$true)
+    [IO.File]::Copy($streamOut.JsonReport,(Join-Path $Out 'io-named-streams.json'),$true)
     Write-Host "[PASS] $($checks.Count) file operation pairing and scope checks."
 } $dir $OutputRoot

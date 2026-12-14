@@ -189,6 +189,7 @@ namespace DefenderEvidence
             }
             trace.Finish(null);
             if (native) ValidateCapture(io,metadata,sum,trace.Rows,filters.Length);
+            trace.ValidateRelated(io,native);
             var s=trace.Summary;
             ValidateStats(sum,s);
             if (Integer(sum,"Retained",100000)!=s.Retained || Integer(sum,"MissingPaths",100000)!=s.MissingPaths ||
@@ -216,11 +217,13 @@ namespace DefenderEvidence
                     Integer(entry,"Rank",top)!=g.Rank || Real(entry,"SourceRatio",true).HasValue!=(g.Rank<=supplied[g.Dimension]))
                     throw Bad("group identity");
             }
+            var drivers=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (object v in filters)
             {
                 var filter=Obj(v);
-                Str(filter,"DriverName",256,false);
-                Str(filter,"VendorProduct",512,false);
+                string driver=Str(filter,"DriverName",256,false);
+                string vendor=Str(filter,"VendorProduct",512,false);
+                if (native && (driver.Length==0 || driver.Trim()!=driver || vendor.Length!=0 || !drivers.Add(driver))) throw Bad("filter inventory");
                 Integer(filter,"Instances",Int32.MaxValue);
                 if (Real(filter,"Altitude",false)>1000000000) throw Bad("Altitude");
             }

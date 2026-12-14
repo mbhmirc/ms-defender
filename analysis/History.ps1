@@ -22,13 +22,17 @@ function New-ResourceReport {
 }
 
 function Save-DefenderReport {
-    param($Report,[string]$Directory,[string]$Prefix='DefenderPerf',[switch]$Compact)
+    param($Report,[string]$Directory,[string]$Prefix='DefenderPerf',[switch]$Compact,[switch]$ValidateFileIo,[switch]$PrivateOutput)
     $ErrorActionPreference='Stop'
     $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))
     $id = (Get-Date -Format 'yyyyMMdd_HHmmss_fff') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8)
     $json = Join-Path $folder.FullName "$($Prefix)_$id.json"
     $html = [IO.Path]::ChangeExtension($json,'html')
-    ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact | Out-File -LiteralPath $json -NoClobber -Encoding utf8
+    $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact
+    if ($ValidateFileIo) { $null=ConvertFrom-DefenderReportJson $document 'captured file operations' }
+    if ($PrivateOutput) { $null=Resolve-ValidationOutput $folder.FullName $script:RepositoryRoot }
+    $document | Out-File -LiteralPath $json -NoClobber -Encoding utf8
+    if ($PrivateOutput) { $null=Resolve-ValidationOutput $folder.FullName $script:RepositoryRoot }
     Write-DefenderDashboard -Reports @($Report) -OutputPath $html | Out-Null
     [pscustomobject]@{ JsonReport=$json; HtmlReport=$html }
 }

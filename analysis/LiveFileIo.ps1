@@ -1,16 +1,35 @@
 function New-FileIoCapture {
     param($Window,[string]$ScopeRoot,[int]$ProcessId,[int]$Seconds,[int]$Limit,[uint32]$LostEvents,[uint32]$LostBuffers,[string]$FilterStatus)
     $ticks=0L
-    foreach ($row in $Window.Rows) { $ticks+=[long]$row[4] }
+    $streams=0
+    foreach ($row in $Window.Rows) {
+        $ticks+=[long]$row[4]
+        if ($row[2].IndexOf(':',2) -ge 0) { $streams++ }
+    }
     $values=[ordered]@{
         ScopeRoot=$ScopeRoot;ProcessId=$ProcessId;DurationSeconds=$Seconds;Limit=$Limit;FilterStatus=$FilterStatus
+        StreamRequests=$streams;SkippedDirectories=$Window.SkippedDirectories
         SessionClosed=$true;LostEvents=$LostEvents;LostBuffers=$LostBuffers;RetainedTicks=$ticks
     }
     foreach ($key in 'Eligible','Pairs','TotalTicks','Omitted','Pending','CapacityDrops','OpenFiles','ReusedRequests','ReusedObjects',
-            'InvalidTimes','InvalidSchema','MissingKeys','Unconfirmed','UnknownPids') {
+            'InvalidTimes','InvalidSchema','InvalidNames','MissingKeys','Unconfirmed','UnknownPids') {
         $values[$key]=$Window.$key
     }
     [pscustomobject]$values
+}
+
+function New-FileIoScanCoverage {
+    param($Trace,$Snapshot,[uint32]$LostEvents,[uint32]$LostBuffers)
+    $info=[ordered]@{
+        LostEvents=$LostEvents;LostBuffers=$LostBuffers;MatchingScans=$Trace.Scans.Length
+        OverlappingScans=$Trace.OverlappingScans;OverlappingOperations=$Trace.Overlap.Length
+        Intersections=$Trace.Intersections;OperationTicks=$Trace.OperationTicks
+    }
+    foreach ($key in 'Pairs','Omitted','InvalidTimes','Pending','MissingActivity','OrphanStops','IdConflicts','DuplicateStarts',
+            'AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema') {
+        $info[$key]=$Snapshot.$key
+    }
+    [pscustomobject]$info
 }
 
 function ConvertFrom-FileIoFilter {
@@ -94,6 +113,10 @@ function Watch-MsDefenderFileIo {
     .PARAMETER Calibrate
         Before collection, measure a temporary 4 KiB reference workload at
         OutputPath on the same drive, keeping raw timing samples in the report.
+    .PARAMETER IncludeScans
+        Run a separate short-lived engine session. Link observed scan requests
+        by exact path and 100 ns time intersection. Save only matched relative
+        scan times and aggregate coverage. This cannot prove a cause of delay.
     .PARAMETER IncludeFilters
         Record a read-only list of file system filters if available. A listed
         filter is not evidence that it participated in any given request.
@@ -113,6 +136,7 @@ function Watch-MsDefenderFileIo {
         [Parameter(Mandatory,ParameterSetName='Probe')][switch]$Calibrate,
         [Parameter(ParameterSetName='Probe')][ValidateRange(3,100)][int]$Iterations=20,
         [switch]$IncludeFilters,
+        [switch]$IncludeScans,
         [switch]$NoProcessNames
     )
     $ErrorActionPreference='Stop'
@@ -139,22 +163,43 @@ function Watch-MsDefenderFileIo {
     Initialize-ScanReader
     $null=[IO.Directory]::CreateDirectory($output)
     $reader=[DefenderEvidence.FileSession]::new($scope,$Limit,$ProcessId,(-not $NoProcessNames))
+    $scanner=$null
     try {
+        if ($IncludeScans) {
+            $scanner=[DefenderEvidence.ScanReader]::new(100000)
+            $scanner.Start(($DurationSeconds+10))
+        }
         $utc=[datetime]::UtcNow
         $reader.Start($DurationSeconds)
         $watch=[Diagnostics.Stopwatch]::StartNew()
         while ($reader.Active -and $watch.ElapsedMilliseconds -lt ($DurationSeconds*1000)) {
             if ($reader.Finished) {throw 'The file event session ended early.'}
+            if ($scanner -and ($scanner.Finished -or -not $scanner.Active)) { throw 'The scan session ended early.' }
             Start-Sleep -Milliseconds 50
         }
         $window=$reader.Complete()
         $capture=New-FileIoCapture $window $scope $ProcessId $DurationSeconds $Limit $reader.LostEvents $reader.LostBuffers $inventory
-    } finally { $reader.Dispose() }
+        $coverage=$null
+        if ($scanner) {
+            $scanner.Stop()
+            if ($scanner.Active -or $scanner.StopStatus -ne 0 -or -not $scanner.Finished) {throw 'Incomplete scan capture.'}
+            $snapshot=$scanner.Snapshot(100000)
+            $inputs=$reader.ScopedScans($snapshot)
+        }
+    } finally {
+        try { $reader.Dispose() }
+        finally { if ($scanner) { $scanner.Dispose() } }
+    }
     $trace.ReadWindows($window.Rows,$utc,(-not $NoProcessNames))
-    $result=Write-FileIoReport $trace $output $TopN ([Environment]::MachineName) $DurationSeconds $capture $reference
+    if ($scanner) {
+        $trace.Relate($inputs)
+        $coverage=New-FileIoScanCoverage $trace $snapshot $scanner.LostEvents $scanner.LostBuffers
+    }
+    $output=Resolve-ValidationOutput $output $script:RepositoryRoot
+    $result=Write-FileIoReport $trace $output $TopN ([Environment]::MachineName) $DurationSeconds $capture $reference $coverage -PrivateOutput
     [pscustomobject]@{
         JsonReport=$result.JsonReport;HtmlReport=$result.HtmlReport;Retained=$trace.Rows.Length;Pairs=$capture.Pairs
         Omitted=$capture.Omitted;Pending=$capture.Pending;LostEvents=$capture.LostEvents;LostBuffers=$capture.LostBuffers
-        SessionClosed=$capture.SessionClosed;SchemaErrors=$capture.InvalidSchema;FilterStatus=$inventory
+        SessionClosed=$capture.SessionClosed;SchemaErrors=$capture.InvalidSchema;FilterStatus=$inventory;ScanCoverage=$coverage
     }
 }

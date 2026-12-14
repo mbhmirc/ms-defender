@@ -325,11 +325,64 @@ namespace DefenderEvidence
             int size=Math.Max(root,slash);
             return size==0?input:path.Substring(0,size);
         }
+        // .NET Framework on Windows leaves some case pairs unchanged.
+        // Match the invariant single-code-point mapping of the .NET reader
+        // used by the source exporter. The delta contains just 419 letters.
+        // Each entry is {first, last, step, distance to lowercase}.
+        static readonly Dictionary<int,int> LegacyPairs=BuildLegacyPairs();
+        static Dictionary<int,int> BuildLegacyPairs()
+        {
+            if ("\u212a".ToLowerInvariant()=="k") return null;
+            int[,] ranges={
+                {0x1c5,0x1c5,1,1}, {0x1c8,0x1c8,1,1}, {0x1cb,0x1cb,1,1},
+                {0x1f2,0x1f2,1,1}, {0x37f,0x37f,1,116}, {0x3f4,0x3f4,1,-60},
+                {0x524,0x52e,2,1}, {0x10c7,0x10c7,1,7264}, {0x10cd,0x10cd,1,7264},
+                {0x13a0,0x13ef,1,38864}, {0x13f0,0x13f5,1,8}, {0x1c90,0x1cba,1,-3008},
+                {0x1cbd,0x1cbf,1,-3008}, {0x1e9e,0x1e9e,1,-7615}, {0x2126,0x2126,1,-7517},
+                {0x212a,0x212a,1,-8383}, {0x212b,0x212b,1,-8262}, {0x2c2f,0x2c2f,1,48},
+                {0x2c70,0x2c70,1,-10782}, {0x2c7e,0x2c7f,1,-10815}, {0x2ceb,0x2ced,2,1},
+                {0x2cf2,0x2cf2,1,1}, {0xa660,0xa660,1,1}, {0xa698,0xa69a,2,1},
+                {0xa78d,0xa78d,1,-42280}, {0xa790,0xa792,2,1}, {0xa796,0xa7a8,2,1},
+                {0xa7aa,0xa7aa,1,-42308}, {0xa7ab,0xa7ab,1,-42319}, {0xa7ac,0xa7ac,1,-42315},
+                {0xa7ad,0xa7ad,1,-42305}, {0xa7ae,0xa7ae,1,-42308}, {0xa7b0,0xa7b0,1,-42258},
+                {0xa7b1,0xa7b1,1,-42282}, {0xa7b2,0xa7b2,1,-42261}, {0xa7b3,0xa7b3,1,928},
+                {0xa7b4,0xa7c2,2,1}, {0xa7c4,0xa7c4,1,-48}, {0xa7c5,0xa7c5,1,-42307},
+                {0xa7c6,0xa7c6,1,-35384}, {0xa7c7,0xa7c9,2,1}, {0xa7d0,0xa7d0,1,1},
+                {0xa7d6,0xa7d8,2,1}, {0xa7f5,0xa7f5,1,1}, {0x104b0,0x104d3,1,40},
+                {0x10570,0x1057a,1,39}, {0x1057c,0x1058a,1,39}, {0x1058c,0x10592,1,39},
+                {0x10594,0x10595,1,39}, {0x10c80,0x10cb2,1,64}, {0x118a0,0x118bf,1,32},
+                {0x16e40,0x16e5f,1,32}, {0x1e900,0x1e921,1,34},
+            };
+            var map=new Dictionary<int,int>();
+            for (int i=0;i<ranges.GetLength(0);i++)
+                for (int c=ranges[i,0];c<=ranges[i,1];c+=ranges[i,2])
+                    map.Add(c,c+ranges[i,3]);
+            return map;
+        }
+        static string FoldSuffix(string value)
+        {
+            string folded=value.ToLowerInvariant();
+            if (LegacyPairs==null) return folded;
+            char[] chars=null;
+            for (int i=0;i<folded.Length;i++)
+            {
+                if (folded[i]<128) continue;
+                int scalar=Char.ConvertToUtf32(folded,i),mapped;
+                if (LegacyPairs.TryGetValue(scalar,out mapped))
+                {
+                    if (chars==null) chars=folded.ToCharArray();
+                    string s=Char.ConvertFromUtf32(mapped);
+                    s.CopyTo(0,chars,i,s.Length);
+                }
+                if (scalar>65535) i++;
+            }
+            return chars==null?folded:new string(chars);
+        }
         static string ExtensionKey(string path)
         {
             int slash=Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/'));
             int dot=path.LastIndexOf('.');
-            return dot<=slash || dot+1>=path.Length ? "(no extension)" : path.Substring(dot).ToLowerInvariant();
+            return dot<=slash || dot+1>=path.Length ? "(no extension)" : FoldSuffix(path.Substring(dot));
         }
         static string GroupKey(IoRow e,string dimension)
         {
