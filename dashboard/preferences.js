@@ -201,7 +201,11 @@
         for(const k of ['Version','PriorVersion','Platform'])insist(e[k]===null||matches(e[k],/^(?:[0-9]{1,9}\.){3}[0-9]{1,9}$/));
         const cursor=BigInt(e.RecordId),time=BigInt(e.Ticks),inside=time>=lo&&time<hi;
         insist(cursor>prior);prior=cursor;
-        if(system)insist(inside&&['KB2267602','KB4052623','KB5007651'].includes(e.Update)&&e.PriorVersion===null&&e.Platform===null);
+        if(system) {
+          insist(inside&&['KB2267602','KB4052623','KB5007651'].includes(e.Update)&&e.PriorVersion===null&&e.Platform===null);
+          const family={KB2267602:'1.',KB4052623:'4.18.',KB5007651:'10.0.'};
+          if(e.Version!==null)insist(e.Version.startsWith(family[e.Update])&&e.Version.split('.').some(p=>Number(p)>255));
+        }
         else insist(cursor<=b&&(!typed||cursor!==b||e.Ticks===y.MarkerTicks)&&e.Update===null&&
           ([2000,2002].includes(e.Id)||e.Version===null&&e.PriorVersion===null));
         const row={From:w.From,To:w.To,WhenUtc:atTick(time),Channel:channel,Coverage:w.State,Event:labels[e.Id],

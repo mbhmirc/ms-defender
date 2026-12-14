@@ -30,6 +30,7 @@ namespace DefenderEvidence
             {19,"Installation succeeded"},{20,"Installation failed"},{43,"Installation started"}};
         static readonly Regex updateId=new Regex(@"\bKB[0-9]{6,8}\b",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
         static readonly Regex release=new Regex(@"(?<![0-9.])(?:[0-9]{1,9}\.){3}[0-9]{1,9}(?![0-9.])");
+        static readonly Regex context=new Regex(@"\bVersion(?:\s*[:=]\s*|\s+)(?<v>(?:[0-9]{1,9}\.){3}[0-9]{1,9})(?=$|[\s,)])|\(\s*(?<v>(?:[0-9]{1,9}\.){3}[0-9]{1,9})\s*\)",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
         static readonly Regex address=new Regex(@"\A(?:(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?:(Policies)\\)?Microsoft\\Windows Defender\\|(Default)\\)([^\r\n\0]+?)\s*=\s*(.*)\z",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
         static readonly Regex guid=new Regex(@"\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z");
         static readonly Regex flag=new Regex(@"\A(?:0[xX]0{0,7})?([0126])\z");
@@ -44,6 +45,17 @@ namespace DefenderEvidence
         static string Number(string s)
         {
             return s!=null && s.Length<=39 && release.Match(s).Value==s && s.Length>0?s:null;
+        }
+        // An update title can also contain a URL, address or machine name.
+        // Keep only an explicit release for this family. Withhold all values
+        // that could be IPv4 addresses, even if a title says "Version".
+        static bool UpdateVersion(string update,string value)
+        {
+            if (value==null) return true;
+            string prefix=update=="KB2267602"?"1.":update=="KB4052623"?"4.18.":"10.0.";
+            if (!value.StartsWith(prefix,StringComparison.Ordinal)) return false;
+            foreach (string part in value.Split('.')) if (Int32.Parse(part,inv)>255) return true;
+            return false;
         }
         static string Category(string key)
         {
@@ -105,7 +117,8 @@ namespace DefenderEvidence
                 if (ids.Count!=1 || Array.IndexOf(kb,ids[0].Value.ToUpperInvariant())<0) return null;
                 row.Update=ids[0].Value.ToUpperInvariant();
                 var versions=release.Matches(title);
-                row.Version=versions.Count==1?versions[0].Value:null;
+                if (versions.Count==1 && context.Match(title).Groups["v"].Value==versions[0].Value &&
+                    UpdateVersion(row.Update,versions[0].Value)) row.Version=versions[0].Value;
                 return row;
             }
             row.Platform=Number(fields["ProductVersion"] as string);
@@ -140,7 +153,7 @@ namespace DefenderEvidence
             if (Label(system,Id)==null || !Side(BeforeArea,BeforeSource,BeforeName,BeforeCode) ||
                 !Side(AfterArea,AfterSource,AfterName,AfterCode) || Id!=5007 && (BeforeArea!=null || AfterArea!=null)) return false;
             if (Number(Version)!=Version || Number(PriorVersion)!=PriorVersion || Number(Platform)!=Platform) return false;
-            if (system) return Array.IndexOf(kb,Update)>=0 && PriorVersion==null && Platform==null;
+            if (system) return Array.IndexOf(kb,Update)>=0 && PriorVersion==null && Platform==null && UpdateVersion(Update,Version);
             return Update==null && (Id==2000 || Id==2002 || Version==null && PriorVersion==null);
         }
         internal string Relation(FieldMap prior,FieldMap next)

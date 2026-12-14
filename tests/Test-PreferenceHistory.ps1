@@ -258,6 +258,52 @@ $guard=Read-Fixture $legacy[1]
 $guard.When='2026-02-03T12:01:00.0000000'
 Write-Fixture $guard $legacy[1]
 Confirm-Rejected { Compare-MsDefenderPreference -Path $legacy -SourceHost 'Test-PC' -Format PowerShell7Guard -OutputPath $dir } 'explicit time offset'
+function New-HashRegistryFixture($Policy,$Product) {
+    $base=[pscustomobject]@{Policy=$Policy;Product=$Product;Calls=0;Closed=0;Writes=0;Missing=0;Unexpected=0}
+    $base|Add-Member ScriptMethod OpenSubKey {
+        param($Name,$Writable)
+        $this.Calls++
+        if ($Writable -isnot [bool] -or $Writable) { $this.Writes++;throw 'Expected read-only registry handle.' }
+        $entry=switch -Exact ($Name) {
+            'SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine' {$this.Policy}
+            'SOFTWARE\Microsoft\Windows Defender\MpEngine' {$this.Product}
+            default {$this.Unexpected++;throw 'Unexpected branch.'}
+        }
+        if ($null -eq $entry) { $this.Missing++;return }
+        if ($entry -eq 'Denied') { $this.Missing++;throw 'Read failed.' }
+        $key=[pscustomobject]@{Container=$this;Value=$entry}
+        $key|Add-Member ScriptMethod GetValueNames {
+            if ($this.Value -ne 'Other') { 'EnableFileHashComputation' }
+        }
+        $key|Add-Member ScriptMethod GetValueKind {
+            param($Name)
+            if ($Name -cne 'EnableFileHashComputation') { $this.Container.Unexpected++;throw 'Wrong value name.' }
+            if ($this.Value -eq 'String') {return [Microsoft.Win32.RegistryValueKind]::String}
+            [Microsoft.Win32.RegistryValueKind]::DWord
+        }
+        $key|Add-Member ScriptMethod GetValue {
+            param($Name,$Fallback,$Options)
+            if ($Name -cne 'EnableFileHashComputation' -or $null -ne $Fallback -or $Options -ne [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) {
+                $this.Container.Unexpected++;throw 'Unexpected value read.'
+            }
+            if ($this.Value -ne 'Gone') { $this.Value }
+        }
+        $key|Add-Member ScriptMethod Dispose { $this.Container.Closed++ }
+        $key
+    }
+    $base
+}
+$regStates=@(
+    @{Value=$null;State='Absent'},@{Value='Other';State='Absent'},@{Value='String';State='Unsupported'},
+    @{Value='Denied';State='Unavailable'},@{Value='Gone';State='Unavailable'},@{Value=0;State='Disabled'},
+    @{Value=1;State='Enabled'},@{Value=2;State='Unsupported'},@{Value=-1;State='Unsupported'}
+)
+foreach ($p in $regStates) { foreach ($l in $regStates) {
+    $base=New-HashRegistryFixture $p.Value $l.Value
+    $row=& $module { param($registry) Read-DefenderHashSettings $registry } $base
+    Confirm-History ($row.Policy -ceq $p.State -and $row.Product -ceq $l.State -and $base.Closed+$base.Missing -eq 2 -and
+        $base.Calls -eq 2 -and -not $base.Unexpected -and -not $base.Writes) 'read and close the two exact registry controls'
+}}
 foreach ($observed in 'Enabled','Disabled','Unavailable','Not listed') {
     foreach ($policy in 'Enabled','Disabled','Absent','Unsupported','Unavailable') {
         foreach ($product in 'Enabled','Disabled','Absent','Unsupported','Unavailable') {

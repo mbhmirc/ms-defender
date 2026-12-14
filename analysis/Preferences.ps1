@@ -1,12 +1,10 @@
 # Windows preference observations and saved comparisons. Live reads are
 # explicit. Never expand, test or open a preference value.
 . (Join-Path $PSScriptRoot 'PreferenceEvents.ps1')
-function Get-DefenderHashSetting([string]$SubKey) {
-    $base=$null
+function Get-DefenderHashSetting($Base,[string]$SubKey) {
     $key=$null
     try {
-        $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
-        $key=$base.OpenSubKey($SubKey,$false)
+        $key=$Base.OpenSubKey($SubKey,$false)
         $name='EnableFileHashComputation'
         if ($null -eq $key -or $name -notin $key.GetValueNames()) { return 'Absent' }
         if ($key.GetValueKind($name) -ne [Microsoft.Win32.RegistryValueKind]::DWord) { return 'Unsupported' }
@@ -16,17 +14,25 @@ function Get-DefenderHashSetting([string]$SubKey) {
         if ($v -eq 0) { return 'Disabled' }
         return 'Unsupported'
     } catch { return 'Unavailable' }
-    finally {
-        if ($null -ne $key) { $key.Dispose() }
-        if ($null -ne $base) { $base.Dispose() }
+    finally { if ($null -ne $key) { $key.Dispose() } }
+}
+
+function Read-DefenderHashSettings($Base) {
+    [pscustomobject]@{
+        Policy=Get-DefenderHashSetting $Base 'SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine'
+        Product=Get-DefenderHashSetting $Base 'SOFTWARE\Microsoft\Windows Defender\MpEngine'
     }
 }
 
 function Read-DefenderPreferenceSources {
     $status=Get-MpComputerStatus -ErrorAction Stop
     $pref=Get-MpPreference -ErrorAction Stop
-    $policy=Get-DefenderHashSetting 'SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine'
-    $product=Get-DefenderHashSetting 'SOFTWARE\Microsoft\Windows Defender\MpEngine'
+    $base=$null
+    try {
+        $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
+        $hashSettings=Read-DefenderHashSettings $base
+    } catch { $hashSettings=[pscustomobject]@{Policy='Unavailable';Product='Unavailable'} }
+    finally { if ($null -ne $base) { $base.Dispose() } }
     $record=$null
     $marker=$null
     $ticks=$null
@@ -40,7 +46,7 @@ function Read-DefenderPreferenceSources {
     finally { if ($null -ne $record) { $record.Dispose() } }
     [pscustomobject]@{
         ComputerName=[Environment]::MachineName;Status=$status;Properties=@($pref.CimInstanceProperties);MarkerId=$marker;MarkerTicks=$ticks
-        HashPolicy=$policy;HashProduct=$product
+        HashPolicy=$hashSettings.Policy;HashProduct=$hashSettings.Product
     }
 }
 

@@ -123,13 +123,13 @@ function Get-MsDefenderPreferenceEvent {
         if (@($views.Windows |Where-Object State -notin 'Bookmarks matched','Read','IDs only').Count) {
             Write-Warning 'Incomplete event ranges. Use -Coverage to inspect each interval.'
         }
-        if (@($views.Windows |Where-Object State -eq 'IDs only').Count) {
+        if ($report.PreferenceHistory.Identity -ceq 'Supplied') {
             Write-Warning 'Legacy guards do not verify device identity or event bookmark times.'
         }
     }
     $rows=if ($Coverage) { $views.Windows } else { $views.Events }
     foreach ($r in $rows) {
-        if ($Id -and $r.Id -notin $Id) {continue}
+        if ($PSBoundParameters.ContainsKey('Id') -and $r.Id -notin $Id) {continue}
         $row=[ordered]@{}
         foreach ($k in $r.Keys) { $row[$k]=$r[$k] }
         [pscustomobject]$row

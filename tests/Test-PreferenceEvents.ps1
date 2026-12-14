@@ -64,7 +64,7 @@ $updates=@(
     New-EventFixture System 201 43 2 @{updateTitle='private-title KB2267602 (1.444.41.2)'}
     New-EventFixture System 210 19 5 @{updateTitle='Security Intelligence (KB2267602) - Version 1.444.41.2'}
     New-EventFixture System 211 19 9 @{updateTitle='Other product KB1234567 private-title'}
-    New-EventFixture System 213 19 10 @{updateTitle='KB4052623 (4.18.12.0)'}
+    New-EventFixture System 213 19 10 @{updateTitle='KB4052623 (4.18.26012.0)'}
     New-EventFixture System 214 19 320 @{updateTitle='KB4052623 KB2267602'}
     New-EventFixture System 220 20 430 @{updateTitle='KB5007651'}
 )
@@ -112,10 +112,27 @@ Confirm-Timeline ($configuration[2].BeforeArea -ceq 'ASR rule' -and $configurati
 Confirm-Timeline ($configuration[3].BeforeArea -ceq 'Exclusions' -and $null -eq $configuration[3].BeforeCode -and $null -eq $configuration[3].BeforeName) 'exclude arbitrary file names and paths'
 Confirm-Timeline (@($events|Where-Object { $_.Id -eq 2000 -and $_.Version -eq '1.444.41.2' -and $_.PriorVersion -eq '1.444.40.2' }).Count -eq 1) 'intelligence transition'
 Confirm-Timeline (@($events|Where-Object { $_.Id -eq 2014 -and $_.Platform -eq '4.18.12.0' }).Count -eq 1) 'platform record'
-Confirm-Timeline (@($events|Where-Object { $_.Id -eq 19 -and $_.Update -eq 'KB4052623' -and $_.Version -eq '4.18.12.0' }).Count -eq 1) 'known update and version'
+Confirm-Timeline (@($events|Where-Object { $_.Id -eq 19 -and $_.Update -eq 'KB4052623' -and $_.Version -eq '4.18.26012.0' }).Count -eq 1) 'known update and version'
+Confirm-Timeline (@(Get-MsDefenderPreferenceEvent -ReportPath $path -Id 0 -WarningAction SilentlyContinue).Count -eq 0) 'zero ID never selects all events'
 Confirm-Timeline ([IO.File]::ReadAllText($path) -notmatch 'private-|HKLM|KB1234567|Threat Name') 'no raw registry text, threats or titles'
 Copy-Item -LiteralPath $path -Destination (Join-Path $OutputRoot 'preference-events.json') -Force
 Copy-Item -LiteralPath $result.Paths.HtmlReport -Destination (Join-Path $OutputRoot 'preference-events.html') -Force
+$incidental=@(
+    New-EventFixture System 221 19 13 @{updateTitle='KB2267602 from http://10.23.45.67/packages'}
+    New-EventFixture System 222 19 14 @{updateTitle='KB4052623 on node-10.23.45.67'}
+    New-EventFixture System 223 19 15 @{updateTitle='KB2267602 (10.23.45.67)'}
+    New-EventFixture System 224 19 16 @{updateTitle='KB2267602 - Version 1.444.41.2 from 10.23.45.67'}
+    New-EventFixture System 225 19 17 @{updateTitle='KB4052623, version 4.18.10000.25'}
+    New-EventFixture System 226 19 18 @{updateTitle='KB2267602 (1.444.41.2)'}
+    New-EventFixture System 227 19 19 @{updateTitle='KB5007651 (Version 10.0.29000.3)'}
+)
+$filtered=Invoke-EventFixture -System $incidental
+$limited=$filtered.Model.PreferenceHistory.LocalEvents[1].Events
+Confirm-Timeline ($limited.Count -eq 7 -and @($limited[0..3]|Where-Object {$null -ne $_.Version}).Count -eq 0) 'never report a network address or ambiguous tuple as the version'
+Confirm-Timeline ($limited[4].Version -ceq '4.18.10000.25' -and $limited[5].Version -ceq '1.444.41.2' -and $limited[6].Version -ceq '10.0.29000.3') 'recognized release context for each family'
+foreach ($file in $filtered.Paths.JsonReport,$filtered.Paths.HtmlReport) {
+    Confirm-Timeline (-not [IO.File]::ReadAllText($file).Contains('10.23.45.67')) 'no incidental title address'
+}
 $typed=@(foreach($i in 0..1) {
     $rep=[IO.File]::ReadAllText($path) | ConvertFrom-Json
     $h=$rep.PreferenceHistory
@@ -148,7 +165,7 @@ $gap=$partial.Model.PreferenceHistory.LocalEvents[0]
 Confirm-Timeline ($gap.State -ceq 'Discontinuous' -and -not $gap.Events.Count -and $null -eq $gap.Examined) 'missing interior ID'
 $warning=@()
 $remaining=@(Get-MsDefenderPreferenceEvent -ReportPath $partial.Paths.JsonReport -WarningAction SilentlyContinue -WarningVariable +warning)
-Confirm-Timeline ($remaining.Count -eq 4 -and $warning.Count -ge 1) 'incomplete timeline warning'
+Confirm-Timeline ($remaining.Count -eq 4 -and $warning.Count -eq 2 -and ($warning -join ' ') -match 'Legacy guards' -and ($warning -join ' ') -match 'Incomplete') 'incomplete timeline and unverified identity warnings'
 Copy-Item -LiteralPath $partial.Paths.JsonReport -Destination (Join-Path $OutputRoot 'preference-events-gap.json') -Force
 $none=Invoke-EventFixture -Defender @() -System @()
 $emptyWindows=$none.Model.PreferenceHistory.LocalEvents
@@ -184,7 +201,7 @@ foreach ($fault in 'old','span','missing','reverse') {
     $state=@{old='Interval too long';span='Limit reached';missing='Missing bookmark';reverse='Discontinuous'}
     Confirm-Timeline ($skip.Model.PreferenceHistory.LocalEvents[0].State -ceq $state[$fault] -and $skip.Reads.Count -eq [int]($fault -ne 'old')) "no query for $fault"
 }
-foreach ($fault in 'first','count','typed','empty','id','clock','state','text','extra','area','vendor','source','width','version','oversized','order','location','marker','label','array','negative','side','one') {
+foreach ($fault in 'first','count','typed','empty','id','clock','state','text','extra','area','vendor','source','width','version','oversized','order','location','marker','label','array','negative','side','one','network','family') {
     $r=[IO.File]::ReadAllText($path)|ConvertFrom-Json
     $h=$r.PreferenceHistory
     $w=$h.LocalEvents[0];$u=$h.LocalEvents[1]
@@ -198,6 +215,8 @@ foreach ($fault in 'first','count','typed','empty','id','clock','state','text','
         clock { $u.Events[0].Ticks=[string]$base.AddDays(-1).Ticks }
         state { $w.State='Unavailable' }
         text { $u.Events[0].Update='KB7654321' }
+        network { $u.Events[0].Version='10.23.45.67' }
+        family { $u.Events[0].Version='4.18.26012.0' }
         extra { $x|Add-Member NoteProperty Message 'private' }
         area { $x.BeforeArea='Exclusions' }
         vendor { $u.Events[0].Id=5007 }

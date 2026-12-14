@@ -463,6 +463,43 @@ As a separate option, `Get-MsDefenderVersionReference -FromMicrosoft` sends one 
 
 **Published version comparison** and the `VersionReference` worksheet compare the last covered reading or the single snapshot with each published number. **Older** and **Newer** indicate numeric order only. A missing first reading still permits a covered end reading for this comparison. The observation remains incomplete. An absent end, an invalid time window or conflicting values give **Unknown**. Release channels and rollout dates can differ. The page supplies no time zone for its release time. The separate read time records when the command read the file or response. The SHA-256 digest identifies those bytes. It cannot authenticate a saved page or an edited report. Redaction omits the version details, and endpoint-only reports remain private.
 
+## Preference history
+
+Use two local observations to see which Defender preferences appeared, disappeared or changed. The capture reads the local Windows providers and the file hashing values under two registry branches. It does not write settings, start scans or install a watcher.
+
+```powershell
+$local = Join-Path $env:LOCALAPPDATA 'Defender2\observations'
+$before = Export-MsDefenderPreferenceSnapshot -OutputPath $local
+
+# Take another observation after the period you want to examine.
+$after = Export-MsDefenderPreferenceSnapshot -OutputPath $local
+
+$pair = Compare-MsDefenderPreference -Path $before.JsonReport,$after.JsonReport -OutputPath $local -IncludeLocalEvents
+Get-MsDefenderPreferenceChange -ReportPath $pair.JsonReport
+Get-MsDefenderPreferenceChange -ReportPath $pair.JsonReport -Name EnableFileHashComputation -IncludeUnchanged
+Get-MsDefenderPreferenceEvent -ReportPath $pair.JsonReport -Coverage
+Get-MsDefenderPreferenceEvent -ReportPath $pair.JsonReport -Id 5007,5013,19
+Export-MsDefenderWorkbook -ReportPath $pair.JsonReport -OutputPath (Join-Path $local 'observations.xlsx')
+```
+
+Open **Preference history**. Select a name for both observations. The default comparison highlights differences and unsupported fields when present. Reset the filters for the full list. **Observations** gives versions, individual protection flags and separate readings for [file hash computation](https://learn.microsoft.com/windows/client-management/mdm/defender-csp#configurationenablefilehashcomputation). Zero and one mean disabled and enabled respectively. A missing registry value cannot establish the effective setting. A policy branch cannot identify the managing service. The [prompt evidence flag](https://learn.microsoft.com/windows/client-management/mdm/defender-csp#configurationpromptevidencecollection) alone cannot establish entitlement or actual collection.
+
+Give the comparison 2 to 32 individual snapshots from the same computer, oldest first. Each source is limited to 512 KiB and 512 preferences. Field names refer to settings the provider returned. A new platform may expose new names. Null means the provider returned no value. Unsupported values cannot establish equality. The ordered and sorted SHA-256 digests distinguish a list reorder from added or removed entries, including duplicates. A reordering still deserves review when separate lists correspond by position. Source hashes cover the original files including any byte order mark. The report checks internal consistency. It cannot authenticate an imported file or prove there were no intermediate changes.
+
+**Keep every output private.** Boolean readings, the host, protection details, event IDs and fingerprints are sensitive. Small value sets can be guessed. Store files outside source control and synced folders. Redaction is unavailable for preference reports. Never share a workbook, CSV or review derived from this data as anonymous evidence.
+
+### Event coverage
+
+Omit `-IncludeLocalEvents` for a file-only comparison. With it, only the local computer is eligible. Each pair gets two separate readings.
+
+- **Defender** checks the full sequence in the Operational channel, including both bookmarks. New snapshots check both the record number and its UTC timestamp. The timeline includes selected configuration, protection and update records after the earlier bookmark through the later one. Records outside the start-time window stay labelled. A missing record or mismatched bookmark invalidates that range.
+- **Windows Update** checks System events 19, 20 and 43 from WindowsUpdateClient, from one start time up to, but excluding, the next. It keeps only KB2267602, KB4052623 and KB5007651. Ambiguous titles can leave a version blank. This time search has no Operational bookmark guarantee.
+- **Configuration** shows only selected fields from [Defender events](https://learn.microsoft.com/defender-endpoint/troubleshoot-microsoft-defender-antivirus). For 5007, compare the code with the named setting. A one in a setting named Disable refers to that disabling switch. ASR rule codes 0, 1, 2 and 6 represent disabled, block, audit and warn. Raw paths, arbitrary setting text, update titles, threats and event messages are excluded. A pair matching both visible observations cannot establish the actor, cause or every intervening state.
+
+The event reader accepts intervals up to 31 days. Each channel read is capped at 32,768 examined records and 512 retained events. The whole comparison is limited to 65,536 reads and 4,096 retained events. Failed, discontinuous or over-limit ranges have no partial rows. Review the coverage before interpreting an empty result.
+
+For older private guard files containing `When`, `Defender`, `LastRecord` and `PreferenceHashes`, specify `-Format WindowsPowerShellGuard` or `-Format PowerShell7Guard` and `-SourceHost`. Use one host and the same original serializer throughout. The older data cannot prove either, and has no end timestamp, recorded platform version or event bookmark time. A matching record number alone cannot rule out log replacement. The typed snapshot format avoids the different null and time interval encodings in those older files.
+
 ## Windows Firewall rule inventory
 
 Use the optional `-IncludeFirewallRules` switch for the local [active and persistent policy stores](https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallrule?view=windowsserver2025-ps). The active store combines applicable policy. The persistent store contains locally persisted rules. Either may include disabled rules. The query reads the two stores separately. The report records each table's start time in UTC, elapsed milliseconds and read status.

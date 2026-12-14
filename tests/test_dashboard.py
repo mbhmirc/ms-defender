@@ -2322,7 +2322,7 @@ def insights(page, root):
     assert changes[1]["Relation"]=="Differs from observations"
     assert changes[2]["BeforeArea"]=="ASR rule" and changes[2]["BeforeCode"]=="2" and changes[2]["AfterCode"]=="1"
     assert changes[3]["BeforeArea"]=="Exclusions" and not changes[3]["BeforeName"]
-    for fault in ["start","bounds","alias","count","state","timestamp","scope","name","value","negative","update","provider","record","side","version","gap"]:
+    for fault in ["start","bounds","alias","count","state","timestamp","scope","name","value","negative","update","provider","record","side","version","gap","network","family"]:
         pref=json.loads((root / "preference-events.json").read_text(encoding="utf-8-sig"))
         w,u=pref["PreferenceHistory"]["LocalEvents"]
         flag=w["Events"][2]
@@ -2337,6 +2337,8 @@ def insights(page, root):
         if fault=="value":flag["AfterCode"]=2
         if fault=="negative":flag["BeforeCode"]=-1
         if fault=="update":u["Events"][0]["Update"]="KB0000000"
+        if fault=="network":u["Events"][0]["Version"]="10.23.45.67"
+        if fault=="family":u["Events"][0]["Version"]="4.18.26012.0"
         if fault=="provider":u["Events"][0]["Id"]=2014
         if fault=="record":flag["RecordId"]="109"
         if fault=="side":w["Events"][0]["AfterArea"]="Other"
