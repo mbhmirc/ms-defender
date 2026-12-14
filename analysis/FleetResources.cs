@@ -9,7 +9,7 @@ namespace DefenderEvidence
 
     public sealed class WorkerSummary
     {
-        public int Input, Readings, Pairs, Incompatible, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
+        public int Input, Readings, Pairs, Incompatible, GroupConflicts, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
         public string Host, State, Attention, Leader;
         public bool Latest, Assigned;
         public int? Cores, DefenderRank;
@@ -34,7 +34,7 @@ namespace DefenderEvidence
         public long AtMs, CoveredMs;
         public double? HostCpu, DefenderCpu, CpuSharePct, ObserverCpu, UnassignedCpu;
         public double? Defender, Office, Citrix, Browsers, Windows, FSLogix, Other;
-        public bool Paired, HasGroups, HasProcesses;
+        public bool Paired, HasGroups, HasProcesses, CpuConflict;
     }
 
     public sealed class WorkerProfile
@@ -113,6 +113,7 @@ namespace DefenderEvidence
         private sealed class Mean
         {
             internal double Sum;
+            private double lost;
             internal long Ms;
             internal int Count;
             internal void Add(double? value,long ms)
@@ -120,7 +121,10 @@ namespace DefenderEvidence
                 if (!value.HasValue || ms<=0) return;
                 Count++;
                 Ms+=ms;
-                Sum+=value.Value*ms;
+                double next=value.Value*ms-lost;
+                double total=Sum+next;
+                lost=(total-Sum)-next;
+                Sum=total;
             }
             internal double? Value { get { if (Ms==0) return null;return Sum/Ms; } }
             internal bool Covered(long window) { return Count>=3 && Ms*10>=window*7; }
@@ -163,7 +167,7 @@ namespace DefenderEvidence
             internal double? Percent(long window)
             {
                 if (!Part.Covered(window) || !(Total.Sum>0)) return null;
-                return 100*Part.Sum/Total.Sum;
+                return Math.Min(100.0,100*Part.Sum/Total.Sum);
             }
         }
 
@@ -247,7 +251,7 @@ namespace DefenderEvidence
             return rows;
         }
 
-        private static bool Reconcile(Dictionary<string,Observation> groups,Dictionary<string,Observation> families)
+        private static bool Reconcile(Dictionary<string,Observation> groups,Dictionary<string,Observation> families,bool gaps)
         {
             if (groups==null || families==null) return false;
             var sums=new Dictionary<string,Observation>();
@@ -274,7 +278,11 @@ namespace DefenderEvidence
                 Observation total;
                 if (!sums.TryGetValue(group.Category,out total) || total.Count!=group.Count) return false;
                 int n=terms[group.Category];
-                if (!Consistent(group.Cpu,total.Cpu,n) || !Consistent(group.MiB,total.MiB,n) || !Consistent(group.Io,total.Io,n)) return false;
+                // A departed macOS process can make a group duration unknown
+                // without invalidating the identities still present at the end.
+                if (group.Cpu!=null || !gaps)
+                    if (!Consistent(group.Cpu,total.Cpu,n)) return false;
+                if (!Consistent(group.MiB,total.MiB,n) || !Consistent(group.Io,total.Io,n)) return false;
             }
             return true;
         }
@@ -354,28 +362,21 @@ namespace DefenderEvidence
             if (samples.Length>100000 || !(warnAt>0 && warnAt<=100)) return result;
             long period=Int(meta.Get("SampleIntervalSeconds"),1,3600)*1000;
             if (period<=0) return result;
-            bool shared=Object.Equals(meta.Get("Redacted"),true);
+            // The public reader only accepts full inputs. Redaction happens
+            // after measuring, so a client cannot manufacture a shorter window.
+            if (meta.Get("Redacted")!=null && !Object.Equals(meta.Get("Redacted"),false)) return result;
             bool history=String.Equals(meta.Get("Kind") as string,"History",StringComparison.Ordinal);
             long start=Int(meta.Get("RecordingStartUnixMs"),1,LastMs);
             double? seconds=Numeric(meta.Get("RecordDuration"),253402300799);
             int cores=(int)Int(meta.Get("LogicalProcessors"),1,65536);
             if (meta.Get("LogicalProcessors")!=null && cores<1) return result;
-            long end;
-            if (shared || history)
-            {
-                // In history views the oldest sample ends at the recorded
-                // start. Include the period it represents once.
-                long first=Int(new Row(samples[0]).Get("AtMs"),0,LastMs);
-                end=Int(new Row(samples[samples.Length-1]).Get("AtMs"),0,LastMs);
-                if (first<0 || end<first) return result;
-                start=first-period;
-            }
-            else
-            {
-                if (start<1 || !seconds.HasValue || seconds.Value<=0) return result;
-                end=start+(long)Math.Floor(1000*seconds.Value+0.5);
-                if (end>LastMs || end<=start) return result;
-            }
+            if (start<1 || !seconds.HasValue || seconds.Value<=0) return result;
+            long end=start+(long)Math.Floor(1000*seconds.Value+0.5);
+            if (end>LastMs || end<=start) return result;
+            // History records the end of the first observation as its
+            // start. Preserve the declared bounds if an edge went missing.
+            long firstAllowed=history?start:start+1;
+            if (history) start-=period;
             long window=end-start;
             s.DurationMs=window;
             long previous=start,lastPair=start,gap=0;
@@ -398,16 +399,16 @@ namespace DefenderEvidence
                 var point=new Row(sample);
                 if (Object.Equals(point.Get("CounterSource"),"macOS top / ps")!=unix) return result;
                 long at=Int(point.Get("AtMs"),0,LastMs);
-                if (at<0 || at<=previous || at>end) return result;
-                int count=(int)Int(point.Get("Cores"),1,65536);
-                if (!shared && (count<1 || (cores>0 && cores!=count))) return result;
-                if (count>0) cores=count;
+                if (at<firstAllowed || at<=previous || at>end) return result;
                 if ((point.Get("Readings")!=null && Int(point.Get("Readings"),1,1)!=1) ||
                     (point.Get("LastAtMs")!=null && Int(point.Get("LastAtMs"),at,at)!=at))
                 {
                     s.State="Aggregated";
                     return result;
                 }
+                int count=(int)Int(point.Get("Cores"),1,65536);
+                if (count<1 || (cores>0 && cores!=count)) return result;
+                cores=count;
                 long span=Math.Min(period,at-previous);
                 previous=at;
                 if (span*2<period) return result;
@@ -449,28 +450,39 @@ namespace DefenderEvidence
                 }
                 else if (def!=null || mem!=null || throughput!=null) groups=null;
 
-                double? totalRam=null,totalIo=null;
+                double? totalRam=null,totalIo=null,groupHost=null;
+                bool gaps=unix && Int(point.Get("ProcessGaps"),1,10000000)>0;
+                if (gaps) canRank=false;
                 if (groups!=null)
                 {
                     s.GroupFrames++;
                     tick.HasGroups=true;
                     totalRam=totalIo=0;
-                    double? totalCpu=0;
+                    double knownCpu=0;
+                    bool complete=true;
                     foreach (var group in groups.Values)
                     {
-                        totalCpu+=group.Cpu;
+                        if (group.Cpu.HasValue) knownCpu+=group.Cpu.Value;
+                        else complete=false;
                         totalRam+=group.MiB;
                         totalIo+=group.Io;
                         TickGroup(tick,group);
                     }
-                    if (totalCpu!=null && host!=null && totalCpu<=host+0.000501*groups.Count)
+                    // Host and process meters can have different update
+                    // clocks. Never divide conflicting groups by the host.
+                    double allowance=0.000501*groups.Count;
+                    tick.CpuConflict=knownCpu>(host??100.0)+allowance;
+                    if (tick.CpuConflict) s.GroupConflicts++;
+                    if (!complete || tick.CpuConflict) canRank=false;
+                    else if (host!=null)
                     {
-                        tick.UnassignedCpu=Math.Max(0,host.Value-totalCpu.Value);
+                        groupHost=host;
+                        tick.UnassignedCpu=Math.Max(0,host.Value-knownCpu);
                         residual.Add(tick.UnassignedCpu,span);
                     }
                     appMemory.Add(mem,totalRam,span);
                     appIo.Add(throughput,totalIo,span);
-                    Accumulate(allGroups,groups,span,host,totalRam,totalIo);
+                    Accumulate(allGroups,groups,span,groupHost,totalRam,totalIo);
                 }
                 else if (rawGroups!=null) s.InvalidGroups++;
 
@@ -479,13 +491,13 @@ namespace DefenderEvidence
                 if (list!=null) processRows+=list.Length;
                 if (processRows>2000000) { s.State="Limit";return result; }
                 var families=ReadRows(raw,true,unix);
-                if (!Reconcile(groups,families))
+                if (!Reconcile(groups,families,gaps))
                 {
                     if (raw!=null) s.InvalidProcesses++;
                     canRank=false;
                     continue;
                 }
-                Accumulate(allFamilies,families,span,host,totalRam,totalIo);
+                Accumulate(allFamilies,families,span,groupHost,totalRam,totalIo);
                 if (allFamilies.Count>50000) { s.State="Limit";return result; }
                 s.ProcessFrames++;
                 tick.HasProcesses=true;
@@ -510,7 +522,9 @@ namespace DefenderEvidence
             {
                 s.CpuSharePct=busy.Percent(window);
                 if (busy.Part.Sum>0) s.RestPerDefender=(busy.Total.Sum-busy.Part.Sum)/busy.Part.Sum;
-                if (s.CpuSharePct.HasValue && s.Assigned) s.Attention=s.CpuSharePct>=warnAt?"Review":"Within limit";
+                // The dashboard applies the same sub-picopoint allowance
+                // at an inclusive threshold to absorb binary summation error.
+                if (s.CpuSharePct.HasValue && s.Assigned) s.Attention=s.CpuSharePct+1e-13>=warnAt?"Review":"Within limit";
             }
             foreach (var family in allFamilies.Values)
                 if (family.Cpu.Average.Count!=samples.Length) canRank=false;

@@ -59,10 +59,10 @@
         return;
       }
       const rate=s=>!s.Assigned||s.State!=='Measured'||number(s.CpuSharePct)==null?'Insufficient data':
-        s.CpuSharePct>=value?'Review':'Within limit';
+        s.CpuSharePct+1e-13>=value?'Review':'Within limit';
       const count=valid.filter(s=>rate(s)==='Review').length;
-      decision.replaceChildren(el('strong','',fmt(count)+' of '+fmt(valid.length)+' measured hosts at or above '+fmt(value,6)+'%'),
-        hint('The chart and count use the last input for each named host. Changing this limit affects only this view.'));
+      decision.replaceChildren(el('strong','',fmt(count)+' of '+fmt(valid.length)+' eligible hosts at or above '+fmt(value,6)+'%'),
+        hint(fmt(profile.Measured)+' hosts measured. A warning requires a positive busy CPU total. Only the last input for each named host counts. Changing this limit affects only this view.'));
       const rows=workers().map(w=>({...w.Summary,Decision:rate(w.Summary),Warning:value}));
       const columns=[...sourceCols,col('Decision','Decision',v=>tag(v,v==='Review'?'warn':v==='Within limit'?'ok':'info')),
         pctCol('Busy CPU share','CpuSharePct'),pctCol('Host CPU','HostCpu'),pctCol('Defender CPU','DefenderCpu'),
@@ -71,7 +71,7 @@
         pctCol('I/O share','IoSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu')];
       if(!redacted)columns.push(col('Leading family','Leader'),pctCol('Leader CPU','LeaderCpu'),numCol('Defender rank','DefenderRank'));
       columns.push(col('Evidence','State'),pctCol('Time covered','CoveragePct'),numCol('Paired','Pairs'),numCol('Readings','Readings'),
-        numCol('CPU conflicts','Incompatible'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
+        numCol('CPU conflicts','Incompatible'),numCol('Group CPU conflicts','GroupConflicts'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
         numCol('Valid lists','ProcessFrames'),numCol('Rejected lists','InvalidProcesses'),timeCol('Largest gap','LongestGapMs'),
         timeCol('Window','DurationMs'),numCol('Logical processors','Cores'),pctCol('Warning threshold','Warning'));
       replace(scores,grid('Worker capacity',rows,columns,{
@@ -90,7 +90,7 @@
           timeCol('Covered','CoveredMs'),pctCol('Host CPU','HostCpu'),pctCol('Defender CPU','DefenderCpu'),
           pctCol('Busy CPU share','CpuSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu'),
           ...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k+' group',k)),
-          col('CPU evidence',r=>r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.HasGroups?'Present':'Unavailable'),
+          col('CPU evidence',r=>r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
           col('Process totals',r=>r.HasProcesses?'Checked':'Unavailable'));
         replace(detailBox,grid(section,rows,cols,{filters:[['Reading hosts',r=>r.Host]],
           sub:'The recorded values can cover different intervals. A blank indicates missing or incompatible evidence.'}));
@@ -103,7 +103,7 @@
         numCol('Peak instances','InstancesPeak'),pctCol('CPU coverage','CoveragePct'),numCol('Valid CPU','CpuReadings'),numCol('Readings','Readings'));
       replace(detailBox,grid(families?'Process totals by host':'Workload groups by host',rows,cols,{
         filters:[[families?'Process hosts':'Workload hosts',r=>r.Host],['Workload categories',r=>r.Group]],
-        sort:families?5:3,sub:'Time-weighted means use available readings. Process working sets may include shared pages. CPU seconds estimate observed work from sampled rates.',
+        sort:families?5:3,sub:'Time-weighted means use available readings. A conflicting group total cannot contribute to busy CPU share. Working sets can include shared pages. CPU seconds estimate observed work from sampled rates.',
         blank:families?'No complete process evidence. Record with -IncludeProcesses to capture family totals.':'No compatible workload groups were recorded.'
       }));
     }

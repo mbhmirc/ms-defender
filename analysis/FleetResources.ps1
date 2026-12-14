@@ -53,7 +53,8 @@ function Get-DefenderFleetProfile {
         $worker
     })
     $measured=@($last.Values|Where-Object {$_.Summary.State -ceq 'Measured'})
-    $flagged=@($measured|Where-Object {$_.Summary.Attention -ceq 'Review'})
+    $eligible=@($measured|Where-Object {$null -ne $_.Summary.CpuSharePct})
+    $flagged=@($eligible|Where-Object {$_.Summary.Attention -ceq 'Review'})
     $groups=@{}
     foreach ($worker in $measured) {
         foreach ($group in $worker.Groups) {
@@ -72,7 +73,7 @@ function Get-DefenderFleetProfile {
         }
     })
     [pscustomobject]@{
-        Inputs=$Reports.Count;Hosts=$last.Count+$unassigned;Unassigned=$unassigned;Measured=$measured.Count
+        Inputs=$Reports.Count;Hosts=$last.Count+$unassigned;Unassigned=$unassigned;Measured=$measured.Count;Eligible=$eligible.Count
         Review=$flagged.Count;ShareWarningPct=$ShareWarningPct;GroupSummary=$byGroup;Workers=$workers
     }
 }

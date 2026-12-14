@@ -194,6 +194,6 @@ function Invoke-MsDefenderFleet {
     $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html") -FleetProfile $profile
     [pscustomobject]@{
         HtmlReport=$page.FullName;Manifest=$manifest;Received=$reports.Count;Failed=$failed.Count
-        Measured=$profile.Measured;Review=$profile.Review;Workbook=if ($book) { $book.FullName } else { $null }
+        Measured=$profile.Measured;Eligible=$profile.Eligible;Review=$profile.Review;Workbook=if ($book) { $book.FullName } else { $null }
     }
 }

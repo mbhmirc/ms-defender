@@ -132,6 +132,59 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $x.ResourceSamples[4].Groups[0].Cpu=13
     $s=(Read-Capacity $x).Summary
     Assert-FleetValue ($s.InvalidGroups -eq 1 -and $s.ProcessFrames -eq 9 -and $null -eq $s.DefenderRank) 'an incomplete series cannot establish process rank'
+    $x=New-CapacityReport 'History' 10 50 60
+    $x.ReportMetadata.Kind='History'
+    $x.ReportMetadata.RecordingStartUnixMs=$x.ResourceSamples[0].AtMs
+    $x.ReportMetadata.RecordDuration=59
+    $s=(Read-Capacity $x).Summary
+    Assert-FleetValue ($s.State -eq 'Measured' -and $s.DurationMs -eq 60000 -and $s.CoveragePct -eq 100) 'history includes initial period'
+    $original=$x.ResourceSamples
+    foreach($slice in @(0,1,2),@(57,58,59)) {
+        $x.ResourceSamples=$original[$slice]
+        $s=(Read-Capacity $x).Summary
+        Assert-FleetValue ($s.State -eq 'Partial' -and $s.DurationMs -eq 60000 -and $s.CoveragePct -eq 5 -and $null -eq $s.CpuSharePct) 'preserve both original history boundaries'
+    }
+    $x.ResourceSamples=$original
+    $x.ReportMetadata.RecordDuration=30
+    Assert-FleetValue ((Read-Capacity $x).Summary.State -eq 'Invalid') 'history outside declared window'
+    $x=New-CapacityReport 'interval' .15 1 3
+    for ($i=0;$i -lt 3;$i++) { $x.ResourceSamples[$i].AtMs-=$i+1 }
+    $s=(Read-Capacity $x).Summary
+    Assert-FleetValue ($s.Attention -eq 'Review') 'exact inclusive threshold despite binary rounding'
+    $x=New-CapacityReport 'rounding' .14999999 1
+    Assert-FleetValue ((Read-Capacity $x).Summary.Attention -eq 'Within limit') 'nearby measurement below limit'
+    foreach ($extra in 20,60) {
+        $x=New-CapacityReport 'unbalanced' 20 80
+        foreach ($pt in $x.ResourceSamples) {
+            $pt.Groups[1].Cpu=$pt.Processes[2].Cpu=30+$extra/2
+            $pt.Groups[2].Cpu=$pt.Processes[3].Cpu=30+$extra/2
+        }
+        $w=Read-Capacity $x
+        $s=$w.Summary
+        Assert-FleetValue ($s.CpuSharePct -eq 25 -and $s.MemorySharePct -eq 25 -and $s.GroupConflicts -eq 10 -and $null -eq $s.DefenderRank) 'preserve only independently measured counters'
+        Assert-FleetValue (@($w.Groups|Where-Object {$null -ne $_.CpuSharePct -or $null -eq $_.MemorySharePct}).Count -eq 0 -and
+            @($w.Processes|Where-Object {$null -ne $_.CpuSharePct -or $null -eq $_.MiB -or $null -ne $_.Rank}).Count -eq 0) 'withhold impossible CPU shares and ranks'
+        Assert-FleetValue ($w.Timeline[0].CpuConflict -and $null -eq $w.Timeline[0].UnassignedCpu) 'explain clocks separately from missing process data'
+    }
+    $x=New-CapacityReport 'survivors'
+    foreach ($pt in $x.ResourceSamples) {
+        $pt | Add-Member NoteProperty CounterSource 'macOS top / ps'
+        $pt | Add-Member NoteProperty ProcessGaps 1
+        $pt.Groups[1].Group=$pt.Processes[2].Group='Other'
+        $pt.Groups[1].Cpu=$null
+    }
+    $w=Read-Capacity $x
+    $m=$w.Processes|Where-Object Name -eq MsMpEng
+    Assert-FleetValue ($w.Summary.ProcessFrames -eq 10 -and $w.Summary.InvalidProcesses -eq 0 -and $m.Cpu -eq 8 -and $null -eq $m.Rank) 'surviving macOS families remain usable on a documented process gap'
+    Assert-FleetValue ($null -eq ($w.Groups|Where-Object Group -eq Other).Cpu -and $null -eq $w.Summary.DefenderRank) 'departed process makes the group incomplete'
+    $x.ResourceSamples|ForEach-Object {$_.ProcessGaps=0}
+    Assert-FleetValue ((Read-Capacity $x).Summary.InvalidProcesses -eq 10) 'an undocumented dropped sum is inconsistent'
+    $aliasCache=@{}
+    $alias1=Get-ReportAlias $aliasCache Host 'worker01'
+    $alias2=Get-ReportAlias $aliasCache Host ' WORKER01 '
+    Assert-FleetValue ($alias1 -eq $alias2) 'redaction uses the fleet identity'
+    $idle=Get-DefenderFleetProfile @((New-CapacityReport 'idle' 0 0),(New-CapacityReport 'busy' 10 50)) 20
+    Assert-FleetValue ($idle.Measured -eq 2 -and $idle.Eligible -eq 1 -and $idle.Review -eq 1) 'distinguish measured from threshold eligible'
     $x=New-CapacityReport 'uneven' 20 40 4
     $pt=$x.ResourceSamples[0]
     $pt.AtMs-=500
@@ -164,6 +217,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         New-CapacityReport 'Review.office' 24 60
         New-CapacityReport 'Unavailable.unit' 10 30
     )
+    $series[0].ReportMetadata.ComputerName=' West.unit '
     $series[5].ResourceSamples=@()
     $series[4].ReportMetadata.RealTimeProtection=$false
     $series[3].ReportMetadata.RealTimeProtection='false'
