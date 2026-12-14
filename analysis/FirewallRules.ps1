@@ -44,7 +44,8 @@ function Get-DefenderFirewallPolicy {
                                     $parts=[Collections.Generic.List[string]]::new()
                                     foreach ($element in $p.Value) {
                                         $piece=[string]$element
-                                        if ($piece -match '[",]' -or $piece.Length -eq 0) { $piece='"'+$piece.Replace('"','""')+'"' }
+                                        if ([string]::IsNullOrWhiteSpace($piece)) { $parts.Clear();break }
+                                        if ($piece -match '[",]') { $piece='"'+$piece.Replace('"','""')+'"' }
                                         $parts.Add($piece)
                                     }
                                     $value=$parts -join ', '

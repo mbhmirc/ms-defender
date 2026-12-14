@@ -42,7 +42,8 @@ $sample=& (Get-Module MSDefender) {
                     RemotePort=if ($id -eq 'idB' -and $live) { '53' } else { 'Any' }
                     Program=if ($id -eq 'idA') { 'C:\Apps\sample.exe' } else { 'Any' }
                     Package=$null;IcmpType='Any';DynamicTarget='Any'
-                    LocalAddress='Any';RemoteAddress=if ($live -or $id -ne 'idG') { '192.0.2.0/24' } else { $null }
+                    LocalAddress=if (-not $live -and $id -eq 'idG') { ,@('Any',' ') } else { 'Any' }
+                    RemoteAddress=if ($live -or $id -ne 'idG') { '192.0.2.0/24' } else { ,@('') }
                     Service='Any';InterfaceType='Any';InterfaceAlias=if ($id -ne 'idA') { 'Any' } elseif ($live) { @('Wi-Fi','Lab') } else { ,@('Wi-Fi, Lab') }
                 }
                 $rule
@@ -131,7 +132,7 @@ $aliases=@($policy.Tables[12].Rows|Where-Object InstanceId -eq 'idA')
 Confirm-Rules ($aliases[0].InterfaceAlias -ceq '"Wi-Fi, Lab"') 'single interface name with a comma'
 Confirm-Rules ($alpha.Conditions -eq 'InterfaceAlias') 'do not flatten distinct alias restrictions'
 $gamma=$view.Comparisons | Where-Object InstanceId -eq 'idG'
-Confirm-Rules ($gamma.Unobserved -ceq 'RemoteAddress' -and $null -eq $gamma.Conditions -and $gamma.Coverage -ceq 'Partial') 'one-sided value missing from comparison'
+Confirm-Rules ($gamma.Unobserved -ceq 'LocalAddress, RemoteAddress' -and $null -eq $gamma.Conditions -and $gamma.Coverage -ceq 'Partial') 'one-sided value missing from comparison'
 $readIssue=Join-Path $dir 'incomplete.json'
 foreach ($state in 'Unavailable','Captured','Missing port','No value') {
     $changed=$raw|ConvertFrom-Json
@@ -153,6 +154,7 @@ foreach ($state in 'Unavailable','Captured','Missing port','No value') {
     Confirm-Rules (($issues.Count -gt 0) -eq ($state -ne 'Captured')) "distinguish filtered unknown, empty and missing for $state"
     if ($state -ne 'No value') { Confirm-Rules ($subset.Count -eq 0) "warnings remain separate for $state" }
 }
+Confirm-Rules ($null -eq $stored[5].RemoteAddress -and $null -eq $stored[5].LocalAddress) 'blank and partially blank list conditions stay unknown'
 foreach ($case in @(@{},14),@(@{Store='ActiveStore'},8),@(@{Action='Block';Profile='Private'},1),
     @(@{Profile='Public'},0),@(@{Profile='Public';IncludeAnyProfile=$true},12),
     @(@{Enabled='False'},2),@(@{Direction='Outbound';Store='ActiveStore';Protocol='TCP'},1),
