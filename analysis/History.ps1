@@ -22,13 +22,13 @@ function New-ResourceReport {
 }
 
 function Save-DefenderReport {
-    param($Report,[string]$Directory,[string]$Prefix='DefenderPerf')
+    param($Report,[string]$Directory,[string]$Prefix='DefenderPerf',[switch]$Compact)
     $ErrorActionPreference='Stop'
     $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))
     $id = (Get-Date -Format 'yyyyMMdd_HHmmss_fff') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8)
     $json = Join-Path $folder.FullName "$($Prefix)_$id.json"
     $html = [IO.Path]::ChangeExtension($json,'html')
-    ConvertTo-Json -InputObject $Report -Depth 30 | Out-File -LiteralPath $json -NoClobber -Encoding utf8
+    ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact | Out-File -LiteralPath $json -NoClobber -Encoding utf8
     Write-DefenderDashboard -Reports @($Report) -OutputPath $html | Out-Null
     [pscustomobject]@{ JsonReport=$json; HtmlReport=$html }
 }

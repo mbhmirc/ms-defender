@@ -1,6 +1,7 @@
   // Inlined into dashboard.js at export. Only the watch command can set the
   // refresh interval outside the individual reports, never a dropped JSON file.
   function startPage(r) {
+    if(r.IoTrace) return 'fileio';
     if(r.TraceStream) return 'stream';
     if(r.Mdatp) return 'mdatp';
     if(r.FleetErrors) return 'fleet';
@@ -13,6 +14,7 @@
   }
   function visible(key,r) {
     const m=r.ReportMetadata;
+    if(key==='fileio'||r.IoTrace) return key==='fileio'&&!!r.IoTrace;
     if(key==='stream') return !!r.TraceStream;
     if(r.TraceStream) return (key==='resources'&&!!r.ResourceSamples?.length)||(key==='map'&&!!r.TraceStream.Rows?.length);
     if(key==='mdatp'||r.Mdatp) return key==='mdatp'&&!!r.Mdatp;

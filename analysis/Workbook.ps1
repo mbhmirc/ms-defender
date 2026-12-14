@@ -94,6 +94,10 @@ function Export-MsDefenderWorkbook {
         CertificateChecks=@('Target','Observation','SourceFile','Line','SourceHash')
         SecurityCenter=@('Area','Health','SourceFile','Line','SourceHash')
         EngineTime=@('Status','Source','Cores','SpanMs','KernelMs','UserMs','TotalMs','HostPercent')
+        IoSummary=@('Origin','Clock','SourceHash','CapturedUtc','Description','ProcessFilter','Retained','MissingPaths','MissingNames','AvailableGroups','ImportedGroups','ReportedFraction','BaselineSource','CreateUs','ReadUs','WriteUs','DeleteUs','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio')
+        IoGroups=@('Dimension','Rank','Key','Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors','BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio','SourceRatio')
+        IoOperations=@('Ordinal','Utc','ProcessId','ProcessName','Operation','Path','DurationUs','StatusCode','Status','OffsetTicks','DurationTicks','Directory','Extension')
+        IoFilters=@('DriverName','Instances','Altitude','VendorProduct')
         StreamSummary=@('CaptureId','Mode','SourceHash','SnapshotMs','RecordCount','Starts','Stops','Pairs','Retained','Omitted','Pending','OrphanStops','MissingActivity','DuplicateStarts','AmbiguousStops','IdConflicts','InvalidTimes','DroppedStarts','ExpiredStarts','InvalidSchema','LostEvents','LostBuffers','CounterErrors','LateSamples','IsReplay','TotalMs','RetainedMs','SpanMs','BusyMs','OverlapMs','P50Ms','P95Ms','Peak')
         StreamPairs=@('StartUtc','EndUtc','AtMs','RequestId','Activity','Process','Pid','Path','DurationMs','DurationTicks')
         ArchiveIndex=@('SourceFile','Kind','State','Records','Timed','MissingProvider','Groups','Ungrouped','FirstUtc','LastUtc','SpanMs','SourceHash')
@@ -200,6 +204,10 @@ function Export-MsDefenderWorkbook {
             CertificateChecks { Get-Prop (Get-Prop $bundle Connectivity) Certificates }
             SecurityCenter { Get-Prop (Get-Prop $bundle Connectivity) SecurityCenter }
             EngineTime { Get-Prop $Report EngineTime }
+            IoSummary { Get-Prop (Get-Prop $Report IoTrace) Summary }
+            IoGroups { Get-Prop (Get-Prop $Report IoTrace) Groups }
+            IoOperations { Get-Prop (Get-Prop $Report IoTrace) Rows }
+            IoFilters { Get-Prop (Get-Prop $Report IoTrace) Filters }
             StreamSummary { Get-Prop $Report TraceStream }
             StreamPairs { Get-Prop (Get-Prop $Report TraceStream) Rows }
             ArchiveIndex { Get-Prop (Get-Prop $bundle Inspection) Sources }

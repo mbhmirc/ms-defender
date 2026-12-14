@@ -44,6 +44,66 @@ function Get-ReportNumber($Value) {
     return $null
 }
 
+function ConvertTo-RedactedFileIo {
+    param($Source,[hashtable]$Aliases)
+    if ($Source.Rows -isnot [array] -or $Source.Groups -isnot [array] -or $Source.Rows.Count -gt 100000 -or $Source.Groups.Count -gt 50000) {
+        throw 'Expected bounded operation and group arrays.'
+    }
+    if (-not $Aliases.ContainsKey('FileIo')) {
+        $Aliases.FileIo=@{}
+        foreach ($kind in 'Directory','File','Process','Suffix') {
+            $Aliases.FileIo[$kind]=[hashtable]::new([StringComparer]::Ordinal)
+        }
+    }
+    $keys=$Aliases.FileIo
+    $operations=@('Create','Read','Write','Cleanup','Close','Other')
+    $stats=@('Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors',
+        'BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio')
+    $summary=[ordered]@{Origin='Redacted';Clock='Relative'}
+    foreach ($k in $stats+@('Retained','MissingPaths','MissingNames','AvailableGroups','ImportedGroups','ReportedFraction','CreateUs','ReadUs','WriteUs','DeleteUs')) {
+        $summary[$k]=Get-ReportNumber (Get-Prop $Source.Summary $k)
+    }
+    $groups=@(foreach ($g in $Source.Groups) {
+        $type=$g.Dimension
+        if ($type -isnot [string] -or $type -cnotin 'Process','File','Directory','Extension','Operation' -or $g.Key -isnot [string]) {
+            throw 'Invalid I/O group.'
+        }
+        $key=if ($type -eq 'Operation') {
+            if ($g.Key -cnotin $operations) { throw 'Invalid operation name.' }
+            $g.Key
+        } elseif ($type -eq 'Extension') { Get-ReportAlias $keys Suffix $g.Key }
+        else { Get-ReportAlias $keys $type $g.Key }
+        $item=[ordered]@{Dimension=$type;Key=$key}
+        foreach ($k in $stats+@('Rank','SourceRatio')) { $item[$k]=Get-ReportNumber (Get-Prop $g $k) }
+        [pscustomobject]$item
+    })
+    $rows=@(foreach ($x in $Source.Rows) {
+        if ($x.Operation -isnot [string] -or $x.Operation -cnotin $operations -or $x.Status -isnot [string] -or
+            $x.Status -cnotin 'Success','Information','Warning','Error' -or $x.ProcessName -isnot [string] -or $x.Path -isnot [string]) {
+            throw 'Invalid operation evidence.'
+        }
+        $path=$x.Path.Replace('/','\')
+        $split=$path.LastIndexOf('\')
+        $directory=$path
+        if ($split -eq 0 -or ($split -eq 2 -and $path[1] -eq ':')) { $directory=$path.Substring(0,$split+1) }
+        elseif ($split -gt 0) { $directory=$path.Substring(0,$split) }
+        $dot=$path.LastIndexOf('.')
+        $suffix=if ($dot -gt $split -and $dot+1 -lt $path.Length) { $path.Substring($dot).ToLowerInvariant() } else { '(no extension)' }
+        [pscustomobject]@{
+            Ordinal=Get-ReportNumber $x.Ordinal
+            Path=Get-ReportAlias $keys File $x.Path
+            ProcessName=Get-ReportAlias $keys Process $x.ProcessName
+            Directory=Get-ReportAlias $keys Directory $directory
+            Extension=Get-ReportAlias $keys Suffix $suffix
+            Operation=$x.Operation;Status=$x.Status
+            DurationUs=Get-ReportNumber $x.DurationUs
+            OffsetTicks=Get-ReportNumber $x.OffsetTicks
+            DurationTicks=Get-ReportNumber $x.DurationTicks
+        }
+    })
+    [pscustomobject]@{Summary=[pscustomobject]$summary;Rows=$rows;Groups=$groups;Filters=@()}
+}
+
 function ConvertTo-RedactedReport {
     # Construct a new model from an allowlist. Removing strings by regex from
     # serialized evidence could leak names in comments, commands or new fields.
@@ -113,6 +173,11 @@ function ConvertTo-RedactedReport {
             $summary[$k]=Get-ReportNumber (Get-Prop $time $k)
         }
         $view.EngineTime=[pscustomobject]$summary
+    }
+    $io=Get-Prop $Report IoTrace
+    if ($io) {
+        $metadata.Kind='FileIo'
+        $view.IoTrace=ConvertTo-RedactedFileIo $io $Aliases
     }
     $stream=Get-Prop $Report TraceStream
     if ($stream) {
@@ -220,7 +285,7 @@ function Write-DefenderDashboard {
         foreach ($report in $Reports) {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
-                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime',
+                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
                 'Endpoint','WorkloadMeasurement','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
@@ -236,7 +301,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','rankings','stream','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
+    foreach ($part in 'insights','timing','rankings','stream','fileio','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

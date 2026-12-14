@@ -17,6 +17,7 @@
   const paths = {
     map:'M3 3h18v18H3z M12 3v18 M12 11h9 M17 11v10',
     mdatp:'M3 5h14 M3 11h10 M3 17h6 M20 4v2 M16 10v2 M12 16v2',
+    fileio:'M14 2H5v20h14V7l-5-5v5h5 M7 14h2l2-4 2 8 2-4h2',
     stream:'M3 19V5 M7 17v-6 M11 17V7 M15 17v-4 M19 17V4 M3 20h18',
     timing:'M3 19h18 M4 14h6m-2-4h8m-3-4h7',
     resources:'M2 12h5l3-9 4 18 3-9h5',
@@ -254,7 +255,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',support:'Support bundle',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',fileio:'File I/O latency',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',events:'Event review',exposure:'Exposure',support:'Support bundle',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -298,7 +299,7 @@
     $('#run').replaceChildren(icon('device'),el('span','muted','Reports'),el('span','sep','/'),
       reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
-    const length=report.Mdatp?'Saved statistics':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
+    const length=report.IoTrace&&!m.RecordDuration?'File operations':report.Mdatp?'Saved statistics':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
       policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
       (report.TraceStream?.Mode==='Replay'||report.TraceStream?.IsReplay===true)?
         (number(report.TraceStream.SpanMs)!=null?duration(report.TraceStream.SpanMs)+' retained span':'Replay'):
@@ -335,12 +336,13 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,stream:renderScanStream,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,support,diagnostics,exposure})[view](report,opts);
+    ({overview,impact:explorer,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,events:eventReview,support,diagnostics,exposure})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
   /*@@TIMING@@*/
   /*@@STREAM@@*/
+  /*@@FILEIO@@*/
   /*@@EVENTS@@*/
   /*@@ENDPOINT@@*/
   /*@@EXPOSURE@@*/
@@ -847,6 +849,8 @@
     check(report.SupportBundle?.Inspection,'SupportBundle.Inspection',['Sources','EventGroups','Structures']);
     check(report.SupportBundle?.Connectivity,'SupportBundle.Connectivity',['Tests','Attempts','Certificates','SecurityCenter']);
     check(report.Mdatp,'Mdatp',['Rows','Groups'],true);
+    check(report.IoTrace,'IoTrace',['Rows','Groups','Filters'],true);
+    if(report.IoTrace&&!validFileIo(report)) throw Error('Invalid file operation data.');
     check(report.TraceStream,'TraceStream',['Rows'],true);
     if(report.TraceStream) {
       const t=report.TraceStream, validUint=x=>Number.isSafeInteger(x)&&x>=0;
@@ -891,7 +895,7 @@
         baseline=reports.length;
         reports.push(...added);
         const last=added.at(-1);
-        if(last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        if(last.IoTrace||reports[current].IoTrace||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
           current=reports.length-1;
           baseline=previous.current;
           go(startPage(last));

@@ -16,7 +16,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 
 | Reference | Local implementation and scope |
 | --- | --- |
-| [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. File operation latency and antivirus scan duration measure different things. |
+| [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. AvProfiler v1 file-operation imports, percentile and failure tables, excess above a supplied reference and comparison of shared groups. File operation latency and antivirus scan duration measure different things. |
 | [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
 | [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
 | [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
@@ -37,6 +37,19 @@ The offline comparison used the [JetBrains ETL reader](https://github.com/JetBra
 | Recorded Windows workload | 1,786 of 1,786 | 25.53 ms | 33.18 ms |
 
 The check compared multisets of full file path, process leaf name and duration in 100 ns ticks. The synthetic fixture used a dedicated provider and a test-only reader binding. A separate Windows Event Log reader verified event timestamps and activity IDs. The recorded workload had one unmatched stop. An independent check recomputed the interval union, overlap, peak and percentiles. The native reader was faster in all 24 measured pairs on each input on this PC. Timings on another machine may differ. The measurements do not rank full applications, assess the cost of live capture or establish a change in workload speed.
+
+## File operations on the same input
+
+The offline comparison used the [AvProfiler aggregator](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/HotEntryAggregator.cs), [v1 exporter](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/ResultExporter.cs), associated model types and the original excess-time calculation. The fixture used its JSON writer with synthetic paths, mixed case, missing fields, four status classes, six operation types and calibration values of 112, 22, 17 and 42 microseconds for create, read, write and delete. The reference's collector, probing and recommendation code did not run.
+
+| Input | Reader median | Reference median | Reader faster | Median bytes allocated here / reference |
+| --- | ---: | ---: | ---: | ---: |
+| 16,000 operations | 36.92 ms | 46.07 ms | 13/16 | 16,079,520 / 35,328,096 |
+| 100,000 operations | 240.90 ms | 285.23 ms | 16/16 | 103,806,544 / 221,411,264 |
+
+In a single .NET 8 Release process, four warm-up pairs preceded sixteen measured pairs in alternating order. Each path opened the same JSON, loaded raw events and recalculated the top 25 directories, processes and extensions and the positive latency excess. This reader also checked the supplied summary and computed file and operation rankings. Key, count, sum, integer mean, nearest-rank P95 and weighted ratio matched for all 57 shared groups on every trial. The measurement excluded input generation, hashing, cross-checks, PowerShell and rendering. Allocation figures use the managed bytes allocated on that thread during the operation, which differ from peak memory.
+
+A separate check matched every raw record and 234 aggregate rows per input at a group limit of 100. Fractional means preserved additional precision in all 57 shared groups. The larger fixture totalled 78,879,948 µs and included 1,613 errors, 1,158 warnings and 1,887 missing paths. Offline Chrome exported every operation, all error rows and 16,808 operations for the largest group by summed time. The combined workbook for the 16,000-row inputs from both shells matched 523,366 cells. Redaction preserved all 100,000 operations and used distinct aliases for the 79,721 nonempty file names. These measurements describe the synthetic replay. They do not measure an AV slowdown.
 
 ## Saved advisory conversion
 

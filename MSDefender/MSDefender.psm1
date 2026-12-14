@@ -19,7 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
-foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Mdatp','TraceProfile','EngineTime','ScanStream','TraceLink','Fleet','Exposure','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Mdatp','TraceProfile','EngineTime','ScanStream','JsonReader','FileIo','TraceLink','Fleet','Exposure','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
 
@@ -266,6 +266,7 @@ Export-ModuleMember -Function `
     Watch-MsDefenderPerformance, `
     Watch-MsDefenderEngineTime, `
     Watch-MsDefenderScan, `
+    Import-MsDefenderFileIo, `
     Export-MsDefenderHistory, `
     Measure-MsDefenderWorkload, `
     Export-MsDefenderDiagnostics, `

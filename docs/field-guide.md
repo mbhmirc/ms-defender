@@ -142,6 +142,21 @@ Open the printed `index.html` path while the command runs. Select an interval or
 - Unless `-NoCounters` is set, the live reader also samples system resources and reports the change in kernel and user time for the whole engine process. The CPU clock has its own measured interval. It includes activity outside the files in the stream. CPU markers represent sampled peaks within the corresponding start-time bins. Empty bins have no inferred CPU value.
 - Redacted HTML and workbook exports replace names with aliases, use relative offsets and drop process, request and activity IDs, file hashes and absolute timestamps. The private originals stay in the output directory. Review the aliases and timings before sharing.
 
+### Check file operation latency
+
+Use an [AvProfiler version 1 capture](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/ResultExporter.cs) with raw events in a local directory. The private report contains the operation paths, process names, filter inventory and source digest. The filter text and description are optional. The reader ignores commands in the source.
+
+```powershell
+$fromFile = Import-MsDefenderFileIo -Path (Join-Path $out 'capture.json') -OutputPath $out -TopN 100
+Export-MsDefenderDashboard -ReportPath $fromFile.JsonReport -Redact -OutputPath (Join-Path $out 'file-times.html')
+Export-MsDefenderWorkbook -ReportPath $fromFile.JsonReport -OutputPath (Join-Path $out 'operations.xlsx')
+```
+
+- **File I/O latency** includes unsuccessful attempts. Select a latency band or operation type to inspect the events. The group table ranks directories, extensions, files, processes and operation types by summed microseconds. Grouping preserves case in paths and process names and folds extension case. A missing path contributes to the overall count and the no-extension category. The raw rows and CSV keep the unsigned NT status code.
+- **Compare** by opening a second report JSON in the same page. Select a baseline, then change the grouping. Only keys present in both tables have a change. A different workload, filter, top-list limit or operation mix can move the totals and averages. An exported observation time cannot establish an exact request start time.
+- **Reference ratios** require an independent baseline in integer microseconds for each of Create, Read, Write and Delete. Supply the four numbers with `-BaselineUs`. Cleanup and close use Delete. Other uses Read. The main ratio divides total measured microseconds by the expected total for that mix. Integer mean and integer ratio reproduce the source's truncated-mean convention. Excess time sums positive per-operation differences. This includes effects from the filesystem, storage, competing work and any filters. It cannot identify a responsible component.
+- **Source checks** compare all supplied path, process and extension rankings to the raw data, even beyond `-TopN`. The source's ratios and overall estimate are retained separately because it omits its calibration. Add `-IncludeSourceContext` only when the process filter and description may be included. Read a single UTF-8 JSON file up to 256 MiB with at most 100,000 operations. Each event needs a UTC timestamp and an integer duration of up to one day. The group limit is 1 to 10,000 per dimension. Redacted projections omit the source digest, filter details, optional text, PID, absolute timestamps and raw status codes.
+
 ### Read only the engine CPU clock
 
 ```powershell

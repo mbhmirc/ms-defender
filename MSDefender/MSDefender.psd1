@@ -12,6 +12,7 @@
         'Get-MsDefenderResourceSample'
         'Watch-MsDefenderPerformance'
         'Watch-MsDefenderScan'
+        'Import-MsDefenderFileIo'
         'Watch-MsDefenderEngineTime'
         'Export-MsDefenderHistory'
         'Measure-MsDefenderWorkload'

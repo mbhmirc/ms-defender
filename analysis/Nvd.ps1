@@ -26,13 +26,7 @@ function Confirm-NvdMetadata {
 
 function Read-NvdReferences {
     param([string[]]$Paths,$Inputs,$Cves,$Records,[string]$Snapshot,[bool]$IncludeText,[bool]$VerifyMeta)
-    if (-not ('DefenderEvidence.NvdIndex' -as [type])) {
-        $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReferenceFeed.cs'))+
-            [environment]::NewLine+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NvdReader.cs'))
-        $compile=@{}
-        if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }
-        Add-Type -TypeDefinition $code -ErrorAction Stop @compile
-    }
+    Initialize-DefenderJsonReader
     if ($Paths.Count -gt 128) {throw 'Use at most 128 NVD files per report.'}
     $index=[DefenderEvidence.NvdIndex]::new($Cves,$Snapshot,$IncludeText)
     foreach ($path in $Paths) {

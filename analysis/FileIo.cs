@@ -1,0 +1,438 @@
+// File operations measure end-to-end I/O latency. Keep the two clocks,
+// raw measurements and reference comparisons separate from scan reports.
+namespace DefenderEvidence
+{
+    using System;
+    using System.IO;
+    using System.Globalization;
+    using System.Text;
+    using System.Collections.Generic;
+
+    internal sealed partial class FeedDocument
+    {
+        static readonly string[] EventFields={"TimestampUtc","ProcessId","ProcessName","Operation","Path","DurationMicroseconds","NtStatus"};
+
+        // Compare the usual unescaped field directly in the current block.
+        // Fall back to the full decoder for escapes and split field names.
+        int EventKey(out string other)
+        {
+            other=null;
+            if (offset+2<end && block[offset]=='"')
+            {
+                int slot=-1;
+                switch (block[offset+1])
+                {
+                    case 'T':slot=0;break;
+                    case 'P':slot=block[offset+2]=='a'?4:offset+8<end&&block[offset+8]=='I'?1:2;break;
+                    case 'O':slot=3;break;
+                    case 'D':slot=5;break;
+                    case 'N':slot=6;break;
+                }
+                if (slot>=0)
+                {
+                    string name=EventFields[slot];
+                    int p=offset+1;
+                    if (p+name.Length<end && block[p+name.Length]=='"')
+                    {
+                        int i=0;
+                        while (i<name.Length && block[p+i]==name[i]) i++;
+                        if (i==name.Length) {offset=p+i+1;Require(':');return slot;}
+                    }
+                }
+            }
+            string key=Field();
+            for (int i=0;i<EventFields.Length;i++)
+                if (String.Equals(EventFields[i],key,StringComparison.OrdinalIgnoreCase)) return i;
+            other=key;
+            return -1;
+        }
+        long EventInteger(long max)
+        {
+            int c=Next();
+            if (!Digit(c)) throw Invalid();
+            if (c=='0') return 0;
+            long value=c-'0';
+            while (Digit(Peek()))
+            {
+                value=value*10+Next()-'0';
+                if (value>max) throw Invalid();
+            }
+            return value;
+        }
+        static int Pair(string text,int offset)
+        {
+            int a=text[offset]-'0',b=text[offset+1]-'0';
+            if ((uint)a>9 || (uint)b>9) throw Invalid();
+            return a*10+b;
+        }
+        internal static string EventClock(string text)
+        {
+            // The producer uses UTC with zero through seven fractional digits.
+            // Normalize to 100 ns precision without a locale-dependent conversion.
+            int n=text.Length;
+            if (n<20 || n==21 || n>28 || text[n-1]!='Z' || text[4]!='-' || text[7]!='-' ||
+                text[10]!='T' || text[13]!=':' || text[16]!=':' || (n>20 && text[19]!='.')) throw Invalid();
+            int y=Pair(text,0)*100+Pair(text,2),m=Pair(text,5),d=Pair(text,8);
+            if (y<1 || m<1 || m>12 || d<1 || d>DateTime.DaysInMonth(y,m) ||
+                Pair(text,11)>23 || Pair(text,14)>59 || Pair(text,17)>59) throw Invalid();
+            for (int i=20;i<n-1;i++) if (!Digit(text[i])) throw Invalid();
+            if (n==28) return text;
+            return text.Substring(0,n-1)+(n==20?".0000000":"0000000".Substring(0,28-n))+"Z";
+        }
+        string EventLabel(int limit)
+        {
+            string s=Quoted(limit);
+            foreach (char c in s) if (c<32) throw Invalid();
+            return s;
+        }
+
+        // Raw events dominate a capture. Decode directly into the typed row
+        // instead of building and discarding a dictionary for each operation.
+        internal IoRow ReadOperation(out uint status)
+        {
+            var row=new IoRow();
+            status=0;
+            int fields=0;
+            HashSet<string> unknown=null;
+            Require('{');
+            do
+            {
+                string key;
+                int index=EventKey(out key);
+                if (index<0)
+                {
+                    if (unknown==null) unknown=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!unknown.Add(key)) throw Invalid();
+                    ReadValue(4);
+                    continue;
+                }
+                int bit=1<<index;
+                if ((fields&bit)!=0) throw Invalid();
+                fields|=bit;
+                switch (index)
+                {
+                    case 0:row.Utc=EventClock(Quoted(28));break;
+                    case 1:row.ProcessId=(int)EventInteger(Int32.MaxValue);break;
+                    case 2:row.ProcessName=EventLabel(2048);break;
+                    case 3:row.Operation=EventLabel(16);break;
+                    case 4:row.Path=EventLabel(32768);break;
+                    case 5:row.DurationUs=EventInteger(86400000000L);break;
+                    case 6:status=(uint)EventInteger(UInt32.MaxValue);break;
+                }
+            } while (More('}'));
+            if (fields!=127) throw Invalid();
+            return row;
+        }
+    }
+
+    public sealed class IoRow
+    {
+        public int Ordinal,ProcessId;
+        public string Utc,ProcessName,Path,Operation,StatusCode,Status;
+        public long DurationUs;
+        public long? OffsetTicks,DurationTicks;
+        internal int Op;
+    }
+
+    public sealed class IoFilter
+    {
+        public string DriverName,VendorProduct;
+        public int Instances;
+        public double Altitude;
+    }
+
+    public class IoStats
+    {
+        public int Requests,Errors,Warnings,Informational,Success;
+        public long TotalUs;
+        public long? MinUs,MaxUs,P50Us,P95Us,P99Us,LegacyMeanUs,BaselineUs,AboveBaselineUs;
+        public double? MeanUs,Ratio,LegacyRatio;
+        internal void Compute(List<IoRow> rows,int[] baseline)
+        {
+            Requests=rows.Count;
+            if (Requests==0) return;
+            long expected=0,above=0;
+            var durations=new long[Requests];
+            int i=0;
+            foreach (var e in rows)
+            {
+                durations[i++]=e.DurationUs;
+                TotalUs+=e.DurationUs;
+                switch(e.Status)
+                {
+                    case "Error": Errors++; break;
+                    case "Warning": Warnings++; break;
+                    case "Information": Informational++; break;
+                    default: Success++; break;
+                }
+                if (baseline!=null)
+                {
+                    int reference=baseline[e.Op];
+                    expected+=reference;
+                    if (e.DurationUs>reference) above+=e.DurationUs-reference;
+                }
+            }
+            Array.Sort(durations);
+            MinUs=durations[0];
+            MaxUs=durations[Requests-1];
+            P50Us=durations[(50*Requests-1)/100];
+            P95Us=durations[(95*Requests-1)/100];
+            P99Us=durations[(99*Requests-1)/100];
+            LegacyMeanUs=TotalUs/Requests;
+            MeanUs=(double)TotalUs/Requests;
+            if (baseline!=null)
+            {
+                BaselineUs=expected;
+                AboveBaselineUs=above;
+                if (expected>0)
+                {
+                    Ratio=(double)TotalUs/expected;
+                    LegacyRatio=LegacyMeanUs.Value/((double)expected/Requests);
+                }
+            }
+        }
+    }
+
+    public sealed class IoGroup : IoStats
+    {
+        public string Dimension,Key;
+        public int Rank;
+        public double? SourceRatio;
+    }
+
+    public sealed class IoSummary : IoStats
+    {
+        public string Origin,Clock,SourceHash,CapturedUtc,Description,ProcessFilter;
+        public int Retained,MissingPaths,MissingNames,AvailableGroups,ImportedGroups;
+        public double? ReportedFraction;
+        public int? CreateUs,ReadUs,WriteUs,DeleteUs;
+        public string BaselineSource;
+    }
+
+    public sealed class FileIoTrace
+    {
+        static readonly string[] Ops={"Create","Read","Write","Cleanup","Close","Other"};
+        static readonly string[] Classes={"Success","Information","Warning","Error"};
+        const long MaxUs=86400000000L;
+        readonly int limit;
+        readonly int[] baseline;
+        readonly List<IoRow> rows=new List<IoRow>();
+        public IoSummary Summary=new IoSummary();
+        public IoRow[] Rows;
+        public List<IoGroup> Groups=new List<IoGroup>();
+        public List<IoFilter> Filters=new List<IoFilter>();
+
+        public FileIoTrace(int topN,int[] reference)
+        {
+            if (topN<1 || topN>10000) throw new ArgumentOutOfRangeException("topN");
+            limit=topN;
+            if (reference!=null)
+            {
+                if (reference.Length!=4) throw new ArgumentException("Expected four baseline entries.");
+                foreach (int us in reference) if (us<0) throw new ArgumentException("Negative baseline.");
+                Summary.CreateUs=reference[0]; Summary.ReadUs=reference[1];
+                Summary.WriteUs=reference[2]; Summary.DeleteUs=reference[3];
+                Summary.BaselineSource="Supplied";
+                // The portable reference treats cleanup and close as delete-class
+                // operations and uses read time for an unknown operation.
+                baseline=new int[]{reference[0],reference[1],reference[2],reference[3],reference[3],reference[1]};
+            }
+        }
+        static InvalidDataException Bad(string field)
+        {
+            return new InvalidDataException("Invalid or inconsistent file operation field: "+field);
+        }
+        static string Label(JsonFields f,string key,int max,bool optional)
+        {
+            string s=f.Text(key);
+            if (s==null && optional) return null;
+            if (s==null || s.Length>max) throw Bad(key);
+            foreach (char c in s)
+                if (c<32 && (key!="Description" || (c!='\n' && c!='\r' && c!='\t'))) throw Bad(key);
+            return s;
+        }
+        static JsonNumber Numeric(JsonFields f,string key)
+        {
+            var n=f.Value(key) as JsonNumber;
+            if (n==null) throw Bad(key);
+            return n;
+        }
+        void Append(IoRow row,uint status)
+        {
+            row.Ordinal=rows.Count+1;
+            if (row.Ordinal>100000) throw Bad("RawEvents");
+            row.Op=Array.IndexOf(Ops,row.Operation);
+            if (row.Op<0) throw Bad("Operation");
+            row.StatusCode="0x"+status.ToString("X8",CultureInfo.InvariantCulture);
+            row.Status=Classes[status>>30];
+            if (String.IsNullOrEmpty(row.Path)) Summary.MissingPaths++;
+            if (String.IsNullOrEmpty(row.ProcessName)) Summary.MissingNames++;
+            rows.Add(row);
+        }
+        void Accept(FeedDocument doc)
+        {
+            uint status;
+            IoRow row=doc.ReadOperation(out status);
+            Append(row,status);
+        }
+        void ReadFilters(List<object> list)
+        {
+            if (list==null) return;
+            if (list.Count>1024) throw Bad("Minifilters");
+            foreach (object value in list)
+            {
+                var f=value as JsonFields;
+                if (f==null) throw Bad("Minifilters");
+                Filters.Add(new IoFilter {
+                    DriverName=Label(f,"DriverName",256,false),VendorProduct=Label(f,"VendorProduct",512,false),
+                    Altitude=Numeric(f,"Altitude").Real(1000000000),Instances=(int)Numeric(f,"Instances").Unsigned(Int32.MaxValue)
+                });
+            }
+        }
+        // Use Windows path syntax even when replaying on another platform.
+        // Never resolve or open a path taken from an event.
+        static string GroupKey(IoRow e,string dimension)
+        {
+            if (dimension=="Process") return e.ProcessName;
+            if (dimension=="Operation") return e.Operation;
+            string path=e.Path;
+            if (dimension=="File") return path;
+            int slash=Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/'));
+            if (dimension=="Extension")
+            {
+                int dot=path.LastIndexOf('.');
+                return dot<=slash || dot+1>=path.Length ? "(no extension)" : path.Substring(dot).ToLowerInvariant();
+            }
+            if (path.Length==0) return null;
+            if (Path.DirectorySeparatorChar=='\\')
+            {
+                try
+                {
+                    string dir=Path.GetDirectoryName(path);
+                    return String.IsNullOrEmpty(dir)?path:dir;
+                }
+                catch (ArgumentException) { return path; }
+                catch (PathTooLongException) { return path; }
+            }
+            if (slash<0) return path;
+            if (slash==0 || (slash==2 && path[1]==':')) slash++;
+            return path.Substring(0,slash).Replace('/','\\');
+        }
+        // Most files in large captures occur only once. Keep the first
+        // observation inline, then allocate a list only when the key repeats.
+        sealed class Bucket : IComparable<Bucket>
+        {
+            public string Key;
+            public IoRow First;
+            public long Total;
+            public List<IoRow> Items;
+            public Bucket(string key,IoRow e) { Key=key; First=e; Total=e.DurationUs; }
+            public void Add(IoRow e)
+            {
+                if (Items==null) Items=new List<IoRow>{First};
+                Items.Add(e);
+                Total+=e.DurationUs;
+            }
+            public int CompareTo(Bucket other)
+            {
+                int cmp=other.Total.CompareTo(Total);
+                return cmp!=0?cmp:First.Ordinal.CompareTo(other.First.Ordinal);
+            }
+        }
+
+        void Summarize(string dimension,List<object> imported)
+        {
+            var buckets=new Dictionary<string,Bucket>(StringComparer.Ordinal);
+            foreach (var e in rows)
+            {
+                string key=GroupKey(e,dimension);
+                if (String.IsNullOrEmpty(key)) continue;
+                Bucket bucket;
+                if (buckets.TryGetValue(key,out bucket)) bucket.Add(e);
+                else buckets.Add(key,new Bucket(key,e));
+            }
+            Summary.AvailableGroups+=buckets.Count;
+            // Keep at least the source table's length so that corrupt rows
+            // beyond the requested TopN still fail validation.
+            int wanted=Math.Max(limit,imported==null?0:imported.Count);
+            var winners=new SortedSet<Bucket>();
+            Bucket last=null;
+            foreach (var entry in buckets.Values)
+            {
+                if (winners.Count<wanted) winners.Add(entry);
+                else
+                {
+                    if (last==null) last=winners.Max;
+                    if (entry.CompareTo(last)>=0) continue;
+                    winners.Remove(last);
+                    winners.Add(entry);
+                    last=null;
+                }
+            }
+            var output=new List<IoGroup>(winners.Count);
+            foreach (var item in winners)
+            {
+                var g=new IoGroup { Dimension=dimension, Key=item.Key };
+                g.Compute(item.Items??new List<IoRow>{item.First},baseline);
+                output.Add(g);
+            }
+            if (imported!=null)
+            {
+                if (imported.Count>output.Count) throw Bad(dimension);
+                for (int i=0;i<imported.Count;i++)
+                {
+                    IoGroup g=output[i];
+                    var src=imported[i] as JsonFields;
+                    if (src==null || src.Text("Key")!=g.Key || src.CountOf("EventCount")!=g.Requests ||
+                        Numeric(src,"TotalLatencyMicroseconds").Unsigned(Int64.MaxValue)!=g.TotalUs ||
+                        Numeric(src,"MeanLatencyMicroseconds").Unsigned(MaxUs)!=g.LegacyMeanUs.Value ||
+                        Numeric(src,"P95LatencyMicroseconds").Unsigned(MaxUs)!=g.P95Us.Value)
+                        throw Bad(dimension+" summary");
+                    // The export omits the original calibration measurements.
+                    // Preserve its reported ratio but never use it as our baseline.
+                    g.SourceRatio=Numeric(src,"BaselineMultiplier").Real(Double.MaxValue);
+                    Summary.ImportedGroups++;
+                }
+            }
+            for (int i=0;i<output.Count && i<limit;i++)
+            {
+                output[i].Rank=i+1;
+                Groups.Add(output[i]);
+            }
+        }
+        void Finish(JsonFields source)
+        {
+            Rows=rows.ToArray();
+            Summary.Retained=Rows.Length;
+            Summary.Compute(rows,baseline);
+            if (source!=null && (source.CountOf("EventsCaptured")!=Rows.Length ||
+                Numeric(source,"TotalLatencyMicroseconds").Unsigned(Int64.MaxValue)!=Summary.TotalUs)) throw Bad("RawEvents totals");
+            Summarize("Directory",source==null?null:source.Array("HotPaths"));
+            Summarize("Process",source==null?null:source.Array("HotProcesses"));
+            Summarize("Extension",source==null?null:source.Array("HotExtensions"));
+            Summarize("File",null);
+            Summarize("Operation",null);
+        }
+        public void Read(Stream input,bool includeContext)
+        {
+            if (Rows!=null || rows.Count!=0) throw new InvalidOperationException();
+            Summary.Origin="AvProfiler 1";
+            Summary.Clock="Observer time";
+            using (var reader=new StreamReader(new FeedStream(input,268435456),new UTF8Encoding(false,true),false,32768))
+            {
+                var doc=new FeedDocument(reader);
+                JsonFields source=doc.ReadCapture(Accept);
+                Summary.CapturedUtc=FeedDocument.EventClock(Label(source,"CapturedUtc",28,false));
+                if (source.ContainsKey("EstimatedAvTaxFraction"))
+                    Summary.ReportedFraction=Numeric(source,"EstimatedAvTaxFraction").Real(1);
+                if (includeContext)
+                {
+                    Summary.Description=Label(source,"Description",2048,true);
+                    Summary.ProcessFilter=Label(source,"ProcessFilter",2048,true);
+                }
+                ReadFilters(source.Array("Minifilters"));
+                Finish(source);
+            }
+        }
+    }
+}

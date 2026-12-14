@@ -63,6 +63,23 @@ namespace DefenderEvidence
     {
         readonly string token;
         public JsonNumber(string value) { token=value; }
+        // Durations and native status values use exact, unsigned integer
+        // JSON tokens. Do not silently round decimal or exponential forms.
+        public long Unsigned(long max)
+        {
+            long value;
+            if (!long.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out value) || value>max)
+                throw new InvalidDataException("Integer outside the accepted range.");
+            return value;
+        }
+        public double Real(double max)
+        {
+            double value;
+            if (!double.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out value) ||
+                Double.IsNaN(value) || Double.IsInfinity(value) || value<0 || value>max || token.StartsWith("-",StringComparison.Ordinal))
+                throw new InvalidDataException("Expected a finite nonnegative number.");
+            return value;
+        }
         public int Units(int places,int limit)
         {
             int e=token.IndexOfAny(new[] {'e','E'});
@@ -128,7 +145,7 @@ namespace DefenderEvidence
     // Strict, bounded UTF-8 JSON. The PowerShell 5.1 JSON-to-XML adapter
     // can repair missing root delimiters and accept multiple top-level values.
     // Parse exactly one record at a time with the same grammar on both hosts.
-    internal sealed class FeedDocument
+    internal sealed partial class FeedDocument
     {
         readonly TextReader reader;
         readonly char[] block=new char[32768];
@@ -319,6 +336,46 @@ namespace DefenderEvidence
                 case 'f':Literal("false"); return false;
                 default:return Number();
             }
+        }
+
+        // AvProfiler nests its record array in Summary. Stream one raw event
+        // at a time and apply a separate bounded budget to header fields.
+        public JsonFields ReadCapture(Action<FeedDocument> accept)
+        {
+            Require('{');
+            JsonFields summary=null;
+            do
+            {
+                string key=Field();
+                if (Header.ContainsKey(key) || Header.Count>=32) throw Invalid();
+                if (key!="Summary") { Header.Add(key,ReadValue(1)); continue; }
+                Header.Add(key,null);
+                summary=new JsonFields();
+                Require('{');
+                do
+                {
+                    key=Field();
+                    if (summary.ContainsKey(key) || summary.Count>=128) throw Invalid();
+                    if (key!="RawEvents") { summary.Add(key,ReadValue(2)); continue; }
+                    summary.Add(key,null);
+                    int priorNodes=nodes, priorChars=chars;
+                    Require('[');
+                    if (!Take(']'))
+                    {
+                        do
+                        {
+                            if (++Rows>100000) throw new InvalidDataException("A capture may contain up to 100,000 operations.");
+                            nodes=chars=0;
+                            accept(this);
+                        } while (More(']'));
+                    }
+                    nodes=priorNodes; chars=priorChars;
+                } while (More('}'));
+            } while (More('}'));
+            Space();
+            if (Peek()!=-1 || Header.CountOf("SchemaVersion")!=1 || summary==null || !summary.ContainsKey("RawEvents"))
+                throw new InvalidDataException("Expected an AvProfiler v1 summary with raw events.");
+            return summary;
         }
 
         public void Read(Action<JsonFields,bool> accept)

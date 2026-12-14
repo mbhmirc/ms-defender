@@ -1151,6 +1151,70 @@ def insights(page, root):
                                            "buffer": json.dumps(impossible).encode()})
     expect(page.locator("#message")).to_contain_text("Invalid TraceStream")
     expect(page.locator("#run option")).to_have_count(2)
+    page.goto((root / "io.html").as_uri())
+    expect(page.locator("h1")).to_have_text("File I/O latency")
+    expect(page.locator("main")).to_contain_text("559 µs")
+    expect(page.locator("main")).to_contain_text("388 µs above reference")
+    io_groups = page.get_by_role("table", name="Latency by group", exact=True)
+    ops = page.get_by_role("table", name="File operations", exact=True)
+    expect(ops.locator("tbody tr")).to_have_count(7)
+    expect(io_groups.locator("tbody tr")).to_have_count(3)
+    expect(ops).to_contain_text("0xC0000001")
+    page.get_by_role("button", name="Capture details").click()
+    expect(page.locator("dialog")).to_contain_text("private-description")
+    expect(page.locator("dialog")).to_contain_text("25%")
+    expect(page.locator("dialog")).not_to_contain_text("never-export")
+    page.keyboard.press("Escape")
+    page.get_by_label("Group operations by").select_option("Extension")
+    expect(io_groups.locator("tbody tr")).to_have_count(2)
+    io_groups.get_by_text(".obj", exact=True).click()
+    expect(ops.locator("tbody tr")).to_have_count(5)
+    expect(page.locator("main")).to_contain_text("433 µs")
+    page.get_by_label("Outcome class").select_option("Error")
+    expect(ops.locator("tbody tr")).to_have_count(1)
+    with page.expect_download() as save:
+        page.locator(".panel").filter(has=ops).get_by_text("CSV", exact=True).click()
+    exported = list(csv.DictReader(io.StringIO(save.value.path().read_text(encoding="utf-8-sig"))))
+    assert len(exported)==1 and exported[0]["Latency (µs)"]=="300" and exported[0]["Operation"]=="Write"
+    page.get_by_role("button", name="All operations").click()
+    expect(ops.locator("tbody tr")).to_have_count(7)
+    page.get_by_role("button", name="100–999 µs", exact=False).first.click()
+    expect(ops.locator("tbody tr")).to_have_count(1)
+    page.get_by_role("button", name="All operations").click()
+    for field in ("total", "duration", "status", "group", "ratio"):
+        bad = json.loads((root / "io.json").read_text(encoding="utf-8-sig"))
+        t = bad["IoTrace"]
+        if field == "total":
+            t["Summary"]["TotalUs"] = 1
+        elif field == "duration":
+            t["Rows"][1]["DurationUs"] = -1
+        elif field == "status":
+            t["Rows"][2]["Status"] = "Success"
+        elif field == "group":
+            t["Groups"][0]["P95Us"] = 0
+        else:
+            t["Groups"][0]["Ratio"] = 100
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid file operation")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(str(root / "io-after.json"))
+    change = page.get_by_role("table", name="Latency comparison", exact=True)
+    expect(change).to_contain_text("701")
+    expect(change).to_contain_text("263.25")
+    page.set_viewport_size({"width":390,"height":844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2")
+    page.set_viewport_size({"width":1440,"height":960})
+    page.goto((root / "io-redacted.html").as_uri())
+    expect(page.locator("main")).not_to_contain_text("Build.exe")
+    expect(ops).not_to_contain_text("0xC0000001")
+    expect(ops).to_contain_text("Process 01")
+    io_groups.locator("tbody tr button").first.click()
+    expect(ops.locator("tbody tr")).to_have_count(4)
+    page.goto((root / "io-pair.html").as_uri())
+    expect(change).to_contain_text("701")
+    expect(change).not_to_contain_text("sample")
+    page.goto((root / "io-empty.html").as_uri())
+    expect(page.locator("main")).to_contain_text("No completed file operations")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")
