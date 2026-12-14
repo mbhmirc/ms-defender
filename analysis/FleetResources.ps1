@@ -8,6 +8,9 @@ function Protect-DefenderFleetProfile($Profile,[object[]]$Views) {
         $summary.Leader=$null
         $summary.LeaderCpu=$null
         $summary.DefenderRank=$null
+        $summary.ObservedDefenderRank=$null
+        $summary.ObservedLeader=$null
+        $summary.ObservedLeaderSeconds=$null
         $summary.Cores=$null
         $summary.CpuCores=$null
         $worker.Processes=@()

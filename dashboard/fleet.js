@@ -72,14 +72,15 @@
         numCol('Working set MiB','DefenderMiB'),pctCol('Memory share','MemorySharePct'),numCol('I/O MiB/s','DefenderIoMiBs'),
         pctCol('I/O share','IoSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu')];
       if(hasPrivate)columns.push(numCol('Private MiB','DefenderPrivateMiB'),pctCol('Private share','PrivateSharePct'));
-      if(!redacted)columns.push(col('Leading family','Leader'),pctCol('Leader CPU','LeaderCpu'),numCol('Defender rank','DefenderRank'));
-      columns.push(col('Evidence','State'),pctCol('Time covered','CoveragePct'),numCol('Paired','Pairs'),numCol('Readings','Readings'),
+      if(!redacted)columns.push(col('Observed leader','ObservedLeader'),numCol('Leader CPU seconds','ObservedLeaderSeconds'),
+        numCol('Observed Defender rank','ObservedDefenderRank'),col('Continuous leader','Leader'),pctCol('Leader CPU','LeaderCpu'),numCol('Continuous Defender rank','DefenderRank'));
+      columns.push(numCol('Observed frames','ObservedFrames'),pctCol('Observed coverage','ObservedCoveragePct'),col('Evidence','State'),pctCol('Time covered','CoveragePct'),numCol('Paired','Pairs'),numCol('Readings','Readings'),
         numCol('Before recording','OutsideWindow'),numCol('CPU conflicts','Incompatible'),numCol('Group CPU conflicts','GroupConflicts'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
         numCol('Valid lists','ProcessFrames'),numCol('Rejected lists','InvalidProcesses'),timeCol('Largest gap','LongestGapMs'),
         timeCol('Window','DurationMs'),numCol('Logical processors','Cores'),pctCol('Warning threshold','Warning'));
       replace(scores,grid('Worker capacity',rows,columns,{
         sort:3,filters:[['Capacity decisions',x=>x.Decision],['Measurement states',x=>x.State]],
-        sub:'CPU percentages use all logical processors. A share requires three compatible pairs over at least 70% of the window. A gap longer than three periods withholds the decision. Rankings require complete reconciled process lists.'
+        sub:'CPU percentages use all logical processors. A share requires three compatible pairs over at least 70% of the window. A gap longer than three periods withholds the decision. Continuous rankings require every family in every list. Observed rankings compare the CPU seconds recorded on usable frames. A short-lived or missing process can be undercounted.'
       }));
     }
 
@@ -93,13 +94,14 @@
           timeCol('Covered','CoveredMs'),pctCol('Host CPU','HostCpu'),pctCol('Defender CPU','DefenderCpu'),
           pctCol('Busy CPU share','CpuSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu'),
           ...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k+' group',k)),
-          col('CPU evidence',r=>r.OutsideWindow?'Starts before recording':r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
+          col('Included in observed work',r=>r.Observed?'Yes':'No'),col('CPU evidence',r=>r.OutsideWindow?'Starts before recording':r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
           col('Process totals',r=>r.HasProcesses?'Checked':'Unavailable'));
         replace(detailBox,grid(section,rows,cols,{filters:[['Reading hosts',r=>r.Host]],
           sub:'The recorded values can cover different intervals. A blank indicates missing or incompatible evidence.'}));
         return;
       }
-      if(families)cols.push(col('Process','Name'),numCol('Rank','Rank'));
+      if(families)cols.push(col('Process','Name'),numCol('Continuous rank','Rank'),numCol('Observed rank','ObservedRank'),
+        numCol('Recorded CPU seconds','ObservedCpuSeconds'),pctCol('Observed share','ObservedSharePct'),pctCol('Observed coverage','ObservedCoveragePct'));
       cols.push(col('Group','Group'),pctCol('CPU','Cpu'),pctCol('Busy CPU share','CpuSharePct'),pctCol('P95','P95'),
         pctCol('Peak','Peak'),numCol('CPU cores','CpuCores'),numCol('CPU seconds','CpuSeconds'),numCol('Working set MiB','MiB'),
         pctCol('Memory share','MemorySharePct'),numCol('I/O MiB/s','IoMiBs'),pctCol('I/O share','IoSharePct'),
@@ -107,7 +109,9 @@
       if(hasPrivate)cols.push(numCol('Private MiB','PrivateMiB'),pctCol('Private share','PrivateSharePct'));
       replace(detailBox,grid(families?'Process totals by host':'Workload groups by host',rows,cols,{
         filters:[[families?'Process hosts':'Workload hosts',r=>r.Host],['Workload categories',r=>r.Group]],
-        sort:families?5:3,sub:'Time-weighted means use available readings. A conflicting group total cannot contribute to busy CPU share. Working sets can include shared pages. CPU seconds estimate observed work from sampled rates.',
+        sort:families?5:3,sub:families?
+          'Observed rank uses CPU seconds on reconciled readings with compatible host CPU. Observed share uses the same host denominator for every family. Missing samples add no work. Check coverage before comparing ranks. Continuous rank needs every family throughout.':
+          'Time-weighted means use available readings. Shares use common periods. Conflicting CPU totals cannot contribute to busy CPU share. Working sets can include shared pages.',
         blank:families?'No complete process evidence. Record with -IncludeProcesses to capture family totals.':'No compatible workload groups were recorded.'
       }));
     }

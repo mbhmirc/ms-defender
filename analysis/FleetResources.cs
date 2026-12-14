@@ -10,7 +10,10 @@ namespace DefenderEvidence
     public sealed class WorkerSummary
     {
         public int Input, Readings, Pairs, OutsideWindow, Incompatible, GroupConflicts, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
-        public string Host, State, Attention, Leader;
+        public string Host, State, Attention, Leader, ObservedLeader;
+        public int ObservedFrames;
+        public int? ObservedDefenderRank;
+        public double? ObservedCoveragePct, ObservedLeaderSeconds;
         public bool Latest, Assigned;
         public int? Cores, DefenderRank;
         public double ShareWarningPct;
@@ -24,7 +27,8 @@ namespace DefenderEvidence
     {
         public string Name, Group;
         public int Readings, CpuReadings, InstancesPeak;
-        public int? Rank;
+        public int? Rank, ObservedRank;
+        public double? ObservedCpuSeconds, ObservedCoveragePct, ObservedSharePct;
         public double? Cpu, Peak, P95, CpuSharePct, CpuCores, CpuSeconds, MiB, MemorySharePct, PrivateMiB, PrivateSharePct, IoMiBs, IoSharePct;
         public double CoveragePct;
     }
@@ -34,7 +38,7 @@ namespace DefenderEvidence
         public long AtMs, CoveredMs;
         public double? HostCpu, DefenderCpu, CpuSharePct, ObserverCpu, UnassignedCpu;
         public double? Defender, Office, Citrix, Browsers, Windows, FSLogix, Other;
-        public bool Paired, HasGroups, HasProcesses, CpuConflict, OutsideWindow;
+        public bool Paired, HasGroups, HasProcesses, CpuConflict, OutsideWindow, Observed;
     }
 
     public sealed class WorkerProfile
@@ -178,9 +182,24 @@ namespace DefenderEvidence
             internal int Count;
         }
 
+        // Use the same usable periods for each share in a table. A
+        // short-lived family still contributes to observed CPU seconds.
+        private sealed class Denominators
+        {
+            internal long Cpu, Ram, Private, Io;
+            internal void Add(long ms,double? cpu,double? ram,double? memory,double? io)
+            {
+                if (cpu!=null) Cpu+=ms;
+                if (ram!=null) Ram+=ms;
+                if (memory!=null) Private+=ms;
+                if (io!=null) Io+=ms;
+            }
+        }
+
         private sealed class Usage
         {
             internal readonly WorkerCounter Row=new WorkerCounter();
+            internal readonly Mean Observed=new Mean();
             internal readonly Distribution Cpu=new Distribution();
             internal readonly Mean Ram=new Mean(), Private=new Mean(), Io=new Mean();
             internal readonly Share Busy=new Share(), Memory=new Share(), PrivateMemory=new Share(), IO=new Share();
@@ -201,7 +220,7 @@ namespace DefenderEvidence
                 IO.Add(o.Io,totalIo,span);
             }
 
-            internal WorkerCounter Finish(long window,int? cores)
+            internal WorkerCounter Finish(long window,int? cores,Denominators common,Mean observedHost)
             {
                 var mean=Cpu.Average;
                 Row.CpuReadings=mean.Count;
@@ -213,11 +232,18 @@ namespace DefenderEvidence
                 Row.Peak=Cpu.Peak;
                 Row.MiB=Ram.Value;
                 Row.PrivateMiB=Private.Value;
-                Row.PrivateSharePct=PrivateMemory.Percent(window);
+                if (PrivateMemory.Part.Ms==common.Private) Row.PrivateSharePct=PrivateMemory.Percent(window);
                 Row.IoMiBs=Io.Value;
-                Row.CpuSharePct=Busy.Percent(window);
-                Row.MemorySharePct=Memory.Percent(window);
-                Row.IoSharePct=IO.Percent(window);
+                if (Busy.Part.Ms==common.Cpu) Row.CpuSharePct=Busy.Percent(window);
+                if (Memory.Part.Ms==common.Ram) Row.MemorySharePct=Memory.Percent(window);
+                if (IO.Part.Ms==common.Io) Row.IoSharePct=IO.Percent(window);
+                if (Observed.Count>0)
+                {
+                    Row.ObservedCpuSeconds=Observed.Sum*cores/100000;
+                    Row.ObservedCoveragePct=100.0*Observed.Ms/window;
+                    if (observedHost!=null && observedHost.Sum>0 && Observed.Sum<=observedHost.Sum)
+                        Row.ObservedSharePct=100.0*Observed.Sum/observedHost.Sum;
+                }
                 return Row;
             }
         }
@@ -349,10 +375,36 @@ namespace DefenderEvidence
             }
         }
 
-        private static WorkerCounter[] Finish(Dictionary<string,Usage> buckets,long window,int? cores,bool ranks)
+        private static void RankObserved(WorkerCounter[] source,WorkerSummary summary)
+        {
+            var order=(WorkerCounter[])source.Clone();
+            Array.Sort(order,(a,b)=>{
+                int score=Nullable.Compare(b.ObservedCpuSeconds,a.ObservedCpuSeconds);
+                if (score==0) score=String.CompareOrdinal(a.Group,b.Group);
+                return score!=0?score:String.CompareOrdinal(a.Name,b.Name);
+            });
+            int rank=0;
+            double? last=null;
+            for (int i=0;i<order.Length;i++)
+            {
+                var row=order[i];
+                if (!(row.ObservedCpuSeconds>0)) break;
+                if (row.ObservedCpuSeconds!=last) rank=i+1;
+                row.ObservedRank=rank;
+                last=row.ObservedCpuSeconds;
+                if (summary.ObservedLeader==null)
+                {
+                    summary.ObservedLeader=row.Name;
+                    summary.ObservedLeaderSeconds=row.ObservedCpuSeconds;
+                }
+                if (!summary.ObservedDefenderRank.HasValue && row.Group=="Defender") summary.ObservedDefenderRank=rank;
+            }
+        }
+
+        private static WorkerCounter[] Finish(Dictionary<string,Usage> buckets,long window,int? cores,bool ranks,Denominators common,Mean observedHost)
         {
             var rows=new List<WorkerCounter>(buckets.Count);
-            foreach (var bucket in buckets.Values) rows.Add(bucket.Finish(window,cores));
+            foreach (var bucket in buckets.Values) rows.Add(bucket.Finish(window,cores,common,observedHost));
             // Rank only families observed throughout the usable measurement.
             rows.Sort((a,b)=>{
                 int order=Nullable.Compare(b.Cpu,a.Cpu);
@@ -432,6 +484,10 @@ namespace DefenderEvidence
             var allFamilies=new Dictionary<string,Usage>(unix?StringComparer.Ordinal:StringComparer.OrdinalIgnoreCase);
             var timeline=new List<WorkerTick>(samples.Length);
             var busy=new Share();
+            var commonGroups=new Denominators();
+            var commonFamilies=new Denominators();
+            var observedHost=new Mean();
+            long lastObserved=start,observedGap=0;
             var appMemory=new Share();
             var appPrivate=new Share();
             var appIo=new Share();
@@ -556,6 +612,7 @@ namespace DefenderEvidence
                     appMemory.Add(mem,totalRam,span);
                     appPrivate.Add(privateMem,totalPrivate,span);
                     appIo.Add(throughput,totalIo,span);
+                    commonGroups.Add(span,groupHost,totalRam,totalPrivate,totalIo);
                     Accumulate(allGroups,groups,span,groupHost,totalRam,totalPrivate,totalIo);
                 }
                 else if (rawGroups!=null) s.InvalidGroups++;
@@ -571,10 +628,35 @@ namespace DefenderEvidence
                     canRank=false;
                     continue;
                 }
+                commonFamilies.Add(span,groupHost,totalRam,totalPrivate,totalIo);
                 Accumulate(allFamilies,families,span,groupHost,totalRam,totalPrivate,totalIo);
                 if (allFamilies.Count>50000) { s.State="Limit";return result; }
                 s.ProcessFrames++;
                 tick.HasProcesses=true;
+                // A changing process list can support a ranking of *observed*
+                // work. Only use reconciled lists on a compatible host clock.
+                // Keep a common busy denominator even for short-lived names.
+                if (tick.Paired && !tick.CpuConflict)
+                {
+                    double known=0;
+                    int terms=0;
+                    foreach (var family in families.Values) if (family.Cpu.HasValue)
+                    {
+                        known+=family.Cpu.Value;
+                        terms++;
+                    }
+                    if (terms>0 && known<=host+0.000501*(terms+1))
+                    {
+                        tick.Observed=true;
+                        observedGap=Math.Max(observedGap,at-lastObserved);
+                        lastObserved=at;
+                        observedHost.Add(host,span);
+                        foreach (var family in families)
+                            allFamilies[family.Key].Observed.Add(family.Value.Cpu,span);
+                    }
+                    else canRank=false;
+                }
+                else canRank=false;
             }
             if (cores>0) s.Cores=cores;
             s.LongestGapMs=Math.Max(gap,end-lastPair);
@@ -604,8 +686,12 @@ namespace DefenderEvidence
             }
             foreach (var family in allFamilies.Values)
                 if (family.Cpu.Average.Count!=samples.Length-s.OutsideWindow) canRank=false;
-            result.Groups=Finish(allGroups,window,s.Cores,false);
-            result.Processes=Finish(allFamilies,window,s.Cores,canRank && adequate);
+            s.ObservedFrames=observedHost.Count;
+            s.ObservedCoveragePct=100.0*observedHost.Ms/window;
+            bool observed=adequate && observedHost.Covered(window) && Math.Max(observedGap,end-lastObserved)<=3*period && observedHost.Sum>0;
+            result.Groups=Finish(allGroups,window,s.Cores,false,commonGroups,null);
+            result.Processes=Finish(allFamilies,window,s.Cores,canRank && adequate,commonFamilies,observed?observedHost:null);
+            if (observed) RankObserved(result.Processes,s);
             result.Timeline=timeline.ToArray();
             foreach (var proc in result.Processes)
             {

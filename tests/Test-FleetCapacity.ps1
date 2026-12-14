@@ -185,6 +185,34 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Assert-FleetValue ($alias1 -eq $alias2) 'redaction uses the fleet identity'
     $idle=Get-DefenderFleetProfile @((New-CapacityReport 'idle' 0 0),(New-CapacityReport 'busy' 10 50)) 20
     Assert-FleetValue ($idle.Measured -eq 2 -and $idle.Eligible -eq 1 -and $idle.Review -eq 1) 'distinguish measured from threshold eligible'
+    $x=New-CapacityReport 'churn'
+    for($i=0;$i -lt 3;$i++) { $x.ResourceSamples[$i].Processes[2].Name='earlier' }
+    $w=Read-Capacity $x
+    $s=$w.Summary
+    Assert-FleetValue ($null -eq $s.Leader -and $null -eq $s.DefenderRank -and $s.ObservedLeader -ceq 'office-demo' -and
+        $s.ObservedDefenderRank -eq 3 -and $s.ObservedLeaderSeconds -eq 13.44) 'rank interval work separately from continuous families'
+    $p=$w.Processes|Where-Object Name -eq office-demo
+    Assert-FleetValue ($p.ObservedRank -eq 1 -and $p.ObservedCoveragePct -eq 70 -and $p.ObservedCpuSeconds -eq 13.44 -and
+        $p.ObservedSharePct -eq 33.6 -and $null -eq $p.Rank -and $null -eq $p.CpuSharePct -and $null -eq $p.MemorySharePct -and $null -eq $p.IoSharePct) 'a partial family has no full-period share'
+    Assert-FleetValue (($w.Processes|Measure-Object -Property ObservedSharePct -Sum).Sum -eq 100 -and $s.ObservedFrames -eq 10 -and
+        $s.ObservedCoveragePct -eq 100 -and $w.Timeline[0].Observed) 'use a common busy denominator across all observed families'
+    $x=New-CapacityReport 'short'
+    foreach ($pt in $x.ResourceSamples[0..1]) {
+        $pt.Groups[1].Cpu=60;$pt.Processes[2].Cpu=60
+    }
+    $w=Read-Capacity $x
+    Assert-FleetValue ($w.Summary.ObservedFrames -eq 8 -and $w.Summary.ObservedCoveragePct -eq 80 -and $w.Summary.ObservedLeaderSeconds -eq 15.36 -and
+        -not $w.Timeline[1].Observed -and $null -eq $w.Summary.Leader) 'implausible group totals never earn observed work'
+    $x.ResourceSamples[3].Processes=@()
+    $x.ResourceSamples[5].Processes=@()
+    $w=Read-Capacity $x
+    Assert-FleetValue ($w.Summary.ObservedCoveragePct -eq 60 -and $null -eq $w.Summary.ObservedLeader -and
+        @($w.Processes|Where-Object {$null -ne $_.ObservedRank -or $null -ne $_.ObservedSharePct}).Count -eq 0) 'do not rank a short series'
+    $x=New-CapacityReport 'separate'
+    foreach ($pt in $x.ResourceSamples[0..2]) { $pt.Groups[1].Group=$pt.Processes[2].Group='Other' }
+    $w=Read-Capacity $x
+    $p=$w.Groups|Where-Object Group -eq Office
+    Assert-FleetValue ($p.Cpu -eq 24 -and $null -eq $p.CpuSharePct -and $null -eq $p.MemorySharePct -and $null -eq $p.IoSharePct) 'partial categories cannot masquerade as full window shares'
     $x=New-CapacityReport 'uneven' 20 40 4
     $pt=$x.ResourceSamples[0]
     $pt.AtMs-=500
