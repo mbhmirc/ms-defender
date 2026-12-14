@@ -89,7 +89,17 @@ function ConvertTo-RedactedFileIo {
         [pscustomobject]$item
     })
     $rows=[DefenderEvidence.FileIoTrace]::AliasRows($Source.Rows,$keys)
-    [pscustomobject]@{Summary=[pscustomobject]$summary;Rows=$rows;Groups=$groups;Filters=@()}
+    $answer=[ordered]@{Summary=[pscustomobject]$summary;Rows=$rows;Groups=$groups;Filters=@()}
+    $capture=Get-Prop $Source Capture
+    if ($capture) {
+        $scope=[ordered]@{SessionClosed=($capture.SessionClosed -is [bool] -and $capture.SessionClosed)}
+        foreach ($k in 'DurationSeconds','Limit','Eligible','Pairs','TotalTicks','RetainedTicks','Omitted','Pending','CapacityDrops',
+                'OpenFiles','ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers') {
+            $scope[$k]=Get-ReportNumber (Get-Prop $capture $k)
+        }
+        $answer.Capture=[pscustomobject]$scope
+    }
+    [pscustomobject]$answer
 }
 
 function ConvertTo-RedactedReport {

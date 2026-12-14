@@ -13,6 +13,8 @@
         'Watch-MsDefenderPerformance'
         'Watch-MsDefenderScan'
         'Import-MsDefenderFileIo'
+        'Watch-MsDefenderFileIo'
+        'Measure-MsDefenderFileBaseline'
         'Watch-MsDefenderEngineTime'
         'Export-MsDefenderHistory'
         'Measure-MsDefenderWorkload'

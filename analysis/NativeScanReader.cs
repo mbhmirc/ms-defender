@@ -292,6 +292,9 @@ namespace DefenderEvidence
         }
 
         static readonly Guid Engine = new Guid("0a002690-3839-4e3a-b3b6-96d8df868d99");
+        static readonly Guid Files = new Guid("edd08927-9cc4-4e65-b970-c2560fb5c289");
+        readonly Action<EventRecord> fileObserver;
+        public long CallbackFailures { get; private set; }
         readonly Guid provider;
         readonly ScanWindow window;
         readonly OnRecord callback;
@@ -317,8 +320,10 @@ namespace DefenderEvidence
         public uint ProcessStatus { get { return processStatus; } }
 
         public ScanReader(int capacity) : this(capacity, Engine) { }
-        internal ScanReader(int capacity, Guid provider)
+        internal ScanReader(int capacity, Guid provider) : this(capacity,provider,null) { }
+        ScanReader(int capacity,Guid provider,Action<EventRecord> observer)
         {
+            fileObserver=observer;
             if (!ValidLayout()) throw new PlatformNotSupportedException("Use 64-bit PowerShell on Windows.");
             window = new ScanWindow(capacity, 32768);
             this.provider = provider;
@@ -341,7 +346,14 @@ namespace DefenderEvidence
         {
             if (discard) return;
             Interlocked.Increment(ref events);
-            if (data.Provider != provider || (data.Id != 5 && data.Id != 6)) return;
+            if (data.Provider != provider) return;
+            if (fileObserver!=null)
+            {
+                try { fileObserver(data); }
+                catch (Exception) { CallbackFailures++; }
+                return;
+            }
+            if (data.Id!=5 && data.Id!=6) return;
             try
             {
                 if (data.Version != 1 || data.Data == IntPtr.Zero || data.DataSize < 24 ||
@@ -408,7 +420,7 @@ namespace DefenderEvidence
         public void Start(int seconds)
         {
             CheckUnused();
-            if (provider != Engine || seconds < 1 || seconds > 3600) throw new ArgumentOutOfRangeException();
+            if ((fileObserver==null?provider!=Engine:provider!=Files) || seconds<1 || seconds>(fileObserver==null?3600:300)) throw new ArgumentOutOfRangeException();
             Name = "DefenderEvidence-" + Guid.NewGuid().ToString("N");
             int offset = Marshal.SizeOf(typeof(Properties));
             int size = offset + 2048;
@@ -417,7 +429,9 @@ namespace DefenderEvidence
             Properties details = new Properties
             {
                 Size=(uint)size, Flags=0x20000, Clock=1, Guid=Guid.NewGuid(), BufferSize=64,
-                LogMode=0x100, FlushTimer=1, NameOffset=(uint)offset
+                // Route the file provider to a shared, time-ordered buffer.
+                // Keep the scanner's independent existing session mode.
+                LogMode=fileObserver==null?0x100U:0x10000100U, FlushTimer=1, NameOffset=(uint)offset
             };
             Marshal.StructureToPtr(details, properties, false);
             uint result = StartTraceW(out session, Name, properties);
@@ -429,8 +443,10 @@ namespace DefenderEvidence
                 Open(Name,true);
                 worker = new Thread(Pump) { IsBackground=true, Name="Defender event reader" };
                 worker.Start();
-                Guid id = Engine;
-                result = EnableTraceEx2(session, ref id, 1, 4, UInt64.MaxValue, 0, 5000, IntPtr.Zero);
+                Guid id=provider;
+                // File I/O + operation completion, create, read and write.
+                ulong keywords=fileObserver==null?UInt64.MaxValue:0x3e0UL;
+                result = EnableTraceEx2(session, ref id, 1, 4, keywords, 0, 5000, IntPtr.Zero);
                 if (result != 0) throw new Win32Exception((int)result);
                 timer = new Timer(delegate(object state) { EndOwnedSession(); }, null, seconds * 1000, Timeout.Infinite);
             }

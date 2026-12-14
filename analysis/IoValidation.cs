@@ -136,11 +136,15 @@ namespace DefenderEvidence
             var groups=ArrayOf(io,"Groups",50000);
             var filters=ArrayOf(io,"Filters",1024);
             var origin=Str(sum,"Origin",32,false);
-            if (origin!="AvProfiler 1" || Str(sum,"Clock",32,false)!="Observer time") throw Bad("Clock");
+            bool native=origin=="Windows ETW";
+            if ((!native && origin!="AvProfiler 1") || Str(sum,"Clock",32,false)!=(native?"Request start":"Observer time")) throw Bad("Clock");
             Utc(sum,"CapturedUtc");
-            string digest=Str(sum,"SourceHash",64,false);
-            if (digest.Length!=64) throw Bad("SourceHash");
-            foreach (char c in digest) if (!Uri.IsHexDigit(c)) throw Bad("SourceHash");
+            if (!native)
+            {
+                string digest=Str(sum,"SourceHash",64,false);
+                if (digest.Length!=64 || io.Properties["Capture"]!=null || Get(metadata,"RecordDuration")!=null) throw Bad("SourceHash");
+                foreach (char c in digest) if (!Uri.IsHexDigit(c) || Char.IsLower(c)) throw Bad("SourceHash");
+            }
             Str(sum,"Description",2048,true);
             Str(sum,"ProcessFilter",2048,true);
             if (Real(sum,"ReportedFraction",true)>1) throw Bad("ReportedFraction");
@@ -148,7 +152,7 @@ namespace DefenderEvidence
             string source=Str(sum,"BaselineSource",32,true);
             if (source!=null)
             {
-                if (source!="Supplied") throw Bad("BaselineSource");
+                if (source!="Supplied" && (!native || source!="Local probe")) throw Bad("BaselineSource");
                 calibration=new int[4];
             }
             int at=0;
@@ -157,12 +161,15 @@ namespace DefenderEvidence
                 if (calibration!=null) calibration[at++]=(int)Integer(sum,k,Int32.MaxValue);
                 else if (Get(sum,k)!=null) throw Bad(k);
             }
+            if (source=="Local probe") ValidateProbe(io,calibration);
+            else if (io.Properties["Calibration"]!=null) throw Bad("Calibration");
             var trace=new FileIoTrace(top,calibration);
             foreach (object value in list)
             {
                 var item=Obj(value);
                 var row=new IoRow {
-                    ProcessId=(int)Integer(item,"ProcessId",Int32.MaxValue),Utc=Utc(item,"Utc"),
+                    ProcessId=native && Get(item,"ProcessId")==null?(int?)null:(int)Integer(item,"ProcessId",Int32.MaxValue),
+                    Utc=Utc(item,"Utc"),
                     Operation=Str(item,"Operation",16,false),Path=Str(item,"Path",32768,false),
                     ProcessName=Str(item,"ProcessName",2048,false),DurationUs=Integer(item,"DurationUs",MaxUs)
                 };
@@ -172,10 +179,16 @@ namespace DefenderEvidence
                 trace.Append(row,status);
                 if (row.Ordinal!=Integer(item,"Ordinal",100000) || row.StatusCode!=statusCode ||
                     row.Status!=Str(item,"Status",24,false) || Str(item,"Directory",32768,true)!=row.Directory ||
-                    Str(item,"Extension",32768,false)!=row.Extension ||
-                    Get(item,"OffsetTicks")!=null || Get(item,"DurationTicks")!=null) throw Bad("operation");
+                    Str(item,"Extension",32768,false)!=row.Extension) throw Bad("operation");
+                if (native)
+                {
+                    row.OffsetTicks=Integer(item,"OffsetTicks",TimeSpan.TicksPerDay);
+                    row.DurationTicks=Integer(item,"DurationTicks",TimeSpan.TicksPerDay);
+                }
+                else if (Get(item,"OffsetTicks")!=null || Get(item,"DurationTicks")!=null) throw Bad("operation");
             }
             trace.Finish(null);
+            if (native) ValidateCapture(io,metadata,sum,trace.Rows,filters.Length);
             var s=trace.Summary;
             ValidateStats(sum,s);
             if (Integer(sum,"Retained",100000)!=s.Retained || Integer(sum,"MissingPaths",100000)!=s.MissingPaths ||

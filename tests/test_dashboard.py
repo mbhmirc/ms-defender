@@ -1251,6 +1251,80 @@ def insights(page, root):
         io_groups.locator("tbody tr button").first.click()
         expect(ops.locator("tbody tr")).to_have_count(1)
         expect(ops).to_contain_text("15 µs")
+    for mode in ("io-native.html","io-native-private.html"):
+        page.goto((root/mode).as_uri())
+        expect(ops.locator("tbody tr")).to_have_count(5)
+        expect(page.locator("main")).to_contain_text("12.2 µs active")
+        expect(page.locator("main")).to_contain_text("1 µs overlap")
+        expect(page.locator("main")).to_contain_text("Peak 2")
+        expect(page.locator("main")).to_contain_text("5 of 5")
+        page.get_by_role("button", name="Capture details").click()
+        expect(page.locator("dialog")).to_contain_text("Session closed")
+        if "private" in mode:
+            expect(page.locator("dialog")).not_to_contain_text("Project")
+            expect(page.locator("dialog")).not_to_contain_text("4900")
+        else:
+            expect(page.locator("dialog")).to_contain_text("Project")
+            expect(page.locator("dialog")).to_contain_text("4900")
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="Overlapping operations", exact=True).click()
+        expect(ops.locator("tbody tr")).to_have_count(2)
+        expect(ops).to_contain_text("Write")
+        expect(ops).to_contain_text("Read")
+        page.get_by_role("button", name="All operations").click()
+        expect(ops.locator("tbody tr")).to_have_count(5)
+        page.set_viewport_size({"width":390,"height":844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2")
+        page.set_viewport_size({"width":1440,"height":960})
+    page.goto((root / "io-probe.html").as_uri())
+    samples=page.get_by_role("table", name="Reference samples", exact=True)
+    expect(samples.locator("tbody tr")).to_have_count(11)
+    expect(page.get_by_role("table",name="File system filters")).to_contain_text("Driver Name")
+    for field in ("closure","pairs","ticks","duration","offset","time","scope","pid","count","start","probe","mean","filter","hidden","summary","digest","cal","swap"):
+        bad=json.loads((root / "io-probe.json").read_text(encoding="utf-8-sig"))
+        t=bad["IoTrace"]
+        c=t["Capture"]
+        if field=="closure":
+            c["SessionClosed"]=False
+        elif field=="pairs":
+            c["Pairs"]+=1
+        elif field=="ticks":
+            c["RetainedTicks"]+=1
+        elif field=="duration":
+            t["Rows"][1]["DurationTicks"]+=1
+        elif field=="offset":
+            t["Rows"][2]["OffsetTicks"]-=1
+        elif field=="time":
+            t["Rows"][1]["Utc"]=t["Rows"][2]["Utc"]
+        elif field=="scope":
+            c["ScopeRoot"]="D:\\Proj"
+        elif field=="pid":
+            c["ProcessId"]=100
+        elif field=="count":
+            c["CapacityDrops"]=-1
+        elif field=="start":
+            t["Summary"]["CapturedUtc"]="2027-01-01T00:00:00Z"
+        elif field=="probe":
+            t["Calibration"][0]["CreateUs"]=-1
+        elif field=="mean":
+            t["Summary"]["CreateUs"]+=1
+        elif field=="filter":
+            c["FilterStatus"]="Unavailable"
+        elif field=="hidden":
+            t["Summary"]["BaselineSource"]="Supplied"
+        elif field=="summary":
+            t["Summary"]["Description"]="unexpected"
+        elif field=="digest":
+            t["Summary"]["SourceHash"]="1"*64
+        elif field=="cal":
+            del t["Calibration"]
+        elif field=="swap":
+            t["Calibration"].reverse()
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid file operation")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(str(root / "io-native.json"))
+    expect(page.get_by_role("table",name="Latency comparison")).to_contain_text("Both")
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

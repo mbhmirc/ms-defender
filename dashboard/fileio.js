@@ -50,6 +50,48 @@
     if(!Number.isFinite(time)||new Date(time).toISOString()!==m[1]+'.000Z') return null;
     return [time,Number((m[2]||'').padEnd(7,'0'))];
   }
+  function validIoWindow(r,uint,string) {
+    const {Capture:c,Summary:s,Rows:rows,Calibration:probe,Filters:filters}=r.IoTrace;
+    if(!c||!uint(c.DurationSeconds,300)||!c.DurationSeconds||c.DurationSeconds!==r.ReportMetadata.RecordDuration||
+       !uint(c.Limit,100000)||!c.Limit||rows.length>c.Limit||!uint(c.ProcessId,2147483647)||c.SessionClosed!==true||
+       !string(c.ScopeRoot,32767)||!/^[a-z]:\\[^\\]/i.test(c.ScopeRoot)||/[:/*?]|\\$/.test(c.ScopeRoot.slice(2))||
+       !['Collected','Not collected','Unavailable'].includes(c.FilterStatus)||(c.FilterStatus==='Collected')!==!!filters.length||
+       s.SourceHash!=null||s.ReportedFraction!=null||s.Description!=null||s.ProcessFilter!=null||s.ImportedGroups!==0) return false;
+    for(const key of ['Eligible','Pairs','TotalTicks','RetainedTicks','Omitted','Pending','CapacityDrops','OpenFiles',
+        'ReusedRequests','ReusedObjects','InvalidTimes','InvalidSchema','MissingKeys','Unconfirmed','UnknownPids','LostEvents','LostBuffers'])
+      if(!uint(c[key])) return false;
+    if(c.Pairs!==rows.length+c.Omitted||(!rows.length&&c.Pairs)||c.Pending>32768||c.OpenFiles>32768||
+       c.LostEvents>4294967295||c.LostBuffers>4294967295||c.Eligible<c.Pairs+c.Pending+c.CapacityDrops+c.MissingKeys||
+       c.UnknownPids>c.Pairs||(c.ProcessId&&c.UnknownPids)) return false;
+    const [utc,fraction]=ioStamp(s.CapturedUtc);
+    const relative=stamp=>{
+      const [ms,ticks]=ioStamp(stamp);
+      return (ms-utc)*10000+ticks-fraction;
+    };
+    let first=Infinity,total=0,unknown=0;
+    for(const row of rows) first=Math.min(first,relative(row.Utc));
+    for(const x of rows) {
+      const start=relative(x.Utc);
+      if(!Number.isSafeInteger(start)||start<0||start+x.DurationTicks>(c.DurationSeconds+15)*1e7||
+          x.OffsetTicks!==start-first||x.Operation==='Other'||!x.Path.startsWith(c.ScopeRoot+'\\')||
+          (c.ProcessId&&c.ProcessId!==x.ProcessId)||x.ProcessId===null&&x.ProcessName) return false;
+      const path=x.Path.slice(3);
+      if(/[:/*?]/.test(path)||path.split('\\').some(p=>!p||/[. ]$/.test(p))) return false;
+      if(x.ProcessId===null) unknown++;
+      total+=x.DurationTicks;
+    }
+    if(!Number.isSafeInteger(total)||c.RetainedTicks!==total||c.TotalTicks<total||(!c.Omitted&&c.TotalTicks!==total)||
+        unknown>c.UnknownPids||c.UnknownPids>unknown+c.Omitted) return false;
+    if(s.BaselineSource!=='Local probe') return probe===undefined;
+    if(!Array.isArray(probe)||probe.length<3||probe.length>100) return false;
+    const trim=Math.floor(probe.length/5);
+    for(const field of ['CreateUs','ReadUs','WriteUs','DeleteUs']) {
+      if(probe.some((row,i)=>row?.Ordinal!==i+1||!uint(row[field],2147483647))) return false;
+      const values=probe.map(row=>row[field]).sort((a,b)=>a-b).slice(trim,probe.length-trim);
+      if(Math.floor(values.reduce((a,b)=>a+b,0)/values.length)!==s[field]) return false;
+    }
+    return true;
+  }
   function validFileIo(r) {
     const io=r.IoTrace,s=io?.Summary,rows=io?.Rows,groups=io?.Groups,n=r.ReportMetadata?.TopN;
     const uint=(x,limit=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=limit;
@@ -68,12 +110,13 @@
        (hasRef?!['Supplied','Local probe'].includes(s.BaselineSource):s.BaselineSource!=null)||
        io.Filters.some(f=>!string(f?.DriverName,256)||!string(f.VendorProduct,512)||!uint(f.Instances,2147483647)||
          number(f.Altitude)==null||f.Altitude<0||f.Altitude>1e9)) return false;
+    if(!native&&(io.Capture!==undefined||io.Calibration!==undefined||r.ReportMetadata.RecordDuration!=null||s.BaselineSource==='Local probe')) return false;
     const supplied={Directory:s.ImportedDirectories,Process:s.ImportedProcesses,Extension:s.ImportedExtensions,Operation:0,File:0};
     if(Object.values(supplied).some(x=>!uint(x,10000))||s.ImportedGroups!==Object.values(supplied).reduce((a,b)=>a+b,0)) return false;
     let sparse=0,blank=0;
     for(let i=0;i<rows.length;i++) {
       const row=rows[i];
-      if(!uint(row.DurationUs,86400000000)||row.Ordinal!==i+1||!uint(row.ProcessId,2147483647)||
+      if(!uint(row.DurationUs,86400000000)||row.Ordinal!==i+1||(!(native&&row.ProcessId===null)&&!uint(row.ProcessId,2147483647))||
          !string(row.Path,32768)||!string(row.ProcessName,2048)||row.Directory!==ioDirectory(row.Path)||
          !string(row.Extension,32768)||!ioExtensionMatches(row.Path,row.Extension)||
          typeof row.StatusCode!=='string'||!/^0x[0-9A-F]{8}$/.test(row.StatusCode)||ioOutcomes[Number(row.StatusCode)>>>30]!==row.Status||
@@ -83,6 +126,7 @@
       if(!row.Path) sparse++;
       if(!row.ProcessName) blank++;
     }
+    if(native&&!validIoWindow(r,uint,string)) return false;
     const close=(a,b)=>b==null?a==null:number(a)!=null&&Math.abs(a-b)<=1e-10*Math.max(1,Math.abs(b));
     function matches(g,entries) {
       if(g.Requests!==entries.length) return false;
@@ -145,13 +189,42 @@
       ioUs('P95 change','p95'),ioUs('Total change','delta'),col('Presence','match')],
       {sort:7,filters:[['Group presence',o=>o.match]],sub:'Only shared groups have a delta. A change in the operation mix, scope or volume can shift the mean.'});
   }
+  function ioOverlaps(rows) {
+    // Half-open intervals. At any start, the earlier interval with the
+    // furthest end proves overlap. Any others still active are already marked.
+    const involved=new Set();
+    let end=-1,last=null;
+    for(const row of rows.filter(x=>x.DurationTicks>0).sort((a,b)=>a.OffsetTicks-b.OffsetTicks)) {
+      if(row.OffsetTicks<end) {
+        involved.add(row);
+        involved.add(last);
+      }
+      if(row.OffsetTicks+row.DurationTicks>end) {
+        end=row.OffsetTicks+row.DurationTicks;
+        last=row;
+      }
+    }
+    return involved;
+  }
+  function ioWindowDetails(c) {
+    if(!c) return null;
+    return group('Capture coverage',descriptions([
+      ['Directory',c.ScopeRoot],['Initiating PID',c.ProcessId===0?'All processes':c.ProcessId],['Requested seconds',c.DurationSeconds],
+      ['Session closed',c.SessionClosed?'Yes':'Unconfirmed'],['Filter inventory',c.FilterStatus],['Eligible starts',c.Eligible],
+      ['Paired operations',c.Pairs],['Retention limit',c.Limit],['Removed from window',c.Omitted],
+      ['Summed ticks',c.TotalTicks],['Retained ticks',c.RetainedTicks],['Unfinished',c.Pending],['Open objects',c.OpenFiles],
+      ['State limit drops',c.CapacityDrops],['Reused request IDs',c.ReusedRequests],['Reused objects',c.ReusedObjects],
+      ['Invalid times',c.InvalidTimes],['Unsupported events',c.InvalidSchema],['Missing keys',c.MissingKeys],
+      ['Unconfirmed links',c.Unconfirmed],['Unknown PIDs',c.UnknownPids],['ETW events lost',c.LostEvents],['Buffers lost',c.LostBuffers]
+    ]),hint('Only requests tied to an observed create inside the directory are included. Handles that were already open may be invisible. Multiprocess requests may be absent with a PID filter.'));
+  }
   function renderFileIo(r) {
     const io=r.IoTrace,s=io.Summary,redacted=!!r.ReportMetadata.Redacted;
     if(!redacted&&reports.some(item=>item.IoTrace&&(item.ReportMetadata.Redacted||!validFileIo(item)))) {
       main.append(notice('Invalid file operation data. Check counts, durations, groups and the measurement clock.','bad'));
       return;
     }
-    const rows=io.Rows;
+    const rows=io.Rows,c=io.Capture;
     let dimension='Directory',selection=null,bucket=null,groups,operations,comparison;
     const history=reports.map((x,i)=>[i,x]).filter(([i,x])=>i!==current&&x.IoTrace);
     let prior=history.some(([i])=>i===baseline)?baseline:history.at(-1)?.[0];
@@ -160,6 +233,7 @@
         ['Process filter',s.ProcessFilter],['Description',s.Description],['SHA-256',s.SourceHash],
         ['Missing paths',fmt(s.MissingPaths)],['Missing process names',fmt(s.MissingNames)],
         ['Verified source groups',fmt(s.ImportedGroups)],['Listed groups',fmt(io.Groups.length)+' of '+fmt(s.AvailableGroups)]])),
+      ioWindowDetails(c),
       group('Reference',descriptions([['Source',s.BaselineSource],['Create',ioTime(s.CreateUs)],['Read',ioTime(s.ReadUs)],
         ['Write',ioTime(s.WriteUs)],['Delete',ioTime(s.DeleteUs)],['Expected total',ioTime(s.BaselineUs)],
         ['Observed / expected',ioRatio(s.Ratio)],['Sum above reference',ioTime(s.AboveBaselineUs)],
@@ -174,6 +248,25 @@
       kpi('Summed latency',ioTime(s.TotalUs),'Overlapping operations can add up','clock','purple'),
       kpi('95th percentile',ioTime(s.P95Us),'Median '+ioTime(s.P50Us)+' · P99 '+ioTime(s.P99Us),'timing'),
       kpi('Relative to reference',ioRatio(s.Ratio),s.AboveBaselineUs==null?'No calibration supplied':ioTime(s.AboveBaselineUs)+' above reference','activity')));
+    const overlapping=c?ioOverlaps(rows):null;
+    if(c) {
+      const stats=intervalStats(rows.map(x=>({start:x.OffsetTicks,length:x.DurationTicks})));
+      const warn=c.Omitted||c.Pending||c.CapacityDrops||c.InvalidSchema||c.InvalidTimes||c.LostBuffers||c.LostEvents||
+        c.ReusedRequests||c.Unconfirmed||c.MissingKeys;
+      const inspectOverlap=button('Overlapping operations',()=>{
+        bucket='overlap';selection=null;paintRows();status.scrollIntoView({block:'nearest'});
+      },'link');
+      inspectOverlap.disabled=!overlapping.size;
+      main.append(panel(head('Request timing','Retained requests · 100 ns source precision'),
+        body(el('div','readings',el('strong','',fmt(rows.length)+' of '+fmt(c.Pairs)+' pairs'),
+          ioTime(c.RetainedTicks/10)+' exact sum',
+          ...(rows.length?[ioTime(scanTicks(stats.busy)/10)+' active',ioTime(scanTicks(stats.overlap)/10)+' overlap',
+            'Peak '+fmt(stats.peak),inspectOverlap]:[])),
+        hint('Active time counts each instant once. Overlap includes time with at least two active operations. Integer microsecond tables truncate each request individually.'))));
+      if(warn) main.append(notice('Partial window. '+fmt(c.Omitted)+' omitted · '+fmt(c.Pending)+' pending · '+
+        fmt(c.LostEvents)+' events lost · '+fmt(c.LostBuffers)+' buffers lost. Review capture details for incomplete links or unsupported events.'));
+      if(c.FilterStatus==='Unavailable') main.append(notice('Windows did not return a complete file filter inventory.','info'));
+    }
     if(s.MissingPaths||s.MissingNames) main.append(notice(fmt(s.MissingPaths)+' missing paths · '+fmt(s.MissingNames)+' missing process names. Unnamed operations remain in the totals.','info'));
     if(!rows.length) main.append(empty('No completed file operations in this capture.'));
     const bands=[[0,1,'0 µs'],[1,10,'1–9 µs'],[10,100,'10–99 µs'],[100,1000,'100–999 µs'],[1000,10000,'1–9.99 ms'],[10000,Infinity,'10 ms or more']];
@@ -217,8 +310,10 @@
         const before=reports[prior];
         comparison=ioComparison(before.IoTrace,io,dimension);
         const changed=['ComputerName','RecordDuration','TopN'].some(k=>r.ReportMetadata[k]!==before.ReportMetadata[k])||
-          io.Summary.ProcessFilter!==before.IoTrace.Summary.ProcessFilter||io.Summary.Origin!==before.IoTrace.Summary.Origin;
-        pair.replaceChildren(...(changed?[notice('Host, capture duration, source, filter or group limit differs. Inspect the capture details before comparing.')]:[]),comparison);
+          io.Summary.ProcessFilter!==before.IoTrace.Summary.ProcessFilter||io.Summary.Origin!==before.IoTrace.Summary.Origin||
+          c?.ProcessId!==before.IoTrace.Capture?.ProcessId||c?.ScopeRoot!==before.IoTrace.Capture?.ScopeRoot||
+          c?.Limit!==before.IoTrace.Capture?.Limit;
+        pair.replaceChildren(...(redacted&&c?[notice('Directory and PID are hidden. Check that the scopes matched before comparing.','info')]:[]),...(changed?[notice('Host, capture duration, source, filter or group limit differs. Inspect the capture details before comparing.')]:[]),comparison);
       }
     }
     const inspect=x=>detail(x.Operation+' · '+text(x.Path),group('File operation',descriptions([
@@ -231,9 +326,9 @@
       bars(mix,ioOperations.map((v,i)=>[v,totals[i]]),i=>{
         dimension='Operation';selector.value=dimension;paintGroups();selectGroup({Key:ioOperations[i]});
       },dimension==='Operation'?ioOperations.indexOf(selection):-1,events);
-      const data=bucket!=null?rows.filter(x=>bandFor(x)===bucket):
+      const data=bucket==='overlap'?rows.filter(x=>overlapping.has(x)):bucket!=null?rows.filter(x=>bandFor(x)===bucket):
         selection==null?rows:rows.filter(x=>ioKey(x,dimension)===selection);
-      const selected=bucket!=null?bands[bucket][2]:selection==null?'Full capture':dimension+' · '+ioDisplay(selection);
+      const selected=bucket==='overlap'?'Concurrent requests':bucket!=null?bands[bucket][2]:selection==null?'Full capture':dimension+' · '+ioDisplay(selection);
       status.replaceChildren(el('div','readings',el('strong','',selected),fmt(data.length)+' operations',ioTime(sum(data,'DurationUs'))+' summed'),
         button('All operations',reset,'','close'));
       operations?.dispose?.();
@@ -250,6 +345,9 @@
       panel(head('Latency distribution','Count by duration · select to filter'),body(dist)),
       panel(head('Operation mix','Summed microseconds · select to inspect'),body(mix))),holder,status,opHolder,pair);
     else if(history.length) main.append(holder,pair);
+    if(io.Calibration?.length) main.append(grid('Reference samples',io.Calibration,[
+      numCol('Sample','Ordinal'),ioUs('Create','CreateUs'),ioUs('Write','WriteUs'),ioUs('Open, read, close','ReadUs'),ioUs('Delete','DeleteUs')
+    ],{sort:0,sub:'4 KiB files on the same drive · remove '+Math.floor(io.Calibration.length/5)+' at each end of each sorted series, then average the remaining samples. Cache and installed filter costs are included.'}));
     if(io.Filters?.length) main.append(grid('File system filters',io.Filters,[col('Driver','DriverName'),col('Product','VendorProduct'),
       numCol('Instances','Instances'),numCol('Altitude','Altitude')],{sort:3,sub:'Inventory from the capture. Presence alone cannot explain latency.'}));
     paintGroups();if(rows.length) paintRows();

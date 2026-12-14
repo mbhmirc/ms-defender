@@ -18,7 +18,7 @@ function New-FileIoTrace {
 }
 
 function Write-FileIoReport {
-    param($Trace,[string]$Destination,[int]$TopN,[string]$SourceHost,$Seconds,$Capture)
+    param($Trace,[string]$Destination,[int]$TopN,[string]$SourceHost,$Seconds,$Capture,$Reference)
     $info=[pscustomobject]@{
         Kind='FileIo';SchemaVersion=3;TopN=$TopN;ComputerName=$SourceHost
         GeneratedAt=[datetime]::UtcNow.ToString('u');RecordDuration=$Seconds
@@ -27,6 +27,10 @@ function Write-FileIoReport {
         Summary=$Trace.Summary;Filters=$Trace.Filters.ToArray();Rows=$Trace.Rows;Groups=$Trace.Groups.ToArray()
     }
     if ($Capture) { $section.Capture=$Capture }
+    if ($Reference) {
+        $section.Summary.BaselineSource='Local probe'
+        $section.Calibration=$Reference.Samples
+    }
     $report=[pscustomobject]@{
         ReportMetadata=$info;PerformanceImpactTable=@();IoTrace=[pscustomobject]$section
     }

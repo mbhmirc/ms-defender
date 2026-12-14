@@ -127,7 +127,8 @@ namespace DefenderEvidence
 
     public sealed class IoRow
     {
-        public int Ordinal,ProcessId;
+        public int Ordinal;
+        public int? ProcessId;
         public string Utc,ProcessName,Path,Directory,Extension,Operation,StatusCode,Status;
         public long DurationUs;
         public long? OffsetTicks,DurationTicks;

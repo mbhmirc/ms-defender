@@ -144,7 +144,19 @@ Open the printed `index.html` path while the command runs. Select an interval or
 
 ### Check file operation latency
 
-Use an [AvProfiler version 1 capture](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/ResultExporter.cs) with raw events in a local directory. The private report contains the operation paths, process names, filter inventory and source digest. The filter text and description are optional. The reader ignores commands in the source.
+In an elevated 64-bit Windows shell, choose an existing working directory. Start the recording and run the workload in another window. Keep the output in a private local folder outside the checkout and OneDrive. Use the directory's exact case.
+
+```powershell
+$io = Watch-MsDefenderFileIo -ScopeRoot $project -OutputPath $out -DurationSeconds 30 -Calibrate -IncludeFilters
+Export-MsDefenderDashboard -ReportPath $io.JsonReport -Redact -OutputPath (Join-Path $out 'latency.html')
+```
+
+- **Scope.** The [file event provider](https://learn.microsoft.com/windows/win32/etw/fileio) delivers system-wide events in memory. The reader keeps paired operations under the requested directory, including failed attempts. It recognises the x64 Windows 11 version 1 create, cleanup, close, read and write events and version 0 operation ends. A successful observed create is needed to link later operations. Files already open, renamed paths, redirected drives, different casing, unsupported layouts and missed completions can reduce coverage. The directory is a name filter, never proof of physical file identity. Add `-ProcessId` to match one initiating PID. An exited or inaccessible process can leave a blank name. Use `-NoProcessNames` to skip name lookups.
+- **Timing.** Run for 1 to 300 seconds. `-Limit` retains up to 100,000 recent completions with a second ceiling of 24 Mi characters of paths. Counts and summed ticks cover all pairs. Tables and charts use retained events. Inspect **Capture details** for pending requests, discarded rows, lost events and unsupported records. **Overlapping operations** shows the requests active at the same time. Times use half-open intervals at 100 ns precision. The microsecond tables truncate individual durations for comparison with imported values.
+- **Calibration.** Optional `-Calibrate` measures twenty 4 KiB files in the output folder before recording. Use the same drive as the workload. It times create, write, open-read-close and delete, verifies the bytes and removes its own samples. Each reference value discards one fifth from each tail, rounded down, and takes the integer mean. Inspect the raw samples in the private report, or call `Measure-MsDefenderFileBaseline -Path $out -Iterations 20` separately. Cache effects and all resident filters remain. This is a local reference for a different workload.
+- **Filter inventory.** Optional `-IncludeFilters` reads [Filter Manager's installed list](https://learn.microsoft.com/windows-hardware/drivers/ifs/development-and-testing-tools) using `fltmc filters`. No filter configuration is changed. Missing or unrecognised output is marked unavailable. An installed filter may have had no involvement in a given request.
+
+To review an existing recording, use an [AvProfiler version 1 capture](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/ResultExporter.cs) with raw events in a local directory. The private report contains the operation paths, process names, filter inventory and source digest. The filter text and description are optional. The reader ignores commands in the source.
 
 ```powershell
 $fromFile = Import-MsDefenderFileIo -Path (Join-Path $out 'capture.json') -OutputPath $out -TopN 100
