@@ -181,7 +181,15 @@ function Add-CabFindings {
             'Inventory only' { 'Unsupported' }
             default { $entry.Status }
         }
+        $hint=$null
+        if (-not $parser -and $entry.Parser -eq 'File metadata' -and $entry.Sha256 -and $entry.Location) {
+            if ($entry.Signals -match '^([a-z0-9 -]+)\. SHA-256 [a-f0-9]{64}$') { $hint=$Matches[1] }
+            else {
+                try { $hint=Get-DefenderFileHint $entry.Location } catch { $hint='Unreadable prefix' }
+            }
+        }
         $item=[pscustomobject]@{
+            HeaderHint=$hint
             File=$entry.File;Bytes=$entry.Bytes;ModifiedUtc=$entry.ModifiedUtc;Sha256=$entry.Sha256
             Parser=if ($parser) { $parser } elseif ($entry.Parser) { $entry.Parser } else { 'Inventory' }
             ParserStatus=$state
@@ -405,6 +413,8 @@ function Add-CabFindings {
             Add-Observation $key $definition[0] $definition[1] $definition[2] -Next $definition[3] -Count $counts[$key] @argsForFinding
         }
     }
+    $indexes=@(Get-CacheReferences $Inventory)
+    if ($indexes.Count) { $Intel['CacheReferences']=$indexes }
     $Intel['SchemaVersion']=2
     $Intel['Redaction']=[pscustomobject]@{Level=$RedactionLevel;Applied=$standard;Scope='Finding excerpts only'}
     $Intel['Findings']=@($observations | Sort-Object @{Expression={@('High','Warning','Info').IndexOf($_.Severity)}},FindingId,SourceFile)

@@ -288,7 +288,7 @@
     const related=arr(cab.Findings).filter(x=>x.SourceFile===row.File);
     detail(text(row.File),
       descriptions([['Reader',row.Parser],['Result',row.Status??row.ParserStatus],['Bytes',row.Bytes],
-        ['Member time (UTC)',row.ModifiedUtc],['SHA-256',row.Sha256??'No digest available'],['Observed',row.Signals]]),
+        ['Header hint',row.HeaderHint],['Member time (UTC)',row.ModifiedUtc],['SHA-256',row.Sha256??'No digest available'],['Observed',row.Signals]]),
       related.length&&group('Findings from this member',...related.map(x=>
         button(text(x.FindingId),()=>showFinding(x,cab),'link'))));
   }
@@ -298,6 +298,38 @@
       ['Evidence',x.RawExcerpt],['Occurrences',x.Count],['Member',x.SourceFile],['Source line',x.Line],['SHA-256',x.SourceHash]]),
       x.NextStep&&group('Next check',el('p','',text(x.NextStep))),
       source&&button('Inspect source member',()=>showMember(source,cab),'link','open'));
+  }
+  function cacheEvidence(cab) {
+    const refs=arr(cab.CacheReferences);
+    if(refs.length) {
+      const open=x=>detail(text(x.Family),
+        group('Same-folder reference',descriptions([['Index',x.Reference],['Index SHA-256',x.ReferenceHash],['Result',x.Status],
+          ['Linked member',x.Target],['Member SHA-256',x.TargetHash],['Size in bytes',x.Bytes],['Available variants',x.Variants]])),
+        x.Status==='Structure read'?group('Recorded fields',descriptions([['Geo mappings',x.GeoMappings],['Sampling buckets',x.SamplingBuckets],
+          ['Process buckets',x.ProcessBuckets],['Process patterns',x.ProcessPatterns],['Force service determination',x.ForceServiceDetermination]])):null,
+        hint('The reference came from the export. Confirm effective protection in policy and endpoint status. Addresses, patterns and traffic data stay out of this view.'));
+      main.append(grid('Network protection cache references',refs,[
+        openCol('Family','Family',open),col('Result','Status'),numCol('Variants','Variants'),numCol('Bytes','Bytes'),
+        numCol('Process patterns','ProcessPatterns'),numCol('Geo mappings','GeoMappings'),
+        numCol('Sampling buckets','SamplingBuckets'),numCol('Process buckets','ProcessBuckets'),col('Reference','Reference')
+      ],{filters:[['Reference status',x=>x.Status],['Cache family',x=>x.Family]],
+         sub:'Each index is matched to a member in its own folder. Select a family for both hashes. Counts describe the cached file only.'}));
+    }
+    const hints=new Map();
+    for(const f of arr(cab.Manifest?.Files)) {
+      if(!f.HeaderHint) continue;
+      const key=text(f.HeaderHint);
+      if(!hints.has(key)) hints.set(key,{Name:key,Files:[],Count:0,Bytes:0});
+      const group=hints.get(key);
+      group.Files.push(f);group.Count++;group.Bytes+=number(f.Bytes)??0;
+    }
+    if(!hints.size) return;
+    const show=x=>detail(text(x.Name),hint('Showing up to 20 of '+fmt(x.Count)+' names. Check the original file inventory for the full list.'),
+      group('Members',...x.Files.slice(0,20).map(f=>el('div','event-step',icon('open'),
+        button(text(f.File),()=>showMember(f,cab),'link')))));
+    main.append(grid('File header hints',[...hints.values()],[
+      openCol('Header','Name',show),numCol('Members','Count'),numCol('Bytes','Bytes')
+    ],{sort:1,sub:'The first 512 bytes can suggest a format. This check does not decode binary content, open databases or run programs.'}));
   }
   function showCommands(cab) {
     const data=cab.MpCmdRunLogs,items=arr(data?.Operations);
@@ -326,6 +358,7 @@
       {size:6,sub:'Select an observation for its source, recorded evidence and next check. Historical signals may have changed.',
         filters:[['Finding priority',x=>x.Severity],['Finding area',x=>x.Category]]}));
     showCommands(cab);
+    cacheEvidence(cab);
     if(manifest.OmittedFindings||manifest.LineLimitedFiles) main.append(notice(
       fmt(manifest.OmittedFindings)+' findings omitted. '+fmt(manifest.LineLimitedFiles)+' logs reached the reading limit.'));
     if(coverage.length) main.append(grid('Reader coverage',coverage,[

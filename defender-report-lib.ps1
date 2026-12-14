@@ -1060,6 +1060,7 @@ function Get-DefenderRecommendationResult {
 . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
+. (Join-Path $PSScriptRoot 'analysis/CacheReferences.ps1')
 . (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')
 
 function Get-DefenderCabIntelligenceFromExtractedDirectory {

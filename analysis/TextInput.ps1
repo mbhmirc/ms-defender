@@ -23,6 +23,33 @@ function Get-DefenderTextEncoding([IO.Stream]$Stream,[switch]$Strict) {
     return $utf8
 }
 
+function Get-DefenderFileHint([string]$Path) {
+    $file=[IO.File]::OpenRead($Path)
+    try {
+        $buf=[byte[]]::new(512)
+        $size=$file.Read($buf,0,$buf.Length)
+        $prefix=[Text.Encoding]::ASCII.GetString($buf,0,$size)
+        $kind=switch -Regex ($prefix) {
+            '^SQLite format 3\x00' { 'SQLite';break }
+            '^MSCF' { 'Cabinet';break }
+            '^PK\x03\x04' { 'ZIP';break }
+            '^ElfFile\x00' { 'EVTX';break }
+            '^regf' { 'Registry hive';break }
+            '^MDMP|^PAGE(DUMP|DU64)' { 'Dump';break }
+            '^MZ' { 'Windows executable';break }
+            '^PML_' { 'Process Monitor';break }
+            { $size -ge 3 -and $buf[0] -eq 31 -and $buf[1] -eq 139 -and $buf[2] -eq 8 } { 'Gzip';break }
+            default {
+                if ($prefix.Replace("`0",'') -match '^[?\s]*[{\[]') { 'Structured text prefix' }
+                elseif ($prefix.Replace("`0",'') -match '^[?\s]*<') { 'Markup prefix' }
+                elseif ($prefix.Replace("`0",'') -notmatch '[\x01-\x08\x0e-\x1f]' -and $prefix -match '[a-z]{3}') { 'Text-like prefix' }
+                else { 'Unidentified binary' }
+            }
+        }
+    } finally { $file.Dispose() }
+    return $kind
+}
+
 function Open-DefenderText([string]$Path) {
     $stream=[IO.File]::OpenRead($Path)
     try {return [IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream),$true)}

@@ -583,7 +583,7 @@
     if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
     if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,...other}=cab;
+    const {Settings,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,CacheReferences,...other}=cab;
     const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MpCmdRunLogs.Operations','MitigationPolicy.Settings','ScanSkips.Groups','ScanSkips.Sources'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
@@ -671,7 +671,7 @@
       const vals=r=>arr(r[key]).map(row=>fields.map(k=>row[k]??'').join('|'));
       setChanges(area,vals(a),vals(b),stored);
     }
-    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs']);
+    const excluded=new Set(['Settings','SettingsSummary','Manifest','ExclusionEvidence','MitigationPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','CacheReferences']);
     const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
@@ -756,7 +756,7 @@
       check(obj?.DeviceControlPolicy,part+'.DeviceControlPolicy',['Sources','Rules','Groups','Entries','Descriptors'],true);
       check(obj?.MitigationPolicy,part+'.MitigationPolicy',['Settings']);
     }
-    check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence']);
+    check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence','CacheReferences']);
     check(report.CABIntelligence?.ScanSkips,'CABIntelligence.ScanSkips',['Groups','Sources']);
     check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
     check(report.CABIntelligence?.MpCmdRunLogs,'CABIntelligence.MpCmdRunLogs',['Operations']);

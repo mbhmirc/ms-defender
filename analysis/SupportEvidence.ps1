@@ -216,7 +216,7 @@ function Get-SupportBundleDetails {
                         $row.Status='Requires Import-Counter'
                         break
                     }
-                    $row.Signals=Get-FileSignals -Path $file -Parser $row.Parser
+                    $row.Signals=Get-FileSignals -Path $file -Parser $row.Parser -Digest $row.Sha256
                     if ($row.Parser -eq 'Text signals' -and $name -eq 'PerfReport.txt' -and -not $row.Nested) {
                         $parts=@(Read-AnalyzerPerformanceText $file $row.File $row.Sha256 (5001-$formatted.Count))
                         foreach ($part in $parts) {

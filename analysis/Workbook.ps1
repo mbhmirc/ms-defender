@@ -45,12 +45,13 @@ function Export-MsDefenderWorkbook {
         CabScanIds=@('File','ScanId','State','StartLine','EndLine','EndId')
         SkipGroups=@('File','Date','Reason','ErrorCode','TargetType','Count','FirstLine','LastLine','FirstRecorded','LastRecorded')
         SkipSources=@('File','Sha256','Count','FirstLine','Unrecognised')
+        CacheReferences=@('Family','Reference','ReferenceHash','Status','Variants','Target','TargetHash','Bytes','GeoMappings','SamplingBuckets','ProcessBuckets','ProcessPatterns','ForceServiceDetermination')
         CommandHistory=@('Operation','Commands','Ended','WithMarkers','FailureLines','SourceFile','SourceHash','Copy','FirstLine','LastLine','FirstMarker','Limited')
         LogMarkers=@('SourceFile','Line','Timestamp','Clock','LogType','Marker','TestLabel','DigestStatus','Sha256','TestDigest','SourceHash')
         LogDigests=@('Sha256','TestDigest','Sources','Records','MPLog','MPDetection','Mismatches')
         ProcessEstimates=@('Timestamp','ProcessImageName','ProcessPath','ProcessName','ImageName','Pid','ImpactPercent','EstimatedImpact','TotalTimeMs','Count','MaxTimeMs','MaxTimeFile','Format','SourceLog','Line')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
-        SupportMembers=@('File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
+        SupportMembers=@('HeaderHint','File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
         TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
         LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
         OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream','IntelligenceIndex','UpdateTypeIndex','SourceIndex','StateIndex')
@@ -140,6 +141,7 @@ function Export-MsDefenderWorkbook {
             CabScanIds { Get-Prop (Get-Prop $cab OperationalHistory) Scans }
             SkipGroups { Get-Prop (Get-Prop $cab ScanSkips) Groups }
             SkipSources { Get-Prop (Get-Prop $cab ScanSkips) Sources }
+            CacheReferences { Get-Prop $cab CacheReferences }
             CommandHistory { Get-Prop (Get-Prop $cab MpCmdRunLogs) Operations }
             LogMarkers { Get-Prop (Get-Prop $cab DetectionLogs) Rows }
             LogDigests { Get-Prop (Get-Prop $cab DetectionLogs) Digests }
