@@ -354,6 +354,7 @@
   /*@@ENDPOINT@@*/
   /*@@EXPOSURE@@*/
   /*@@RESOURCES@@*/
+  /*@@DEVICE-ACCESS@@*/
   /*@@DEVICE@@*/
   /*@@CONFIGURATION@@*/
   /*@@IMPACTLOG@@*/
@@ -848,6 +849,7 @@
     for(const part of ['Endpoint','CABIntelligence']) {
       const obj=report[part];
       check(obj?.DeviceControlPolicy,part+'.DeviceControlPolicy',['Sources','Rules','Groups','Entries','Descriptors'],true);
+      if(currentDevicePolicy(obj?.DeviceControlPolicy)&&!validDevicePolicy(obj.DeviceControlPolicy,report,part==='CABIntelligence'))throw Error('Invalid device policy.');
       check(obj?.MitigationPolicy,part+'.MitigationPolicy',['Settings']);
     }
     check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence','CacheReferences']);

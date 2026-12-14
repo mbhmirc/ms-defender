@@ -428,6 +428,131 @@ def insights(page, root):
     page.get_by_label("SerialNumberId", exact=True).fill("test-01")
     check.click()
     expect(first).to_contain_text("Needs evidence")
+    page.goto((root / "device-access.html").as_uri())
+    preview=page.get_by_role("table",name="Access by operation",exact=True)
+    trace=page.get_by_role("table",name="Device entry evaluation",exact=True)
+    expect(preview.locator("tbody tr")).to_have_count(7)
+    def operation(name):
+        return preview.locator("tbody tr").filter(has=page.get_by_text(name,exact=True))
+    def property_value(name,value):
+        page.get_by_label(name,exact=True).fill(value)
+    def check_result(name,decision):
+        expect(operation(name).locator("td").nth(1)).to_have_text(decision)
+    check_result("Disk read","Needs evidence")
+    property_value("PrimaryId","RemovableMediaDevices")
+    property_value("VID_PID","usb\\vid_0751&pid_aaaa\\SAMPLE")
+    check.click()
+    check_result("Disk read","Allow")
+    check_result("Disk write","Deny")
+    check_result("Disk execute","Default deny")
+    check_result("File read","Allow")
+    check_result("File write","Needs evidence")
+    check_result("File execute","Needs evidence")
+    check_result("Print","Not applicable")
+    expect(operation("Disk write")).to_contain_text("Suppressed")
+    expect(operation("File read")).to_contain_text("Event")
+    expect(trace).to_contain_text("Later entry")
+    page.get_by_label("Evaluated operation",exact=True).select_option("Disk read")
+    expect(trace.locator("tbody tr")).to_have_count(3)
+    with page.expect_download() as downloaded:
+        trace.locator("xpath=ancestor::section[1]").get_by_text("CSV",exact=True).click()
+    with downloaded.value.path().open(encoding="utf-8-sig",newline="") as stream:
+        timeline=list(csv.reader(stream))
+    assert len(timeline)==4 and "Later entry" in timeline[2] and all("SAMPLE" not in str(x) for x in timeline)
+    operation("File write").get_by_text("File write",exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Example storage")
+    expect(page.locator("dialog")).to_contain_text("User or group")
+    expect(page.locator("dialog")).to_contain_text("Computer or group")
+    expect(page.locator("dialog")).to_contain_text("Training file")
+    page.keyboard.press("Escape")
+    page.get_by_text("Additional conditions",exact=True).click()
+    property_value("File · PathId","D:\\Case\\Report.txt")
+    expect(preview).to_have_count(0)
+    check.click()
+    check_result("File write","Allow")
+    property_value("File · PathId","D:\\Case\\Report.example")
+    property_value("Network · NameId","LAB 1")
+    property_value("Network · NetworkCategoryId","PUBLIC")
+    property_value("DeviceEncryptionStateId","BitlockerEncrypted")
+    property_value("Known user or group IDs","S-1-5-21-1-2-3-444")
+    check.click()
+    check_result("File write","Needs evidence")
+    check_result("File execute","Allow")
+    property_value("Known computer or group IDs","{AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA}")
+    check.click()
+    check_result("File write","Deny")
+    for raw_id in ["0751_55e0","075155E0","0751:55E0","0751-55E0","0751 55e0","VID_0751&PID_55E0"]:
+        property_value("VID_PID",raw_id)
+        check.click()
+        check_result("Disk write","Conflicting rules")
+        check_result("Disk execute","Allow")
+        check_result("Disk read","Allow")
+    property_value("VID","FFFF")
+    check.click()
+    check_result("Disk read","Needs evidence")
+    expect(main).to_contain_text("Check the USB identifiers")
+    property_value("VID","0751")
+    property_value("VID_PID","0751_9999")
+    check.click()
+    check_result("Disk read","Default deny")
+    expect(rules.locator("tbody tr").first).to_contain_text("Excluded")
+    property_value("VID_PID","0751_ABCD")
+    property_value("DeviceEncryptionStateId","mistyped")
+    check.click()
+    check_result("File execute","Needs evidence")
+    page.get_by_role("button",name="Clear properties").click()
+    check_result("Disk read","Needs evidence")
+    property_value("PrimaryId","PrinterDevices")
+    property_value("PrinterConnectionId","Network")
+    property_value("PrintJob · PrintDocumentNameId","memo.doc")
+    check.click()
+    check_result("Print","Needs evidence")
+    property_value("PrintJob · PrintDocumentNameId","memo.pdf")
+    check.click()
+    check_result("Print","Allow")
+    check_result("File write","Not applicable")
+    property_value("PrintJob · PrintDocumentNameId","memo.doc")
+    property_value("VPNConnection · VPNConnectionStatusId","Disconnected")
+    check.click()
+    check_result("Print","Default deny")
+    property_value("VPNConnection · NameId","mock VPN")
+    property_value("VPNConnection · VPNConnectionStatusId","Connected")
+    check.click()
+    check_result("Print","Allow")
+    page.set_viewport_size({"width":390,"height":844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width":1440,"height":1000})
+    page.locator("#files").set_input_files(str(root / "device-access.json"))
+    expect(page.get_by_label("Active report",exact=True)).to_be_visible()
+    for case in ("order","mask","entry","identity","group","source","condition","role","declared","digest","counts","target","default","value","property","link","hidden","extra","downgrade","scope","member","sid","group type"):
+        page.reload()
+        saved=json.loads((root / "device-access.json").read_text(encoding="utf-8-sig"))
+        dc=saved["Endpoint"]["DeviceControlPolicy"]
+        if case=="downgrade": del dc["AccessModel"]
+        if case=="scope": dc["GroupsCollected"]=False
+        if case=="member": dc["Sources"][0]["RuleCount"]=2
+        if case=="sid": dc["Entries"][4]["Sid"]="S-1-5-4294967296"
+        if case=="group type": dc["Conditions"][0]["Type"]="File"
+        if case=="order": dc["Entries"][1]["Order"]=1
+        if case=="mask": dc["Entries"][3]["AccessMask"]=1
+        if case=="entry": dc["Entries"][2]["EntryId"]=dc["Entries"][0]["EntryId"]
+        if case=="identity": dc["Entries"][4]["Restricted"]=False
+        if case=="group": dc["Groups"][0]["Properties"]=6
+        if case=="source": dc["Rules"][0]["SourceFile"]="different"
+        if case=="condition": dc["Conditions"].pop()
+        if case=="role": dc["Conditions"][0]["Type"]="Bad"
+        if case=="declared": dc["Entries"][4]["ConditionMode"]="Bad"
+        if case=="digest": saved["ReportMetadata"]["SourceSha256"]="1"*64
+        if case=="counts": dc["MissingGroups"]=2
+        if case=="target": dc["Rules"][0]["Included"]=[]
+        if case=="default": dc["DefaultEnforcement"]="DefaultAllow"
+        if case=="value": dc["Descriptors"][-1]["Value"]="Unknown"
+        if case=="property": dc["Descriptors"][1]["Value"]="123_"
+        if case=="link": dc["Conditions"][0]["GroupIds"][0]=dc["Groups"][0]["GroupId"]
+        if case=="hidden": dc["Entries"][4]["EntryKnown"]="false"
+        if case=="extra": dc["Entries"].append(dc["Entries"][0])
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(saved).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid device policy")
     for demo in ("mitigation-activity.html", "mitigation-endpoint.html"):
         page.goto((root / demo).as_uri())
         main = page.locator("main")

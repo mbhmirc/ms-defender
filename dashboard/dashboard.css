@@ -285,11 +285,15 @@ details p,details li {margin:9px 0}
 @media print{.window-controls,.time-tip{display:none}.time-plot{break-inside:avoid}}
 .device-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:15px 0}
 .device-fields input{width:100%;min-width:0;font-weight:400}
+.device-conditions{margin:14px 0}
+.device-conditions summary{cursor:pointer;font-weight:600;display:list-item}
+.device-conditions .device-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,242px),1fr))}
+.device-conditions .picker{overflow-wrap:anywhere}
 .device-summary{margin:14px 0;gap:8px}
 .device-summary:last-child{margin-bottom:0}
 .device-results{display:grid;gap:18px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .device-results:empty{display:none}
-@media print{.device-fields{display:none}.device-results{display:block}}
+@media print{.device-form{display:none}.device-results{display:block}}
 .io-bars .rank{grid-template-columns:minmax(83px,26%) minmax(30px,1fr) minmax(54px,23%);gap:8px;padding:3px}
 .io-bars .rank:hover,.io-bars .rank[aria-pressed=true]{background:var(--tint);color:var(--accent)}
 .io-bars .rank b{font-variant-numeric:tabular-nums}

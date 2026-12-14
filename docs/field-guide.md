@@ -56,6 +56,17 @@ The reader recognises tab-separated Defender headers. It keeps numeric IDs even 
 
 The index omits free text, machine names, user names and raw payloads. Treat the full report as private. It reads up to 250,000 physical lines per source, 500,000 combined, with an 8,192-character line limit and 512 lines per block including its separator. It stops accepting records at 50,000 headers or after 12 million measurement and setting-path characters. The digest covers all bytes. Look for sampled or failed sources and overlapping backup periods.
 
+### Review a Windows Device Control request
+
+Use `Import-MsDefenderPolicy -Format DeviceControl -Path .\rules.xml -GroupPath .\groups.xml -OutputPath $private` for two files from one export. Omit `-GroupPath` for a log with the full XML. The reader accepts raw, once-encoded and twice-encoded group and rule blocks. Different snapshots need separate reports. Keep the report private because policies can include identity and network information.
+
+1. In **Device control**, enter the known device type and properties. A vendor and product pair can be written as `0751_55E0`, `0751:55E0` or `VID_0751&PID_55E0`. Policy descriptors can leave one half open. A vendor, a product and the combined field must agree. The simulator never interprets a typed wildcard as a confirmed device identifier.
+2. Open **Additional conditions** for file, network, VPN, print job and identity facts. A supplied SID or object ID can confirm a positive match. An unlisted group stays unknown. The simulator makes no device, directory or network queries.
+3. Choose **Check device scope**. **Access by operation** evaluates seven independent Windows access bits. Select an operation to follow the entries behind it. The first matching enforcement entry for a bit wins within a rule. Conflicting rules remain unresolved. **Default allow** and **Default deny** describe a fallback reported with the imported policy. Neither is assumed from this PC.
+4. Filter **Device entry evaluation** by operation to see entries skipped by scope, a failed condition or an earlier match. A separate column describes audit options, including suppression. Download the filtered CSV for the review. Typed scenario values are omitted. Changing a field clears the previous result. Use **Clear properties** to reset the request.
+
+The simulator models a single hypothetical request against saved evidence. The result cannot establish deployment, device state, user memberships, notification delivery or actual access. Reimport the policy to use the simulator with older reports. See [Microsoft's Device Control policy reference](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies) for entry order, access bits and conditions.
+
 ### Compare registry stores
 
 Open a saved `MPRegistry.txt` or `MPRegistry.txt.bak` directly. For a support cabinet or an extracted directory use `-IncludeRegistryIndex` or `-DeepArchive`. Neither reads the live registry.
