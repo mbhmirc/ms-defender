@@ -112,17 +112,20 @@ namespace DefenderEvidence
                 if (p.Private>p.Memory || p.Memory==null) p.Private=null;
                 frame.ById.Add(id,p);
             }
-            if (!total || frame.ById.Count==0) throw Invalid();
+            // The reserved idle identity identifies the provider's label
+            // format independently of whether its timer is available.
+            if (!total || !idle || frame.ById.Count==0) throw Invalid();
             foreach (var pair in frame.ById)
             {
                 string name=pair.Value.Name;
+                string suffix="_"+pair.Key.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (pidLabels)
                 {
-                    string suffix="_"+pair.Key.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     if (!name.EndsWith(suffix,StringComparison.Ordinal)) throw Invalid();
                     name=name.Substring(0,name.Length-suffix.Length);
                 }
                 else name=Slot.Replace(name,"");
+                if (name.EndsWith(suffix,StringComparison.Ordinal)) throw Invalid();
                 if (String.IsNullOrWhiteSpace(name) || String.Equals(name,"_Total",StringComparison.OrdinalIgnoreCase) ||
                     String.Equals(name,"Idle",StringComparison.OrdinalIgnoreCase)) throw Invalid();
                 pair.Value.Name=name;

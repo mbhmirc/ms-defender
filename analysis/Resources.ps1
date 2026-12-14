@@ -87,13 +87,20 @@ function ConvertTo-DefenderSample {
     }
     if ($engineGap) { $engine=$null }
     $av = $groups['Defender']
+    $totalRam=$freeRam=$null
+    if ($Memory -is [Collections.IDictionary]) {
+        $totalRam=Get-ValidCounter $Memory['TotalVisibleMemorySize']
+        $freeRam=Get-ValidCounter $Memory['FreePhysicalMemory']
+    } elseif ($null -ne $Memory -and $Memory.PSObject.Properties['TotalVisibleMemorySize'] -and $Memory.PSObject.Properties['FreePhysicalMemory']) {
+        $totalRam=Get-ValidCounter $Memory.TotalVisibleMemorySize
+        $freeRam=Get-ValidCounter $Memory.FreePhysicalMemory
+    }
     $sample = [ordered]@{
         AtMs = $AtMs
         Cores = $Cores
         HostCpu = if ($null -ne $Cpu -and $Cpu -ge 0 -and $Cpu -le 100) { [double]$Cpu } else { $null }
-        HostRam = if ($Memory -and $Memory.TotalVisibleMemorySize -gt 0 -and $null -ne $Memory.FreePhysicalMemory -and
-                      $Memory.FreePhysicalMemory -le $Memory.TotalVisibleMemorySize) {
-            [Math]::Round(100.0 * (1 - [double]$Memory.FreePhysicalMemory / $Memory.TotalVisibleMemorySize),2)
+        HostRam = if ($totalRam -gt 0 -and $null -ne $freeRam -and $freeRam -le $totalRam) {
+            [Math]::Round(100.0 * (1 - $freeRam/$totalRam),2)
         } else { $null }
         EngineCpu = if ($null -ne $engine -and $engine -le 100) { [Math]::Round($engine,3) } else { $null }
         DefenderCpu = if ($av -and $null -ne $engine) { $av.Cpu } else { $null }

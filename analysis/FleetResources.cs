@@ -256,6 +256,31 @@ namespace DefenderEvidence
             return rows;
         }
 
+        private static bool WindowsCounts(Row point,Dictionary<string,Observation> groups,double? defender,double? observer)
+        {
+            long pairs=Int(point.Get("ProcessPairs"),0,100000);
+            long gaps=Int(point.Get("ProcessGaps"),0,200000);
+            long births=Int(point.Get("InstanceStarts"),0,100000);
+            long exits=Int(point.Get("InstanceStops"),0,100000);
+            long reuse=Int(point.Get("ReusedIds"),0,100000);
+            long cpuResets=Int(point.Get("CpuResets"),0,100000);
+            long ioResets=Int(point.Get("IoResets"),0,100000);
+            if (pairs<0 || gaps<0 || births<0 || exits<0 || reuse<0 || cpuResets<0 || ioResets<0 ||
+                !(point.Get("CpuConflict") is bool) || (pairs==0 && (defender.HasValue || observer.HasValue))) return false;
+            long active=pairs+gaps-exits;
+            if (active<1 || active>100000 || active-births+exits>100000 || births+exits+reuse+cpuResets>gaps ||
+                ioResets>active-births-reuse) return false;
+            if (groups==null) return true;
+            long instances=0,withCpu=0,withIo=0;
+            foreach (var group in groups.Values)
+            {
+                instances+=group.Count;
+                if (group.Cpu.HasValue) withCpu+=group.Count;
+                if (group.Io.HasValue) withIo+=group.Count;
+            }
+            return instances==active && withCpu<=pairs && withIo<=active-births-reuse-ioResets;
+        }
+
         private static bool Reconcile(Dictionary<string,Observation> groups,Dictionary<string,Observation> families,bool gaps)
         {
             if (groups==null || families==null) return false;
@@ -384,7 +409,18 @@ namespace DefenderEvidence
             // History records the end of the first observation as its
             // start. Preserve the declared bounds if an edge went missing.
             long firstAllowed=history?start:start+1;
-            if (history) start-=period;
+            if (history)
+            {
+                long firstSpan=period;
+                var first=new Row(samples[0]);
+                if (Object.Equals(first.Get("CounterSource"),"Windows process deltas") && Int(first.Get("AtMs"),0,LastMs)==start)
+                {
+                    var ms=Numeric(first.Get("CounterElapsedMs"),3600000);
+                    if (!(ms>=1)) return result;
+                    firstSpan=Math.Min(period,(long)Math.Floor(ms.Value+0.5));
+                }
+                start-=firstSpan;
+            }
             long window=end-start;
             s.DurationMs=window;
             long previous=start,lastPair=start,gap=0;
@@ -439,7 +475,9 @@ namespace DefenderEvidence
                     span=Math.Min(span,(long)Math.Floor(ms.Value+0.5));
                 }
                 previous=at;
-                if (span*2<period) return result;
+                // The raw Windows collector times a one-second primer
+                // and any recovery interval independently of its cadence.
+                if (!windows && span*2<period) return result;
                 var host=point.Value("HostCpu",100,ref bad);
                 var def=point.Value("DefenderCpu",100,ref bad);
                 var mem=point.Value("DefenderMiB",Maximum,ref bad);
@@ -447,6 +485,9 @@ namespace DefenderEvidence
                 if (privateMem.HasValue && (!mem.HasValue || privateMem>mem)) return result;
                 var throughput=point.Value("DefenderIoMiBs",Maximum,ref bad);
                 var overhead=point.Value("ObserverCpu",100,ref bad);
+                var rawGroups=point.Get("Groups");
+                var groups=ReadRows(rawGroups,false,unix);
+                if (windows && !WindowsCounts(point,groups,def,overhead)) return result;
                 long expected=def==null?0:1;
                 if (bad || (point.Get("DefenderCpuSamples")!=null && Int(point.Get("DefenderCpuSamples"),expected,expected)!=expected))
                     return result;
@@ -470,8 +511,6 @@ namespace DefenderEvidence
                     }
                     else s.Incompatible++;
                 }
-                var rawGroups=point.Get("Groups");
-                var groups=ReadRows(rawGroups,false,unix);
                 Observation av;
                 if (groups!=null && groups.TryGetValue("Defender",out av))
                 {
@@ -506,7 +545,8 @@ namespace DefenderEvidence
                     double allowance=0.000501*groups.Count;
                     tick.CpuConflict=knownCpu>(host??100.0)+allowance || (windows && Object.Equals(point.Get("CpuConflict"),true));
                     if (tick.CpuConflict) s.GroupConflicts++;
-                    if (!complete || tick.CpuConflict) canRank=false;
+                    if (gaps) totalIo=null;
+                    if (!complete || tick.CpuConflict || gaps) canRank=false;
                     else if (host!=null)
                     {
                         groupHost=host;

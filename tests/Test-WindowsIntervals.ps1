@@ -38,6 +38,18 @@ function Read-Interval($Before,$After) {
 }
 $start=@(New-Frame)
 $end=@(New-Frame 1)
+foreach($amount in -1,9000,'8000',[double]::NaN,[double]::PositiveInfinity,$null,$false,@(42)) {
+    $observed=ConvertFrom-MsDefenderWindowsSample -Before $start -After $end -Cores 4 -Memory ([pscustomobject]@{
+        TotalVisibleMemorySize=[uint64]8000;FreePhysicalMemory=$amount
+    })
+    Check-Interval ($null -eq $observed.HostRam -and $observed.DefenderCpu -eq 20) 'impossible memory readings do not change interval CPU'
+}
+foreach($memory in @{},([pscustomobject]@{FreePhysicalMemory=10}),@{TotalVisibleMemorySize=[double]::PositiveInfinity;FreePhysicalMemory=10}) {
+    $observed=ConvertFrom-MsDefenderWindowsSample -Before $start -After $end -Cores 4 -Memory $memory
+    Check-Interval ($null -eq $observed.HostRam) 'unavailable RAM capacity'
+}
+$observed=ConvertFrom-MsDefenderWindowsSample -Before $start -After $end -Cores 4 -Memory @{TotalVisibleMemorySize=[uint64]8000;FreePhysicalMemory=[uint64]1}
+Check-Interval ($observed.HostRam -eq 99.99) 'CIM UInt64 physical memory'
 $s=Read-Interval $start $end
 Check-Interval ($s.CounterSource -ceq 'Windows process deltas' -and $s.CounterElapsedMs -eq 1000 -and $s.AtMs -eq 1710086401000L) 'one end clock for all counters'
 Check-Interval ($s.HostCpu -eq 50 -and $s.HostRam -eq 75 -and $s.Cores -eq 4) 'idle and memory'
@@ -172,6 +184,47 @@ $w=Measure-Clocks $clockDemo
 Check-Interval ($w.Summary.Pairs -eq 4 -and $w.Summary.State -eq 'Measured' -and $w.Summary.CoveragePct -lt 73 -and $w.Summary.CoveragePct -gt 72) 'a missing intermediate sample reduces coverage'
 $clockDemo.ResourceSamples[2].CounterElapsedMs=1500
 Check-Interval ((Measure-Clocks $clockDemo).Summary.State -eq 'Invalid') 'do not count overlapping windows twice'
+$untagged=@($names[0,2,3,4,5,6,7,8])
+$removedIdle=$false
+try { $null=Read-Interval $start $untagged } catch { $removedIdle=$true }
+Check-Interval $removedIdle 'do not assume label mode from a frame with no idle identity'
+$badLabels=@(New-Frame 1)
+$badLabels[2].Name='MsMpEng_42'
+$unrecognised=$false
+try { $null=Read-Interval $start $badLabels } catch { $unrecognised=$true }
+Check-Interval $unrecognised 'an unexpected PID tag cannot be retained in the process label'
+$slow=$doc|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json
+$slow.ReportMetadata.SampleIntervalSeconds=5
+$slow.ReportMetadata.RecordDuration=25
+for ($i=1;$i -lt $slow.ResourceSamples.Length;$i++) {
+    $slow.ResourceSamples[$i].CounterElapsedMs=5000
+    $slow.ResourceSamples[$i].AtMs=$slow.ResourceSamples[0].AtMs+5000*$i
+}
+$w=Measure-Clocks $slow
+Check-Interval ($w.Summary.State -eq 'Measured' -and $w.Summary.Pairs -eq 6 -and $w.Timeline[0].CoveredMs -eq 1000 -and
+    $w.Summary.DurationMs -eq 26000 -and $w.Summary.CoveragePct -eq 100) 'the first warmup period is bounded by its actual counter interval'
+$slow.ResourceSamples[3].CounterElapsedMs=1000
+$w=Measure-Clocks $slow
+Check-Interval ($w.Summary.State -eq 'Measured' -and $w.Summary.CoveragePct -gt 84 -and $w.Summary.CoveragePct -lt 85) 'a short interval after sampler recovery leaves a measurable gap'
+foreach ($field in 'ProcessPairs','ProcessGaps','InstanceStarts','InstanceStops','CpuResets','ReusedIds','IoResets','CpuConflict') {
+    $copy=$doc|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json
+    $copy.ResourceSamples[1].$field=switch ($field) {
+        ProcessPairs {0}
+        CpuConflict {'false'}
+        IoResets {1000}
+        default {1}
+    }
+    $w=Measure-Clocks $copy
+    Check-Interval ($w.Summary.State -eq 'Invalid' -and $null -eq $w.Summary.CpuSharePct -and $null -eq $w.Summary.DefenderRank) "reject contradictory interval counts $field"
+}
+$ended=$doc|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json
+$ended.ResourceSamples=@(for ($i=1;$i -le 6;$i++) {
+    $b=@(New-Frame $i)
+    Read-Interval @(New-Frame ($i-1)) $b[0,1,2,3,4,5,7]
+})
+$w=Measure-Clocks $ended
+Check-Interval ($w.Summary.State -eq 'Measured' -and $null -eq $w.Timeline[0].UnassignedCpu -and $null -eq $w.Summary.UnassignedCpu -and
+    $null -eq $w.Summary.IoSharePct -and $null -ne $w.Summary.DefenderIoMiBs -and $null -ne $w.Summary.PrivateSharePct) 'a lost group cannot support residual CPU or full I/O'
 $trimmed=@(& (Get-Module MSDefender) {
     param($source)
     function Stop-Job {param($Job,[switch]$Force,$ErrorAction)}
