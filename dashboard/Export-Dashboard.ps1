@@ -334,6 +334,12 @@ function ConvertTo-RedactedReport {
         foreach ($k in 'DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam','Readings','DefenderCpuPeak','DefenderCpuSamples') {
             $point[$k]=Get-ReportNumber (Get-Prop $row $k)
         }
+        if ([object]::Equals((Get-Prop $row CounterSource),'macOS top / ps')) {
+            $point.CounterSource='macOS top / ps'
+            foreach ($k in 'CounterElapsedMs','ProcessPairs','ProcessGaps') {
+                $point[$k]=Get-ReportNumber (Get-Prop $row $k)
+            }
+        }
         [pscustomobject]$point
     })
     if ($samples.Count) {

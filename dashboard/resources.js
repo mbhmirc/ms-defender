@@ -75,12 +75,17 @@
       else main.append(notice('Invalid elapsed times. A workload report requires 3 to 100 positive, finite measurements.','bad'));
     }
     if(!all.length){main.append(empty('No readings fell inside this recording. Short workloads can finish between samples.'));return;}
+    const mac=all.some(p=>p.CounterSource==='macOS top / ps');
+    const modes=['CPU','RAM','I/O'];
+    if(all.some(p=>number(p.HostRam)!=null))modes.splice(2,0,'Host RAM');
     const peak=all.reduce((a,p)=>Math.max(a,number(p.DefenderCpuPeak)??number(p.DefenderCpu)??-1),-1);
     main.append(el('div','metrics',
       kpi('Defender CPU',percent(s.DefenderCpuMean),fmt(s.DefenderCpuSamples)+(s.DefenderCpuSamples===1?' usable reading':' usable readings'),'resources'),
       kpi('Peak CPU',peak<0?'—':percent(peak),'Defender · host capacity','activity','purple'),
       kpi('Working set',unit(s.DefenderMiBMean,'MiB'),'Defender · mean','device'),
       kpi('I/O throughput',unit(s.DefenderIoMiBsMean,'MiB/s'),'Defender · mean reads + writes','impact','ok')));
+    if(mac)main.append(panel(head('macOS counter sources','Host CPU and physical memory come from the final top frame.'),
+      body(hint('Defender CPU uses accumulated process time over the measured interval. Working set is the sum of resident sizes, which can include shared pages. Process gaps include other applications. A blank reading means the counter could not be verified.'))));
     if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+percent(pressure.CoveragePct)+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
     resourceEvidence(r,stamp,all.length);
     const scans=arr(r.TopScanContexts).filter(p=>measuredContext(p)&&number(p.StartUnixMs)!=null);
@@ -91,16 +96,16 @@
     const options=[[0,'Full window'],[15,'15 minutes'],[60,'1 hour'],[360,'6 hours'],[1440,'24 hours'],[10080,'7 days']];
     main.append(panel(head('Resource timeline','Select a point or use the slider. Gaps indicate missing readings.',
       select('Time window',options,0,v=>{minutes=+v;draw();})),body(
-      el('div','plot-tools',segments('Metric',['CPU','RAM','I/O'],mode,v=>{mode=v;draw();}),legend),holder,cursor,value,
+      el('div','plot-tools',segments('Metric',modes,mode,v=>{mode=v;draw();}),legend),holder,cursor,value,
       hint(scans.length?'Amber ticks mark measured scan starts on the same clock. Coincidence alone cannot establish cause.':'No timed scan contexts available for this window.'),
       all[0].Readings?hint(r.ResourceActivity||m.OriginalReadingSummary?'Points show averages within chart buckets. The cards use the original readings.':'This older report uses bucket averages for summary means. The peak card uses individual readings.'):null)),captured,table);
     function draw() {
       const end=all.at(-1).AtMs,start=end-minutes*60000;
       points=all.filter(p=>!minutes||p.AtMs>=start);
       const lo=points[0].AtMs,span=Math.max(1,end-lo),x=t=>10+980*(t-lo)/span;
-      const keys=mode==='CPU'?[2,0,1]:mode==='RAM'?[3]:[5];
+      const keys=mode==='CPU'?[2,0,1]:mode==='RAM'?[3]:mode==='Host RAM'?[4]:[5];
       const colours=mode==='CPU'?['var(--c6)','var(--c1)','var(--c2)']:['var(--c1)'];
-      const high=mode==='CPU'?100:points.reduce((high,p)=>Math.max(high,number(p[metrics[keys[0]][0]])||0),1);
+      const high=mode==='CPU'||mode==='Host RAM'?100:points.reduce((high,p)=>Math.max(high,number(p[metrics[keys[0]][0]])||0),1);
       const y=v=>199-180*Math.max(0,Math.min(1,v/high));
       const plot=svg('svg',{viewBox:'0 0 1000 220',preserveAspectRatio:'none',role:'img','aria-label':mode+' measurements by time'});
       const scale=el('div','chart-scale',...([1,.75,.5,.25,0].map(v=>el('span','',fmt(high*v,1)))));
@@ -135,6 +140,8 @@
         marker.setAttribute('d','M'+a+' 8V205');
         cursor.value=i;cursor.setAttribute('aria-valuetext',stamp(p.AtMs));
         value.replaceChildren(el('strong','',stamp(p.AtMs)),...metrics.map(([k,label,u])=>el('span','',label+' ',el('b','',unit(p[k],u)))));
+        if(p.CounterSource==='macOS top / ps')value.append(el('span','','Process interval ',el('b','',duration(p.CounterElapsedMs))),
+          el('span','','Process pairs ',el('b','',fmt(p.ProcessPairs))),el('span','','Gaps ',el('b','',fmt(p.ProcessGaps))));
         const near=active.filter(s=>Math.abs(s.StartUnixMs-p.AtMs)<=cadence/2);
         if(near.length) value.append(button(fmt(near.length)+(near.length===1?' nearby scan':' nearby scans'),()=>detail('Nearby scan starts',...near.map(row=>button(file(row.TargetPath)+' · '+duration(row.DurationMs),()=>showScan(row),'link'))),'link'));
         captured.replaceChildren();
@@ -154,7 +161,11 @@
       plot.onpointermove=pointer;plot.onclick=pointer;
       inspect(points.length-1);
       for(const gridNode of table.children) gridNode.dispose?.();
-      table.replaceChildren(grid('Resource samples',points,[col('Time',p=>stamp(p.AtMs)),...metrics.map(([key,label,u])=>numCol(label+' '+u,key)),numCol('Peak CPU %','DefenderCpuPeak'),numCol('Readings','Readings'),numCol('Valid CPU','DefenderCpuSamples')],{sub:'The CSV includes every filtered point in this time window.'}));
+      const columns=[col('Time',p=>stamp(p.AtMs)),...metrics.map(([key,label,u])=>numCol(label+' '+u,key)),
+        numCol('Peak CPU %','DefenderCpuPeak'),numCol('Readings','Readings'),numCol('Valid CPU','DefenderCpuSamples')];
+      if(mac)columns.push(col('Source','CounterSource'),timeCol('Counter interval','CounterElapsedMs'),
+        numCol('Process pairs','ProcessPairs'),numCol('Process gaps','ProcessGaps'));
+      table.replaceChildren(grid('Resource samples',points,columns,{sub:'The CSV includes every filtered point in this time window.'}));
       if(active.length) table.append(grid('Timed scans',active,[col('Start',s=>stamp(s.StartUnixMs)),openCol('File','TargetPath',showScan,'path'),col('Process','ProcessPath'),timeCol('Time','DurationMs')],{sort:3}));
     }
     draw();

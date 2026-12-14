@@ -19,10 +19,11 @@ function ConvertTo-DefenderSample {
     $engine = $null
     foreach ($row in $Processes) {
         if (-not $row -or $row.Name -in '_Total','Idle') { continue }
-        $name = $row.Name -replace '#\d+$',''
-        $isEngine = if ($Mac) { $name -in 'wdavdaemon','wdavdaemon_unprivileged' } else { $name -eq 'MsMpEng' }
+        $name = if ($Mac) { $row.Name } else { $row.Name -replace '#\d+$','' }
+        $isEngine = if ($Mac) { $name -cin 'wdavdaemon','wdavdaemon_unprivileged' } else { $name -eq 'MsMpEng' }
         $group = if ($Mac) {
-            if ($name -match '^(wdavdaemon(?:_.*)?|telemetryd_v\d+|com\.microsoft\.wdav\..+|mdatp)$') { 'Defender' } else { 'Other' }
+            if (($row.PSObject.Properties['MacComponent'] -and $row.MacComponent) -or
+                $name -cmatch '^(wdavdaemon(?:_.*)?|telemetryd_v\d+|com\.microsoft\.wdav\..+|mdatp)$') { 'Defender' } else { 'Other' }
         } else { Get-DefenderProcessGroup $name }
         if (-not $Detail -and $group -ne 'Defender') { continue }
         if (-not $groups.ContainsKey($group)) {

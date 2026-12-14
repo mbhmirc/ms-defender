@@ -267,6 +267,7 @@ function Get-MsDefenderCabIntelligence {
 
 Export-ModuleMember -Function `
     Get-MsDefenderResourceSample, `
+    ConvertFrom-MsDefenderMacSample, `
     Watch-MsDefenderPerformance, `
     Watch-MsDefenderEngineTime, `
     Watch-MsDefenderScan, `

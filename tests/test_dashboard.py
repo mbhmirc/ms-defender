@@ -667,6 +667,29 @@ def insights(page, root):
     page.locator("nav").get_by_text("Resources", exact=True).click()
     expect(main).to_contain_text("2 declared input files")
     expect(main).to_contain_text("P95")
+    page.goto((root / "mac-counters.html").as_uri())
+    expect(page.locator("main")).to_contain_text("macOS counter sources")
+    page.get_by_role("button",name="Host RAM",exact=True).click()
+    expect(page.get_by_role("img",name="Host RAM measurements by time")).to_be_visible()
+    expect(page.get_by_role("img",name="Host RAM measurements by time").locator("circle")).to_have_count(4)
+    t=page.get_by_role("table",name="Resource samples",exact=True)
+    with page.expect_download() as save:
+        t.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    with save.value.path().open(encoding="utf-8-sig",newline="") as stream:
+        macrows=list(csv.DictReader(stream))
+    assert len(macrows)==5
+    assert [r["Process gaps"] for r in macrows]==["0","0","1","0","0"]
+    assert macrows[1]["Host RAM used %"]=="" and macrows[2]["Defender CPU %"]==""
+    assert float(macrows[0]["Host RAM used %"])==75 and float(macrows[0]["Defender working set MiB"])==3.5
+    assert macrows[0]["Process pairs"]=="4" and float(macrows[0]["Counter interval (ms)"])==1000
+    expect(page.get_by_role("table",name="Top active processes")).to_contain_text("Background Worker")
+    page.set_viewport_size({"width":390,"height":844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width":1440,"height":1000})
+    page.goto((root / "mac-private.html").as_uri())
+    expect(page.locator("main")).to_contain_text("macOS counter sources")
+    expect(page.get_by_role("table",name="Top active processes")).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("Background Worker")
     page.goto((root / "host-outcomes.html").as_uri())
     page.locator("nav").get_by_text("Compare runs").first.click()
     main=page.locator("main")

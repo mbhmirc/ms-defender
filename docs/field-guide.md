@@ -221,7 +221,29 @@ Watch-MsDefenderPerformance -HistoryDirectory $out -IntervalSeconds 5 -Retention
 Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddHours(-6))
 ```
 
-Open `DefenderHistory\DefenderDashboard_Live_<host>.html` while watching.  It shows the last 720 samples and reloads at most once every five seconds.  Pause updates to investigate.  `-AlertCpu` defaults to 30%, with a five-minute warning cooldown.  Activity runs in the foreground until stopped or `-DurationSeconds` is reached.  No service is installed.  Retention applies to the host's own dated journals during collection.  Keep one writer for a host's live page.  A history export buckets readings to fit `-MaxPoints`, keeping the Defender CPU peak.  Averages in the history chart weight populated buckets equally.  History exports omit process detail.  macOS requires PowerShell 7 and uses process CPU estimates and resident memory.  Windows CIM I/O, host RAM and ETW are unavailable there.
+Open `DefenderHistory\DefenderDashboard_Live_<host>.html` while watching.  It shows the last 720 samples and reloads at most once every five seconds.  Pause updates to investigate.  `-AlertCpu` defaults to 30%, with a five-minute warning cooldown.  Activity runs in the foreground until stopped or `-DurationSeconds` is reached.  No service is installed.  Retention applies to the host's own dated journals during collection.  Keep one writer for a host's live page.  A history export buckets readings to fit `-MaxPoints`, keeping the Defender CPU peak.  Averages in the history chart weight populated buckets equally.  History exports omit process detail.  macOS requires PowerShell 7. It reads host CPU, RAM, process CPU time and resident sizes. Windows CIM and ETW are unavailable there.
+
+### Inspect macOS process intervals
+
+On macOS, `Get-MsDefenderResourceSample` uses two [top](https://github.com/apple-oss-distributions/top/blob/main/top.1) frames and brackets them with [ps](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/ps.1) observations in the C locale. The second frame supplies total CPU from the idle percentage and RAM from the displayed used and unused sizes. [Apple's global statistics](https://github.com/apple-oss-distributions/top/blob/main/globalstats.c) describe how these values are displayed. Capacity is approximate because the human-readable sizes are rounded. This figure does not measure [memory pressure](https://support.apple.com/guide/activity-monitor/view-memory-usage-actmntr1004/mac).
+
+A sample takes about one second plus command overhead. The measured process interval uses the midpoints of the two `ps` calls. Process time is the change in accumulated CPU, normalised by elapsed time and logical processors. Identity uses PID, reported start time and exact executable path. The displayed start time has one-second resolution. Names and installation paths indicate likely components and cannot authenticate them. A reset, missing component or changed identity leaves the affected CPU value blank. The resident size uses the final snapshot and may include shared pages. Process gaps include unrelated applications.
+
+To replay an existing sample on another computer, supply the two process snapshots, the intervening host output and the original timing. The converter reads strings and never runs the captured commands. Use files saved in a private local directory. Replace the example timestamp, elapsed milliseconds and capacity with the actual values.
+
+```powershell
+$sample = @{
+    TopLines = Get-Content -LiteralPath (Join-Path $out 'top.txt')
+    Before = Get-Content -LiteralPath (Join-Path $out 'ps-before.txt')
+    After = Get-Content -LiteralPath (Join-Path $out 'ps-after.txt')
+    AtMs = 1797240123456L
+    ElapsedMs = 1120
+    Cores = 8
+}
+ConvertFrom-MsDefenderMacSample @sample -Detail
+```
+
+The expected format is English `top -l 2 -n 0 -s 1` and `ps -axww -o pid=,lstart=,time=,rss=,comm=`. [Apple's process formatter](https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/print.c) prints accumulated CPU time to hundredths of a second. I/O remains unavailable. Select **Host RAM** in the resource timeline to distinguish the system percentage from Defender's resident size.
 
 ### Reopen Defender Watch history
 
