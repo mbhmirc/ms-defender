@@ -19,7 +19,7 @@ function Export-MsDefenderWorkbook {
         if ($Redact) { ConvertTo-RedactedReport $report $aliases $index } else { $report }
     })
     $sheets=[ordered]@{
-        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings')
+        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         ResourceSummary=@('DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak','EngineCpuMean','HostCpuMean','DefenderMiBMean','HostRamMean','DefenderIoMiBsMean')
         PerformanceImpactTable=@('Category','Item','DurationMs','Count','Impact')
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs')
@@ -32,7 +32,7 @@ function Export-MsDefenderWorkbook {
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group')
-        ExposureSummary=@('Devices','NameOnlyDevices','Cves','CriticalDevices','WithoutUpdate','Records','KevDevices','KevCves','ScoredCves')
+        ExposureSummary=@('Devices','NameOnlyDevices','Cves','CriticalDevices','WithoutUpdate','Records','KevDevices','KevCves','ScoredCves','AsOf')
         Remediations=@('Group','Update','UpdateId','Vendor','Records','Devices','Cves','CriticalDevices','KevDevices','MaxEpss')
         ExposureChanges=@('State','Device','DeviceId','Identity','CVE','Vendor','Software','BeforeVersions','AfterVersions','VersionChanged')
         ImportSources=@('Kind','Bytes','Sha256')
@@ -201,7 +201,7 @@ function Export-MsDefenderWorkbook {
             $width=switch -Regex ($Names[$c]) {
                 'Hash|Sha256|^Members$' { 68;break }
                 'Reason|Guidance|Evidence|Step|^Summary$|^Observation$|^Rule$|^File$|Path|^Target$|^Process$|^Value$|^Item$|^Check(Result)?$' { 45;break }
-                'Utc|^Run$|^Timestamp$|^RuleId$|^Link$|^DetectionId$|^ScanId$|^DeviceId$' { 38;break }
+                'Utc|^AsOf$|^Run$|^Timestamp$|^RuleId$|^Link$|^DetectionId$|^ScanId$|^DeviceId$' { 38;break }
                 default { [math]::Max(18,$Names[$c].Length+5) }
             }
             $xml.Write('<col min="'+($c+1)+'" max="'+($c+1)+'" width="'+$width+'" customWidth="1"/>')
@@ -264,12 +264,16 @@ function Export-MsDefenderWorkbook {
         $n=0
         foreach ($name in $sheets.Keys) {
             $fields=$sheets[$name]
-            $headings=@('Host','Run')+$fields
+            # Keep existing column positions. Input is a one-based join key
+            # even when multiple reports have identical host and import time.
+            $headings=@('Host','Run')+$fields+@('Input')
             $columns=@(for ($i=1;$i -le $headings.Count;$i++) { Get-SheetColumn $i })
             $xml=$null
             $number=1
             try {
+                $ordinal=0
                 foreach ($report in $reports) {
+                    $ordinal++
                     $m=Get-Prop $report ReportMetadata
                     $identity=@((Get-Prop $m ComputerName),(Get-Prop $m GeneratedAt))
                     foreach ($item in (Get-SheetRows $name $report)) {
@@ -288,9 +292,12 @@ function Export-MsDefenderWorkbook {
                         $cells=[object[]]::new($headings.Count)
                         $cells[0]=$identity[0]
                         $cells[1]=$identity[1]
+                        $cells[-1]=$ordinal
                         for ($f=0;$f -lt $fields.Count;$f++) {
                             $field=$fields[$f]
-                            if ($item -is [Collections.IDictionary]) { $cells[$f+2]=$item[$field] }
+                            if ($field -eq 'AsOf' -and $name -in 'Runs','ExposureSummary') {
+                                $cells[$f+2]=Get-Prop (Get-Prop $report Exposure) AsOf
+                            } elseif ($item -is [Collections.IDictionary]) { $cells[$f+2]=$item[$field] }
                             else {
                                 $property=$item.PSObject.Properties[$field]
                                 if ($property) { $cells[$f+2]=$property.Value }

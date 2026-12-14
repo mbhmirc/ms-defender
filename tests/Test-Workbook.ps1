@@ -64,6 +64,7 @@ try {
     Confirm-Book ($style.styleSheet.cellXfs.xf.Count -ge 2) 'styles for the header and data'
     foreach ($n in $names) {
         $sheet=Read-Sheet $n
+        Confirm-Book ($sheet.sheetData.row[0].c[-1].InnerText -eq 'Input' -and $sheet.sheetData.row[1].c[-1].v -eq '1') "input ordinal on $n"
         Confirm-Book ($sheet.sheetData.row.Count -eq 2 -and $sheet.sheetViews.sheetView.pane.state -eq 'frozen' -and
             $sheet.autoFilter.ref -match '^A1:[A-Z]+2$' -and $sheet.sheetData.row[0].c[0].s -eq '1' -and
             $sheet.GetElementsByTagName('f').Count -eq 0) "frozen, filtered, styled headers and inert data on $n"
@@ -78,6 +79,31 @@ try {
     Confirm-Book ((Read-Sheet LoadReplay).sheetData.row[1].c.v -contains '7') 'expanded workload sample size'
     Confirm-Book ((Read-Sheet ReplayMatches).sheetData.row[1].c.v -contains '1.0221') 'deep matches retain clock precision'
 } finally { $archive.Dispose() }
+$paths=@(foreach ($n in 1,2) {
+    $source=Join-Path $dir.FullName "same-second-$n.json"
+    $inputReport=[ordered]@{
+        ReportMetadata=@{ComputerName='Exposure snapshot';GeneratedAt=$stamp;Kind='Exposure'}
+        PerformanceImpactTable=@()
+        Exposure=@{AsOf="2026-03-0$($n)T11:23:00.1234567Z";Summary=@{Devices=1;Records=1}
+            Records=@(@{CVE='CVE-2025-0001';Device='SameHost';Version="$n.0"})}
+    }
+    [IO.File]::WriteAllText($source,($inputReport|ConvertTo-Json -Depth 10))
+    $source
+})
+$twice=Export-MsDefenderWorkbook -ReportPath $paths -OutputPath (Join-Path $dir.FullName 'identities.xlsx')
+$archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($twice.FullName),[IO.Compression.ZipArchiveMode]::Read)
+try {
+    $names=@((Read-WorkbookXml 'xl/workbook.xml').workbook.sheets.sheet.name)
+    foreach ($tab in 'Runs','ExposureSummary','Exposure') {
+        $x=Read-Sheet $tab
+        Confirm-Book ($x.sheetData.row[0].c[-1].InnerText -eq 'Input' -and
+            $x.sheetData.row[1].c[-1].v -eq '1' -and $x.sheetData.row[2].c[-1].v -eq '2') "unique same-second identities in $tab"
+        if ($tab -ne 'Exposure') {
+            Confirm-Book ($x.sheetData.row[1].InnerText.Contains('2026-03-01T11:23:00.1234567Z') -and
+                $x.sheetData.row[2].InnerText.Contains('2026-03-02T11:23:00.1234567Z')) "preserve exposure collection dates in $tab"
+        }
+    }
+} finally { $archive.Dispose() }
 $rejected=$false
 try { Export-MsDefenderWorkbook -ReportPath $path -OutputPath (Join-Path $dir.FullName 'refused.xlsx') -Redact | Out-Null }
 catch { $rejected=$_.Exception.Message -like '*no redacted performance view*' }
@@ -90,6 +116,7 @@ $archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($safe.FullName),[I
 try {
     $names=@((Read-WorkbookXml 'xl/workbook.xml').workbook.sheets.sheet.name)
     Confirm-Book ($names.Count -eq 1 -and $names[0] -eq 'Runs') 'redaction cannot revive unapproved tables'
+    Confirm-Book ((Read-Sheet Runs).sheetData.row[1].c[-1].v -eq '1') 'redacted input ordinal'
     Confirm-Book ((Read-Sheet Runs).InnerText -notmatch 'private-|2026-03-05|provider|\.etl') 'redacted run identity'
 } finally { $archive.Dispose() }
 $report.Endpoint.ASRExceptions=@(('z'*32768))
