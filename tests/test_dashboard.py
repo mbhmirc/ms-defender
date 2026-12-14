@@ -544,6 +544,15 @@ def insights(page, root):
     coverage = page.get_by_role("table", name="Event collection")
     expect(coverage).to_contain_text("Intelligence updates")
     expect(coverage).to_contain_text("Limited")
+    if (root / "skipped-events.html").is_file():
+        page.goto((root / "skipped-events.html").as_uri())
+        page.locator("nav").get_by_text("Event review", exact=True).click()
+        for table_name in ("Event collection", "Mitigation collection"):
+            skipped = page.get_by_role("table", name=table_name, exact=True)
+            expect(skipped).to_contain_text("large.evtx")
+            expect(skipped).to_contain_text("Over limit")
+            expect(skipped).to_contain_text("empty.evtx")
+            expect(skipped).to_contain_text("Empty")
     page.goto((root / "activity.html").as_uri())
     page.locator("nav").get_by_text("Event review", exact=True).click()
     summary = page.get_by_role("region", name="Event review summary")

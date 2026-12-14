@@ -255,6 +255,31 @@ function Get-SupportBundleDetails {
             }
         }
     }
+    # Coverage must include logs we could not open, including those omitted
+    # before staging. A readable sibling cannot stand in for the missing log.
+    if ($env:OS -eq 'Windows_NT') {
+        $operationalSources=@{}
+        $mitigationSources=@{}
+        foreach ($s in $selections) { $operationalSources[$s.Log]=$true }
+        foreach ($s in $mitigations) { $mitigationSources[$s.Selection.Log]=$true }
+        foreach ($member in $Inventory) {
+            if ($member.Parser -ne 'Event log') {continue}
+            $hasLogs=$true
+            if (-not $operationalSources[$member.File]) {
+                $limited=$true
+                $selections.Add([pscustomobject]@{
+                    Log=$member.File;Category='Event log';Limit=0;Returned=0;Rejected=0
+                    Limited=$true;Unavailable=$true;Status=$member.Status
+                })
+            }
+            if (-not $mitigationSources[$member.File]) {
+                $mitigations.Add([pscustomobject]@{Rows=@();Selection=[pscustomobject]@{
+                    Log=$member.File;Limit=0;Returned=0;Rejected=0
+                    Limited=$true;Unavailable=$true;Status=$member.Status
+                }})
+            }
+        }
+    }
     # A recorded option is evidence of a request only. Match full member
     # names, never a lookalike suffix or a nested support archive.
     $outputs=@{

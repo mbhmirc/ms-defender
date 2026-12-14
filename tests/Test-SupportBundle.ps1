@@ -210,6 +210,19 @@ foreach ($name in '..\outside.txt','/absolute.txt','C:\x.txt','folder/file:strea
 Test-Blocked @(@('A.txt','one'),@('a.TXT','two')) 'duplicate'
 $unsafeZip=New-TestArchive (,@('../bad.log','x'))
 Test-Blocked (,@('ArcLogs.zip',[IO.File]::ReadAllBytes($unsafeZip))) 'Unsafe'
+if ($env:OS -eq 'Windows_NT') {
+    $clipped=New-TestArchive @(@('large.evtx',[byte[]]::new(1MB+1)),@('empty.evtx',''),@('other.txt','Sample'))
+    $capture=Import-MsDefenderSupportBundle -Path $clipped -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
+    $info=(Get-Content $capture.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json).SupportBundle
+    Check ($info.Activity.Limited -and $info.Activity.Selections.Count -eq 2) 'skipped event logs limit operational coverage'
+    Check ($info.MitigationActivity.Limited -and $info.MitigationActivity.Selections.Count -eq 2) 'skipped event logs limit mitigation coverage'
+    foreach ($review in $info.Activity,$info.MitigationActivity) {
+        Check (@($review.Selections|Where-Object Unavailable).Count -eq 2 -and $review.Selections.Log -contains 'large.evtx' -and
+            $review.Selections.Log -contains 'empty.evtx') 'which sources were skipped'
+    }
+    Check ($s.Activity.Limited -and $s.MitigationActivity.Limited -and $s.MitigationActivity.Selections[0].Unavailable) 'malformed EVTX limits both selections'
+    Copy-Item -LiteralPath $capture.HtmlReport -Destination (Join-Path $OutputRoot 'skipped-events.html') -Force
+}
 $large=New-TestArchive @(@('large.dmp',[byte[]]::new(1MB+1)),@('safe.txt','Error'))
 $small=Import-MsDefenderSupportBundle -Path $large -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
 $l=Get-Content $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json

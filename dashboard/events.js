@@ -1,3 +1,7 @@
+  function eventSourceCoverage(x) {
+    if(x.Unavailable) return x.Status||'Unavailable';
+    return x.Limited?'Limited':x.Rejected?'Partial':'Within limit';
+  }
   function eventSelection(r) {
     return r.SupportBundle?.Activity||r.Endpoint?.Activity;
   }
@@ -35,7 +39,7 @@
       sub:'Select a mitigation to see the event source and any application flags reported under the same name. Separate exports can overlap.'}));
     main.append(grid('Mitigation collection',arr(data.Selections),[
       col('Log','Log'),numCol('Returned','Returned'),numCol('Limit','Limit'),numCol('Rejected','Rejected'),
-      col('Coverage',x=>x.Unavailable?'Unavailable':x.Limited?'Limited':x.Rejected?'Partial':'Within limit')
+      col('Coverage',eventSourceCoverage)
     ],{sub:'Newest matching records first, with an additional shared limit for archives. The general event index has a separate sample.'}));
   }
   function eventJump(review,mitigations) {
@@ -206,7 +210,7 @@
     showMitigationEvents(r);
     if(arr(data.Selections).length) main.append(grid('Event collection',arr(data.Selections),[
       col('Category','Category'),numCol('Returned','Returned'),numCol('Limit','Limit'),numCol('Rejected','Rejected'),
-      col('Coverage',x=>x.Limited?'Limited':x.Rejected?'Partial':'Within limit'),col('Log','Log')
+      col('Coverage',eventSourceCoverage),col('Log','Log')
     ],{sub:'Each category is sampled separately, newest first. Archives also share a total record limit. The event log may have rotated before collection.'}));
     if(ops.length) main.append(grid('Operational history',ops,[
       col('Time (UTC)','Timestamp',display),col('ID','Id'),col('Area','Area'),
