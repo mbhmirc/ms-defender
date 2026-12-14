@@ -264,4 +264,14 @@ if ($env:OS -eq 'Windows_NT') {
         Check ($result.CABIntelligence.ExclusionEvidence[0].Assessment -eq 'Multiple stores') 'native CAB and embedded CAB'
     }
 }
+# Run the standalone static reader outside module scope. Missing dependencies
+# must fail here even if a previous test imported the full module.
+$names='wprpTraceH','wprpTraceL','AppCompatC','BootTraceB','NetTraceI','WDLiteTraceE','WDPerfTraceA',
+    'WDVerboseTraceV','DlpT','DlpQ','DoCfaDiagnostics','CrashDumpD','FullCrashDumpZ','NotMyFault',
+    'OnboardingScriptPath','GeoRegion','RemoteRun','MinutesToRun','NetTrace','wfpTrace'
+$parameters=for ($i=0;$i -lt $flags.Count;$i++) { "[Alias('$($flags[$i])')]"+'$'+$names[$i] }
+$synthetic='param('+($parameters -join ',')+')'+[Environment]::NewLine+
+    "throw 'Never execute this file.' # MDE CommandLine usage information"
+$package=New-TestArchive (,@('MDEClientAnalyzer.ps1',$synthetic))
+& (Join-Path $PSScriptRoot 'Test-AnalyzerPackage.ps1') -Path $package
 Write-Host "[PASS] $($checks.Count) support archive, provenance and safety checks."

@@ -7,6 +7,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '../analysis/TextInput.ps1')
 . (Join-Path $PSScriptRoot '../analysis/Artifacts.ps1')
 Add-Type -AssemblyName System.IO.Compression
 $stream=[IO.File]::OpenRead((Get-Item -LiteralPath $Path).FullName)
