@@ -20,7 +20,7 @@ A new directory under `%LOCALAPPDATA%\Defender2\runs` contains the summary page,
 - **Review required** means the test ran but the protection checks disagree or the event window is incomplete. Automatic policy refreshes can occur during a run. Compare the endpoint and management records before assigning a cause.
 - **Incomplete** identifies a failed step. The script keeps a local error log and stops additional recordings after a workload failure. Passed parts remain available for review. A failed prerequisite can stop the run before the directory exists.
 
-The protection check compares field hashes in memory and saves counts, without preference values. It checks events 5000, 5001, 5004, 5007, 5010, 5012 and 5013 between two channel records. The result describes what was observable in that window. It cannot rule out every transient change. The script never writes preferences or exclusions.
+The protection check compares field hashes in memory and saves counts, without preference values. The output root must be a private local path. A directory junction or other reparse point in the path is refused. The log check reads the original marker again to verify that the same record is still present. It checks events 5000, 5001, 5004, 5007, 5010, 5012 and 5013 between two channel records. The result describes what was observable in that window. It cannot rule out every transient change. The script never writes preferences or exclusions.
 
 ### Preserve the result
 
@@ -77,8 +77,10 @@ The mixed workload uses PowerShell and a compiled C# helper.  Use `-Mode PowerSh
 | --- | --- |
 | File and byte counts, successful child processes, overlap and cleanup | The generator ran while Defender was recording. |
 | Ranked row with the exact inventoried path and start inside both windows, with no reported skip | Defender recorded a scan of a generated data file.  The helper executable itself is excluded from the inventory. |
-| Same target, start and duration on independent ETL replay | The individual result is reproducible.  The process column shows the process Defender reported. |
-| No matching scan | Attribution is inconclusive.  The dashboard separates other targets, missing timestamps, times outside the overlap and skipped scans.  Only the top 100 scans are examined. |
+| Same target, start and duration on independent ETL replay | The individual result is reproducible. The process column shows the process Defender reported. |
+| No matching scan | Attribution is inconclusive.  The dashboard separates other targets, missing timestamps, times outside the overlap and skipped scans.  The attribution gate uses the top 100 scans. A deeper replay can add evidence. |
+
+For the combined run, match the replay to the same recording and generated file inventory. Each ranked match for a generated file needs a separate replay row with the same target, process, scan type, start millisecond and duration. Older reports retain only two decimal places of duration. The comparison allows half their rounding unit. Current reports preserve 100 ns ticks. A **Count mismatch** or a changed recording digest requires investigation. If the Microsoft reader dropped duplicate starts, the imported report carries that warning. It describes only the rows the reader returned.
 
 A second run can explicitly request an on-demand scan of the new project tree.  This changes the workload.  Report it separately from background scanning.
 

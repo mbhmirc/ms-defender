@@ -1,6 +1,6 @@
 # Peer review and verification scope
 
-This review compares documented workflows. A controlled head-to-head benchmark remains open.  The last column identifies differences, dependencies and capabilities still unproved.  Security configuration is deliberately outside the automated performance workflow.
+This review covers 21 public tools, scripts and workload examples. The links pin the revisions reviewed. The tables compare documented workflows with local behavior and identify gaps. The paired tests below compare revisions of this project and supported data formats. They do not establish a performance ranking across products.
 
 | Project reviewed | Capabilities compared | Implemented here | Limits and evidence |
 | --- | --- | --- | --- |
@@ -16,12 +16,26 @@ This review compares documented workflows. A controlled head-to-head benchmark r
 
 | Reference | Local implementation and scope |
 | --- | --- |
-| [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler) | Repeatable recording, workload identity, elapsed time, timing spread and P95. File operation latency and antivirus scan duration measure different things. |
-| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox) | Separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
-| [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
-| [Workstation forensics](https://github.com/LZong-tw/workstation-forensics) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
-| [Defender parser](https://github.com/Cyber-Experts/defender-parser) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
-| [xancatos](https://github.com/xancatos/windows_defender_performance_tool) and [michael-hawker](https://github.com/michael-hawker/windows_defender_performance_tool) | Review process and file rankings in the context of trace coverage and overlapping scans. Native live ETW viewer workflows remain separate. |
+| [BrandonMiyazaki](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) and [ETDucky.AvProfiler](https://github.com/trucule/ETDucky.AvProfiler/tree/b91b4af542bb73b48736eb5c49a52703d02bd9c6) | Repeatable recording, workload identity, elapsed time, timing spread and P95. File operation latency and antivirus scan duration measure different things. |
+| [Defender Toolbox](https://github.com/typicaldao/Defender-Toolbox/tree/9793fd41a0c3a1bfece517787e8a40bb9aa363f5) | Separate update families and errors, gaps between recorded successes, saved Linux and macOS statistics. A later success may be a different transaction. |
+| [Device Control Analyzer](https://github.com/gegoameric/device-control-analyzer/tree/ca68b2568d60e309691076c47f530d3f4d6a7a24) | Read exported XML, resolve group references and inspect rule entries and conditions. An offline rule match cannot prove device access. |
+| [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Review CPU pressure windows and nearby scan timing. Simultaneous activity alone cannot explain a slowdown. |
+| [Defender parser](https://github.com/Cyber-Experts/defender-parser/tree/fa49cecd5695234c625a82d250595df284d821bb) | Read active and backup logs, preserve source lines and use hashes to trace records to files. Text timestamps without a time zone stay separate from UTC event correlation. |
+| [xancatos](https://github.com/xancatos/windows_defender_performance_tool/tree/62ecc590c506abe24edf1b4a8158082db982e98b) and [michael-hawker](https://github.com/michael-hawker/windows_defender_performance_tool/tree/8bef84d54e52ff1db3eaefc4c8bb7f85ef4be591) | Review process and file rankings in the context of trace coverage and overlapping scans. Native live ETW viewer workflows remain separate. |
+| [Defender Performance Analysis](https://github.com/corbett-npo/defender-performance/tree/d8662723b35506bbc49738c9cdbe7d9dca0507c6) and [Defender Performance Analyzer logs](https://github.com/sudheerroy/Defender--Performance-Analyzer-logs-/tree/223f37633400cba2fcc1466220cd86288a58c8b3) | Compare host status, capture prerequisites, ranked recordings and per-process costs. Two recordings taken under different conditions cannot establish a change in latency. |
+| [MDE Troubleshooter for Linux](https://github.com/v3rtho/MDE-Troubleshooter-for-Linux/tree/ae80f69a16347c2f76562e6ae01a675b83ab47ee) | Review saved real-time protection statistics, hot files and hot executables. Statistics collection and eBPF diagnostics still require an authorised Linux host. |
+| [CheckDevHealth](https://github.com/marcpems/CheckDevHealth/tree/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2) | Review build hotspots with CPU, memory, process and path evidence. Developer workstation configuration checks and Dev Drive administration have separate scope. |
+| [Meteor on Windows](https://github.com/ayewo/meteor-windows-performance/tree/0eb69677dc2d29a720800ebb839f5608fe0d39a0) and [CsCmdLine](https://github.com/citelao/CsCmdLine/tree/b5974e75ad4b9e231120ed28ad85512a584cd2f7) | The workload examples motivate repeated timings and distinct generated targets. A file-intensive build, command launch and synthetic generator exercise different operations. |
+
+## Checks using the same recording
+
+For a paired comparison, archive [the upstream revision](https://github.com/mbhmirc/ms-defender/tree/444cddf16f73edfbf2ef884dea85dae63516688e) and the revision under test. Import the same local ETL with each module in separate PowerShell processes. Hold the input hash, shell, `-TopN 20`, `-Nested 3` and recording duration constant. Measure the import including both report files after loading the module. Warm up each version, alternate execution order and keep the individual observations.
+
+The Windows comparison used eight pairs after warm-up. Every pair matched the five ranked tables and all 20 scan identities. Compare the earlier rounded times to a tolerance of 0.005 ms. This branch also retains the input digest, coverage, classification and interval statistics. The small replay took longer here. This measures report generation on one machine. It cannot measure application speed or the effect of a policy change.
+
+For a separate format check, save [Microsoft's performance report](https://learn.microsoft.com/en-us/defender-endpoint/tune-performance-defender-antivirus) as raw JSON and reimport it. Compare each scan with an ETL replay using the same limit. The supported [DefenderLens export](https://github.com/Cyb5r4Gene/DefenderLens/blob/1288e53d3c07822a6f1d5ede09c276b6171300d4/DefenderLens-Collector.ps1) was modeled from the same recording using the collector's units, field types and ranking limits. The third-party collector was not run. Its rounded durations can be checked against raw ticks. Formatted local dates cannot establish an exact recording clock. The full ETL can include additional short scans and skips, which changes the distribution.
+
+A separate synthetic boundary test reads 100,000 scan rows, including 80,000 measured and 20,000 skipped. It checks every path, process, state, offset and duration, recomputes overlapping intervals and checks filtered CSV in offline Chrome. The importer refuses a 100,001st scan, an input over 64 MiB and combined sections exceeding 110,000 entries. The small regression fixtures exercise sparse fields, nested values, late timestamps, contradictory counts and null slots.
 
 The historical hosted results below describe those jobs. A local validation directory has its own independent result, source hashes and time window. Use [the Windows workflow](windows-validation.md) to check a different machine. Local validation files are excluded from this repository.
 
@@ -65,5 +79,12 @@ The tests use realistic synthetic input where deployed services are unavailable.
 ## Reproduce
 
 Run `tests/Invoke-OfflineChecks.ps1` on Windows.  Install the Playwright version listed in the [workflow](../.github/workflows/ci.yml) and run `python tests/test_dashboard.py --fixtures tests/results/ci`.  The default browser channel is Chrome.  The tests accept an absolute browser executable path with `--channel`.  Use an isolated output directory.  The original documents for the 0.2 baseline remain in the [engineering review](engineering-review.md).
+
+The large synthetic test is separate because the importer can require several GiB of memory. It creates a temporary dataset, runs the local module and checks the resulting HTML and CSV in an offline browser. It makes no Defender calls. Use one shell at a time from a session authorised to run the local module. The Python process passes that session's environment to the shell.
+
+```powershell
+python tests/test_scan_scale.py --shell powershell.exe
+python tests/test_scan_scale.py --shell pwsh.exe
+```
 
 The [local Windows checks](windows-validation.md) separate generator activity, timed attribution, scan completion, ordinary EVTX replay and an opt-in EICAR test.  `-RequireAttribution` now requires an inventoried data file inside both time windows and a matching ETL replay.  The CAB structure check generates a new local support archive and compares the import with the original settings.  These live tests keep support files local and separate from CI artifacts.  The legacy lab validation harness changes exclusions and is not part of this test matrix.

@@ -2,7 +2,7 @@
 
 Find which processes, files and extensions account for Defender scan time during a slow build, backup or server workload.  Compare recordings, inspect individual scans and review protection settings in one portable HTML file.
 
-**[Download the redacted demo](https://github.com/mbhmirc/ms-defender/raw/refs/heads/main/docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Field guide](docs/field-guide.md) · [Peer comparison and test evidence](docs/peer-review.md) · [Windows validation](docs/windows-validation.md) · [Parameter reference](#parameter-reference)
+**[Redacted demo in this revision](docs/demo.html)** · [How to interpret the results](#how-to-interpret-the-results) · [Field guide](docs/field-guide.md) · [Peer comparison and test evidence](docs/peer-review.md) · [Windows validation](docs/windows-validation.md) · [Parameter reference](#parameter-reference)
 
 ![Offline dashboard showing a fictional five-minute build with ranked processes, time by extension and attribution coverage](docs/dashboard.png)
 
@@ -24,6 +24,8 @@ Invoke-Item -LiteralPath $review.HtmlReport
 - **Event review** links native detection and response events by identifier, log, source and record order. It also distinguishes completed scans, update failures and [Windows mitigation events](https://learn.microsoft.com/en-us/defender-endpoint/exploit-protection). Text logs, digest matches and recorded blocks cannot establish a successful antivirus response.
 - **Support bundles** show file digests, settings and their reported sources, command history, skipped scans, process estimates, cache references, event indexes and Client Analyzer coverage. Unknown sources and incomplete samples remain visible. Use `Import-MsDefenderSupportBundle` with a local CAB, ZIP, EVTX or directory.
 - **Local policy review** supports `Import-MsDefenderPolicy -Format ExploitProtection` and `-Format DeviceControl`. Supply a saved XML file with `-Path`, a private `-OutputPath` and, for separate group definitions, `-GroupPath`. Policy snapshots cannot establish which settings applied when a past event occurred.
+
+[Import a saved Microsoft raw JSON or DefenderLens 1.0 export](docs/field-guide.md#check-a-saved-performance-export) to inspect its rankings and sampling limits. [Compare the saved configurations](docs/field-guide.md#read-the-comparison-and-workbook) to check which observations the reports share.
 
 Treat the JSON, HTML, workbook and source files as private. Keep them outside version control and synced folders. The [Windows validation guide](docs/windows-validation.md) explains how to verify the evidence manifest and replay an existing EICAR pair without generating another alert.
 
@@ -51,6 +53,8 @@ Invoke-Item -LiteralPath $report.HtmlReport
 
 Import-MsDefenderSupportBundle -Path .\MDEClientAnalyzerResult.zip -OutputPath C:\DefenderReports
 ```
+
+Use `-RecordingMember` to select one compatible Defender ETL from the archive by its exact inventory path. The diagnostics can include saved connectivity tests, HTTP results per proxy method, certificate checks and Windows Security Center observations. Bundle import reads the archive locally without launching the Analyzer or contacting the endpoints.
 
 Open **Support bundle** for recorded Analyzer options, per-file coverage, Client Analyzer findings and exclusion evidence.  Filter **File signals** for DLP diagnostics, firewall, TLS, PerfMon, Process Monitor and other [optional collections](docs/field-guide.md#which-client-analyzer-outputs-can-i-investigate).  **Diagnostics** shows effective settings with reported source labels, scan skips, event 5007 changes and process impact estimates.  A source for an entire list cannot identify the writer of every member.  The [field guide](docs/field-guide.md) explains the evidence, limits and archive safety checks.
 

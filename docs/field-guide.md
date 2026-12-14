@@ -4,7 +4,7 @@ Use a private working directory.  An original report can contain personal data, 
 
 ```powershell
 Import-Module .\MSDefender\MSDefender.psd1 -Force
-$out = 'C:\DefenderReports'
+$out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\reports')).FullName
 ```
 
 ## Start with the evidence you already have
@@ -25,11 +25,30 @@ Use the [Client Analyzer result package](https://learn.microsoft.com/en-us/defen
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
 
+### Check a saved performance export
+
+Use [Get-MpPerformanceReport](https://learn.microsoft.com/en-us/defender-endpoint/tune-performance-defender-antivirus) on Windows for the original ETL. Keep the raw ticks and full FILETIME values. An ETL replay and a saved report can have different row limits. Compare like-sized samples and check the coverage label before comparing percentages or percentiles.
+
+```powershell
+$raw = Get-MpPerformanceReport -Path .\build.etl -Raw -Overview -TopFiles 20 -TopProcesses 20 -TopExtensions 20 -TopPaths 20 -TopScans 1000
+ConvertTo-Json -InputObject $raw -Depth 15 | Set-Content -LiteralPath (Join-Path $out 'raw.json') -Encoding UTF8
+Import-MsDefenderPerformanceReport -Path (Join-Path $out 'raw.json') -Format DefenderRaw -OutputPath $out
+```
+
+- **DefenderRaw** expects integer durations in 100 ns ticks. The time checks cover the actual scan span, any declared boundaries and the duration of a scan with no timestamp. A single scan must fit the declared window. Overlap can make totals and grouped durations larger than that window.
+- **DefenderLens** accepts the [1.0 export shape](https://github.com/Cyb5r4Gene/DefenderLens/blob/1288e53d3c07822a6f1d5ede09c276b6171300d4/DefenderLens-Collector.ps1) with durations in milliseconds. Timestamps formatted as local strings do not supply a reliable clock. These rows contribute to duration summaries. Active time and concurrency require a clock.
+- For either JSON format the limits are 64 MiB, 100,000 scan entries and 110,000 entries across all ranked sections, including null slots. A recording can span up to ten days. Missing total counts give a sample label. Contradictions between observed rows and independently reported counts give **Count mismatch**. A duplicate-start warning means the provider dropped evidence even when the remaining row counts agree.
+- For a Linux or macOS investigation, supply a saved report with `-Format MdatpStatistics`, `MdatpHotFiles` or `MdatpHotExecutables`. These summaries cannot establish Windows ETL timing. No provider or statistics mode is enabled during import.
+
+### Read the comparison and workbook
+
+**Compare runs** shows which sections each file supplied. A missing, unreadable or misaligned list cannot establish that an entry was removed. Use **Configuration coverage** and **Reported configuration changes** to distinguish changed values and changed source labels from evidence visible on only one side. Device Control rules, groups, descriptors and entries are separate observations. The workbook **Input** column numbers the reports in command-line order, including repeated hosts with identical time labels. **AsOf** records the exposure snapshot date where available.
+
 ### Which Client Analyzer outputs can I investigate?
 
 **Recorded Analyzer options** reads recognised switches from the command-line section of `MDEClientAnalyzer.txt`.  The importer never launches the Analyzer.  No argument values are copied.  Some collections stop before writing the log or contain files from several runs.  The related-file count is based on names.  A processed file can be a sample or a routed cabinet.  **Scenario coverage** groups the files actually present.  Use **File signals** for summary counts and **File inventory** for every member, including empty, unrecognised, oversized and damaged evidence.
 
-The following table covers all 20 aliased parameters in Microsoft's Windows package with script version `15Jul2026`.  The [Windows result list](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) and [advanced collection reference](https://learn.microsoft.com/en-us/defender-endpoint/data-collection-analyzer) explain the scenarios.  File names are examples.  Options, output and localised field names vary by release and device.
+The following table covers all 20 aliased parameters and their 42 accepted spellings in Microsoft's Windows package with script version `15Jul2026`.  The [Windows result list](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) and [advanced collection reference](https://learn.microsoft.com/en-us/defender-endpoint/data-collection-analyzer) explain the scenarios.  File names are examples.  Options, output and localised field names vary by release and device.
 
 | Recorded options | Evidence to examine | How far the reader goes |
 | --- | --- | --- |
@@ -38,12 +57,14 @@ The following table covers all 20 aliased parameters in Microsoft's Windows pack
 | `-l` | PerfMon BLG | Up to 600 samples using Import-Counter where available.  On Windows, PowerShell 7 runs the local BLG reader through Windows PowerShell 5.1.  Host and MsMpEng peaks require matching English counter names.  The engine reading here is a sum across cores. |
 | `-c`, `-b` | `Procmonlog.pml` or Process Monitor CSV, optional screen recording | PML signature and CSV operation and result counts.  Images and screen recordings remain unopened. |
 | `-i`, `-n`, `-w` or `-wfp` | NetTraces, WfpDiag.cab, start and stop netstat, firewall log, ETL, PCAP and PCAPNG | Connection states, firewall actions, XML element and event counts.  Little-endian packet files expose interface, packet and captured-byte totals.  No payload or peer list is reported.  The package declares `-n` and `-w` as additional aliases.  Their presence alone does not establish a capture took place. |
-| `-a`, `-e`, `-v` | `merged.etl`, `PerfReport.txt`, Defender traces and MpSupportFiles.cab | Event sample, labelled report fields where present and the support analysis below.  Use `Import-MsDefenderRecording` separately on a compatible Defender performance ETL for ranked scans.  General WPR traces may lack those events. |
+| `-a`, `-e`, `-v` | `merged.etl`, `PerfReport.txt`, Defender traces and MpSupportFiles.cab | Inspect the event and provider index and any recorded rankings. For a compatible Defender trace, add `-RecordingMember 'merged.etl' -ScanLimit 50000` to the bundle import on Windows. Use the exact inventory path. General WPR traces may lack Defender scan events. |
 | `-t`, `-q` | DLP trace, DLPDiagnosing.log, dlppol.txt, FileEAs.txt | Troubleshooting keywords, reported modes and diagnostic codes.  No inference about actual enforcement on a particular document. |
 | `-cfa` | CfaDiags.txt, Defender settings and event channels | Counts of folder references, controlled folder access state and event metadata. |
-| `-o`, `-g` or `-Geo` | Connectivity checks, regional results, Schannel, enabled ciphers, URL and proxy logs | Analyzer findings, reported TLS registry values, cipher and proxy indicators.  No live URL probes or import of onboarding scripts. |
+| `-o`, `-g` or `-Geo` | Connectivity checks, regional results, Schannel, enabled ciphers, URL and proxy logs | Review saved endpoint checks, individual proxy method responses, certificate observations and TLS indicators. A missing method has no result. A recorded 200 response describes the original test. No live URL probes or onboarding scripts are run. |
 | `-d`, `-z`, `-k` | Existing dumps and diagnostic logs | Header recognition and size only for dumps.  These options can have serious side effects during collection.  No memory examination, crash or reboot is initiated here. |
 | `-r`, `-m` | Execution context and duration options | Presence in the log only.  The actual collection duration cannot be inferred. |
+
+Use **Recorded connectivity tests** and **Proxy method results** to inspect saved results in the [Microsoft connectivity example](https://learn.microsoft.com/en-us/defender-endpoint/verify-connectivity) format. Follow the source member, line and digest when investigating a result. The inventory can include other files from the same package even if the checks are absent. An option name alone cannot establish that its test completed.
 
 For unknown binary members the report gives a SHA-256 digest and a tentative header classification.  It cannot decode proprietary binary records.  Additional CAB members include system build and architecture, update references, USN journal sizing, Windows proxy fields, onboarding state, registry values, mitigations and WFP filters.  For damaged diagerr.xml, diagwrn.xml or wfpstate.xml the **XML text only** fallback counts literal markers.  It never treats them as validated XML records or enforcement actions.  The reader uses a short list of recognised patterns.  A text file with no matching indicators is labelled **Line count only**.  A count of lines containing “error” can include messages such as “no error”.  Check the structured results and source before acting.  The file names, paths, detailed support findings, Defender logs and policy entries are sensitive even when file summaries omit content.
 
