@@ -679,6 +679,15 @@ def insights(page, root):
     assert len(processrows)==8 and processrows["msedge"]["Instances"]=="3"
     assert float(processrows["msedge"]["CPU (%)"])==6 and float(processrows["msedge"]["Working set MiB"])==956
     assert float(processrows["msteams"]["CPU (%)"])==0
+    assert t.evaluate("""table=>{
+        const grid=table.closest('section'),dispose=grid.dispose;
+        let calls=0;
+        grid.dispose=()=>{calls++;dispose();};
+        const scrub=document.querySelector('input[aria-label="Inspect sample"]');
+        scrub.value='0';
+        scrub.dispatchEvent(new Event('input',{bubbles:true}));
+        return calls===1&&!grid.isConnected;
+    }""")
     page.goto((root / "process-redacted.html").as_uri())
     expect(page.get_by_role("table",name="Process families at selected time",exact=True)).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("msedge")

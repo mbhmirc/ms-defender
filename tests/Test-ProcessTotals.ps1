@@ -57,6 +57,9 @@ $module=Get-Module MSDefender
     foreach ($key in $categories.Keys) {
         foreach ($app in $categories[$key]) { Check-ProcessTotals ((Get-DefenderProcessGroup $app) -ceq $key) "identify $app" }
     }
+    $partial=$list+@(New-CounterProcess 'MsMpEng#1' $null 20 2)
+    $k=ConvertTo-DefenderSample -AtMs 1700000000000L -Cores 8 -Cpu 20 -Memory $memory -Processes $partial -IncludeProcesses
+    Check-ProcessTotals ($null -eq $k.DefenderCpu -and $null -eq $k.EngineCpu -and $k.DefenderMiB -eq 596 -and $k.DefenderIoMiBs -eq 6) 'missing engine CPU does not invalidate RSS and I/O'
     $list[4].PercentProcessorTime=$null
     $list[4].IOWriteBytesPersec=$null
     $list[4].WorkingSet=$null
@@ -90,5 +93,28 @@ $module=Get-Module MSDefender
         '4 Mon Dec 14 12:01:02 2026 3:19.02 1500 /opt/node'
     )
     Check-ProcessTotals ($families.Processes.Count -eq 2 -and $null -eq $families.ObserverCpu) 'Unix family names remain case-sensitive'
+    $prev=@(
+        '5 Mon Dec 14 12:01:02 2026 3:10.00 1400 /opt/node'
+        '4 Mon Dec 14 12:01:02 2026 3:19.00 1500 /opt/node'
+        '3 Mon Dec 14 12:01:02 2026 3:20.00 300 /opt/Node'
+        '9 Mon Dec 14 12:01:02 2026 3:10.00 400 /opt/IDLE'
+        '8 Mon Dec 14 12:01:02 2026 3:19.00 500 /opt/_Total'
+    )
+    $next=@(
+        '4 Mon Dec 14 12:01:02 2026 3:19.20 1500 /opt/node'
+        '3 Mon Dec 14 12:01:02 2026 3:20.10 300 /opt/Node'
+        '9 Mon Dec 14 12:01:02 2026 3:10.10 400 /opt/IDLE'
+        '8 Mon Dec 14 12:01:02 2026 3:19.10 500 /opt/_Total'
+    )
+    foreach ($case in 'exit','renamed','identity') {
+        $current=$next.Clone()
+        if ($case -eq 'renamed') { $current+='5 Mon Dec 14 12:01:02 2026 3:10.12 1400 /opt/Python' }
+        if ($case -eq 'identity') { $current+='5 Mon Dec 14 12:01:03 2026 3:10.12 1400 /opt/Python' }
+        $r=ConvertFrom-MsDefenderMacSample -AtMs 1700000001000 -Cores 1 -ElapsedMs 1000 -TopLines @() -IncludeProcesses -Before $prev -After $current
+        $node=$r.Processes|Where-Object Name -ceq node
+        Check-ProcessTotals ($node.Count -eq 1 -and $node.MiB -gt 1 -and $null -eq $node.Cpu) "withhold incomplete family $case"
+        Check-ProcessTotals (($r.Processes|Where-Object Name -ceq Node).Cpu -eq 10) "preserve unaffected family $case"
+        Check-ProcessTotals (@($r.Processes|Where-Object Name -cin 'IDLE','_Total').Count -eq 2) 'Unix names matching Windows pseudo-instances'
+    }
     Write-Host "[PASS] $($checks.Count) opt-in process counter and grouping checks."
 } $OutputRoot

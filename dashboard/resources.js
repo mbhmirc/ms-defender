@@ -145,6 +145,7 @@
           el('span','','Process pairs ',el('b','',fmt(p.ProcessPairs))),el('span','','Gaps ',el('b','',fmt(p.ProcessGaps))));
         const near=active.filter(s=>Math.abs(s.StartUnixMs-p.AtMs)<=cadence/2);
         if(near.length) value.append(button(fmt(near.length)+(near.length===1?' nearby scan':' nearby scans'),()=>detail('Nearby scan starts',...near.map(row=>button(file(row.TargetPath)+' · '+duration(row.DurationMs),()=>showScan(row),'link'))),'link'));
+        for(const node of captured.children)node.dispose?.();
         captured.replaceChildren();
         const processCols=[pctCol('CPU','Cpu'),numCol('Working set MiB','MiB'),numCol('I/O MiB/s','IoMiBs')];
         if(arr(p.Groups).length) captured.append(grid('Workload groups at selected time',p.Groups,[col('Group','Group'),numCol('Processes','Count'),...processCols],{compact:true,sort:2}));

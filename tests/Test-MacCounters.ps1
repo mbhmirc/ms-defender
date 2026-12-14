@@ -137,6 +137,10 @@ foreach ($side in 'Before','After') {
             -not ($result.Top|Where-Object Name -eq 'wdavdaemon_unprivileged')) "quarantine ambiguous process $side $order"
     }
 }
+$ambiguous=$after+@("  101 $t   8:61.23 1024 /opt/mdatp/wdavdaemon_unprivileged")
+$result=ConvertFrom-MsDefenderMacSample -AtMs 1797240123456L -Cores 8 -TopLines $top -Before $before -After $ambiguous -ElapsedMs 1000 -IncludeProcesses
+Check-MacCounters ($result.ProcessPairs -eq 3 -and -not ($result.Processes|Where-Object Name -ceq wdavdaemon_unprivileged) -and
+    -not ($result.Top|Where-Object Name -ceq wdavdaemon_unprivileged)) 'duplicate ID cannot be rescued by a malformed duration'
 $over=@{
     Before=@(" 100 $t 0:00.00 400 /opt/wdavdaemon"," 101 $t 0:00.00 100 /opt/another")
     After=@(" 100 $t 0:00.90 410 /opt/wdavdaemon"," 101 $t 0:00.90 140 /opt/another")

@@ -70,13 +70,14 @@ function Read-MacIntervalProcesses([string[]]$Lines) {
         '([0-9]{1,10}):([0-5][0-9])\.([0-9]{2})\s+([0-9]{1,13})\s+([^\x00-\x1f]+)$'
     foreach ($line in $Lines) {
         if ([string]::IsNullOrWhiteSpace($line)) {continue}
-        if ($line.Length -gt 32768 -or $line -cnotmatch $pattern) { $malformed++;continue }
+        if ($line -cnotmatch '^\s*([0-9]{1,9})(?:\s|$)') { $malformed++;continue }
         $id=[int]$Matches[1]
         if (-not $seen.Add($id)) {
             $table.Remove($id)
             $malformed++
             continue
         }
+        if ($line.Length -gt 32768 -or $line -cnotmatch $pattern) { $malformed++;continue }
         $stamp=$Matches[2] -replace '\s+',' '
         $date=[datetime]::MinValue
         if (-not [datetime]::TryParseExact($stamp,'ddd MMM d HH:mm:ss yyyy',[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$date) -or
@@ -124,6 +125,7 @@ function ConvertFrom-MsDefenderMacSample {
     $gaps=$first.Malformed+$last.Malformed
     $missingAv=$missingEngine=$missingOther=$gaps -gt 0
     $engineSeen=$false
+    $missingFamilies=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $avRss=0L
     $totalCpu=0.0
     $positive=0
@@ -138,6 +140,7 @@ function ConvertFrom-MsDefenderMacSample {
         }
         if ($null -eq $pct) {
             $gaps++
+            if ($prior) { $null=$missingFamilies.Add([string]$prior.Component+'|'+$prior.Name) }
             if (-not $current.Component -or ($prior -and -not $prior.Component)) { $missingOther=$true }
             if ($current.Component -or ($prior -and $prior.Component)) { $missingAv=$true }
             if ($current.Engine -or ($prior -and $prior.Engine)) { $missingEngine=$true }
@@ -158,6 +161,7 @@ function ConvertFrom-MsDefenderMacSample {
     foreach ($id in $first.Rows.Keys) {
         if (-not $last.Rows.ContainsKey($id)) {
             $gaps++
+            $null=$missingFamilies.Add([string]$first.Rows[$id].Component+'|'+$first.Rows[$id].Name)
             if ($first.Rows[$id].Component) { $missingAv=$true } else { $missingOther=$true }
             if ($first.Rows[$id].Engine) { $missingEngine=$true }
         }
@@ -181,6 +185,13 @@ function ConvertFrom-MsDefenderMacSample {
             if ($group.Group -eq 'Other' -and $missingOther) { $group.Cpu=$null }
             if ($group.Group -eq 'Defender' -and $missingAv) { $group.Cpu=$null }
             if ($last.Malformed) { $group.MiB=$null }
+        }
+    }
+    if ($IncludeProcesses) {
+        foreach ($family in $sample.Processes) {
+            $key=[string]($family.Group -ceq 'Defender')+'|'+$family.Name
+            if ($missingFamilies.Contains($key) -or $first.Malformed -or $last.Malformed) { $family.Cpu=$null }
+            if ($last.Malformed) { $family.MiB=$null }
         }
     }
     $sample | Add-Member NoteProperty CounterSource 'macOS top / ps'

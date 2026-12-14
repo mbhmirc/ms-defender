@@ -17,14 +17,14 @@ function ConvertTo-DefenderSample {
     $groups = @{}
     $top = @()
     $engine = $observer = $null
-    $engineGap=$false
+    $engineGap=$enginePresent=$false
     if ($IncludeProcesses) {
         $Detail=$true
         $comparer=if ($Mac) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
         $families=[Collections.Generic.Dictionary[string,object]]::new($comparer)
     }
     foreach ($row in $Processes) {
-        if (-not $row -or $row.Name -in '_Total','Idle') { continue }
+        if (-not $row -or (-not $Mac -and $row.Name -in '_Total','Idle')) { continue }
         $name = if ($Mac) { $row.Name } else { $row.Name -replace '#\d+$','' }
         $isEngine = if ($Mac) { $name -cin 'wdavdaemon','wdavdaemon_unprivileged' } else { $name -eq 'MsMpEng' }
         $group = if ($Mac) {
@@ -62,6 +62,7 @@ function ConvertTo-DefenderSample {
             if ($null -ne $io -and $null -ne $g.IoMiBs) { $g.IoMiBs += $io } else { $g.IoMiBs = $null }
         }
         if ($isEngine) {
+            $enginePresent=$true
             if ($null -ne $pct) { $engine = [double]$engine+$pct } else { $engineGap=$true }
         }
         if ($Detail -and $null -ne $pct -and $pct -gt 0) {
@@ -88,8 +89,8 @@ function ConvertTo-DefenderSample {
         } else { $null }
         EngineCpu = if ($null -ne $engine -and $engine -le 100) { [Math]::Round($engine,3) } else { $null }
         DefenderCpu = if ($av -and $null -ne $engine) { $av.Cpu } else { $null }
-        DefenderMiB = if ($av -and $null -ne $engine) { $av.MiB } else { $null }
-        DefenderIoMiBs = if ($av -and $null -ne $engine) { $av.IoMiBs } else { $null }
+        DefenderMiB = if ($av -and $enginePresent) { $av.MiB } else { $null }
+        DefenderIoMiBs = if ($av -and $enginePresent) { $av.IoMiBs } else { $null }
     }
     if ($Detail) {
         $sample.Groups = @($groups.Values | ForEach-Object { [pscustomobject]$_ } | Sort-Object Group)
