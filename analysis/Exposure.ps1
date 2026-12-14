@@ -227,11 +227,11 @@ function Import-MsDefenderExposure {
         if ((Get-Prop (Get-Prop $prior ReportMetadata) Kind) -ne 'Exposure' -or
             -not (Get-Prop $exposure Records) -or $exposure.Records -isnot [array]) { throw 'Expected an earlier exposure report.' }
         $previous=Get-Prop $exposure AsOf
-        if ($previous) {
-            $date=[datetimeoffset]::MinValue
-            if (-not [datetimeoffset]::TryParse([string]$previous,[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$date) -or
-                ($stamp -and $date -ge $AsOf)) { throw 'Baseline must have an earlier collection time.' }
-            $previous=$date.UtcDateTime.ToString('o')
+        if ($null -ne $previous) {
+            $previous=Get-ExposureTimestamp $previous
+            if (-not $previous -or ($stamp -and [string]::CompareOrdinal($previous,$stamp) -ge 0)) {
+                throw 'Baseline must have an earlier collection time. Supply a timestamp with an explicit UTC offset.'
+            }
         }
         $comparison=Compare-ExposureRecords $exposure.Records $list $previous $stamp
     }

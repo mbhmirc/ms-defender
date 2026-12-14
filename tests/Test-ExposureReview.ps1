@@ -76,6 +76,21 @@ $group=$data.Remediations | Where-Object UpdateId -eq '4201'
 Check-Exposure ($data.Remediations.Count -eq 3 -and $group.Devices -eq 2 -and $group.Cves -eq 2 -and $group.CriticalDevices -eq 2 -and $group.KevDevices -eq 2 -and $group.MaxEpss -eq 0.12 -and $group.Records -eq 4) 'patch coverage by unique devices across versions and IDs'
 Check-Exposure ($data.Summary.WithoutUpdate -eq 1) 'unassigned updates stay visible'
 $cmp=$data.Comparison
+Check-Exposure ($body -match '"Before"\s*:\s*"2026-01-01T10:00:00\.0000000Z"') 'UTC baseline instant survives JSON import'
+Check-Exposure ($body -match '"KevReleased"\s*:\s*"2026-01-02T12:00:00\.0000000Z"') 'KEV timestamp stays UTC'
+$offset=Save-Snapshot 'prior-offset.json' ([IO.File]::ReadAllText($first.JsonReport).Replace('2026-01-01T10:00:00.0000000Z','2026-01-01T11:30:00.1234567+01:30'))
+$shifted=Import-MsDefenderExposure -Path $more -OutputPath $dir -BaselineReport $offset -AsOf '2026-01-01T10:00:00.1234568Z'
+Check-Exposure ([IO.File]::ReadAllText($shifted.JsonReport) -match '"Before"\s*:\s*"2026-01-01T10:00:00\.1234567Z"') 'positive offset and subsecond order across host time zones'
+Reject-Exposure {Import-MsDefenderExposure -Path $more -OutputPath $dir -BaselineReport $offset -AsOf '2026-01-01T10:00:00.1234567Z'} 'earlier'
+$ambiguous=Save-Snapshot 'prior-local.json' ([IO.File]::ReadAllText($first.JsonReport).Replace('2026-01-01T10:00:00.0000000Z','2026-01-01T10:00:00'))
+Reject-Exposure {Import-MsDefenderExposure -Path $more -OutputPath $dir -BaselineReport $ambiguous} 'earlier'
+foreach ($invalidDate in '2026-02-29','2026-01-02T99:30:00Z','2026-01-02T20:10:33') {
+    $notKev=Save-Snapshot 'invalid-date.json' ([IO.File]::ReadAllText($kev).Replace('2026-01-02T12:00:00Z',$invalidDate))
+    Reject-Exposure { Import-MsDefenderExposure -Path $more -OutputPath $dir -KevPath $notKev } 'catalog'
+}
+$day=Save-Snapshot 'date-only.json' ([IO.File]::ReadAllText($kev).Replace('2026-01-02T12:00:00Z','2026-01-02'))
+$daily=Import-MsDefenderExposure -Path $more -OutputPath $dir -KevPath $day
+Check-Exposure ([IO.File]::ReadAllText($daily.JsonReport) -match '"KevReleased"\s*:\s*"2026-01-02"') 'a date-only release remains date-only'
 Check-Exposure ($cmp.SharedDevices -eq 1 -and $cmp.NewDevices -eq 2 -and $cmp.MissingDevices -eq 2) 'name fallback never collides with real identifier'
 Check-Exposure ($cmp.Changes.Count -eq 8 -and $cmp.Persistent -eq 1 -and $cmp.Added -eq 1 -and $cmp.NoLongerListed -eq 1 -and $cmp.OnMissingDevices -eq 2 -and $cmp.OnNewDevices -eq 3) 'added, retained, absent and coverage changes'
 $change=$cmp.Changes | Where-Object State -eq 'Persistent'

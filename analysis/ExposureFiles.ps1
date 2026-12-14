@@ -70,6 +70,29 @@ function Read-DefenderExport {
     }
 }
 
+# Windows PowerShell normally returns strings. PowerShell 7.0-7.4 can
+# convert timestamps to UTC or local DateTime before the caller sees them.
+# Never pass the result through culture-dependent string formatting.
+function Get-ExposureTimestamp($Value,[switch]$AllowDay) {
+    $invariant=[cultureinfo]::InvariantCulture
+    if ($Value -is [datetimeoffset]) { return $Value.UtcDateTime.ToString('o',$invariant) }
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { return $null }
+        return $Value.ToUniversalTime().ToString('o',$invariant)
+    }
+    if ($Value -isnot [string]) { return $null }
+    $day=[datetime]::MinValue
+    if ($AllowDay -and [datetime]::TryParseExact($Value,'yyyy-MM-dd',$invariant,[Globalization.DateTimeStyles]::None,[ref]$day)) {
+        return $Value
+    }
+    $instant=[datetimeoffset]::MinValue
+    if ($Value -cmatch '\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?(?:Z|[+-]\d\d:\d\d)\z' -and
+        [datetimeoffset]::TryParse($Value,$invariant,[Globalization.DateTimeStyles]::None,[ref]$instant)) {
+        return $instant.UtcDateTime.ToString('o',$invariant)
+    }
+    return $null
+}
+
 # These two reference formats are deliberately narrow. Keep only the dates,
 # scores and membership for CVEs in the supplied export. Do not copy advisory
 # text, workspace names or download links into a report.
@@ -84,13 +107,13 @@ function Read-ExposureReference {
             $catalog=ConvertFrom-Json -InputObject (Read-ExposureText $Reader) @jsonOptions -ErrorAction Stop
             $items=Get-Prop $catalog vulnerabilities
             $version=Get-Prop $catalog catalogVersion
-            $released=Get-Prop $catalog dateReleased
+            $released=Get-ExposureTimestamp (Get-Prop $catalog dateReleased) -AllowDay
             if ($version -isnot [string] -or $version -notmatch '^[\w.-]{1,48}$' -or
-                [string]$released -notmatch '^\d{4}-\d\d-\d\d(?:T[0-9:.+Z-]+)?$' -or
+                -not $released -or
                 $null -eq $items -or $catalog.vulnerabilities -isnot [array] -or
                 (Get-Prop $catalog count) -ne $catalog.vulnerabilities.Count) { throw 'Invalid KEV catalog or count mismatch.' }
             $ref.KevVersion=$version
-            $ref.KevReleased=[string]$released
+            $ref.KevReleased=$released
             $unique=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($item in $catalog.vulnerabilities) {
                 $id=Get-Prop $item cveID
