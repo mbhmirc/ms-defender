@@ -1,5 +1,19 @@
 # Saved benchmark evidence. Host CPU and memory are evaluated together
 # and separately from the wall time of the measured task.
+function Initialize-BenchmarkWindow {
+    if ('DefenderEvidence.BenchmarkWindow' -as [type]) { return }
+    $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BenchmarkWindow.cs'))
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        Add-Type -TypeDefinition $code -CompilerOptions '/optimize+' -ErrorAction Stop
+    } else {
+        $parameters=[System.CodeDom.Compiler.CompilerParameters]::new()
+        $parameters.GenerateInMemory=$true
+        $parameters.CompilerOptions='/optimize+'
+        $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll',[Management.Automation.PSObject].Assembly.Location))
+        Add-Type -TypeDefinition $code -CompilerParameters $parameters -ErrorAction Stop
+    }
+}
+
 function Get-WorkloadHostWindow($Report) {
     $meta=Get-MeasurementField $Report ReportMetadata
     $samples=Get-MeasurementField $Report ResourceSamples
@@ -9,13 +23,6 @@ function Get-WorkloadHostWindow($Report) {
     $interval=Get-MeasurementField $meta SampleIntervalSeconds
     $cores=Get-MeasurementField $meta LogicalProcessors
     $reasons=[Collections.Generic.List[string]]::new()
-    $keys='HostCpu','HostRam','DefenderCpu','OtherCpu','EngineCpu','DefenderMiB','DefenderIoMiBs'
-    $fields=@{}
-    $weights=@{}
-    foreach ($key in $keys) {
-        $fields[$key]=[Collections.Generic.List[double]]::new()
-        $weights[$key]=[Collections.Generic.List[long]]::new()
-    }
     $run=[pscustomobject]@{
         StartMs=$null;DurationMs=$null;IntervalMs=$null;Readings=0;JointSamples=0;CoveragePct=$null;LongestGapMs=$null
         Reasons=@();Metrics=@();Ready=$false
@@ -54,140 +61,28 @@ function Get-WorkloadHostWindow($Report) {
         $run.Reasons=$reasons.ToArray()
         return $run
     }
-    $previous=$null
-    $lastJoint=$start
-    $covered=0L
-    $gap=0L
-    $rawCounts=@{HostCpu=0;HostRam=0}
-    $rawSums=@{HostCpu=0.0;HostRam=0.0}
-    $rawPeaks=@{HostCpu=0.0;HostRam=0.0}
-    $limits=@{HostCpu=100;HostRam=100;DefenderCpu=100;EngineCpu=100;DefenderMiB=9007199254740991L;DefenderIoMiBs=9007199254740991L}
-    $sampleKeys='HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs'
-    $invalid=$badClock=$clustered=$aggregated=$false
-    $values=@{}
-    $types=@([int],[long],[double],[decimal])
-    # Preserve the shape and type of every field. Avoid a PowerShell command
-    # pipeline per scalar in the hot loop over up to 100,000 samples.
-    foreach ($point in $samples) {
-        if ($null -eq $point -or $point -is [array]) { $badClock=$true;continue }
-        $dictionary=$point -is [Collections.IDictionary]
-        if ($dictionary) {
-            $at=$point['AtMs']
-            $n=$point['Cores']
-            $marked=$point.Contains('Readings') -or $point.Contains('LastAtMs') -or $point.Contains('DefenderCpuSamples')
-        } else {
-            $properties=$point.PSObject.Properties
-            if ($null -eq $properties['AtMs'] -or $null -eq $properties['Cores']) { $badClock=$true;continue }
-            $at=$point.AtMs
-            $n=$point.Cores
-            $marked=$null -ne $properties['Readings'] -or $null -ne $properties['LastAtMs'] -or $null -ne $properties['DefenderCpuSamples']
-        }
-        if ($null -eq $at -or $null -eq $n -or $at.GetType() -notin $types -or $n.GetType() -notin $types -or
-            $at -lt $start -or $at -gt $end -or $at -ne [math]::Floor([double]$at) -or [double]::IsNaN($at) -or
-            $n -ne $cores -or ($null -ne $previous -and $at -le $previous)) { $badClock=$true;continue }
-        $previous=$at
-        if ($marked) {
-            $list=Get-MeasurementField $point Readings
-            $last=Get-MeasurementField $point LastAtMs
-            $count=Get-MeasurementField $point DefenderCpuSamples
-            if (($null -ne $list -and -not (Test-MeasurementInteger $list 1 1)) -or
-                ($null -ne $last -and -not (Test-MeasurementInteger $last $at $at)) -or
-                ($null -ne $count -and -not (Test-MeasurementInteger $count 0 1))) { $aggregated=$true;continue }
-        }
-        $values.Clear()
-        foreach ($key in $sampleKeys) {
-            if ($dictionary) { $value=$point[$key] }
-            else {
-                $property=$properties[$key]
-                if ($null -eq $property) { continue }
-                $value=$property.Value
-            }
-            if ($null -eq $value) {continue}
-            if ($value.GetType() -notin $types -or $value -lt 0 -or $value -gt $limits[$key] -or [double]::IsNaN($value)) {
-                $invalid=$true;continue
-            }
-            $num=[double]$value
-            $values[$key]=$num
-            if ($rawCounts.ContainsKey($key)) {
-                $rawCounts[$key]++
-                $rawSums[$key]+=$num
-                if ($num -gt $rawPeaks[$key]) { $rawPeaks[$key]=$num }
-            }
-        }
-        if (-not $values.ContainsKey('HostCpu') -or -not $values.ContainsKey('HostRam')) {continue}
-        if ($values.ContainsKey('DefenderCpu') -and $values.DefenderCpu -le $values.HostCpu) {
-            $values.OtherCpu=$values.HostCpu-$values.DefenderCpu
-        }
-        # A reading covers up to one preceding sample period. Adjacent
-        # readings cannot both claim the same milliseconds.
-        $distance=[long]$at-[long]$lastJoint
-        $span=[math]::Min([long]$run.IntervalMs,$distance)
-        if (2*$span -lt $run.IntervalMs) { $clustered=$true }
-        if ($span -le 0) {continue}
-        foreach ($key in $values.Keys) {
-            $fields[$key].Add($values[$key])
-            $weights[$key].Add($span)
-        }
-        $covered+=$span
-        $gap=[math]::Max($gap,$distance)
-        $lastJoint=$at
-        $run.JointSamples++
+    try {
+        Initialize-BenchmarkWindow
+        $data=[DefenderEvidence.BenchmarkWindow]::Read($samples,$run.StartMs,$run.DurationMs,$run.IntervalMs,$cores,$summary)
+    } catch {
+        Write-Verbose $_
+        $reasons.Add('Unable to verify raw counter observations.')
+        $run.Reasons=$reasons.ToArray()
+        return $run
     }
-    if ($aggregated) { $reasons.Add('Aggregated readings cannot establish a matched window.') }
-    if ($clustered) { $reasons.Add('A reading covers less than half the sampling period.') }
-    if ($badClock) { $reasons.Add('Invalid sample order, time or core count.') }
-    if ($invalid) { $reasons.Add('Invalid counter type or value.') }
-    $run.LongestGapMs=[math]::Max($gap,([long]$end-[long]$lastJoint))
-    $run.CoveragePct=[math]::Round(100.0*$covered/$run.DurationMs,3)
-    if ($run.JointSamples -lt 3 -or $covered*10 -lt $run.DurationMs*7) {
+    $run.Metrics=$data.Metrics
+    $run.JointSamples=$data.JointSamples
+    $run.LongestGapMs=$data.LongestGapMs
+    $run.CoveragePct=[math]::Round(100.0*$data.CoveredMs/$run.DurationMs,3)
+    if ($data.Aggregated) { $reasons.Add('Aggregated readings cannot establish a matched window.') }
+    if ($data.Clustered) { $reasons.Add('A reading covers less than half the sampling period.') }
+    if ($data.BadClock) { $reasons.Add('Invalid sample order, time or core count.') }
+    if ($data.Invalid) { $reasons.Add('Invalid counter type or value.') }
+    if ($run.JointSamples -lt 3 -or $data.CoveredMs*10 -lt $run.DurationMs*7) {
         $reasons.Add('Need three paired CPU and RAM readings covering at least 70% of the run.')
     }
     if ($run.LongestGapMs -gt 3*$run.IntervalMs) { $reasons.Add('A gap exceeds three sampling periods.') }
-    if ($null -ne $summary) {
-        $reported=Get-MeasurementField $summary Count
-        $consistent=(Test-MeasurementInteger $reported 0) -and $reported -eq $run.Readings
-        foreach ($key in 'HostCpu','HostRam') {
-            $reported=Get-MeasurementField $summary ($key+'Samples')
-            if (-not (Test-MeasurementInteger $reported 0) -or $reported -ne $rawCounts[$key]) { $consistent=$false;continue }
-            if ($reported) {
-                $observed=$rawSums[$key]/$reported
-                $mean=Get-ReportNumber (Get-MeasurementField $summary ($key+'Mean'))
-                $peak=Get-ReportNumber (Get-MeasurementField $summary ($key+'Peak'))
-                if ($null -eq $mean -or $null -eq $peak -or [math]::Abs($mean-$observed) -gt 0.000500001 -or
-                    [math]::Abs($peak-$rawPeaks[$key]) -gt 0.000500001) { $consistent=$false }
-            }
-        }
-        if (-not $consistent) { $reasons.Add('The host summary disagrees with the original readings.') }
-    }
-    $run.Metrics=@(foreach ($key in $keys) {
-        $values=$fields[$key].ToArray()
-        $spans=$weights[$key].ToArray()
-        $count=$values.Length
-        $total=0L
-        $mean=$median=$p95=$peak=$null
-        if ($count) {
-            $sum=0.0
-            for ($i=0;$i -lt $count;$i++) {
-                $sum+=$values[$i]*$spans[$i]
-                $total+=$spans[$i]
-            }
-            $mean=$sum/$total
-            [array]::Sort($values,$spans)
-            # Treat each supported millisecond as one observation. For
-            # even support, average the middle two. P95 uses nearest rank.
-            $seen=0L
-            for ($i=0;$i -lt $count;$i++) {
-                $seen+=$spans[$i]
-                if ($null -eq $median -and $seen*2 -ge $total) {
-                    $median=$values[$i]
-                    if ($seen*2 -eq $total) { $median+=($values[$i+1]-$median)/2 }
-                }
-                if ($seen*20 -ge $total*19) { $p95=$values[$i];break }
-            }
-            $peak=$values[-1]
-        }
-        [pscustomobject]@{Metric=$key;Count=$count;CoveredMs=$total;Mean=$mean;Median=$median;P95=$p95;Peak=$peak}
-    })
+    if ($data.Inconsistent) { $reasons.Add('The host summary disagrees with the original readings.') }
     $run.Reasons=$reasons.ToArray()
     $run.Ready=-not $reasons.Count
     return $run

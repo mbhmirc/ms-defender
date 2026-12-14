@@ -62,7 +62,7 @@
       for(const [key,values] of Object.entries(raw)){
         const avg=summary[key+'Mean'],peak=summary[key+'Peak'];
         if(summary[key+'Samples']!==values.length)consistent=false;
-        if(values.length&&(!Number.isFinite(avg)||!Number.isFinite(peak)||Math.abs(avg-mean(values))>.000500001||
+        if(values.length&&(!Number.isFinite(avg)||!Number.isFinite(peak)||avg<0||avg>100||peak<0||peak>100||Math.abs(avg-mean(values))>.000500001||
             Math.abs(peak-values.reduce((a,b)=>Math.max(a,b),0))>.000500001))consistent=false;
       }
       if(!consistent)run.Reasons.push('The host summary disagrees with the original readings.');

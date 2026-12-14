@@ -189,6 +189,36 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $p|Add-Member NoteProperty Readings 1
     $p|Add-Member NoteProperty LastAtMs $p.AtMs
     Confirm-HostResult ((Compare-CounterTrial $a $marked).Outcome -eq 'Better') 'single point carries one original reading'
+    $dictionary=New-CounterTrial 1 32 61 8
+    $dictionary.ResourceSamples=@(foreach($row in $dictionary.ResourceSamples) {
+        $map=[ordered]@{}
+        foreach ($field in $row.PSObject.Properties) { $map[$field.Name]=$field.Value }
+        $map
+    })
+    $d=Compare-CounterTrial $a $dictionary
+    Confirm-HostResult ($d.Outcome -ceq 'Better' -and $d.Metrics.Count -eq 7) 'typed ordered dictionary samples'
+    $dictionary.ResourceSamples[0].HostRam=@(61)
+    Confirm-HostResult ((Compare-CounterTrial $a $dictionary).Outcome -eq 'Inconclusive') 'dictionary sample preserves arrays'
+    $counter=New-CounterTrial 1 32 61 8
+    $counter.ResourceSamples[2].PSObject.Properties.Remove('EngineCpu')
+    $counter.ResourceSamples[2]|Add-Member NoteProperty enginecpu 3
+    $e=Compare-CounterTrial $a $counter
+    Confirm-HostResult ($e.Metrics[4].AfterCount -eq 7) 'no case-folded counter additions unsupported in the browser'
+    $counter=New-CounterTrial 1 32 61 8
+    $counter.ResourceSamples[1].HostCpu=[double]::NaN
+    Confirm-HostResult ((Compare-CounterTrial $a $counter).Outcome -eq 'Inconclusive') 'reject non-finite counter'
+    $counter=New-CounterTrial 1 32 61 8
+    $counter.ResourceSamples[1].AtMs=[decimal]$counter.ResourceSamples[1].AtMs+0.1D
+    Confirm-HostResult ((Compare-CounterTrial $a $counter).Outcome -eq 'Inconclusive') 'reject fractional clock'
+    $counter=New-CounterTrial 1 32 61 8
+    $counter.ResourceSamples[1]=$null
+    Confirm-HostResult ((Compare-CounterTrial $a $counter).Outcome -eq 'Inconclusive') 'reject null record'
+    $counter=New-CounterTrial 1 32 61 8
+    $counter.ResourceSamples[1].DefenderCpu=[double]::PositiveInfinity
+    Confirm-HostResult ((Compare-CounterTrial $a $counter).Outcome -eq 'Inconclusive') 'reject infinite counter'
+    $counter=New-CounterTrial 1 32 61 8
+    $counter.ResourceSamples[1].DefenderMiB=9007199254740992L
+    Confirm-HostResult ((Compare-CounterTrial $a $counter).Outcome -eq 'Inconclusive') 'reject value beyond interoperable numeric range'
     $untracked=New-CounterTrial 0 40 60
     $second=New-CounterTrial 2 32 60 8
     foreach($d in $untracked,$second){$d.ReportMetadata.Remove('InputCount');$d.ReportMetadata.Remove('InputSha256')}
