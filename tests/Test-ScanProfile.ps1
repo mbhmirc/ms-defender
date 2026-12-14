@@ -218,6 +218,24 @@ foreach ($shape in 'ShortOverview','BeforeTrace','Unbounded','UnboundedTail','In
     catch { $blocked=$_.Exception.Message -match 'Invalid|Expected|outside|exceeds' }
     Confirm-Trace $blocked "reject $shape"
 }
+$untimed=Join-Path $dir.FullName 'untimed.json'
+foreach ($length in 10001,10000) {
+    $export=@{
+        Overview=@{StartTime=$epoch;EndTime=$epoch+10000}
+        TopScans=@(@{Duration=$length;SkipReason='0'},@{Duration=10000;SkipReason='0'})
+        TopFiles=@(@{TotalDuration=20000;Path='example.obj';Count=2})
+    }
+    $export | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $untimed -Encoding utf8
+    $blocked=$false
+    try { $test=Import-MsDefenderPerformanceReport -Path $untimed -Format DefenderRaw -OutputPath $dir.FullName }
+    catch { if ($_.Exception.Message -like '*recording window*') { $blocked=$true } else {throw} }
+    if ($length -gt 10000) { Confirm-Trace $blocked 'a single untimed scan cannot exceed the declared span' }
+    else {
+        $ok=Get-Content -LiteralPath $test.JsonReport -Raw -Encoding utf8|ConvertFrom-Json
+        Confirm-Trace (-not $blocked -and $ok.ScanProfile.Untimed -eq 2 -and $ok.ScanProfile.TotalMs -eq 2 -and
+            $null -eq $ok.ScanProfile.BusyMs) 'legitimate summed and aggregated durations can exceed the window'
+    }
+}
 $whole=Join-Path $dir.FullName 'whole.json'
 [IO.File]::WriteAllText($whole,'{"Overview":{"RealTimeScans":1.0,"OnDemandScans":0,"ProcessScans":0,"FileScans":"0"},"TopScans":[{"Duration":1,"SkipReason":"0","ProcessId":3.0}],"TopFiles":[{"Path":"a","TotalDuration":1,"Count":1.0}]}')
 $wholeOut=Import-MsDefenderPerformanceReport -Path $whole -Format DefenderRaw -OutputPath $dir.FullName

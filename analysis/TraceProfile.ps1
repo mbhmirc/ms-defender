@@ -221,6 +221,7 @@ function Import-MsDefenderPerformanceReport {
     } elseif ($properties['meta'] -or $properties['ReportMetadata']) { throw 'Use an unmodified Microsoft -Raw report without collector metadata.' }
     $raw=[ordered]@{}
     $overview=[ordered]@{}
+    $span=$null
     if (-not $lens -and $properties['Overview'] -and $null -ne $source.Overview) {
         $summary=$source.Overview
         if ($summary -isnot [pscustomobject] -or $summary -is [array]) { throw 'Expected one overview object.' }
@@ -293,6 +294,10 @@ function Import-MsDefenderPerformanceReport {
                 } else { $row[$k]=ConvertTo-DefenderTraceCount $value $k }
             }
             if ($isScan -and -not $lens) {
+                # Individual scans must fit. Concurrent scans may sum to more than the span.
+                if ($null -ne $span -and $row.Duration -gt $span) {
+                    throw 'Scan duration exceeds the declared recording window.'
+                }
                 foreach ($k in 'StartTime','EndTime') {
                     $property=$fields[$k]
                     if (-not $property -or $null -eq $property.Value) { continue }
