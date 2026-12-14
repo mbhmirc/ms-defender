@@ -113,6 +113,36 @@ Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow
 
 Open `DefenderHistory\DefenderDashboard_Live_<host>.html` while watching.  It shows the last 720 samples and reloads at most once every five seconds.  Pause updates to investigate.  `-AlertCpu` defaults to 30%, with a five-minute warning cooldown.  Activity runs in the foreground until stopped or `-DurationSeconds` is reached.  No service is installed.  Retention applies to the host's own dated journals during collection.  Keep one writer for a host's live page.  A history export buckets readings to fit `-MaxPoints`, keeping the Defender CPU peak.  Averages in the history chart weight populated buckets equally.  History exports omit process detail.  macOS requires PowerShell 7 and uses process CPU estimates and resident memory.  Windows CIM I/O, host RAM and ETW are unavailable there.
 
+### Follow Windows stream requests
+
+Use 64-bit PowerShell on Windows. The live reader needs administrator rights. It subscribes to `Microsoft-Antimalware-Engine` for the duration requested. It writes local HTML snapshots and a final JSON report under a new `ScanStream_<id>` directory. No web server or persistent trace is required.
+
+```powershell
+$run = Watch-MsDefenderScan -OutputPath $out -DurationSeconds 60 -RefreshSeconds 5
+# Read a saved ETL without starting a collector or sampling the current machine.
+$replay = Watch-MsDefenderScan -OutputPath $out -ReplayPath (Join-Path $out 'trace.etl')
+Export-MsDefenderDashboard -ReportPath $replay.JsonReport -Redact -OutputPath (Join-Path $out 'requests.html')
+```
+
+Open the printed `index.html` path while the command runs. Select an interval or a process in the stacked chart, or open **Treemap** and follow a group back to its requests. Interacting with the live results pauses page refresh. The reader keeps running until its deadline. **Resume live updates** reloads the latest page. A stale live snapshot stops refreshing. The final page has no refresh timer.
+
+- Use a private local folder outside OneDrive and the repository. Replay accepts a regular local ETL up to 2 GiB and checks its SHA-256 before and after the read.
+- Pairing requires the supported version 1 engine start and stop events (IDs 5 and 6), a shared activity ID and a consistent request ID. The reader counts unknown layouts, incomplete activities, ambiguous pairs and lost buffers separately. A stop from a request already running at the start of capture can be unmatched.
+- The live page includes at most 1,000 recent completions. The final window defaults to 20,000 pairs. Use `-Limit` for 1 to 100,000. Text budgets cap pending and retained strings at 8,388,608 and 25,165,824 UTF-16 code units respectively. The reader allows up to 32,768 pending activity IDs and expires abandoned starts after ten minutes of event time. Open **Trace details** to inspect losses, gaps and omissions.
+- The session total sums all completed pairs. Percentiles use nearest ranks on the retained window. Active time counts the union of the retained intervals. Overlap counts time with at least two active requests. Each chart bar groups by start time, rounded down to a millisecond. Full timestamps and durations in 100 ns units remain available in the private request table and CSV.
+- An engine request may cover work that the Performance Analyzer classifies differently. Use `Import-MsDefenderRecording` for that tool's rankings and scan states. Use repeated task timings for application impact.
+- Unless `-NoCounters` is set, the live reader also samples system resources and reports the change in kernel and user time for the whole engine process. The CPU clock has its own measured interval. It includes activity outside the files in the stream. CPU markers represent sampled peaks within the corresponding start-time bins. Empty bins have no inferred CPU value.
+- Redacted HTML and workbook exports replace names with aliases, use relative offsets and drop process, request and activity IDs, file hashes and absolute timestamps. The private originals stay in the output directory. Review the aliases and timings before sharing.
+
+### Read only the engine CPU clock
+
+```powershell
+Watch-MsDefenderEngineTime -DurationSeconds 20 -IntervalMilliseconds 500 -Chart
+$readings = Watch-MsDefenderEngineTime -DurationSeconds 20
+```
+
+This console command needs no ETW session. It reads the local Windows engine process times and falls back to local CIM when available. `HostPercent` divides the change in kernel plus user time by elapsed monotonic time and the logical processor count visible to PowerShell. A restart, unavailable counter, processor count change or source switch produces a status and empty measurements. CPU time can exceed elapsed time when several threads run concurrently.
+
 ### Monitor from the Windows notification area
 
 Run `.\defender-monitor.ps1 -HistoryDirectory $out` from a desktop session.  Use the tray icon to open the live page or exit.  An elevated session also enables **Record now** and optional periodic recording with `-RecordEveryMinutes`.  The default is off.  The interval starts after the previous recording completes.  Exit waits for an active recording.  Each recording creates a new local directory.  Journal retention does not delete captures.  Monitor disk space and handle the reports as sensitive.  The tray test exercises state, menus and exit behaviour without running a capture.

@@ -11,6 +11,8 @@
     FunctionsToExport = @(
         'Get-MsDefenderResourceSample'
         'Watch-MsDefenderPerformance'
+        'Watch-MsDefenderScan'
+        'Watch-MsDefenderEngineTime'
         'Export-MsDefenderHistory'
         'Measure-MsDefenderWorkload'
         'Export-MsDefenderDiagnostics'

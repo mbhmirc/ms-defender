@@ -1,6 +1,7 @@
   // Inlined into dashboard.js at export. Only the watch command can set the
   // refresh interval outside the individual reports, never a dropped JSON file.
   function startPage(r) {
+    if(r.TraceStream) return 'stream';
     if(r.Mdatp) return 'mdatp';
     if(r.FleetErrors) return 'fleet';
     if(r.SupportBundle) return 'support';
@@ -12,6 +13,8 @@
   }
   function visible(key,r) {
     const m=r.ReportMetadata;
+    if(key==='stream') return !!r.TraceStream;
+    if(r.TraceStream) return (key==='resources'&&!!r.ResourceSamples?.length)||(key==='map'&&!!r.TraceStream.Rows?.length);
     if(key==='mdatp'||r.Mdatp) return key==='mdatp'&&!!r.Mdatp;
     if(key==='support') return !!r.SupportBundle&&!m.Redacted;
     if(key==='diagnostics' && r.SupportBundle) return !m.Redacted&&m.BundleType!=='EVTX';
@@ -30,8 +33,11 @@
     if(!impacts(r).length && startPage(r)!=='overview' && !r.FleetErrors) return key==='exclusions' && !!r.ExclusionDiscovery;
     return true;
   }
-  let refreshTimer;
-  function stopRefresh(){clearTimeout(refreshTimer);refreshTimer=null;}
+  let refreshTimer,refreshListener;
+  function stopRefresh(){
+    clearTimeout(refreshTimer);refreshTimer=null;
+    if(refreshListener) {refreshListener.abort();refreshListener=null;}
+  }
   const metrics=[
     ['DefenderCpu','Defender CPU','%'],['EngineCpu','AV engine CPU','%'],['HostCpu','Host CPU','%'],
     ['DefenderMiB','Defender working set','MiB'],['HostRam','Host RAM used','%'],['DefenderIoMiBs','Defender I/O','MiB/s']
@@ -122,23 +128,24 @@
   }
 
   function treemap(report) {
-    const input=impacts(report);
-    const categories=['Process','Extension','File','Path'].filter(c=>input.some(x=>x.Category===c));
-    if(categories.includes('File')&&!report.ReportMetadata.Redacted) categories.push('Folder');
+    const stream=report.TraceStream,redacted=report.ReportMetadata.Redacted;
+    const input=stream?[]:impacts(report);
+    const categories=stream?['Process','Extension','File','Folder']:['Process','Extension','File','Path'].filter(c=>input.some(x=>x.Category===c));
+    if(!stream&&categories.includes('File')&&!report.ReportMetadata.Redacted) categories.push('Folder');
     let category=categories[0],measure='Time',depth=3;
     const plot=el('div','mosaic'),info=hint(''),list=el('div');
     const depthControl=select('Folder depth',[2,3,4,5,6].map(k=>[k,'Depth '+k]),depth,x=>{depth=+x;draw();});
     const search=el('input'); search.type='search';search.placeholder='Filter names or paths…';
     search.setAttribute('aria-label','Filter treemap');search.oninput=draw;
-    main.append(panel(head('Where scan time goes','Tile area shows the share of the displayed items. Choose a tile to see the underlying records.',
-      segments('Size by',['Time','Scans'],measure,x=>{measure=x;draw();})),
+    main.append(panel(head(stream?'Where request time goes':'Where scan time goes','Tile area shows the share of the displayed items. Choose a tile to see the underlying records.',
+      segments('Size by',['Time',stream?'Requests':'Scans'],measure,x=>{measure=x;draw();})),
       el('div','filters',select('Group by',categories.map(x=>[x,x]),category,v=>{category=v;draw();}),depthControl,search),
       body(plot,info)),list);
     // Binary partitions keep exact area ratios and avoid a fixed tile count.
     function partition(items,x,y,w,h) {
       if(items.length===1) {
         const r=items[0],tile=button(el('strong','',file(r.name)),()=>show(r),'tile');
-        tile.append(el('span','',percent(r.share)+' · '+(measure==='Time'?duration(r.value):fmt(r.value)+' scans')));
+        tile.append(el('span','',percent(r.share)+' · '+(measure==='Time'?duration(r.value):fmt(r.value)+(stream?' requests':' scans'))));
         tile.title=text(r.name)+' · '+percent(r.share);tile.setAttribute('aria-label',tile.title);
         Object.assign(tile.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%',background:palette[r.rank%palette.length]});
         plot.append(tile); return;
@@ -155,6 +162,10 @@
     }
     const palette=['#2057bb','#087a78','#6446ba','#984871','#316881','#96601e','#3b588b','#266c49'];
     function show(row) {
+      if(stream) return detail(text(row.name),descriptions([['Share of selection',percent(row.share)],
+        ['Request time',scanLabel(row.ms)],['Requests',fmt(row.count)]]),
+        group('Underlying requests',...row.source.slice(0,100).map(x=>el('p','',text(x.Item)+' · '+scanLabel(x.DurationMs)))),
+        button('View in scan stream',()=>go('stream',{category,groupName:row.name,depth,paused:true}),'link','next'));
       detail(text(row.name),descriptions([['Share of selection',percent(row.share)],['Scan time',duration(row.ms)],['Scans',fmt(row.count)],['Policy evidence',row.policy]]),
         group('Underlying records',...row.source.slice(0,100).map(x=>el('p','',text(x.Item)+' · '+duration(x.DurationMs)))),
         button('View in impact explorer',()=>go('impact',{category:row.source[0].Category,query:row.name}),'link','next'));
@@ -167,17 +178,18 @@
       return arr(d[k]).some(x=>norm(x)===norm(name))?'Exact entry':'No exact entry';
     }
     function draw() {
-      depthControl.hidden=category!=='Folder';
+      depthControl.hidden=category!=='Folder'||!!(redacted&&stream);
       const groups=new Map();
-      for(const row of input) {
-        if(row.Category!==(category==='Folder'?'File':category) || !lower(row.Item).includes(search.value.toLowerCase().trim())) continue;
+      const selected=stream?streamImpact(stream,redacted,category==='Folder'&&!redacted?'File':category):input;
+      for(const row of selected) {
+        if(row.Category!==(category==='Folder'&&!redacted?'File':category) || !lower(row.Item).includes(search.value.toLowerCase().trim())) continue;
         let name=text(row.Item);
-        if(category==='Folder') {
+        if(category==='Folder'&&!redacted) {
           const parts=name.split(/[\\/]+/);parts.pop();
           name=parts.slice(0,depth+1).join('\\')||'Unresolved';
         }
-        const key=lower(name);
-        if(!groups.has(key)) groups.set(key,{name,source:[],policy:policy(name)});
+        const key=stream?name:lower(name);
+        if(!groups.has(key)) groups.set(key,{name,source:[],policy:stream?null:policy(name)});
         groups.get(key).source.push(row);
       }
       const rows=[...groups.values()].map(r=>({...r,ms:sum(r.source,'DurationMs'),count:sum(r.source,'Count'),value:sum(r.source,measure==='Time'?'DurationMs':'Count')}));
@@ -186,9 +198,10 @@
       items.forEach((r,i)=>{r.rank=i;r.share=100*r.value/total;});
       plot.replaceChildren();plot.hidden=!items.length;
       if(items.length) partition(items,0,0,100,100);
-      info.textContent=fmt(items.length)+' of '+fmt(rows.length)+' groups shown · up to 100 positive measurements. Policy badges check exact visible entries only. Inherited and wildcard coverage remain unknown.';
+      info.textContent=fmt(items.length)+' of '+fmt(rows.length)+' groups shown · up to 100 positive measurements.'+
+        (stream?' Times sum retained requests including concurrent intervals.':' Policy badges check exact visible entries only. Inherited and wildcard coverage remain unknown.');
       list.firstChild?.dispose?.();
-      list.replaceChildren(grid('Ranked groups',rows,[openCol(category,'name',show,'path'),timeCol('Scan time','ms'),numCol('Scans','count'),pctCol('Tile share','share'),col('Policy evidence','policy')],{sort:measure==='Time'?1:2}));
+      list.replaceChildren(grid('Ranked groups',rows,[openCol(category,'name',show,'path'),timeCol(stream?'Request time':'Scan time','ms'),numCol(stream?'Requests':'Scans','count'),pctCol('Tile share','share'),...(stream?[]:[col('Policy evidence','policy')])],{sort:measure==='Time'?1:2}));
     }
     draw();
   }

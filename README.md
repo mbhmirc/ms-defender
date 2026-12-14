@@ -60,6 +60,17 @@ Open **Support bundle** for recorded Analyzer options, per-file coverage, Client
 
 ## Monitor and compare
 
+Open a [live Windows request stream](docs/field-guide.md#follow-windows-stream-requests) from an elevated 64-bit PowerShell console. The viewer shows per-process timing, concurrent requests, retention, coverage gaps and CPU readings. It opens saved ETLs with `-ReplayPath`. The console CPU meter works separately.
+
+```powershell
+Import-Module .\MSDefender\MSDefender.psd1 -Force
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
+Watch-MsDefenderScan -OutputPath $out -DurationSeconds 60
+Watch-MsDefenderEngineTime -DurationSeconds 15 -Chart
+```
+
+For longer-running counter history, use the local journal.
+
 ```powershell
 Import-Module .\MSDefender\MSDefender.psd1 -Force
 Watch-MsDefenderPerformance -HistoryDirectory C:\DefenderReports -LiveDashboard -Detail

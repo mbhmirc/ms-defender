@@ -92,6 +92,55 @@ function ConvertTo-RedactedReport {
     )
     $view = [ordered]@{ ReportMetadata=$metadata; PerformanceImpactTable=$impactRows; ExtensionHotspots=$hotspots }
     $origin=$null
+    $time=Get-Prop $Report EngineTime
+    if ($time) {
+        $summary=[ordered]@{Status='Unavailable'}
+        if ($time.Status -is [string] -and $time.Status -cin 'Measured','SourceChanged','ProcessChanged','CapacityChanged','ClockUnavailable','CounterReset') {
+            $summary.Status=$time.Status
+        }
+        foreach ($k in 'Cores','SpanMs','KernelMs','UserMs','TotalMs','HostPercent') {
+            $summary[$k]=Get-ReportNumber (Get-Prop $time $k)
+        }
+        $view.EngineTime=[pscustomobject]$summary
+    }
+    $stream=Get-Prop $Report TraceStream
+    if ($stream) {
+        # Use a common relative clock across samples and requests. No GUIDs,
+        # digests, PIDs, file times, absolute clocks or raw components survive.
+        $metadata.Kind='ScanStream'
+        $projected=[ordered]@{Mode='Redacted'}
+        foreach ($k in 'RecordCount','LostEvents','LostBuffers','CounterErrors','Retained','TotalMs','RetainedMs',
+            'Starts','Stops','Pairs','MissingActivity','OrphanStops','IdConflicts','InvalidTimes','DuplicateStarts',
+            'AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending','Omitted','P95Ms','P50Ms',
+            'Peak','BusyMs','OverlapMs','SpanMs') {
+            $projected[$k]=Get-ReportNumber (Get-Prop $stream $k)
+        }
+        foreach ($set in @(Get-Prop $Report ResourceSamples)+@($stream.Rows)) {
+            if ($null -eq $set) { continue }
+            $at=Get-ReportNumber (Get-Prop $set AtMs)
+            if ($null -ne $at -and ($null -eq $origin -or $at -lt $origin)) { $origin=$at }
+        }
+        if ($stream.Rows -isnot [array] -or $stream.Rows.Count -gt 100000) {throw 'Expected a bounded set of stream rows.'}
+        $projected.Rows=@(foreach ($row in $stream.Rows) {
+            $at=Get-ReportNumber $row.AtMs
+            $ms=Get-ReportNumber $row.DurationMs
+            $ticks=Get-ReportNumber $row.DurationTicks
+            if ($null -eq $at -or $null -eq $ms -or $null -eq $ticks -or $ticks -lt 0 -or $ms -lt 0 -or
+                $row.Path -isnot [string] -or $row.Process -isnot [string]) { throw 'Unexpected request fields.' }
+            $folder=$row.Path -replace '[^\\/]+$',''
+            $extension=if ($row.Path -match '[^\\/.](\.[^\\/.]+)$') { $Matches[1] }
+            [pscustomobject]@{
+                AtMs=([double]$at-$origin)
+                Process=Get-ReportAlias $Aliases Process $row.Process
+                Path=Get-ReportAlias $Aliases File $row.Path
+                Folder=Get-ReportAlias $Aliases Folder $folder
+                Extension=Get-ReportAlias $Aliases Extension $extension
+                DurationMs=$ms
+                DurationTicks=$ticks
+            }
+        })
+        $view.TraceStream=[pscustomobject]$projected
+    }
     $samples=@(foreach ($row in (Get-Prop $Report ResourceSamples)) {
         $at=Get-ReportNumber (Get-Prop $row AtMs)
         if ($null -eq $at) { continue }
@@ -152,7 +201,7 @@ function Write-DefenderDashboard {
         foreach ($report in $Reports) {
             $view = [ordered]@{}
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
-                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink',
+                'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
                 'Endpoint','WorkloadMeasurement','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
@@ -168,7 +217,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','timing','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
+    foreach ($part in 'insights','timing','stream','events','endpoint','exposure','resources','device','configuration','impactlog','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }
