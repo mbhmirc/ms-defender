@@ -13,17 +13,18 @@ function Get-ConfigurationSection($Report,[string]$Path) {
 
 function Get-ExclusionListSource($Report,[string]$Key) {
     $sources=Get-ConfigurationSection $Report 'ExclusionDiscovery.ListSources'
-    if ($null -ne $sources) { $source=Get-Prop $sources $Key }
-    else {
-        $source=Get-ConfigurationSection $Report 'ExclusionDiscovery.Source'
+    if ($null -ne $sources) { $source=Get-ConfigurationSection $sources $Key }
+    else { $source=Get-ConfigurationSection $Report 'ExclusionDiscovery.Source' }
+    if ($source -isnot [string]) { return $null }
+    $source=$source.Trim()
+    if ($null -eq $sources) {
         # Older CAB fallbacks projected empty arrays even for missing keys.
         # They did not identify an independent source for the IP list.
         if ($Key -eq 'IpAddresses' -and $source -ne 'Get-MpPreference') { return $null }
         if ($source -eq 'CAB-MpRegistry.txt' -and -not (Get-Prop (Get-Prop $Report ExclusionDiscovery) $Key)) { return $null }
     }
-    if ($source -isnot [string] -or -not $source.Trim() -or
-        $source.Trim() -in 'none','CAB-MPLog','Hidden','Unknown','Unavailable','Redacted','Not reported') { return $null }
-    $source.Trim()
+    if (-not $source -or $source -in 'none','CAB-MPLog','Hidden','Unknown','Unavailable','Redacted','Not reported') { return $null }
+    $source
 }
 
 function Get-ComparableExclusions($Report,[string]$Key) {

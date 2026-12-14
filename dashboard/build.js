@@ -47,7 +47,7 @@
     }
     function listing(image,total) {
       const d=report.ExclusionDiscovery,which=image?'Processes':'Paths',list=d?.[which];
-      const paths=new Map(),names=new Map(),exactNames=new Map();
+      const paths=new Map(),names=new Map(),exactNames=new Map(),literals=new Set();
       const source=exclusionSource(d,which);
       if(source&&Array.isArray(list)&&list.every(v=>typeof v==='string'&&v.trim())) {
         total.ListSource=source;
@@ -57,7 +57,10 @@
           if(a.style==='Name') {
             if(!names.has(a.key)) names.set(a.key,entry);
             exactNames.set(entry,entry);
-          } else if(!paths.has(a.key)) paths.set(a.key,entry);
+          } else {
+            if(!paths.has(a.key)) paths.set(a.key,entry);
+            if(!image&&!entry.endsWith('/')&&(a.posix||!entry.endsWith('\\'))) literals.add(a.key);
+          }
         }
       }
       function describe(target) {
@@ -75,7 +78,7 @@
         }
         return {Match:total.UnresolvedEntries?'Unresolved':'None',Entry:null};
       }
-      return {describe,paths};
+      return {describe,literals};
     }
     function labelReason(name) {
       if(!name) return 'Unresolved target';
@@ -117,10 +120,11 @@
           groups.set(target.key,g);
         }
         let Scans=units(item.Count,1);
+        if(Scans===0&&ticks>0) Scans=null;
         if(Scans!=null&&g.Scans!=null&&Scans>Number.MAX_SAFE_INTEGER-g.Scans) Scans=null;
         if(Scans==null) g.MissingCounts++;
         g.Scans=Scans==null||g.Scans==null?null:g.Scans+Scans;
-        const ExactFile=!image&&index.paths.has(path.key);
+        const ExactFile=!image&&index.literals.has(path.key);
         if(ExactFile) { g.ExactFiles++;g.fileTicks+=ticks; }
         g.Rows++;g.ticks+=ticks;assigned+=ticks;total.Accepted++;
         Members.push({Kind,Row,FirstRow:g.FirstRow,Item:item.Item,DurationMs,Scans,ExactFile});
@@ -154,7 +158,8 @@
       return {add,finish};
     }
     const files=category(false),apps=category(true);
-    if(!report.ReportMetadata?.Redacted) arr(report.PerformanceImpactTable).forEach((row,i)=>{
+    const rankings=Array.isArray(report.PerformanceImpactTable)?report.PerformanceImpactTable:[];
+    if(!report.ReportMetadata?.Redacted) rankings.forEach((row,i)=>{
       if(row?.Category==='File') files.add(row,i+1);
       else if(row?.Category==='Process') apps.add(row,i+1);
     });

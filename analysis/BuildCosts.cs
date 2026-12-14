@@ -138,6 +138,7 @@ namespace DefenderEvidence
 
         private sealed class Lists
         {
+            private readonly HashSet<string> literals=new HashSet<string>(StringComparer.Ordinal);
             private readonly Dictionary<string,string> paths=new Dictionary<string,string>(StringComparer.Ordinal);
             private readonly Dictionary<string,string> names=new Dictionary<string,string>(StringComparer.Ordinal);
             private readonly Dictionary<string,string> exactNames=new Dictionary<string,string>(StringComparer.Ordinal);
@@ -156,10 +157,15 @@ namespace DefenderEvidence
                         if (!names.ContainsKey(path.Key)) names.Add(path.Key,entry);
                         exactNames[entry]=entry;
                     }
-                    else if (!paths.ContainsKey(path.Key)) paths.Add(path.Key,entry);
+                    else
+                    {
+                        if (!paths.ContainsKey(path.Key)) paths.Add(path.Key,entry);
+                        char last=entry[entry.Length-1];
+                        if (!image && last!='/' && (path.Posix || last!='\\')) literals.Add(path.Key);
+                    }
                 }
             }
-            internal bool ExactFile(Address file) { return paths.ContainsKey(file.Key); }
+            internal bool ExactFile(Address file) { return literals.Contains(file.Key); }
             internal void Describe(Address target,BuildGroup group,bool image)
             {
                 if (summary.ListSource==null) { group.Match="Unavailable";return; }
@@ -280,6 +286,7 @@ namespace DefenderEvidence
                     groups.Add(target.Key,g);
                 }
                 long? count=Units(Read(row,"Count"),1);
+                if (count==0 && ticks.Value>0) count=null;
                 if (count.HasValue && g.Scans.HasValue && count.Value>Maximum-g.Scans.Value) count=null;
                 if (!count.HasValue) g.MissingCounts++;
                 g.Scans+=count;

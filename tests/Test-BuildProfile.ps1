@@ -165,7 +165,43 @@ Confirm-Build ([math]::Abs($missing[0].SharePct-300/7) -lt 1e-10 -and $missing[3
 Confirm-Build ($missing[3].Reason -eq 'Process reference' -and $missing[4].Reason -eq 'PowerShell label') 'recognise opaque process descriptors'
 Confirm-Build ($missing[1].Reason -eq 'Placeholder' -and $missing[5].Reason -eq 'Unresolved target' -and $missing[5].SharePct -eq 0) 'distinguish placeholders and zero work'
 Confirm-Build ($missing[6].Reason -eq 'Invalid duration' -and $null -eq $missing[6].Rank -and $null -eq $missing[6].SharePct) 'unknown duration has no rank'
-$html=Export-MsDefenderDashboard -ReportPath $opaquePath,$oddPath,$path -OutputPath (Join-Path $OutputRoot 'build-cost.html') -Force
+$sparse=@{
+    ReportMetadata=@{ComputerName='Sparse'}
+    PerformanceImpactTable=@(
+        $null
+        New-CostRow 'C:\build\foo.bin' 6
+        New-CostRow 'C:\build\foo.bin\member' 1
+        New-CostRow '/src/target/file' 1
+        New-CostRow '/src/target' 2
+    )
+    ExclusionDiscovery=@{Source='Saved';Paths=@('C:\build\foo.bin\','/src/target/','/src/target')}
+}
+$sparsePath=Save-CostInput $sparse 'sparse'
+$holes=Get-MsDefenderBuildProfile -ReportPath $sparsePath
+Confirm-Build ($holes.Folders[0].FirstRow -eq 2 -and $holes.Members[0].Row -eq 2) 'input positions include null rows'
+Confirm-Build (!$holes.Members[0].ExactFile -and $holes.Folders[0].ExactFileMs -eq 0) 'explicit directory is never a file entry'
+Confirm-Build ($holes.Members[3].ExactFile -and $holes.Folders[1].ExactFileMs -eq 2) 'keep literal entry alongside explicit directory'
+Confirm-Build ($holes.Folders[2].Match -eq 'Exact' -and $holes.Folders[3].Match -eq 'Exact') 'both directory separators retain folder evidence'
+$counts=@{
+    ReportMetadata=@{ComputerName='Counts'}
+    PerformanceImpactTable=@(
+        New-CostRow 'D:\build\work' 100 0
+        New-CostRow 'D:\build\other' 1 1
+        New-CostRow 'C:\Tools\app.exe' 0 0 Process
+    )
+    ExclusionDiscovery=@{ListSources=@{Paths=@('Saved');Processes='Saved'};Paths=@('D:\build');Processes=@()}
+}
+$invalidPath=Save-CostInput $counts 'counts'
+$gap=Get-MsDefenderBuildProfile -ReportPath $invalidPath
+Confirm-Build ($gap.Folders[0].MissingCounts -eq 1 -and $null -eq $gap.Folders[0].Scans -and $null -eq $gap.Folders[0].MeanMs) 'positive duration with zero count cannot inflate the mean'
+Confirm-Build ($gap.Folders[0].DurationMs -eq 101 -and $gap.Processes[0].Scans -eq 0 -and $null -eq $gap.Processes[0].MeanMs) 'keep valid duration and zero cases'
+Confirm-Build ($gap.Folders[0].Match -eq 'Unavailable' -and !$gap.Summary[0].ListSource) 'an array is never a scalar list source'
+$counts.ExclusionDiscovery=@{Source=' CAB-MpRegistry.txt ';Paths=@();Processes=@('app.exe')}
+$trimPath=Save-CostInput $counts 'trim'
+$trim=Get-MsDefenderBuildProfile -ReportPath $trimPath
+Confirm-Build ($trim.Folders[0].Match -eq 'Unavailable' -and !$trim.Summary[0].ListSource) 'legacy empty fallback after trimming source'
+Confirm-Build ($trim.Processes[0].Match -eq 'Name' -and $trim.Summary[1].ListSource -ceq 'CAB-MpRegistry.txt') 'reported nonempty legacy list'
+$html=Export-MsDefenderDashboard -ReportPath $opaquePath,$oddPath,$sparsePath,$invalidPath,$trimPath,$path -OutputPath (Join-Path $OutputRoot 'build-cost.html') -Force
 $private=Export-MsDefenderDashboard -ReportPath $path -OutputPath (Join-Path $OutputRoot 'build-private.html') -Force -Redact
 Confirm-Build ([IO.File]::ReadAllText($html.FullName) -notmatch 'INJECTED PRECOMPUTED DATA') 'ignore precomputed input'
 Confirm-Build ([IO.File]::ReadAllText($private.FullName) -notmatch 'INJECTED PRECOMPUTED DATA|scratch|build-fixture|one\.js|Saved process list') 'keep build identities private'
