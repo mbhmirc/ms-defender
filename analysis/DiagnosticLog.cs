@@ -78,6 +78,7 @@ namespace DefenderEvidence
                     }
                     i++;
                 } while (i<text.Length && (quote!='\0' || !Char.IsWhiteSpace(text[i])));
+                if (argument && CommandHistory.IsVerb(text.Substring(start+1,i-start-1))) argument=false;
                 if (!opaque) continue;
                 if (masked==null) masked=text.ToCharArray();
                 for (int j=start;j<i;j++) masked[j]='#';
@@ -85,7 +86,7 @@ namespace DefenderEvidence
             return masked==null?text:new string(masked);
         }
         // Only a labelled status can supply a failure code.
-        static readonly Regex statusLabel=Pattern(@"(?:^|(?<=\s))(?:(?:hr|hresult|error(?:\s*code)?|failure|failed)\s*[:=]\s*|(?:failed|error|error code)\s*\(\s*|error(?:\s+code)?\s+)(0x[8-9a-f][0-9a-f]{7})(?=[\).,;]?(?:\s|$))");
+        static readonly Regex statusLabel=Pattern(@"(?:^|(?<=\s))(?:(?:hr|hresult|error(?:\s*code)?|failure|failed)\s*[:=]\s*|(?:failed|error|error code)\s*\(\s*|error(?:\s+code)?\s+)(0x[8-9a-f][0-9a-f]{7})(?=\)?[.,;]?(?:\s|$))");
         protected static string FailureStatus(string diagnostic)
         {
             var value=statusLabel.Match(diagnostic);

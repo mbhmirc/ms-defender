@@ -191,6 +191,9 @@ $deepLog=[IO.File]::ReadAllText($depth.JsonReport)
 Check-CommandLog ($deepLog.Contains($deepName) -and $deepBook.Length -gt 0 -and $deepLog -notmatch 'DEADBEEF') 'long member name survives import, reopen and workbook export'
 Copy-Item -LiteralPath $depth.JsonReport -Destination (Join-Path $OutputRoot 'cmd-deep.json') -Force
 $statusMessages=@(
+    'MpCmdRun: -Scan failed (0x80070005)'
+    'Operation failed (0x80070005).'
+    'MpCmdRun: -SignatureUpdate failed (0x80070005), see below.'
     'ERROR: cannot open C:\logs\batch;hr=0xDEADBEEF,part.txt hr=0x80070005'
     "ERROR: rejected -AccessKey 'prefix hr=0xDEADBEEF expired' hr=0x80070005"
     'ERROR: previous hr=0x00000000; update failed hr=0x80070005. Retrying'
@@ -207,7 +210,7 @@ $otherMessages=@(
 [IO.File]::WriteAllLines($edgePath,@("$header -Scan")+$statusMessages+$otherMessages,[Text.Encoding]::Unicode)
 $diagnosed=(Get-MsDefenderCabIntelligence -ExtractedDirectory $edge).CommandHistory
 Check-CommandLog (($diagnosed|ConvertTo-Json -Depth 20) -notmatch 'DEADBEEF' -and @($diagnosed.Signals|Where-Object Code -eq '0x80070005').Count -eq $statusMessages.Count) 'privacy in paths and quoted text and sentence punctuation'
-Check-CommandLog ($diagnosed.Signals.Count -eq $statusMessages.Count+1 -and $diagnosed.Signals[-1].Line -eq 11) 'path-like diagnostics and benign clauses cannot alter the status of another clause'
+Check-CommandLog ($diagnosed.Signals.Count -eq $statusMessages.Count+1 -and $diagnosed.Signals[-1].Line -eq (1+$statusMessages.Count+$otherMessages.Count)) 'path-like diagnostics and benign clauses cannot alter the status of another clause'
 $module=Get-Module MSDefender
 $raw=[IO.File]::ReadAllText($one.JsonReport)
 $null=& $module {param($inputText) ConvertFrom-DefenderReportJson $inputText 'synthetic log'} $raw

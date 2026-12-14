@@ -60,6 +60,7 @@ namespace DefenderEvidence
             foreach (string name in names) if (String.Equals(name,value,StringComparison.OrdinalIgnoreCase)) return name;
             return null;
         }
+        internal static bool IsVerb(string token) { return Lookup(commands,token)!=null; }
         internal static string Describe(string token)
         {
             switch (token)
