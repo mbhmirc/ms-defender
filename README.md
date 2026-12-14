@@ -82,6 +82,8 @@ Use `-IncludeProcesses` to retain application names and counters. [Compare recor
 
 For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` and stop collection with Ctrl+C.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
 
+[Review Linux diagnostics](docs/field-guide.md#review-linux-activity) from saved real-time counters, hot sources, eBPF rankings or a complete Linux Troubleshooter session. The data opens locally in the same dashboard.
+
 For saved [Defender Watch history](docs/field-guide.md#reopen-defender-watch-history), use `Import-MsDefenderWatchHistory -DataDirectory C:\DefenderWatchHistory -OutputPath $out`. Review the CPU timeline and the recording windows together, then select an item to see which windows contributed its scan time.
 
 Check whether Defender changed during a recording and [compare the platform, engine and intelligence versions](docs/field-guide.md#check-defender-versions) against a saved release page. Version checks are read-only and can run offline.

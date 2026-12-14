@@ -150,7 +150,36 @@ Import-MsDefenderPerformanceReport -Path (Join-Path $out 'raw.json') -Format Def
 - **DefenderRaw** expects integer durations in 100 ns ticks. The time checks cover the actual scan span, any declared boundaries and the duration of a scan with no timestamp. A single scan must fit the declared window. Overlap can make totals and grouped durations larger than that window.
 - **DefenderLens** accepts the [1.0 export shape](https://github.com/Cyb5r4Gene/DefenderLens/blob/1288e53d3c07822a6f1d5ede09c276b6171300d4/DefenderLens-Collector.ps1) with durations in milliseconds. Timestamps formatted as local strings do not supply a reliable clock. These rows contribute to duration summaries. Active time and concurrency require a clock.
 - For either JSON format the limits are 64 MiB, 100,000 scan entries and 110,000 entries across all ranked sections, including null slots. A recording can span up to ten days. Missing total counts give a sample label. Contradictions between observed rows and independently reported counts give **Count mismatch**. A duplicate-start warning means the provider dropped evidence even when the remaining row counts agree.
-- For a Linux or macOS investigation, supply a saved report with `-Format MdatpStatistics`, `MdatpHotFiles` or `MdatpHotExecutables`. These summaries cannot establish Windows ETL timing. No provider or statistics mode is enabled during import.
+- For a Linux or macOS investigation, [review saved activity](#review-linux-activity). These summaries cannot establish Windows ETL timing.
+
+### Review Linux activity
+
+Use existing reports from the [Linux performance diagnostics](https://learn.microsoft.com/en-us/defender-endpoint/linux-support-perf). Keep both the source and output in private local directories. The importer reads saved data and never starts the agent, collects a trace, changes a log level or alters protection.
+
+```powershell
+$reports = @(
+    Import-MsDefenderPerformanceReport -Format MdatpStatistics -Path .\rtp.json -OutputPath $out
+    Import-MsDefenderPerformanceReport -Format MdatpHotFiles -Path .\files.txt -OutputPath $out
+    Import-MsDefenderPerformanceReport -Format MdatpHotExecutables -Path .\executables.json -OutputPath $out
+    Import-MsDefenderPerformanceReport -Format MdatpEbpf -Path .\ebpf.txt -OutputPath $out
+    Import-MsDefenderPerformanceReport -Format MdatpSession -Path .\session.html -OutputPath $out
+)
+Export-MsDefenderDashboard -ReportPath $reports.JsonReport -OutputPath (Join-Path $out 'activity.html')
+Export-MsDefenderWorkbook -ReportPath $reports.JsonReport -OutputPath (Join-Path $out 'activity.xlsx')
+```
+
+Open **Activity sources**. The first table in a session shows the outcome for each original step. Use **Session measurement** to switch between successful activity checks. Selecting a ranked path limits the source rows and CSV to that exact group. Paths are case-sensitive. Steps preserve the report's local clock without supplying a time zone. Multiple checks of the same type remain separate.
+
+| Input | Evidence retained |
+| --- | --- |
+| Real-time statistics | JSON process counters or English six-field text blocks. Only an explicit scan time in nanoseconds contributes to duration. |
+| File and executable events | JSON counts for authorizations, notifications and process IDs or text counts from the selected console table. The header's reported total, interval and event rate stay separate from the listed rows. JSON requires the correct source type at import. |
+| eBPF | The two English tables for initiator paths and syscall IDs. Each ranking uses its own listed total. A path and a syscall at the same rank have no established connection. |
+| [Linux Troubleshooter session](https://github.com/v3rtho/MDE-Troubleshooter-for-Linux/tree/ae80f69a16347c2f76562e6ae01a675b83ab47ee) | HTML from the reviewed exporter. This reads the table of contents and matching cards as inert text. Log level, activity tables, empty outputs, errors, invalid records and unsupported checks are distinguished. Original wrappers, unknown labels and failure messages stay out of the report. |
+
+Single inputs allow up to 64 MiB with at most 50,000 rows per ranking. English console files use `.txt` or `.log`. Session HTML allows up to 16 MiB, 64 checks and 100,000 retained source and syscall rows combined. Each input has a digest. A structurally incomplete session fails the import. A malformed individual measurement is marked **Invalid**. Activity counts cannot establish CPU consumption, wall-clock delay or the safety of a policy change.
+
+In Excel use **Input** and **Step** to join `MdatpSession` with `MdatpSummary`, `MdatpSources`, `MdatpRecords`, `MdatpSyscalls` and `MdatpSyscallRows`. A standalone measurement has no step. Redaction keeps grouped counts and aliases and removes paths, PIDs, dates, log levels, digests and raw rows.
 
 ### Read ranked costs
 
