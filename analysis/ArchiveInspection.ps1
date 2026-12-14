@@ -117,11 +117,21 @@ function Read-ArchiveXmlSummary($Entry,$Result) {
         $Result.Detail="Block $($counts.Block), permit $($counts.Permit), callout $($counts.Callout), other $($counts.Other), layers $($layers.Count), providers $($providers.Count). Configured filters only."
         return
     }
-    $fragments=[regex]::Split($data,'(?=<xml(?:\s|>))')
-    if ($fragments.Count -gt 1001) { $Result.State='Fragment limit'; return }
+    # Consume an optional XML declaration and its root together. Splitting
+    # at <xml> alone leaves the next declaration in the previous document.
+    $boundary=[regex]::new('(?:<\?xml\s+[^?<>]{1,256}\?>\s*)?<xml(?=\s|>)',
+        [Text.RegularExpressions.RegexOptions]::CultureInvariant,[timespan]::FromSeconds(2))
+    $starts=[Collections.Generic.List[int]]::new()
+    for ($m=$boundary.Match($data);$m.Success;$m=$m.NextMatch()) {
+        if ($starts.Count -ge 1000) { $Result.State='Fragment limit'; return }
+        $starts.Add($m.Index)
+    }
+    if (-not $starts.Count) {return}
     $total=0;$complete=0;$broken=0
-    foreach ($fragment in $fragments) {
-        if (-not $fragment.Trim()) {continue}
+    if ($starts[0] -gt 0 -and $data.Substring(0,$starts[0]).Trim()) { $broken++ }
+    $starts.Add($data.Length)
+    for ($i=0;$i -lt $starts.Count-1;$i++) {
+        $fragment=$data.Substring($starts[$i],$starts[$i+1]-$starts[$i])
         try {
             $doc=Read-ArchiveXmlFragment $fragment
             $ns=[Xml.XmlNamespaceManager]::new($doc.NameTable)

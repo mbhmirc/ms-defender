@@ -73,6 +73,21 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $wfp='<?xml version="1.0"?><wfpstate><providers><item/></providers><layers><item><filters><item><action><type>FWP_ACTION_BLOCK</type></action></item><item><action><type>FWP_ACTION_PERMIT</type></action></item><item><action><type>FWP_ACTION_CALLOUT_UNKNOWN</type></action></item><item><action><type>NOT_AN_ACTION</type></action></item></filters></item></layers></wfpstate><firewallState><dynamicKeywordAddresses/></firewallState>'
     [IO.File]::WriteAllText((Join-Path $out 'wfpstate.xml'),$wfp)
     $doc='<xml xmlns:rs="urn:schemas-microsoft-com:rowset" xmlns:z="#RowsetSchema"><rs:data><z:row Err="0" Msg="private-token"/><z:row Err="1"/></rs:data></xml>'
+    function Test-DiagnosticDocuments([string]$Contents) {
+        $dst=Join-Path $Root 'declared-rowset.xml'
+        [IO.File]::WriteAllText($dst,$Contents)
+        $item=@{Location=$dst;Bytes=(Get-Item -LiteralPath $dst).Length;Sha256=(Get-FileHash -LiteralPath $dst).Hash}
+        $summary=@{Format='Diagnostic rowsets'}
+        Read-ArchiveXmlSummary $item $summary
+        $summary
+    }
+    $declaration='<?xml version="1.0" encoding="UTF-8"?>'
+    $declared=Test-DiagnosticDocuments ($declaration+$doc+"`n"+$declaration+"`n"+$doc)
+    Check-Inspect ($declared.State -eq 'Structured' -and $declared.Records -eq 4 -and $declared.Detail -like '2 complete, 0 incomplete*') 'declarations stay with their own rowsets'
+    $mixed=Test-DiagnosticDocuments ($doc+$declaration+'<xml><broken>'+$declaration+$doc)
+    Check-Inspect ($mixed.State -eq 'Partial' -and $mixed.Records -eq 4 -and $mixed.Detail -like '2 complete, 1 incomplete*') 'mixed declarations and partial recovery'
+    $oversize=Test-DiagnosticDocuments (($declaration+$doc)*1001)
+    Check-Inspect ($oversize.State -eq 'Fragment limit') 'bounded declared fragments'
     [IO.File]::WriteAllText((Join-Path $out 'diagerr.xml'),($doc+'<xml><broken>'+$doc))
     [IO.File]::WriteAllText((Join-Path $out 'diagwrn.xml'),('<!DOCTYPE xml [<!ENTITY x "private-token">]>'+$doc))
     $result=Import-MsDefenderSupportBundle -Path $out -OutputPath $Root -DeepArchive -SourceHost 'Test'

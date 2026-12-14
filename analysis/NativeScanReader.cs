@@ -200,7 +200,7 @@ namespace DefenderEvidence
         }
     }
 
-    public sealed class ScanReader : IDisposable
+    public sealed partial class ScanReader : IDisposable
     {
         // Windows SDK evntrace.h, evntcons.h, wmistr.h. Require the
         // 64-bit ABI and check offsets before making a native call.
@@ -301,8 +301,10 @@ namespace DefenderEvidence
         ulong session, consumer = UInt64.MaxValue;
         Thread worker;
         Timer timer;
-        volatile bool sessionActive, finished;
-        uint processStatus;
+        volatile bool sessionActive, finished, discard;
+        uint processStatus, closeStatus;
+        Func<ulong,string,IntPtr,uint,uint> controlTrace=ControlTraceW;
+        Func<ulong,uint> closeTrace=CloseTrace;
         long events;
         bool disposed;
         public string Name { get; private set; }
@@ -337,6 +339,7 @@ namespace DefenderEvidence
 
         void Receive(ref EventRecord data)
         {
+            if (discard) return;
             Interlocked.Increment(ref events);
             if (data.Provider != provider || (data.Id != 5 && data.Id != 6)) return;
             try
@@ -439,10 +442,10 @@ namespace DefenderEvidence
         {
             lock (sessionLock)
             {
-                if (!sessionActive) return;
+                if (disposed || !sessionActive) return;
                 // Only a handle returned by our successful StartTrace call.
                 // Never attach to or control another named session.
-                StopStatus = ControlTraceW(session, null, properties, 1);
+                StopStatus = controlTrace(session, null, properties, 1);
                 if (StopStatus == 0 || StopStatus == 4201 || StopStatus == 234)
                 {
                     sessionActive=false;
@@ -450,13 +453,36 @@ namespace DefenderEvidence
                     LostEvents=status.Lost;
                     LostBuffers=status.LiveLost;
                 }
+                else
+                {
+                    // A control error must not extend collection past the
+                    // deadline. Closing the consumer is independent of stopping
+                    // the session. Ignore even already-buffered private data.
+                    CloseConsumer();
+                }
             }
+        }
+
+        // Called with sessionLock held. 7007 means a successful asynchronous
+        // close. The callback remains rooted until the worker has returned.
+        void CloseConsumer()
+        {
+            discard=true;
+            if (consumer == UInt64.MaxValue) return;
+            closeStatus=closeTrace(consumer);
+            consumer=UInt64.MaxValue;
+        }
+
+        Exception StopFailure()
+        {
+            return new Win32Exception((int)StopStatus, "Could not confirm shutdown of " +
+                Name + " (Windows error " + StopStatus + ").");
         }
 
         public void Stop()
         {
             EndOwnedSession();
-            if (sessionActive) throw new Win32Exception((int)StopStatus);
+            if (sessionActive) throw StopFailure();
             if (worker != null && worker.IsAlive && !worker.Join(10000))
                 throw new TimeoutException("Timed out draining the event session.");
             if (processStatus != 0) throw new Win32Exception((int)processStatus);
@@ -466,19 +492,36 @@ namespace DefenderEvidence
         {
             if (disposed) return;
             if (timer != null) timer.Dispose();
-            EndOwnedSession();
-            if (sessionActive) throw new Win32Exception((int)StopStatus);
-            AppDomain.CurrentDomain.ProcessExit -= OnExit;
-            if (consumer != UInt64.MaxValue)
+            try
             {
-                CloseTrace(consumer);
-                if (worker != null && worker.IsAlive) worker.Join(3000);
-                consumer=UInt64.MaxValue;
+                EndOwnedSession();
+                for (int attempt=0; sessionActive && attempt<2; attempt++)
+                {
+                    Thread.Sleep(50*(attempt+1));
+                    EndOwnedSession();
+                }
             }
-            if (properties != IntPtr.Zero) Marshal.FreeHGlobal(properties);
-            properties=IntPtr.Zero;
-            disposed=true;
+            finally
+            {
+                AppDomain.CurrentDomain.ProcessExit -= OnExit;
+                lock (sessionLock)
+                {
+                    // Queued timer callbacks must never see freed properties.
+                    disposed=true;
+                    try { CloseConsumer(); }
+                    finally
+                    {
+                        if (properties != IntPtr.Zero) Marshal.FreeHGlobal(properties);
+                        properties=IntPtr.Zero;
+                    }
+                }
+            }
+            bool drained=worker==null || !worker.IsAlive || worker.Join(3000);
             GC.KeepAlive(callback);
+            if (sessionActive) throw StopFailure();
+            if (closeStatus!=0 && closeStatus!=7007)
+                throw new Win32Exception((int)closeStatus,"ETW consumer close failed (Windows error " + closeStatus + ").");
+            if (!drained) throw new TimeoutException("Timed out closing the ETW consumer.");
         }
     }
 }

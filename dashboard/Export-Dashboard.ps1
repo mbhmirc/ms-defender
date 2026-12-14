@@ -108,8 +108,8 @@ function ConvertTo-RedactedReport {
         # Use a common relative clock across samples and requests. No GUIDs,
         # digests, PIDs, file times, absolute clocks or raw components survive.
         $metadata.Kind='ScanStream'
-        $projected=[ordered]@{Mode='Redacted'}
-        foreach ($k in 'RecordCount','LostEvents','LostBuffers','CounterErrors','Retained','TotalMs','RetainedMs',
+        $projected=[ordered]@{Mode='Redacted';IsReplay=($stream.Mode -is [string] -and $stream.Mode -ceq 'Replay')}
+        foreach ($k in 'RecordCount','LostEvents','LostBuffers','CounterErrors','LateSamples','Retained','TotalMs','RetainedMs',
             'Starts','Stops','Pairs','MissingActivity','OrphanStops','IdConflicts','InvalidTimes','DuplicateStarts',
             'AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending','Omitted','P95Ms','P50Ms',
             'Peak','BusyMs','OverlapMs','SpanMs') {
@@ -121,6 +121,14 @@ function ConvertTo-RedactedReport {
             if ($null -ne $at -and ($null -eq $origin -or $at -lt $origin)) { $origin=$at }
         }
         if ($stream.Rows -isnot [array] -or $stream.Rows.Count -gt 100000) {throw 'Expected a bounded set of stream rows.'}
+        # A Windows trace may include a case-sensitive directory. Preserve
+        # exact file, path and process groups when assigning aliases.
+        if (-not $Aliases.ContainsKey('Stream')) {
+            $Aliases.Stream=@{}
+            foreach ($k in 'Process','File','Folder','Extension') {
+                $Aliases.Stream[$k]=[hashtable]::new([StringComparer]::Ordinal)
+            }
+        }
         $projected.Rows=@(foreach ($row in $stream.Rows) {
             $at=Get-ReportNumber $row.AtMs
             $ms=Get-ReportNumber $row.DurationMs
@@ -128,13 +136,13 @@ function ConvertTo-RedactedReport {
             if ($null -eq $at -or $null -eq $ms -or $null -eq $ticks -or $ticks -lt 0 -or $ms -lt 0 -or
                 $row.Path -isnot [string] -or $row.Process -isnot [string]) { throw 'Unexpected request fields.' }
             $folder=$row.Path -replace '[^\\/]+$',''
-            $extension=if ($row.Path -match '[^\\/.](\.[^\\/.]+)$') { $Matches[1] }
+            $extension=if ($row.Path -match '[^\\/](\.[^\\/.]+)$') { $Matches[1].ToLowerInvariant() }
             [pscustomobject]@{
                 AtMs=([double]$at-$origin)
-                Process=Get-ReportAlias $Aliases Process $row.Process
-                Path=Get-ReportAlias $Aliases File $row.Path
-                Folder=Get-ReportAlias $Aliases Folder $folder
-                Extension=Get-ReportAlias $Aliases Extension $extension
+                Process=Get-ReportAlias $Aliases.Stream Process $row.Process
+                Path=Get-ReportAlias $Aliases.Stream File $row.Path
+                Folder=Get-ReportAlias $Aliases.Stream Folder $folder
+                Extension=Get-ReportAlias $Aliases.Stream Extension $extension
                 DurationMs=$ms
                 DurationTicks=$ticks
             }

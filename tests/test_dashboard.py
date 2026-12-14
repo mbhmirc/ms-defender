@@ -881,6 +881,8 @@ def insights(page, root):
     expect(page.locator("h1")).to_have_text("Scan stream")
     expect(page.locator("main")).not_to_contain_text("builder.exe")
     expect(page.locator("main")).not_to_contain_text("2026-03-02")
+    expect(page.locator(".meta")).to_contain_text("retained span")
+    expect(page.locator(".meta")).not_to_contain_text("recording")
     expect(page.locator("#load")).to_be_hidden()
     expect(stream_groups).to_contain_text("Process 01")
     page.get_by_label("Search completed requests").fill("File 01")
@@ -912,6 +914,31 @@ def insights(page, root):
                                            "buffer": json.dumps(invalid_stream).encode()})
     expect(page.locator("#message")).to_contain_text("Invalid TraceStream")
     expect(page.locator("#run option")).to_have_count(2)
+    for field in ("BusyMs", "OverlapMs", "P95Ms", "Peak", "RetainedMs", "SpanMs", "EndUtc", "StartUtc"):
+        impossible = json.loads((root / "stream.json").read_text(encoding="utf-8-sig"))
+        item = impossible["TraceStream"]
+        if field in ("StartUtc", "EndUtc"):
+            item["Rows"][0][field] = item["Rows"][0][field][:-2] + "9Z"
+        else:
+            item[field] += 1
+        page.locator("#files").set_input_files({"name": "invalid.json", "mimeType": "application/json",
+                                               "buffer": json.dumps(impossible).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid TraceStream")
+        expect(page.locator("#run option")).to_have_count(2)
+    page.goto((root / "stream-live.html").as_uri())
+    page.evaluate("""() => {
+        const sample = JSON.parse(document.querySelector('#report-data').textContent).Reports[0]
+        Date.now = () => sample.TraceStream.SnapshotMs
+    }""")
+    page.locator("nav").get_by_text("Scan stream", exact=True).click()
+    toggle = page.get_by_role("button", name="Pause live updates")
+    if toggle.count():
+        toggle.click()
+    expect(page.get_by_role("button", name="Resume live updates")).to_be_visible()
+    page.locator("nav").get_by_text("Resources", exact=True).click()
+    expect(page.get_by_role("button", name="Resume live updates")).to_be_visible()
+    page.locator("nav").get_by_text("Scan stream", exact=True).click()
+    expect(page.get_by_role("button", name="Resume live updates")).to_be_visible()
     page.goto((root / "archive-inspection.html").as_uri())
     index = page.get_by_role("table", name="Deep event index", exact=True)
     expect(index).to_contain_text("Record limit")

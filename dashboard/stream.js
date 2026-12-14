@@ -1,5 +1,35 @@
   // Pairing is done in the native reader. Timeline buckets use the start
   // clock at millisecond resolution. Tables retain the original 100 ns units.
+  // Number cannot represent an absolute Windows FILETIME exactly. Work in
+  // integer ticks relative to the first millisecond in the retained window.
+  function validStreamClock(t) {
+    const rows=t.Rows;
+    if(!Array.isArray(rows)||rows.length>100000||rows.length!==t.Retained||t.Retained+t.Omitted!==t.Pairs||
+        !Number.isSafeInteger(t.Omitted)||t.Omitted<0||!Number.isSafeInteger(t.Pairs)) return false;
+    const matches=(value,expected)=>expected==null?value==null:scanTicks(value)===Math.round(expected*10000);
+    if(!rows.length) return t.RetainedMs===0&&[t.BusyMs,t.OverlapMs,t.SpanMs,t.Peak,t.P50Ms,t.P95Ms].every(x=>x==null);
+    const origin=rows.reduce((low,row)=>Math.min(low,row?.AtMs),Infinity);
+    if(!Number.isSafeInteger(origin)) return false;
+    function parse(v) {
+      if(typeof v!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$/.test(v)) return NaN;
+      const ms=Date.parse(v);
+      if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,23)!==v.slice(0,23)) return NaN;
+      return (ms-origin)*10000+Number(v.slice(23,27));
+    }
+    const items=[];
+    let first=Infinity,last=-Infinity;
+    for(const x of rows) {
+      const start=parse(x.StartUtc),end=parse(x.EndUtc);
+      if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<start||end-start!==x.DurationTicks||
+        x.DurationTicks>864000000000||Math.floor(start/10000)+origin!==x.AtMs||scanTicks(x.DurationMs)!==x.DurationTicks) return false;
+      first=Math.min(first,start);last=Math.max(last,end);
+      items.push({start,length:x.DurationTicks});
+    }
+    const a=intervalStats(items);
+    return matches(t.SpanMs,scanMs(last-first))&&matches(t.BusyMs,a.busy)&&matches(t.OverlapMs,a.overlap)&&
+      t.Peak===a.peak&&matches(t.P50Ms,a.p50)&&matches(t.P95Ms,a.p95)&&matches(t.RetainedMs,a.total)&&
+      number(t.TotalMs)!=null&&(t.Omitted>0?t.TotalMs>=t.RetainedMs:matches(t.TotalMs,a.total));
+  }
   function streamCategory(x,key,redacted) {
     if(redacted && (key==='Extension'||key==='Folder')) return x[key]||'';
     if(key==='Folder') return x.Path.slice(0,Math.max(x.Path.lastIndexOf('/'),x.Path.lastIndexOf('\\'))+1)||'';
@@ -15,12 +45,16 @@
   function renderScanStream(r,opts={}) {
     const t=r.TraceStream, rows=arr(t.Rows), samples=arr(r.ResourceSamples);
     const redacted=!!r.ReportMetadata.Redacted;
+    if(!redacted&&!validStreamClock(t)) {
+      main.append(notice('Invalid TraceStream timing or coverage. Check the original request data.','bad'));
+      return;
+    }
     const stamp=ms=>number(ms)==null||Math.abs(ms)>8640000000000000?'—':new Date(ms).toISOString();
     const counts=[
       ['LostEvents','lost event'],['LostBuffers','lost buffer'],['OrphanStops','unmatched stop'],
       ['Pending','pending start'],['InvalidTimes','invalid timestamp'],['IdConflicts','request ID conflict'],
       ['MissingActivity','missing activity ID'],['DuplicateStarts','duplicate start'],['AmbiguousStops','ambiguous stop'],
-      ['DroppedStarts','discarded start'],['ExpiredStarts','expired start'],['InvalidSchema','unsupported record'],['CounterErrors','counter error']
+      ['DroppedStarts','discarded start'],['ExpiredStarts','expired start'],['InvalidSchema','unsupported record'],['CounterErrors','counter error'],['LateSamples','late reading']
     ];
     const issues=counts.filter(([key])=>number(t[key])>0).map(([k,name])=>fmt(t[k])+' '+name+(t[k]===1?'':'s'));
     function inspectTrace() {

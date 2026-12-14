@@ -7,14 +7,26 @@ function Initialize-ScanReader {
 
 . (Join-Path $PSScriptRoot 'LocalOutput.ps1')
 
+function Add-ScanStreamSample {
+    param($Reader,$Clock,[long]$DeadlineMs,$Samples,$Status)
+    # A local CIM request can return after the native timer has closed
+    # the session. Do not mix those readings into the active window.
+    try {
+        $point=Get-MsDefenderResourceSample -Detail
+        if (-not $Reader.Active -or $Clock.ElapsedMilliseconds -ge $DeadlineMs) { $Status.LateSamples++ }
+        elseif ($null -eq $point) { $Status.CounterErrors++ }
+        else { $Samples.Add($point) }
+    } catch { $Status.CounterErrors++ }
+}
+
 function New-ScanStreamReport {
     param($Snapshot,[string]$Name,[string]$RunId,[string]$Mode,$Seconds,$Samples,
-        $LostEvents,$LostBuffers,[int]$CounterErrors=0,[long]$RecordCount=0,[string]$Digest,$EngineTime)
+        $LostEvents,$LostBuffers,[int]$CounterErrors=0,[int]$LateSamples=0,[long]$RecordCount=0,[string]$Digest,$EngineTime)
     $Snapshot.Measure()
     $stamp=[datetimeoffset]::UtcNow
     $info=[ordered]@{
-        Mode=$Mode;CaptureId=$RunId;SnapshotMs=$stamp.ToUnixTimeMilliseconds();SourceHash=$Digest
-        RecordCount=$RecordCount;LostEvents=$LostEvents;LostBuffers=$LostBuffers;CounterErrors=$CounterErrors
+        Mode=$Mode;IsReplay=($Mode -eq 'Replay');CaptureId=$RunId;SnapshotMs=$stamp.ToUnixTimeMilliseconds();SourceHash=$Digest
+        RecordCount=$RecordCount;LostEvents=$LostEvents;LostBuffers=$LostBuffers;CounterErrors=$CounterErrors;LateSamples=$LateSamples
         Retained=$Snapshot.Rows.Length;TotalMs=$Snapshot.TotalTicks/10000.0;RetainedMs=$Snapshot.RetainedTicks/10000.0
     }
     foreach ($k in 'Starts','Stops','Pairs','MissingActivity','OrphanStops','IdConflicts','InvalidTimes','DuplicateStarts',
@@ -29,9 +41,9 @@ function New-ScanStreamReport {
         $resource.ResourceSamples=$Samples
     }
     if ($null -ne $EngineTime) { $resource.EngineTime=$EngineTime }
-    $elapsed=if ($Mode -eq 'Replay') {
-        if ($Snapshot.SpanMs -gt 0) { $Snapshot.SpanMs/1000.0 }
-    } else { $Seconds }
+    # Avoid AutomationNull, which Windows PowerShell serializes as {}.
+    $elapsed=$null
+    if ($Mode -ne 'Replay') { $elapsed=$Seconds }
     $data=[ordered]@{
         ReportMetadata=[pscustomobject]@{
             Kind='ScanStream';SchemaVersion=3;ComputerName=$Name;GeneratedAt=$stamp.UtcDateTime.ToString('u')
@@ -95,7 +107,7 @@ function Watch-MsDefenderScan {
     $html=Join-Path $folder 'index.html'
     $json=Join-Path $folder 'trace.json'
     $samples=[Collections.Generic.List[object]]::new()
-    $argsReport=@{Name=$SourceHost;RunId=$run;Mode='Live';CounterErrors=0;Digest=$hash}
+    $argsReport=@{Name=$SourceHost;RunId=$run;Mode='Live';CounterErrors=0;LateSamples=0;Digest=$hash}
     $reader=[DefenderEvidence.ScanReader]::new($Limit)
     try {
         if ($replay) {
@@ -120,8 +132,7 @@ function Watch-MsDefenderScan {
                 }
                 if (-not $NoCounters -and $reader.Active -and $clock.ElapsedMilliseconds -ge $nextSample) {
                     $nextSample=$clock.ElapsedMilliseconds+2000
-                    try { $samples.Add((Get-MsDefenderResourceSample -Detail)) }
-                    catch { $argsReport.CounterErrors++ }
+                    Add-ScanStreamSample $reader $clock ($DurationSeconds*1000L) $samples $argsReport
                 }
                 Start-Sleep -Milliseconds 100
             }

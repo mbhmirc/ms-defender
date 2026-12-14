@@ -109,6 +109,42 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $idle=$end.psobject.Copy();$idle.User=$begin.User;$idle.Kernel=$begin.Kernel
     Check-ScanStream ((Get-EngineTimeDifference $begin $idle).TotalMs -eq 0) 'observed idle interval'
     Check-ScanStream ((Get-Command Watch-MsDefenderEngineTime).Parameters.ContainsKey('Chart')) 'console chart API'
+    # Simulate the timer firing during a synchronous counter read.
+    $timer=[pscustomobject]@{ElapsedMilliseconds=300}
+    $consumer=[pscustomobject]@{Active=$true}
+    $samples=[Collections.Generic.List[object]]::new()
+    $stats=@{LateSamples=0;CounterErrors=0}
+    function Get-MsDefenderResourceSample {
+        param([switch]$Detail)
+        $timer.ElapsedMilliseconds+=400
+        [pscustomobject]@{AtMs=123;DefenderCpu=75}
+    }
+    Add-ScanStreamSample $consumer $timer 1000 $samples $stats
+    Check-ScanStream ($samples.Count -eq 1 -and $stats.LateSamples -eq 0) 'sample within session'
+    Add-ScanStreamSample $consumer $timer 1000 $samples $stats
+    Check-ScanStream ($samples.Count -eq 1 -and $stats.LateSamples -eq 1) 'reject sample beyond deadline'
+    $timer.ElapsedMilliseconds=200
+    function Get-MsDefenderResourceSample {
+        param([switch]$Detail)
+        $consumer.Active=$false
+        [pscustomobject]@{AtMs=123;DefenderCpu=95}
+    }
+    Add-ScanStreamSample $consumer $timer 1000 $samples $stats
+    Check-ScanStream ($samples.Count -eq 1 -and $stats.LateSamples -eq 2) 'reader stopped mid sample'
+    if ([IntPtr]::Size -eq 8) {
+        if (-not ('ScanShutdownTest.ScanReader' -as [type])) {
+            $code=[IO.File]::ReadAllText((Join-Path $script:RepositoryRoot 'analysis/NativeScanReader.cs'))
+            $probe=[IO.File]::ReadAllText((Join-Path $script:RepositoryRoot 'tests/fixtures/TraceStopProbe.cs'))
+            $code=$code.Replace('namespace DefenderEvidence','namespace ScanShutdownTest')
+            Add-Type -TypeDefinition ($code+[environment]::NewLine+$probe) -ErrorAction Stop
+        }
+        Check-ScanStream ([ScanShutdownTest.ScanReader]::CheckStop(0,0) -eq '1|1|') 'normal drain and idempotent disposal'
+        Check-ScanStream ([ScanShutdownTest.ScanReader]::CheckStop(1,7007) -eq '2|1|') 'transient stop failure then successful close pending'
+        $failed=[ScanShutdownTest.ScanReader]::CheckStop(9,0)
+        Check-ScanStream ($failed -match '^[34]\|1\|.*DefenderEvidence-Synthetic.*5') 'bounded retry includes session name and Windows error'
+        $closeFailed=[ScanShutdownTest.ScanReader]::CheckStop(0,6)
+        Check-ScanStream ($closeFailed -match '1\|1\|.*6') 'consumer failure reported separately'
+    }
     $sampleEngine=[DefenderEvidence.ScanWindow]::new(1024,24)
     $who='C:\Tools\builder.exe'
     foreach ($i in 1..36) {
@@ -122,6 +158,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $fixture=$sampleEngine.Snapshot(1000)
     $report=New-ScanStreamReport -Snapshot $fixture -Name 'Sample workstation' -RunId 'sample' -Mode 'Replay' -Seconds 8 -Samples @() -LostEvents 0 -LostBuffers 1 -CounterErrors 0 -RecordCount 74 -Digest ('A'*64)
     Check-ScanStream ($report.ReportMetadata.Kind -eq 'ScanStream' -and $report.TraceStream.Pairs -eq 36) 'native trace report'
+    Check-ScanStream ($null -eq $report.ReportMetadata.RecordDuration -and $report.TraceStream.SpanMs -gt 0) 'retention is not recording duration'
     Check-ScanStream ($report.TraceStream.Pending -eq 1 -and $report.TraceStream.OrphanStops -eq 1 -and $report.TraceStream.LostBuffers -eq 1) 'loss and unmatched counters'
     Check-ScanStream ($report.TraceStream.Rows[0].StartUtc -ceq '2026-03-02T03:04:05.2010001Z' -and $report.TraceStream.Rows[0].AtMs -eq ([datetimeoffset]::Parse('2026-03-02T03:04:05.201Z')).ToUnixTimeMilliseconds()) 'display clock and exact clock'
     Check-ScanStream ($report.TraceStream.P95Ms -eq 43.75 -and $report.TraceStream.Peak -eq 1 -and $report.TraceStream.BusyMs -eq 832.5) 'independent interval checks'
@@ -132,6 +169,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $report | Add-Member NoteProperty EngineTime $time
     $json=Join-Path $Root 'stream.json'
     $report|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $json -Encoding UTF8
+    Check-ScanStream ([IO.File]::ReadAllText($json) -match '"RecordDuration"\s*:\s*null') 'serialize unknown replay duration as JSON null'
     $html=Join-Path $Root 'stream.html'
     Export-MsDefenderDashboard -ReportPath $json -OutputPath $html -Force | Out-Null
     $body=[IO.File]::ReadAllText($html)
@@ -143,6 +181,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Check-ScanStream ($protected -and $protected -notmatch 'class[0-9]|builder|workstation|(?i)C:\\|2026-03-02|alert\(1\)|A{64}|StartFileTime|"Activity"|RequestId|SnapshotMs|Pid"') 'private stream identifiers and anchors removed'
     $safeStream=($protected|ConvertFrom-Json).Reports[0].TraceStream
     Check-ScanStream (($protected|ConvertFrom-Json).Reports[0].EngineTime.HostPercent -eq 37.5) 'redacted CPU still useful'
+    Check-ScanStream ($safeStream.IsReplay -eq $true) 'preserve replay scope under redaction'
     Check-ScanStream ($safeStream.Mode -eq 'Redacted' -and $safeStream.Rows.Count -eq 36 -and $safeStream.Rows[0].AtMs -eq 0 -and $safeStream.Rows[1].AtMs -eq 200) 'relative stream clock'
     Check-ScanStream ($safeStream.Rows[0].Process -eq 'Process 01' -and $safeStream.Rows[1].Path -eq 'File 02' -and $safeStream.Rows[0].DurationTicks -eq 12500) 'aliases and exact duration'
     $book=Export-MsDefenderWorkbook -ReportPath $json -OutputPath (Join-Path $Root ('stream-'+[guid]::NewGuid().ToString('N')+'.xlsx'))
@@ -158,8 +197,16 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         Check-ScanStream ($header -contains 'CaptureId' -and @($header|Sort-Object -Unique).Count -eq $header.Count) 'unambiguous summary columns'
     } finally { $zip.Dispose() }
     $report.TraceStream.Mode='Live'
+    $report.TraceStream.IsReplay=$false
     $report.TraceStream.SnapshotMs=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
+    $report|Add-Member NoteProperty ResourceSamples @([pscustomobject]@{AtMs=$report.TraceStream.SnapshotMs;DefenderCpu=8})
     Write-DefenderDashboard -Reports @($report) -OutputPath (Join-Path $Root 'stream-live.html') -LiveRefreshSeconds 5 -Force |Out-Null
+    $caseSource=$report|ConvertTo-Json -Depth 10 |ConvertFrom-Json
+    $caseSource.TraceStream.Rows[2].Process='C:\Tools\Builder.exe'
+    $caseSource.TraceStream.Rows[2].Path='C:\Source\CLASS2.cs'
+    $caseView=ConvertTo-RedactedReport $caseSource @{} 1
+    Check-ScanStream ($caseView.TraceStream.Rows[2].Process -ne $caseView.TraceStream.Rows[0].Process -and
+                      $caseView.TraceStream.Rows[2].Path -ne $caseView.TraceStream.Rows[6].Path) 'preserve case-distinct names'
     $api=Get-Command Watch-MsDefenderScan
     Check-ScanStream ($api.Parameters.ContainsKey('ReplayPath') -and $api.Parameters.ContainsKey('DurationSeconds')) 'read-only API'
     Write-Host "[PASS] $($checks.Count) scan stream pairing, retention and coverage checks."

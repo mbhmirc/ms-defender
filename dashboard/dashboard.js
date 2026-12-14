@@ -256,6 +256,9 @@
   const label=i=>`${text(reports[i].ReportMetadata.ComputerName)} · ${dateLabel(reports[i].ReportMetadata.GeneratedAt)}`;
   function go(page,opts={}) {
     if (dialog.open) dialog.close();
+    // Opening another analysis view is an explicit inspection action.
+    // Only the live toggle may start automatic updates again.
+    if(reports[current]?.TraceStream&&payload.LiveRefreshSeconds) opts={...opts,paused:true};
     stopRefresh();
     view=page;
     render(opts);
@@ -292,7 +295,8 @@
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
     const length=report.Mdatp?'Saved statistics':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
       policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':
-      report.TraceStream?.Mode==='Replay'?(number(m.RecordDuration)>0?duration(m.RecordDuration*1000)+' retained span':'Replay'):
+      (report.TraceStream?.Mode==='Replay'||report.TraceStream?.IsReplay===true)?
+        (number(report.TraceStream.SpanMs)!=null?duration(report.TraceStream.SpanMs)+' retained span':'Replay'):
       number(m.RecordDuration)>0?fmt(m.RecordDuration,3)+' s recording':
       report.ScanProfile?.Clock==='Trace start'&&number(report.ScanProfile.SpanMs)>0?duration(report.ScanProfile.SpanMs)+' trace':'Unknown duration';
     const meta=el('div','meta',el('span','',icon('calendar'),report.Exposure?.AsOf?exposureDate(report.Exposure.AsOf):dateLabel(m.GeneratedAt)),el('span','',icon('clock'),length));
@@ -835,7 +839,7 @@
     check(report.TraceStream,'TraceStream',['Rows'],true);
     if(report.TraceStream) {
       const t=report.TraceStream, validUint=x=>Number.isSafeInteger(x)&&x>=0;
-      if(!['Replay','Live','Recorded'].includes(t.Mode)||t.Rows.length>100000||t.Retained!==t.Rows.length||
+      if(!['Replay','Live','Recorded'].includes(t.Mode)||!validStreamClock(t)||t.Rows.length>100000||t.Retained!==t.Rows.length||
         !validUint(t.Pairs)||!validUint(t.Omitted)||t.Retained+t.Omitted!==t.Pairs||
         !validUint(t.SnapshotMs)||t.SnapshotMs>8640000000000000||t.Rows.some(x=>
           !Number.isSafeInteger(x.AtMs)||x.AtMs!==Date.parse(x.StartUtc)||!validUint(x.DurationTicks)||

@@ -90,7 +90,7 @@ function Export-MsDefenderWorkbook {
         CertificateChecks=@('Target','Observation','SourceFile','Line','SourceHash')
         SecurityCenter=@('Area','Health','SourceFile','Line','SourceHash')
         EngineTime=@('Status','Source','Cores','SpanMs','KernelMs','UserMs','TotalMs','HostPercent')
-        StreamSummary=@('CaptureId','Mode','SourceHash','SnapshotMs','RecordCount','Starts','Stops','Pairs','Retained','Omitted','Pending','OrphanStops','MissingActivity','DuplicateStarts','AmbiguousStops','IdConflicts','InvalidTimes','DroppedStarts','ExpiredStarts','InvalidSchema','LostEvents','LostBuffers','CounterErrors','TotalMs','RetainedMs','SpanMs','BusyMs','OverlapMs','P50Ms','P95Ms','Peak')
+        StreamSummary=@('CaptureId','Mode','SourceHash','SnapshotMs','RecordCount','Starts','Stops','Pairs','Retained','Omitted','Pending','OrphanStops','MissingActivity','DuplicateStarts','AmbiguousStops','IdConflicts','InvalidTimes','DroppedStarts','ExpiredStarts','InvalidSchema','LostEvents','LostBuffers','CounterErrors','LateSamples','IsReplay','TotalMs','RetainedMs','SpanMs','BusyMs','OverlapMs','P50Ms','P95Ms','Peak')
         StreamPairs=@('StartUtc','EndUtc','AtMs','RequestId','Activity','Process','Pid','Path','DurationMs','DurationTicks')
         ArchiveIndex=@('SourceFile','Kind','State','Records','Timed','MissingProvider','Groups','Ungrouped','FirstUtc','LastUtc','SpanMs','SourceHash')
         ArchiveEventGroups=@('SourceFile','Kind','ProviderId','Id','Level','Count','Timed','FirstUtc','LastUtc','SourceHash')
