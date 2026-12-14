@@ -169,7 +169,8 @@ namespace DefenderEvidence
             Check(device!=null && host.IsMatch(device),"device");
             var impacts=Get(report,"PerformanceImpactTable") as object[];
             Check(impacts!=null && impacts.Length==0,"scope");
-            Shape(section,4);
+            bool hasEvents=section!=null && section.Properties["LocalEvents"]!=null;
+            Shape(section,hasEvents?5:4);
             var v=Get(section,"Version");
             Check((v is int || v is long) && Convert.ToInt64(v)==1,"version");
             string format=Get(section,"Format") as string;
@@ -181,6 +182,7 @@ namespace DefenderEvidence
             Check(samples!=null && samples.Length>=(typed?1:2) && samples.Length<=32,"sample count");
             var result=new Preferences();
             FieldMap prior=null;
+            var maps=new List<FieldMap>();
             long previousStart=-1,previousEnd=-1;
             var sources=new HashSet<string>();
             for (int i=0;i<samples.Length;i++)
@@ -197,6 +199,7 @@ namespace DefenderEvidence
                 var hash=Get(s,"SourceSha256");
                 Check(samples.Length==1?hash==null:PreferenceField.IsHash(hash as string) && sources.Add((string)hash),"source digest");
                 var index=result.Index(s,format,i+1);
+                maps.Add(index);
                 var row=new Entry{{"Sample",i+1},{"ComputerName",device},{"ObservedUtc",Utc(start)},{"FinishedUtc",typed?Utc(end):null},
                     {"Format",format},{"Identity",identity},{"Settings",index.Count}};
                 AddVersions(row,s,typed);
@@ -208,6 +211,7 @@ namespace DefenderEvidence
                 if (prior!=null) result.Compare(i,prior,index);
                 prior=index;
             }
+            if (hasEvents) result.CheckEvents(section,samples,typed,maps);
             return result;
         }
     }

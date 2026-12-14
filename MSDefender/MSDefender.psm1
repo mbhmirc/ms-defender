@@ -288,6 +288,7 @@ Export-ModuleMember -Function `
     Export-MsDefenderPreferenceSnapshot, `
     Compare-MsDefenderPreference, `
     Get-MsDefenderPreferenceChange, `
+    Get-MsDefenderPreferenceEvent, `
     Invoke-MsDefenderFleet, `
     Import-MsDefenderRecording, `
     Import-MsDefenderPerformanceReport, `

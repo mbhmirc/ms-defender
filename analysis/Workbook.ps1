@@ -52,6 +52,8 @@ function Write-DefenderWorkbookData {
         PreferenceSamples=@('Sample','ObservedUtc','FinishedUtc','ComputerName','Format','Identity','Settings','Platform','Engine','Signature','Mode','Antivirus','Service','RealTime','OnAccess','Behavior','Ioav','Tamper','HashObserved','HashPolicy','HashProduct','HashComparison','PromptEvidence','MarkerId','MarkerTicks','SourceSha256')
         PreferenceFields=@('Sample','Name','Type','Shape','Count','Value','Digest','ContentDigest')
         PreferenceChanges=@('From','To','Name','Change','BeforeValue','AfterValue','BeforeType','AfterType','BeforeShape','AfterShape','BeforeCount','AfterCount','BeforeDigest','AfterDigest')
+        PreferenceWindows=@('From','To','Channel','State','Examined','Included','StartUtc','NextUtc','StartRecord','EndRecord')
+        PreferenceEvents=@('From','To','WhenUtc','Channel','Coverage','Id','Event','RecordId','Clock','Update','Version','PriorVersion','Platform','BeforeArea','AfterArea','BeforeSource','AfterSource','BeforeName','AfterName','BeforeCode','AfterCode','Relation')
         FirewallRules=@('Store','Ordinal','InstanceId','Name','DisplayName','Enabled','Direction','Action','Profile','Protocol','LocalPort','RemotePort','Program','Coverage','DisplayGroup','PrimaryStatus','EnforcementStatus','EdgeTraversalPolicy','PolicyStoreSource','PolicyStoreSourceType','StatusCode','IcmpType','DynamicTarget','Package','LocalAddress','RemoteAddress','Service','InterfaceAlias','InterfaceType','RuleStatus','PortStatus','ApplicationStatus','AddressStatus','ServiceStatus','InterfaceStatus','InterfaceTypeStatus')
         FirewallRulePairs=@('InstanceId','Relation','ActiveOrdinal','PersistentOrdinal','Coverage','Controls','Conditions','Program','Labels','Runtime','Unobserved')
         FirewallSources=@('SourceId','File','Profiles','Status','DuplicateOf','Bytes','Sha256','Lines','Comments','BlankLines','Records','Rejected','LossMarkers')
@@ -336,6 +338,7 @@ function Write-DefenderWorkbookData {
     # their name must never be treated as a precomputed result.
     $derived=@{
         PreferenceSamples='Preferences';PreferenceFields='Preferences';PreferenceChanges='Preferences'
+        PreferenceWindows='Preferences';PreferenceEvents='Preferences'
         FirewallRuleSources='PolicyStores';FirewallRules='PolicyStores';FirewallRulePairs='PolicyStores'
         VersionChecks='Versions';VersionChanges='Versions';VersionReference='Release'
         BuildSummary='Build';BuildFolders='Build';BuildProcesses='Build';BuildMembers='Build';BuildOmissions='Build'
@@ -405,6 +408,8 @@ function Write-DefenderWorkbookData {
             PreferenceSamples { $Context.Preferences.Samples }
             PreferenceFields { $Context.Preferences.Fields }
             PreferenceChanges { $Context.Preferences.Changes }
+            PreferenceWindows { $Context.Preferences.Windows }
+            PreferenceEvents { $Context.Preferences.Events }
             FirewallRules { $Context.PolicyStores.Rows }
             FirewallRulePairs { $Context.PolicyStores.Comparisons }
             VersionChecks { $Context.Versions.Rows }

@@ -2296,6 +2296,61 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("second observation")
     expect(page.locator("#message")).to_be_hidden()
     assert page.evaluate("window.injected===undefined")
+    page.goto((root / "preference-events.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Preference history")
+    event_ranges=page.get_by_role("table",name="Event coverage",exact=True)
+    expect(event_ranges.locator("tbody tr")).to_have_count(2)
+    expect(event_ranges).to_contain_text("IDs only")
+    event_view=page.get_by_role("table",name="Preference events",exact=True)
+    event_section=event_view.locator("xpath=ancestor::section[1]")
+    expect(event_view.locator("tbody tr")).to_have_count(11)
+    expect(event_view.locator("tbody tr").first).to_contain_text("Installation started")
+    expect(event_view.locator("tbody tr").last).to_contain_text("Installation failed")
+    expect(event_view).to_contain_text("KB2267602")
+    expect(event_view).to_contain_text("Matches observations")
+    event_section.get_by_label("Event ID",exact=True).select_option("5007")
+    expect(event_view.locator("tbody tr")).to_have_count(4)
+    event_view.locator("tbody tr").first.get_by_role("button").first.click()
+    expect(page.locator("dialog")).to_contain_text("PromptEvidenceCollection")
+    expect(page.locator("dialog")).to_contain_text("Matches observations")
+    page.keyboard.press("Escape")
+    with page.expect_download() as downloaded_changes:
+        event_section.get_by_role("button",name="CSV",exact=True).click()
+    with open(downloaded_changes.value.path(),encoding="utf-8-sig",newline="") as src:
+        changes=list(csv.DictReader(src))
+    assert len(changes)==4 and changes[0]["BeforeCode"]=="0" and changes[0]["AfterCode"]=="1"
+    assert changes[1]["Relation"]=="Differs from observations"
+    assert changes[2]["BeforeArea"]=="ASR rule" and changes[2]["BeforeCode"]=="2" and changes[2]["AfterCode"]=="1"
+    assert changes[3]["BeforeArea"]=="Exclusions" and not changes[3]["BeforeName"]
+    for fault in ["start","bounds","alias","count","state","timestamp","scope","name","value","negative","update","provider","record","side","version","gap"]:
+        pref=json.loads((root / "preference-events.json").read_text(encoding="utf-8-sig"))
+        w,u=pref["PreferenceHistory"]["LocalEvents"]
+        flag=w["Events"][2]
+        if fault=="start":w["From"]=2
+        if fault=="bounds":w["Examined"]=8
+        if fault=="alias":w["items"]=[]
+        if fault=="count":u["Examined"]=3
+        if fault=="state":w["State"]="Bookmarks matched"
+        if fault=="timestamp":u["Events"][0]["Ticks"]="1"
+        if fault=="scope":w["Events"][4]["BeforeSource"]="Server"
+        if fault=="name":flag["BeforeName"]="promptevidencecollection"
+        if fault=="value":flag["AfterCode"]=2
+        if fault=="negative":flag["BeforeCode"]=-1
+        if fault=="update":u["Events"][0]["Update"]="KB0000000"
+        if fault=="provider":u["Events"][0]["Id"]=2014
+        if fault=="record":flag["RecordId"]="109"
+        if fault=="side":w["Events"][0]["AfterArea"]="Other"
+        if fault=="version":w["Events"][0]["Version"]="v2"
+        if fault=="gap":u["State"]="Unavailable"
+        page.locator("#files").set_input_files({"name":"fault.json","mimeType":"application/json","buffer":json.dumps(pref).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid preference history")
+    page.locator("#files").set_input_files(str(root / "preference-events-gap.json"))
+    expect(page.get_by_label("Active report")).to_have_value("1")
+    expect(page.locator("main")).to_contain_text("Incomplete event ranges")
+    expect(event_ranges).to_contain_text("Discontinuous")
+    expect(event_view.locator("tbody tr")).to_have_count(4)
+    expect(page.locator("#message")).to_be_hidden()
     page.goto((root / "stream.html").as_uri())
     expect(page.locator("h1")).to_have_text("Scan stream")
     expect(page.locator(".metrics")).to_contain_text("43.75 ms")

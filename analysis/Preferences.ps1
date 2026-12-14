@@ -1,5 +1,6 @@
-# Windows preference observations and saved comparisons. The only live
-# entry point is explicit. Never expand, test or open a preference value.
+# Windows preference observations and saved comparisons. Live reads are
+# explicit. Never expand, test or open a preference value.
+. (Join-Path $PSScriptRoot 'PreferenceEvents.ps1')
 function Get-DefenderHashSetting([string]$SubKey) {
     $base=$null
     $key=$null
@@ -72,7 +73,7 @@ function New-DefenderPreferenceSample {
     [pscustomobject]$row
 }
 
-function Save-DefenderPreferences([object[]]$Samples,[string]$Format,[string]$Destination) {
+function Save-DefenderPreferences([object[]]$Samples,[string]$Format,[string]$Destination,[switch]$IncludeLocalEvents) {
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             SchemaVersion=3;Kind='Preferences';ComputerName=$Samples[0].ComputerName
@@ -88,6 +89,14 @@ function Save-DefenderPreferences([object[]]$Samples,[string]$Format,[string]$De
     # check cross-edition boolean, array and timestamp shapes before saving.
     $text=ConvertTo-Json -InputObject $report -Depth 15 -Compress
     $model=ConvertFrom-DefenderReportJson $text 'preference snapshot'
+    if ($IncludeLocalEvents) {
+        if ($model.ReportMetadata.ComputerName -ine (Get-DefenderPreferenceMachine)) {
+            throw 'Request local events only for observations from the local computer.'
+        }
+        $windows=@(Get-DefenderPreferenceWindows $model.PreferenceHistory.Samples)
+        $model.PreferenceHistory | Add-Member NoteProperty LocalEvents $windows
+        $model=ConvertFrom-DefenderReportJson (ConvertTo-Json -InputObject $model -Depth 15 -Compress) 'preference events'
+    }
     $dest=Resolve-ValidationOutput $Destination $script:RepositoryRoot
     Save-DefenderReport $model $dest 'DefenderPerf_Preferences' -PrivateOutput -Compact
 }
@@ -177,6 +186,8 @@ function Compare-MsDefenderPreference {
         Use original JSON files. Select an explicit PowerShell family and supply
         a host name for older When/Defender/LastRecord/PreferenceHashes guards.
         Older guards contain no machine identifier or serializer version.
+        IncludeLocalEvents reads local configuration, protection and update
+        activity between observations. Timing alone cannot establish cause.
     .EXAMPLE
         Compare-MsDefenderPreference -Path $before.JsonReport,$after.JsonReport -OutputPath $private
     #>
@@ -185,7 +196,8 @@ function Compare-MsDefenderPreference {
         [Parameter(Mandatory)][ValidateCount(2,32)][string[]]$Path,
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateSet('Snapshot','WindowsPowerShellGuard','PowerShell7Guard')][string]$Format='Snapshot',
-        [ValidatePattern('\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z')][string]$SourceHost
+        [ValidatePattern('\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z')][string]$SourceHost,
+        [switch]$IncludeLocalEvents
     )
     $ErrorActionPreference='Stop'
     $dest=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
@@ -199,7 +211,7 @@ function Compare-MsDefenderPreference {
     Initialize-DefenderDiagnosticLog
     Initialize-DefenderJsonReader
     $samples=@(foreach ($f in $Path) { Read-DefenderPreferenceFile $f $Format $SourceHost })
-    Save-DefenderPreferences $samples $Format $dest
+    Save-DefenderPreferences $samples $Format $dest -IncludeLocalEvents:$IncludeLocalEvents
 }
 
 function Get-MsDefenderPreferenceChange {

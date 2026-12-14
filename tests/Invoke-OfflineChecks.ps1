@@ -47,6 +47,7 @@ try {
     .\tests\Test-FirewallLog.ps1
     .\tests\Test-FirewallRules.ps1
     .\tests\Test-PreferenceHistory.ps1
+    .\tests\Test-PreferenceEvents.ps1
     .\tests\Test-TraceLink.ps1
     .\tests\Test-ValidationEvidence.ps1
     .\tests\Test-WindowsEvidence.ps1

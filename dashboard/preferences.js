@@ -91,7 +91,7 @@
     try {
       insist(meta.Kind==='Preferences'&&!meta.Redacted&&matches(meta.ComputerName,/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/));
       insist(Array.isArray(report.PerformanceImpactTable)&&!report.PerformanceImpactTable.length);
-      keys(h,['Version','Format','Identity','Samples']);
+      keys(h,['Version','Format','Identity','Samples',...(Object.hasOwn(h,'LocalEvents')?['LocalEvents']:[])]);
       const typed=h.Format==='Snapshot';
       insist(h.Version===1&&(typed||['WindowsPowerShellGuard','PowerShell7Guard'].includes(h.Format))&&h.Identity===(typed?'Recorded':'Supplied'));
       insist(Array.isArray(h.Samples)&&h.Samples.length>=(typed?1:2)&&h.Samples.length<=32);
@@ -134,8 +134,106 @@
         if(i)compare(i,maps[i-1],index);
         maps.push(index);
       }
-      return {samples,fields,changes,maps};
+      return {samples,fields,changes,maps,...preferenceTimeline(h,maps,insist,keys,int,matches)};
     } catch {return null;}
+  }
+  function preferenceTimeline(h,maps,insist,keys,int,matches) {
+    const windows=[],events=[];
+    if(!Object.hasOwn(h,'LocalEvents'))return {windows,events};
+    const typed=h.Format==='Snapshot',samples=h.Samples,local=h.LocalEvents;
+    insist(samples.length>1&&Array.isArray(local)&&local.length===2*(samples.length-1));
+    const epoch=621355968000000000n,lastTick=3155378975999999999n;
+    const validId=(s,max=9223372036854775807n)=>matches(s,/^[1-9]\d{0,18}$/)&&BigInt(s)<=max;
+    const ticksAt=x=>epoch+10000n*BigInt(x);
+    const utc=ms=>new Date(ms).toISOString().replace('T',' ').slice(0,-1);
+    const atTick=x=>utc(Number(x/10000n-epoch/10000n))+String(x%10000n).padStart(4,'0');
+    const defender={2000:'Intelligence updated',2001:'Intelligence update failed',2002:'Engine updated',2003:'Engine update failed',
+      2006:'Platform update failed',2014:'Platform updated',5000:'Real-time protection enabled',5001:'Real-time protection disabled',
+      5004:'Protection configuration',5007:'Configuration changed',5008:'Engine failure',5009:'Spyware scanning enabled',
+      5010:'Spyware scanning disabled',5011:'Virus scanning enabled',5012:'Virus scanning disabled',5013:'Change blocked'};
+    const update={19:'Installation succeeded',20:'Installation failed',43:'Installation started'};
+    const areas={EnableFileHashComputation:'File hashing',PromptEvidenceCollection:'Prompt evidence',DisableArchiveScanning:'Scan',
+      DisableRealtimeMonitoring:'Real-time protection',DisableBehaviorMonitoring:'Real-time protection',DisableIOAVProtection:'Real-time protection',
+      DisableOnAccessProtection:'Real-time protection',DisableScriptScanning:'Real-time protection'};
+    const seen=['Exclusions','Real-time protection','ASR','Features','Diagnostics','Reporting','Service','Installation','Scan','Intelligence','Platform','Other'];
+    const eventKeys=['RecordId','Ticks','Id','Update','Version','PriorVersion','Platform','BeforeArea','AfterArea',
+      'BeforeSource','AfterSource','BeforeName','AfterName','BeforeCode','AfterCode'];
+    function side(e,k) {
+      const area=e[k+'Area'],source=e[k+'Source'],name=e[k+'Name'],code=e[k+'Code'];
+      if(area===null)return source===null&&name===null&&code===null;
+      if(e.Id!==5007)return false;
+      if(source===null)return area==='Other'&&name===null&&code===null;
+      if(!['Product','Policy','Default'].includes(source))return false;
+      if(name===null)return code===null&&seen.includes(area);
+      if(area==='ASR rule')return matches(name,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)&&
+        name!=='00000000-0000-0000-0000-000000000000'&&[null,0,1,2,6].includes(code);
+      return typeof name==='string'&&Object.hasOwn(areas,name)&&areas[name]===area&&[null,0,1].includes(code);
+    }
+    function relation(e,i) {
+      if(e.Id!==5007)return null;
+      if(!e.BeforeName||e.BeforeName!==e.AfterName||e.BeforeCode==null||e.AfterCode==null)return 'No comparable pair';
+      const key=e.BeforeName.toUpperCase(),a=maps[i].get(key),b=maps[i+1].get(key);
+      if(e.BeforeArea==='ASR rule'||a?.Value==null||b?.Value==null)return 'No scalar observations';
+      return Number(a.Value)===e.BeforeCode&&Number(b.Value)===e.AfterCode?'Matches observations':'Differs from observations';
+    }
+    let count=0,total=0;
+    for(const [n,w] of local.entries()) {
+      const system=n%2===1,i=Math.floor(n/2),x=samples[i],y=samples[i+1];
+      const channel=system?'Windows Update':'Defender',labels=system?update:defender;
+      keys(w,['From','To','Channel','State','Examined','Events']);
+      insist(w.Channel===channel&&w.From===i+1&&w.To===i+2);
+      const a=BigInt(x.MarkerId||'0'),b=BigInt(y.MarkerId||'0');
+      const lo=ticksAt(x.StartedMs),hi=ticksAt(y.StartedMs);
+      const expected=y.StartedMs-x.StartedMs>2678400000?'Interval too long':system?null:!a||!b?'Missing bookmark':
+        b<a||a===b&&x.MarkerTicks!==y.MarkerTicks?'Discontinuous':b-a>=32768n?'Limit reached':null;
+      insist(expected?w.State===expected:!['Interval too long','Missing bookmark'].includes(w.State));
+      insist(Array.isArray(w.Events)&&w.Events.length<=512&&(count+=w.Events.length)<=4096);
+      if(w.State===(system?'Read':typed?'Bookmarks matched':'IDs only')) {
+        insist(int(w.Examined,32768)&&(total+=w.Examined)<=65536&&w.Examined>=w.Events.length);
+        if(!system)insist(BigInt(w.Examined)===b-a+1n&&w.Examined>w.Events.length);
+      } else insist(['Discontinuous','Limit reached','Interval too long','Missing bookmark','Unavailable'].includes(w.State)&&w.Examined===null&&!w.Events.length);
+      windows.push({From:w.From,To:w.To,Channel:channel,State:w.State,Examined:w.Examined,Included:w.Events.length,
+        StartUtc:utc(x.StartedMs),NextUtc:utc(y.StartedMs),StartRecord:system?null:x.MarkerId,EndRecord:system?null:y.MarkerId});
+      let prior=system?0n:a;
+      for(const e of w.Events) {
+        keys(e,eventKeys);
+        insist(validId(e.RecordId)&&validId(e.Ticks,lastTick)&&int(e.Id,65535)&&Object.hasOwn(labels,e.Id)&&side(e,'Before')&&side(e,'After'));
+        for(const k of ['Version','PriorVersion','Platform'])insist(e[k]===null||matches(e[k],/^(?:[0-9]{1,9}\.){3}[0-9]{1,9}$/));
+        const cursor=BigInt(e.RecordId),time=BigInt(e.Ticks),inside=time>=lo&&time<hi;
+        insist(cursor>prior);prior=cursor;
+        if(system)insist(inside&&['KB2267602','KB4052623','KB5007651'].includes(e.Update)&&e.PriorVersion===null&&e.Platform===null);
+        else insist(cursor<=b&&(!typed||cursor!==b||e.Ticks===y.MarkerTicks)&&e.Update===null&&
+          ([2000,2002].includes(e.Id)||e.Version===null&&e.PriorVersion===null));
+        const row={From:w.From,To:w.To,WhenUtc:atTick(time),Channel:channel,Coverage:w.State,Event:labels[e.Id],
+          Clock:inside?'Between starts':'Outside starts',Relation:relation(e,i)};
+        for(const k of eventKeys)if(k!=='Ticks')row[k]=e[k];
+        events.push(row);
+      }
+    }
+    events.sort((a,b)=>a.WhenUtc!==b.WhenUtc?a.WhenUtc<b.WhenUtc?-1:1:a.From-b.From||
+      (a.Channel!==b.Channel?a.Channel<b.Channel?-1:1:Number(BigInt(a.RecordId)-BigInt(b.RecordId))));
+    return {windows,events};
+  }
+  function showPreferenceEvents(data,field,pick) {
+    const {events,windows}=data;
+    if(!windows.length)return;
+    const missing=windows.filter(w=>!['Bookmarks matched','IDs only','Read'].includes(w.State)).length;
+    if(missing)main.append(notice('Incomplete event ranges. '+fmt(missing)+' channel reads have no usable results. Check Event coverage for the reason.'));
+    const inspect=x=>detail(x.Event,descriptions(Object.entries(x)),
+      hint('Sources name registry branches. A matching value or a nearby update cannot establish the actor or cause.'));
+    main.append(grid('Preference events',events,[
+      field('WhenUtc','Time (UTC)'),field('Channel'),numCol('Id','Id'),pick('Event','Event',inspect),
+      field('Update'),field('Version'),field('PriorVersion','Prior version'),field('Platform'),field('Relation','Observation match'),
+      field('BeforeArea','Prior area'),field('AfterArea','Next area'),field('BeforeName','Prior field'),field('AfterName','Next field'),
+      field('BeforeCode','Prior code'),field('AfterCode','Next code'),field('BeforeSource','Prior source'),field('AfterSource','Next source'),
+      field('Coverage'),field('Clock'),field('RecordId','Record ID'),numCol('From','From'),numCol('To','To')],{
+        filters:[['Event ID',r=>r.Id],['Channel',r=>r.Channel],['Ending sample',r=>r.To]],
+        sub:'Select an event to inspect the recorded fields. Configuration codes refer to the named setting, including settings that disable a feature. A match compares both values with the two observations. It does not establish cause.',
+        blank:'No selected records are available. Check the coverage below.'}),
+      grid('Event coverage',windows,[
+        numCol('From','From'),numCol('To','To'),field('Channel'),field('State'),field('Examined'),numCol('Included','Included'),
+        field('StartUtc','First start (UTC)'),field('NextUtc','Next start (UTC)'),field('StartRecord','First ID'),field('EndRecord','Last ID')],{
+        sub:'Defender reads check the full sequence including both bookmarks and show selected events after the first. Windows Update reads use the time between starts and show only KB2267602, KB4052623 and KB5007651. A blank count means that range could not be verified.'}));
   }
   function showPreferences(report) {
     const data=preferenceHistory(report);
@@ -179,6 +277,7 @@
         filters:[['Change type',r=>r.Change,initial,options,(x,v)=>v==='Differences and gaps'?x.Change!=='Unchanged':x.Change===v],['Ending observation',r=>r.To]],
         sub:'Select a preference to inspect both observations. Added and removed refer to visible names. A matching digest covers only the value returned at the two reads. This comparison cannot identify who made a change.'}));
     } else main.append(notice('Compare this JSON with a second observation using Compare-MsDefenderPreference to see changes.','info'));
+    showPreferenceEvents(data,field,pick);
     main.append(grid('Observations',samples,[
       numCol('Sample','Sample'),pick('ObservedUtc','Started (UTC)',x=>detail('Observation '+x.Sample,descriptions(Object.entries(x)))),
       numCol('Settings','Settings'),field('Platform'),field('Engine'),field('Signature'),field('Mode'),boolField('RealTime','Real-time protection'),
