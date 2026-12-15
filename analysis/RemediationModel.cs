@@ -13,6 +13,7 @@ namespace DefenderEvidence
         public int BaselineObservations, ComparisonObservations, Carried, Spanning, Known, ExploitReported, Ended, Critical, High;
         public int Conflicts, Actions, Priorities;
         public long DecodedBytes;
+        public bool SizeLimited;
     }
 
     public sealed class ReviewDay
@@ -65,7 +66,7 @@ namespace DefenderEvidence
     public sealed class ReviewFinding : ReviewInstallation
     {
         public int Input, Row, AgeDays, DaysSinceSeen, Records, Action;
-        public string CVE, Severity, State, First, Last, Update, UpdateId, KnownDate, Evidence;
+        public string CVE, Severity, State, First, Last, LatestObservation, Update, UpdateId, KnownDate, Evidence;
         public bool AtBaseline, AtComparison, Conflict, Priority;
         public bool? Available, Known, ExploitReported;
         public double? Epss;

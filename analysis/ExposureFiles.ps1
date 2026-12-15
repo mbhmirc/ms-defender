@@ -146,9 +146,13 @@ function Read-ExposureReference {
             $lines=[IO.StringReader]::new($data)
             try {
                 $header=$lines.ReadLine()
-                if ($header -match '^#model_version:([a-z0-9._-]{1,48}),score_date:(\d{4}-\d\d-\d\d)(?:T[0-9:.+Z-]+)?\s*$') {
+                if ($header -match '^#model_version:([a-z0-9._-]{1,48}),score_date:(\S+)\s*$') {
                     $ref.EpssModel=$Matches[1]
-                    $ref.EpssDate=$Matches[2]
+                    # FIRST also publishes offsets without a colon.
+                    $raw=$Matches[2] -replace '([+-]\d\d)(\d\d)$','$1:$2'
+                    $when=Get-ExposureTimestamp $raw -AllowDay
+                    if (-not $when) { throw 'Invalid EPSS reference date.' }
+                    $ref.EpssDate=$when.Substring(0,10)
                     $header=$lines.ReadLine()
                 }
                 if ($header -ne 'cve,epss,percentile') { throw 'Invalid EPSS score header.' }

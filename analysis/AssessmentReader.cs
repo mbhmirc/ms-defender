@@ -133,6 +133,7 @@ namespace DefenderEvidence
                 Require('{');
                 var fields=new JsonFields();
                 bool collection=false;
+                int received=0;
                 do
                 {
                     string key=Field();
@@ -142,12 +143,22 @@ namespace DefenderEvidence
                     {
                         collection=true;
                         fields.Add(key,null);
-                        AssessmentArray(accept);
+                        AssessmentArray(delegate(JsonFields r) { accept(r); received++; });
                     }
                     else fields.Add(key,ReadValue(1));
                 } while (More('}'));
                 if (collection)
                 {
+                    if (fields.ContainsKey("@odata.count"))
+                    {
+                        try
+                        {
+                            if (fields.CountOf("@odata.count")!=received)
+                                throw new InvalidDataException("Mismatch.");
+                        }
+                        catch (InvalidDataException ex)
+                        { throw new InvalidDataException("Invalid OData count or incomplete collection.",ex); }
+                    }
                     if (fields.Value("@odata.nextLink")!=null || fields.Value("nextLink")!=null)
                         throw new InvalidDataException("This page declares pagination. Use a complete saved export.");
                     if (fields.ContainsKey("deviceId") || fields.ContainsKey("id") || fields.ContainsKey("CveId") ||

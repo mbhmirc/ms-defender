@@ -5,7 +5,7 @@ namespace DefenderEvidence
         internal ReviewObservation Selected;
         internal ReviewSupport Support;
         internal string State,Status,Severity;
-        internal int First,KnownDay,Records;
+        internal int First,Latest,KnownDay,Records;
         internal bool Before,Now,Conflict,Priority;
         internal bool? Known,Exploit;
         internal double? Score;
@@ -14,6 +14,39 @@ namespace DefenderEvidence
 
     public sealed partial class RemediationReview
     {
+        // Bound repeated strings such as device tags before PowerShell creates
+        // a single JSON string and the HTML copy. Fixed allowances cover keys,
+        // numbers, controlled labels and dates. Charge extra for supplied text
+        // and for characters the JSON/HTML writers can expand into escapes.
+        int remaining;
+        static int Cost(string value)
+        {
+            int chars=0;
+            if (value!=null)
+                foreach (char c in value) chars+=c<32 || c>126 || c=='"' || c=='\\' ||
+                    c=='<' || c=='>' || c=='&' || c=='\''?6:1;
+            return chars;
+        }
+
+        static int Cost(ReviewDeviceFields device)
+        {
+            int extra=Cost(device.Device)+Cost(device.DeviceId)+Cost(device.Group)+Cost(device.Platform);
+            foreach (string t in device.Tags) extra+=Cost(t)+3;
+            var app=device as ReviewInstallation;
+            if (app!=null)
+                extra+=Cost(app.Software)+Cost(app.Vendor)+Cost(app.Version)+Cost(app.SupportStatus);
+            var finding=app as ReviewFinding;
+            if (finding!=null) return 1152+extra+Cost(finding.Update)+Cost(finding.UpdateId);
+            return 576+extra;
+        }
+
+        bool Fits(int size)
+        {
+            if (size>remaining) { totals.SizeLimited=true; return false; }
+            remaining-=size;
+            return true;
+        }
+
         readonly ReviewSummary totals=new ReviewSummary();
         readonly List<ReviewChoice> choices=new List<ReviewChoice>();
         readonly Dictionary<string,ReviewAction> work=new Dictionary<string,ReviewAction>(StringComparer.Ordinal);
@@ -109,21 +142,22 @@ namespace DefenderEvidence
         // signals independently of device and external catalog evidence.
         static bool Disagree(ReviewObservation a,ReviewObservation b)
         {
-            if (a.Severity!=b.Severity || a.Available!=b.Available ||
+            return a.Severity!=b.Severity || a.Available!=b.Available ||
                 a.UpdateId!=b.UpdateId || a.Update!=b.Update || a.Kev!=b.Kev ||
-                a.Exploit!=b.Exploit) return true;
-            return a.Support==null?b.Support!=null:!a.Support.Equal(b.Support);
+                a.Exploit!=b.Exploit;
         }
 
         void Identify(int start,int stop)
         {
             totals.DistinctFindings++;
             ReviewObservation chosen=null;
-            bool before=false,now=false,earlier=false,activity=false,conflict=false;
-            int first=Int32.MaxValue,span=0,modeled=0;
+            ReviewSupport direct=null;
+            bool before=false,now=false,earlier=false,conflict=false;
+            int first=Int32.MaxValue,span=0,modeled=0,latest=0;
             for (int i=start;i<stop;i++)
             {
                 var row=readings[i];
+                latest=Math.Max(latest,row.Last);
                 int close=Through(row);
                 AddInterval(row.First,close,ref modeled,true);
                 AddInterval(row.First,row.Last,ref span,false);
@@ -132,11 +166,7 @@ namespace DefenderEvidence
                 if (close<baseline) { earlier=true; continue; }
 
                 bool prior=row.First<=baseline,current=close>=today;
-                if (prior)
-                {
-                    before=true;
-                    if (row.Device.Activity>row.Last) activity=true;
-                }
+                if (prior) before=true;
                 if (!prior && !current) continue;
                 if (now && !current) continue;
                 if (current && !now)
@@ -145,8 +175,12 @@ namespace DefenderEvidence
                 }
                 first=Math.Min(first,row.First);
                 if (chosen==null || chosen.Last<row.Last)
-                { chosen=row; conflict=row.Conflict; }
-                else if (chosen.Last==row.Last && (row.Conflict || Disagree(chosen,row))) conflict=true;
+                { chosen=row; conflict=row.Conflict; direct=row.Support; }
+                else if (chosen.Last==row.Last)
+                {
+                    direct=ReviewSupport.Merge(direct,row.Support);
+                    if (row.Conflict || Disagree(chosen,row)) conflict=true;
+                }
             }
             if (modeled>=baseline-1 && modeled<today) days[modeled+1-baseline].Left++;
             if (chosen==null) { totals.OutsideEndpoints++; return; }
@@ -155,16 +189,12 @@ namespace DefenderEvidence
             if (now && before) { state="Continuing"; totals.Continuing++; }
             else if (now && earlier) { state="Reappeared"; totals.Reappeared++; }
             else if (now) { state="Newly observed"; totals.NewlyObserved++; }
-            else if (activity) { state="Later activity"; totals.LaterActivity++; }
+            else if (chosen.Device.Activity>latest) { state="Later activity"; totals.LaterActivity++; }
             else { state="No follow-up"; totals.NoFollowUp++; }
             if (before) { totals.Baseline++; chosen.Device.Before++; }
             ReviewSupport support;
-            if (!inventory.TryGetValue(InstallKey(chosen.Device,chosen.App),out support))
-                support=conflict?null:chosen.Support;
-            else if (chosen.Support!=null && !conflict && !support.Conflict &&
-                ((chosen.Support.End!=0 && support.End!=0 && chosen.Support.End!=support.End) ||
-                 (chosen.Support.Status!=null && support.Status!=null && chosen.Support.Status!=support.Status)))
-                support=new ReviewSupport { Conflict=true };
+            inventory.TryGetValue(InstallKey(chosen.Device,chosen.App),out support);
+            support=ReviewSupport.Merge(direct,support);
             string status=SupportState(support);
             string severity=conflict?"Unknown":chosen.Severity;
             int knownDay;
@@ -173,7 +203,7 @@ namespace DefenderEvidence
             bool? exploit=conflict?null:chosen.Exploit;
             double score;
             var choice=new ReviewChoice {
-                Selected=chosen, Before=before, Now=now, First=first, Records=stop-start, State=state, Conflict=conflict,
+                Selected=chosen, Before=before, Now=now, First=first, Latest=latest, Records=stop-start, State=state, Conflict=conflict,
                 Support=support, Status=status, Severity=severity, Known=known, KnownDay=knownDay, Exploit=exploit,
                 Score=epss.TryGetValue(chosen.CVE,out score)?(double?)score:null,
                 Priority=now && (known==true || exploit==true || Rank(severity)>=3 || status=="Ended")
@@ -235,17 +265,19 @@ namespace DefenderEvidence
                 if (k==0) k=String.CompareOrdinal(x.Key,y.Key);
                 return k;
             });
-            var actions=new ReviewAction[Math.Min(limit,byRank.Count)];
+            var actions=new List<ReviewAction>();
             for (int i=0;i<byRank.Count;i++)
             {
                 var a=byRank[i].Value;
                 a.Action=i+1;
                 a.Devices=a.Assets.Count; a.Cves=a.Issues.Count;
-                if (i<actions.Length) actions[i]=a;
+                if (i<limit && Fits(512+Cost(a.Update)+Cost(a.Vendor)+Cost(a.Software)+Cost(a.Version)+Cost(a.UpdateId)))
+                    actions.Add(a);
+                else limit=i;
             }
             totals.Actions=work.Count;
-            totals.OmittedActions=work.Count-actions.Length;
-            return actions;
+            totals.OmittedActions=work.Count-actions.Count;
+            return actions.ToArray();
         }
 
         ReviewFinding Describe(ReviewChoice choice)
@@ -255,6 +287,7 @@ namespace DefenderEvidence
             var item=new ReviewFinding {
                 AtBaseline=choice.Before, AtComparison=choice.Now, State=choice.State, Priority=choice.Priority,
                 Severity=choice.Severity, CVE=row.CVE, First=AssessmentDate.Label(choice.First), Last=AssessmentDate.Label(row.Last),
+                LatestObservation=AssessmentDate.Label(choice.Latest),
                 AgeDays=on-choice.First, DaysSinceSeen=Math.Max(0,on-row.Last),
                 Evidence=on>row.Last?"Grace period":on==row.Last?"Last seen":on==row.First?"First seen":"Within interval",
                 Known=choice.Known, KnownDate=AssessmentDate.Label(choice.KnownDay), Epss=choice.Score,
@@ -288,7 +321,8 @@ namespace DefenderEvidence
                 if (installations.Count>=limit) continue;
                 var item=new ReviewInstallation();
                 item.Describe(device,app,status,support);
-                installations.Add(item);
+                if (Fits(Cost(item))) installations.Add(item);
+                else limit=0;
             }
             totals.OmittedInstallations=inventory.Count-installations.Count;
             return installations.ToArray();
@@ -309,7 +343,12 @@ namespace DefenderEvidence
                 if (d.Now>0) totals.ComparisonDevices++;
                 if (d.Before>0 && d.Now==0) totals.BaselineOnlyDevices++;
                 if (d.Now>0 && d.Before==0) totals.ComparisonOnlyDevices++;
-                if (result.Count<limit) result.Add(new ReviewDevice(d));
+                if (result.Count<limit)
+                {
+                    var item=new ReviewDevice(d);
+                    if (Fits(Cost(item))) result.Add(item);
+                    else limit=0;
+                }
             }
             totals.OmittedDevices=assets.Count-result.Count;
             return result.ToArray();
@@ -353,12 +392,14 @@ namespace DefenderEvidence
                 throw new InvalidDataException("Inconsistent review endpoints.");
         }
 
-        public ReviewResult Complete(int limit,bool hasCatalog)
+        public ReviewResult Complete(int limit,bool hasCatalog,int detailMiB)
         {
             if (finished) throw new InvalidOperationException("Review is complete.");
             if (limit<0 || limit>50000) throw new ArgumentOutOfRangeException("limit");
             if (totals.AssessmentRows==0 && totals.MachineRows==0 && totals.SoftwareRows==0)
                 throw new InvalidDataException("Empty assessment review.");
+            if (detailMiB<1 || detailMiB>48) throw new ArgumentOutOfRangeException("detailMiB");
+            remaining=detailMiB*1048576;
             finished=true;
             catalog=hasCatalog;
             totals.DecodedBytes=bytes;
@@ -366,11 +407,25 @@ namespace DefenderEvidence
             readings.Clear();
             choices.Sort(CompareChoice);
             totals.Tracked=choices.Count;
-            var output=new ReviewResult { Summary=totals,Days=days,Actions=Actions(limit) };
-            output.Inventory=Installations(limit);
+            var output=new ReviewResult { Summary=totals,Days=days };
+            output.Actions=Actions(limit);
+            var findings=new List<ReviewFinding>();
+            for (int i=0;i<Math.Min(limit,choices.Count);i++)
+            {
+                var item=Describe(choices[i]);
+                if (!Fits(Cost(item))) break;
+                findings.Add(item);
+            }
+            output.Findings=findings.ToArray();
             output.Devices=Devices(limit);
-            output.Findings=new ReviewFinding[Math.Min(limit,choices.Count)];
-            for (int i=0;i<output.Findings.Length;i++) output.Findings[i]=Describe(choices[i]);
+            output.Inventory=Installations(limit);
+            // Inventory counts are computed while projecting all installations.
+            for (int i=0;i<output.Devices.Length;i++)
+            {
+                var item=output.Devices[i];
+                var d=assets[(item.Identity=="DeviceId"?"I":"N")+item.DeviceId];
+                item.Installed=d.Installed; item.Ended=d.Ended;
+            }
             totals.Omitted=choices.Count-output.Findings.Length;
             return output;
         }

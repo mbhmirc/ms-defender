@@ -162,4 +162,56 @@ $content[-8]=$content[-8] -bxor 8
 $badEnd=$false
 try { Import-MsDefenderRemediation @q -Path $badZip|Out-Null } catch { $badEnd=$true }
 Check-Period $badEnd 'reject invalid gzip checksum'
+$blank=Save-Period 'blank.json' '{"deviceId":"x","softwareName":"Suite"}'
+$ended=Save-Period 'ended.json' $valid.Replace('"Critical"','"Low","EndOfSupportDate":"2024-02-13"')
+$open=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath $blank
+$f=([IO.File]::ReadAllText($open.JsonReport)|ConvertFrom-Json).Remediation.Findings[0]
+Check-Period ($f.Support -eq 'Ended' -and $f.SupportEnd -eq '2024-02-13' -and $f.Priority) 'blank software row preserves assessment evidence'
+$known=Save-Period 'known.json' '{"deviceId":"x","softwareName":"Suite","endOfSupportStatus":"EOS Software"}'
+foreach ($software in @(@($known,$blank),@($blank,$known))) {
+    $open=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath $software
+    $u=([IO.File]::ReadAllText($open.JsonReport)|ConvertFrom-Json).Remediation
+    Check-Period ($u.Findings[0].Support -eq 'Ended' -and $u.Findings[0].SupportStatus -eq 'EOS Software' -and $u.Findings[0].SupportEnd -eq '2024-02-13') 'complementary support records'
+    Check-Period ($u.Inventory[0].Support -eq 'Ended' -and $u.Summary.InventoryConflicts -eq 0) 'merge inventory gaps'
+}
+$doubt=Save-Period 'doubt.json' '{"deviceId":"x","softwareName":"Suite","endOfSupportDate":"2024-12-01"}'
+$open=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath $doubt
+$f=([IO.File]::ReadAllText($open.JsonReport)|ConvertFrom-Json).Remediation.Findings[0]
+Check-Period ($f.Support -eq 'Conflict' -and -not $f.SupportEnd -and -not $f.Priority) 'incompatible support dates'
+$early=$valid.Replace('2024-04-29','2024-02-29')
+$late=$valid.Replace('2024-04-29','2024-03-10')
+$device=Save-Period 'activity.json' '{"id":"x","lastSeen":"2024-03-01"}'
+foreach ($later in $late,$late.Replace('2024-02-28','2024-03-04')) {
+    $prior=Save-Period 'both.json' ('['+$early+','+$later+']')
+    $absent=Import-MsDefenderRemediation @q -Path $prior -MachinePath $device
+    $t=([IO.File]::ReadAllText($absent.JsonReport)|ConvertFrom-Json).Remediation
+    Check-Period ($t.Summary.LaterActivity -eq 0 -and $t.Summary.NoFollowUp -eq 1) 'device activity before last observation'
+    Check-Period ($t.Findings[0].LatestObservation -eq '2024-03-10') 'last sighting includes intervening episodes'
+}
+foreach ($invalid in '2024-02-31','2024-02-01T99:99:99Z','2024-03-20T14:30:00+2400') {
+    $badScore=Save-Period 'bad-day.csv' ([IO.File]::ReadAllText($ep).Replace('2025-01-01',$invalid))
+    Reject-Period {Import-MsDefenderRemediation @q -Path $sample -EpssPath $badScore} 'EPSS'
+}
+$goodScore=Save-Period 'time-score.csv' ([IO.File]::ReadAllText($ep).Replace('2025-01-01','2024-04-30T00:15:00+0200'))
+$dated=Import-MsDefenderRemediation @q -Path $sample -EpssPath $goodScore
+$f=([IO.File]::ReadAllText($dated.JsonReport)|ConvertFrom-Json).Remediation
+Check-Period ($f.Findings[0].Epss -eq 0.75 -and $f.Reference.EpssDate -ceq '2024-04-29') 'score date in UTC'
+foreach ($declared in '1','-1','null','"0"','2.1') {
+    $badCount=Save-Period 'declared.json' ('{"@odata.count":'+$declared+',"value":[]}')
+    Reject-Period {Import-MsDefenderRemediation @q -Path $badCount -MachinePath $machines} 'count'
+}
+$goodCount=Save-Period 'counted.json' ('{"value":['+$valid+'],"@odata.count":1}')
+$dated=Import-MsDefenderRemediation @q -Path $goodCount
+Check-Period (([IO.File]::ReadAllText($dated.JsonReport)|ConvertFrom-Json).Remediation.Summary.Comparison -eq 1) 'matching OData count'
+$wrongClock=Save-Period 'earlier-clock.json' '{"id":"x","firstSeen":"2024-03-01T21:00:00Z","lastSeen":"2024-03-01T11:00:00Z"}'
+Reject-Period {Import-MsDefenderRemediation @q -Path $sample -MachinePath $wrongClock} 'reversed machine'
+$tags=@(1..32|ForEach-Object {('\'*250)+' '+$_})
+$big=[pscustomobject]@{id='x';lastSeen='2024-04-29';machineTags=$tags}
+$tagFile=Save-Period 'tagged.json' ($big|ConvertTo-Json -Compress)
+$many=@(1..128|ForEach-Object {$valid.Replace('"Suite"',('"Suite '+$_+'"'))})
+$manyRows=Save-Period 'many.json' ('['+($many -join ',')+']')
+$bounded=Import-MsDefenderRemediation @q -Path $manyRows -MachinePath $tagFile -DetailMiB 1 -FullCsv
+$review=([IO.File]::ReadAllText($bounded.JsonReport)|ConvertFrom-Json).Remediation
+Check-Period ($review.Summary.SizeLimited -and $review.Summary.Omitted -gt 0 -and $review.Summary.Comparison -eq 128) 'bound repeated strings'
+Check-Period ((Get-Item $bounded.JsonReport).Length -lt 1MB -and @(Import-Csv $bounded.FindingsCsv).Count -eq 128) 'preserve complete CSV under text limit'
 Write-Host "[PASS] $checks remediation history and device coverage checks."

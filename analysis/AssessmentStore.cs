@@ -60,8 +60,23 @@ namespace DefenderEvidence
         internal string Status;
         internal int End,First;
         internal bool Conflict;
-        internal bool Equal(ReviewSupport other)
-        { return other!=null && End==other.End && First==other.First && Status==other.Status; }
+        // Combine independent status and end-date evidence without allowing
+        // blank records to erase a known value. Never mutate a shared entry.
+        internal static ReviewSupport Merge(ReviewSupport a,ReviewSupport b)
+        {
+            if (a==null) return b;
+            if (b==null) return a;
+            if (a.Conflict || b.Conflict || (a.End!=0 && b.End!=0 && a.End!=b.End) ||
+                (a.Status!=null && b.Status!=null &&
+                !String.Equals(a.Status,b.Status,StringComparison.OrdinalIgnoreCase)))
+                return new ReviewSupport { Conflict=true };
+            return new ReviewSupport {
+                End=Math.Max(a.End,b.End),
+                First=a.First==0 || b.First==0?Math.Max(a.First,b.First):Math.Min(a.First,b.First),
+                Status=a.Status==null || b.Status==null?a.Status??b.Status:
+                    String.CompareOrdinal(a.Status,b.Status)<=0?a.Status:b.Status
+            };
+        }
     }
 
     internal sealed class ReviewAsset
@@ -270,8 +285,11 @@ namespace DefenderEvidence
             if (kind=="Machines")
             {
                 totals.MachineRows++;
-                int last=OptionalDate(row,"lastSeen"),first=OptionalDate(row,"firstSeen");
-                if (last!=0 && first>last) throw new InvalidDataException("Reversed machine dates.");
+                string a=Clean(row.Text("firstSeen"),64),b=Clean(row.Text("lastSeen"),64);
+                var from=a==null?new AssessmentDate():AssessmentDate.Read(a,false);
+                var to=b==null?new AssessmentDate():AssessmentDate.Read(b,false);
+                if (a!=null && b!=null && from.After(to)) throw new InvalidDataException("Reversed machine dates.");
+                int last=to.Day,first=from.Day;
                 if (last>today || first>today) { totals.FutureMachines++; return; }
                 Asset(row,last,true);
                 return;
@@ -285,7 +303,7 @@ namespace DefenderEvidence
                 long key=InstallKey(asset,Product(row));
                 ReviewSupport prior;
                 if (!inventory.TryGetValue(key,out prior)) inventory.Add(key,support);
-                else if (!prior.Equal(support)) prior.Conflict=true;
+                else inventory[key]=ReviewSupport.Merge(prior,support);
                 return;
             }
             totals.AssessmentRows++;

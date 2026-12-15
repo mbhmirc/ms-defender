@@ -15,7 +15,8 @@ function Import-MsDefenderRemediation {
         [Parameter(Mandatory)][string]$Baseline,[Parameter(Mandatory)][string]$AsOf,
         [string[]]$MachinePath,[string[]]$SoftwarePath,[string]$KevPath,[string]$EpssPath,
         [ValidateRange(0,365)][int]$InactivityDays=30,
-        [ValidateRange(0,50000)][int]$DetailLimit=10000,[switch]$FullCsv
+        [ValidateRange(0,50000)][int]$DetailLimit=10000,[ValidateRange(1,48)][int]$DetailMiB=24,
+        [switch]$FullCsv
     )
     $ErrorActionPreference='Stop'
     $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
@@ -47,14 +48,14 @@ function Import-MsDefenderRemediation {
             foreach ($id in $reference.Scores.Keys) { $store.AddScore($id,$reference.Scores[$id][0]) }
         }
     }
-    $result=$store.Complete($DetailLimit,[bool]$KevPath)
+    $result=$store.Complete($DetailLimit,[bool]$KevPath,$DetailMiB)
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             SchemaVersion=3;Kind='Remediation';ComputerName='Remediation review';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
         }
         PerformanceImpactTable=@()
         Remediation=[pscustomobject]@{
-            Baseline=$Baseline;AsOf=$AsOf;InactivityDays=$InactivityDays;DetailLimit=$DetailLimit
+            Baseline=$Baseline;AsOf=$AsOf;InactivityDays=$InactivityDays;DetailLimit=$DetailLimit;DetailMiB=$DetailMiB
             Summary=$result.Summary;Days=$result.Days;Devices=$result.Devices;Inventory=$result.Inventory
             Findings=$result.Findings;Actions=$result.Actions;Inputs=$inputs.ToArray()
             Reference=$reference.Metadata;Scores=$scores
