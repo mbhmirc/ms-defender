@@ -73,7 +73,7 @@ function New-WorkloadFile {
     param([string]$Path, [int]$Index)
 
     $template = $contentTemplates[$Index % $contentTemplates.Count]
-    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'
+    $timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)
     $content = $template -f $Index, "`n", $timestamp
 
     # Vary file size: repeat content to create files from 1KB to 500KB
@@ -240,7 +240,7 @@ try {
             $target = $existingFiles[$modCount % $existingFiles.Count]
 
             Read-WorkloadFile -Path $target.FullName
-            Add-Content -LiteralPath $target.FullName -Value "`n# Modified at $(Get-Date -Format 'HH:mm:ss.fff') iteration $modCount"
+            Add-Content -LiteralPath $target.FullName -Value "`n# Modified at $((Get-Date).ToString('HH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)) iteration $modCount"
 
             if ($modCount % 4 -eq 0) {
                 $stagingPath = Join-Path $WorkDir "staging\copied_$($modCount.ToString('D5'))$($target.Extension)"
@@ -252,7 +252,7 @@ try {
             if ($modCount % 6 -eq 0) {
                 $rebuiltPath = Join-Path $WorkDir "project\obj\Debug\net8.0\rebuilt_$($modCount.ToString('D5'))$($target.Extension)"
                 Copy-Item -LiteralPath $target.FullName -Destination $rebuiltPath -Force
-                Add-Content -LiteralPath $rebuiltPath -Value "`n# Rebuilt at $(Get-Date -Format 'HH:mm:ss.fff')"
+                Add-Content -LiteralPath $rebuiltPath -Value "`n# Rebuilt at $((Get-Date).ToString('HH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture))"
                 Read-WorkloadFile -Path $rebuiltPath
                 $fileCount++
             }

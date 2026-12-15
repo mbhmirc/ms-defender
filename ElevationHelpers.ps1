@@ -6,7 +6,7 @@ function Write-Stage {
         [ConsoleColor]$Color = [ConsoleColor]::Cyan
     )
 
-    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     Write-Host "[$timestamp] " -NoNewline -ForegroundColor DarkGray
     Write-Host "[$Stage] " -NoNewline -ForegroundColor $Color
     Write-Host $Message

@@ -13,7 +13,7 @@ internal static class DefenderWorkloadHelper
             var options = ParseArgs(args);
             var objDir = GetRequired(options, "--objDir");
             var cacheDir = GetRequired(options, "--cacheDir");
-            var tag = options.ContainsKey("--tag") ? options["--tag"] : DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+            var tag = options.ContainsKey("--tag") ? options["--tag"] : DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
             var repeat = options.ContainsKey("--repeat") ? Math.Max(1, int.Parse(options["--repeat"])) : 6;
 
             Directory.CreateDirectory(objDir);
@@ -31,7 +31,7 @@ internal static class DefenderWorkloadHelper
                 WriteText(cachePath, BuildCachePayload(tag, i));
                 WriteBinary(dllPath, 4096, (byte)(65 + (i % 20)));
 
-                AppendText(pdbPath, Environment.NewLine + "# touch " + DateTime.Now.ToString("HH:mm:ss.fff"));
+                AppendText(pdbPath, Environment.NewLine + "# touch " + DateTime.Now.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture));
                 AppendText(jsonPath, Environment.NewLine + "{\"status\":\"updated\",\"iteration\":" + i + "}");
                 ReadChunk(pdbPath);
                 ReadChunk(jsonPath);

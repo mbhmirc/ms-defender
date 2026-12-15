@@ -172,7 +172,7 @@ function Export-MsDefenderScanBatch {
     $batch.CheckEvidence()
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
-            SchemaVersion=3;Kind='ScanBatch';ComputerName='Recorded scans';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+            SchemaVersion=3;Kind='ScanBatch';ComputerName='Recorded scans';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         }
         PerformanceImpactTable=@()
         ScanBatch=$batch
@@ -182,7 +182,7 @@ function Export-MsDefenderScanBatch {
         $null=[IO.Directory]::CreateDirectory($folder)
         $folder=Resolve-ValidationOutput $folder $script:RepositoryRoot
         $saved=[pscustomobject]@{JsonReport=$null;HtmlReport=$null}
-        $summary=Join-Path $folder ('DefenderPerf_ScanBatch_'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'_'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.csv')
+        $summary=Join-Path $folder ('DefenderPerf_ScanBatch_'+((Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture))+'_'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.csv')
     } else {
         $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_ScanBatch' -Compact -PrivateOutput
         $summary=[IO.Path]::ChangeExtension($saved.JsonReport,'csv')

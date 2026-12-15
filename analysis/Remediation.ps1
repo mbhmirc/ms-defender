@@ -60,7 +60,7 @@ function Import-MsDefenderRemediation {
     $result=$store.Complete($DetailLimit,[bool]$KevPath,$DetailMiB)
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
-            SchemaVersion=3;Kind='Remediation';ComputerName='Remediation review';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+            SchemaVersion=3;Kind='Remediation';ComputerName='Remediation review';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         }
         PerformanceImpactTable=@()
         Remediation=[pscustomobject]@{

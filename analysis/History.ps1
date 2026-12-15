@@ -31,7 +31,7 @@ function Save-DefenderReport {
     if ($PrivateOutput) { $Directory=Resolve-ValidationOutput $Directory $script:RepositoryRoot }
     elseif ($sensitive) { $Directory=Resolve-LocalEvidencePath -Path $Directory }
     $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))
-    $id = (Get-Date -Format 'yyyyMMdd_HHmmss_fff') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8)
+    $id = ((Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)) + '_' + [guid]::NewGuid().ToString('N').Substring(0,8)
     $json = Join-Path $folder.FullName "$($Prefix)_$id.json"
     $html = [IO.Path]::ChangeExtension($json,'html')
     $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact
@@ -56,6 +56,15 @@ function Save-DefenderReport {
     if ($PrivateOutput) { $null=Resolve-ValidationOutput $folder.FullName $script:RepositoryRoot }
     Write-DefenderDashboard -Reports @($Report) -OutputPath $html | Out-Null
     [pscustomobject]@{ JsonReport=$json; HtmlReport=$html }
+}
+
+# Journal names carry a Gregorian UTC day, whatever the host culture and calendar.
+function Format-JournalDay([datetime]$Day) { $Day.ToString('yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture) }
+
+function ConvertFrom-JournalDay([string]$Text) {
+    $day=[datetime]::MinValue
+    if ([datetime]::TryParseExact($Text,'yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$day)) { return $day }
+    return $null
 }
 
 function Watch-MsDefenderPerformance {
@@ -106,11 +115,12 @@ function Watch-MsDefenderPerformance {
                 if ($lastDay -ne $day) {
                     $lastDay=$day
                     $prefix="DefenderResource_$($machine)_"
-                    $part=Join-Path $folder.FullName ($prefix+$day.ToString('yyyyMMdd')+"_$sessionId.jsonl")
+                    $part=Join-Path $folder.FullName ($prefix+(Format-JournalDay $day)+"_$sessionId.jsonl")
                     $pattern='^'+[regex]::Escape($prefix)+'(\d{8})_[a-f0-9]{32}\.jsonl$'
-                    $cutoff=$day.AddDays(1-$RetentionDays).ToString('yyyyMMdd')
+                    $cutoff=$day.AddDays(1-$RetentionDays)
                     foreach ($old in (Get-ChildItem -LiteralPath $folder.FullName -File -Filter '*.jsonl')) {
-                        if ($old.Name -match $pattern -and $Matches[1] -lt $cutoff -and
+                        # Names that are not a Gregorian day are never deleted.
+                        if ($old.Name -match $pattern -and ($stamp=ConvertFrom-JournalDay $Matches[1]) -and $stamp -lt $cutoff -and
                             $old.DirectoryName -eq $folder.FullName -and -not ($old.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                             Remove-Item -LiteralPath $old.FullName -ErrorAction Stop
                         }
@@ -174,8 +184,8 @@ function Export-MsDefenderHistory {
     $skipped=0
     $pattern='^DefenderResource_'+[regex]::Escape($ComputerName)+'_(\d{8})_([a-f0-9]{32})\.jsonl$'
     $journals=@(foreach ($item in (Get-ChildItem -LiteralPath $dir -File -Filter '*.jsonl')) {
-        if ($item.Name -notmatch $pattern -or $Matches[1] -lt $Since.UtcDateTime.ToString('yyyyMMdd') -or
-            $Matches[1] -gt $Until.UtcDateTime.ToString('yyyyMMdd') -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        if ($item.Name -notmatch $pattern -or -not ($stamp=ConvertFrom-JournalDay $Matches[1]) -or $stamp -lt $Since.UtcDateTime.Date -or
+            $stamp -gt $Until.UtcDateTime.Date -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
         [pscustomobject]@{File=$item;Day=$Matches[1];Session=$Matches[2]}
     })
     foreach ($journal in ($journals | Sort-Object Session,Day)) {

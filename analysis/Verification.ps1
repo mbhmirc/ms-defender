@@ -371,7 +371,7 @@ function Measure-MsDefenderWorkload {
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             SchemaVersion=3; Kind='Benchmark'; ComputerName=[Environment]::MachineName
-            GeneratedAt=$end.UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss UTC'); RecordingStartUnixMs=$start.ToUnixTimeMilliseconds()
+            GeneratedAt=$end.UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss UTC',[Globalization.CultureInfo]::InvariantCulture); RecordingStartUnixMs=$start.ToUnixTimeMilliseconds()
             RecordDuration=($end-$start).TotalSeconds; SampleIntervalSeconds=1
             TrialCapture=if ($RecordTrials) {'Scans.Light'} elseif ($log) {'Clock'} else {'Standard'}
             WorkloadId=$WorkloadId; WorkloadHash=$digest; RealTimeProtection=$initial.RealTimeProtection; SyntheticWorkload=$false

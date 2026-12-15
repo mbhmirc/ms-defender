@@ -175,7 +175,7 @@ function Import-MsDefenderBuildTimings {
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             Kind='BuildTimings';SchemaVersion=3;ComputerName='Saved build timings'
-            GeneratedAt=[datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss UTC')
+            GeneratedAt=[datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss UTC',[Globalization.CultureInfo]::InvariantCulture)
         }
         PerformanceImpactTable=@()
         BuildTimings=$table

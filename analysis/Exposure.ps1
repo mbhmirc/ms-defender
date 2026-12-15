@@ -242,7 +242,7 @@ function Import-MsDefenderExposure {
         $comparison=Compare-ExposureRecords $exposure.Records $list $previous $stamp
     }
     $report=[pscustomobject]@{
-        ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Exposure';ComputerName='Exposure snapshot';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')}
+        ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Exposure';ComputerName='Exposure snapshot';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)}
         PerformanceImpactTable=@()
         Exposure=[pscustomobject]@{
             Records=$list.ToArray();Duplicates=$duplicates;ConflictingDuplicates=$conflicts;Files=$Path.Count;AsOf=$stamp

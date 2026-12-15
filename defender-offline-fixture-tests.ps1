@@ -27,7 +27,7 @@ if (-not $OutputRoot) {
             }
         }
     }
-    $OutputRoot = Join-Path $resultsRoot ("offline_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $OutputRoot = Join-Path $resultsRoot ("offline_{0}" -f ((Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)))
 }
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 
@@ -265,7 +265,7 @@ Write-Host "Running reporting and safety regressions..." -ForegroundColor Cyan
 & { . (Join-Path $scriptDir 'tests\Test-Reporting.ps1') -Root $scriptDir -Output $OutputRoot }
 
 $result = [ordered]@{
-    GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     OutputRoot  = (Resolve-Path -LiteralPath $OutputRoot).Path
     Passed      = $pass
     Failed      = $fail

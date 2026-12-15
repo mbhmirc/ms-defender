@@ -81,7 +81,7 @@ $paths = foreach ($run in 0..2) {
                 TargetPath=$file; ProcessPath=$processes[$i]; ScanType=$scanType; DurationMs=$duration
                 EstimatedImpact=$rating; Reason='RealTime'; ScanState='Measured'; SkipReason='Not skipped'
                 StartUnixMs=$origin+1000*(3+($i*9)+($j*58))
-                StartTimeLocal=$time.AddSeconds(-$seconds[$run]+3+($i*9)+($j*58)).ToString('yyyy-MM-dd HH:mm:ss')
+                StartTimeLocal=$time.AddSeconds(-$seconds[$run]+3+($i*9)+($j*58)).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             }
             $impact += [ordered]@{ Category='Scan'; Item="$scanType | $file"; DurationMs=$duration; Count=1; Impact=$rating }
         }
@@ -93,14 +93,14 @@ $paths = foreach ($run in 0..2) {
         ReportMetadata=[ordered]@{
             Demo=$true; ComputerName=@('BUILD-SRV-02','BUILD-SRV-04','BUILD-SRV-04')[$run]
             RecordingStartUnixMs=$origin; SampleIntervalSeconds=5; LogicalProcessors=8; Platform='Demo'
-            WorkloadId='Example build'; WorkloadHash=('A'*64); GeneratedAt=$time.ToString('yyyy-MM-dd HH:mm:ss')
+            WorkloadId='Example build'; WorkloadHash=('A'*64); GeneratedAt=$time.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             RecordDuration=$seconds[$run]; TopN=25; MinDurationMs=0; SyntheticWorkload=$false
             RealTimeProtection=$true; RealTimeProtectionEnd=$true
             VersionCheck=1; VersionStartUnixMs=$origin-1000; VersionEndUnixMs=$origin+1000*$seconds[$run]+1000
             DefenderEngine='4.18.26020.6'; DefenderEngineEnd='4.18.26020.6'
             DefenderCoreEngine='1.1.26020.3'; DefenderCoreEngineEnd='1.1.26020.3'
             SignatureVersion=$signature; SignatureVersionEnd=$signature
-            CABSnapshot=@{Fresh=$true; LastWriteTime=$time.AddMinutes(-6).ToString('yyyy-MM-dd HH:mm:ss')}
+            CABSnapshot=@{Fresh=$true; LastWriteTime=$time.AddMinutes(-6).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)}
         }
         ResourceSamples=$samples; ResourceSummary=$summary
         ResourcePressure=& (Get-Module MSDefender) {param($s,$t) Get-DefenderPressure $s $t 5} $summary $seconds[$run]

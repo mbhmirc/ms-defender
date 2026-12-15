@@ -304,7 +304,7 @@ function Get-DurationMs($Item, [switch]$RawTicks) {
 function Convert-FileTimeValueToLocalText($Value) {
     if ($null -eq $Value) { return $null }
     try {
-        return ([DateTime]::FromFileTimeUtc([int64]$Value).ToLocalTime()).ToString('yyyy-MM-dd HH:mm:ss')
+        return ([DateTime]::FromFileTimeUtc([int64]$Value).ToLocalTime()).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     }
     catch {
         return $null
@@ -1717,7 +1717,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $mpLogHighlights = [ordered]@{
             FileCount           = $mpLogFiles.Count
             LatestFile          = $mpLogFiles[0].Name
-            LatestFileWriteTime = $mpLogFiles[0].LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+            LatestFileWriteTime = $mpLogFiles[0].LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         }
         $dynamicSignatureEvents = [System.Collections.Generic.List[object]]::new()
         $impactBuffer=New-ImpactBuffer
