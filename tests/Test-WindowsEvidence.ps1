@@ -51,6 +51,27 @@ if ($env:OS -eq 'Windows_NT') {
         $junction=New-Item -ItemType Junction -Path $link -Target $archive.FullName -ErrorAction Stop
         Expect-Rejected { Resolve-ValidationOutput (Join-Path $link 'new\child') $testRepo } 'junction ancestor refused'
         Expect-Rejected { Resolve-ValidationEventFile (Join-Path $link 'test.evtx') $testRepo } 'no event export through a directory link'
+        $nested=[IO.Directory]::CreateDirectory((Join-Path $archive.FullName 'child'))
+        $archived=Join-Path $nested.FullName 'pair.evtx'
+        $linked=Join-Path $link 'child'
+        try {
+            [IO.File]::WriteAllText($archived,'synthetic')
+            Expect-Rejected { Get-ValidationFileList $linked } 'reject a run behind a directory link'
+            Expect-Rejected { Resolve-ValidationEventInput (Join-Path $linked 'pair.evtx') } 'no saved pair behind a directory link'
+            Check-Window ((Resolve-ValidationEventInput $archived) -ceq $archived) 'local nonempty input accepted'
+            Expect-Rejected { Resolve-ValidationEventInput '\\unavailable.invalid\private-log\test.evtx' } 'saved pair must stay local'
+            $oldSync=$env:OneDrive
+            try {
+                $env:OneDrive=$archive.FullName
+                Expect-Rejected { Resolve-ValidationEventInput $archived } 'refuse synced event input'
+                Expect-Rejected { Get-ValidationFileList $nested.FullName } 'refuse synced receipt tree'
+            } finally { $env:OneDrive=$oldSync }
+            [IO.File]::WriteAllText($archived,'')
+            Expect-Rejected { Resolve-ValidationEventInput $archived } 'empty event input'
+        } finally {
+            [IO.File]::Delete($archived)
+            [IO.Directory]::Delete($nested.FullName,$false)
+        }
         Check-Window (-not (Test-Path -LiteralPath (Join-Path $archive.FullName 'new'))) 'no writes through the link'
     } finally {
         if ([IO.Directory]::Exists($link) -and ([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) {
@@ -97,19 +118,51 @@ function New-SampleResponse {
         [pscustomobject]@{Id=1116;Record=200;DetectionId=$id;Threat=$test;Timestamp='2026-03-05T05:30:25.1230001Z';Outcome='Detected'}
         [pscustomobject]@{Id=1117;Record=205;DetectionId=$id;Threat=$test;Timestamp='2026-03-05T05:30:27.1230002Z';Outcome='Protective action recorded';ActionId='2';ErrorCode='0x00000000'}
     )
-    $sequence=[pscustomobject]@{Kind='Detection';StartId=1116;EndId=1117;StartRecord=200;EndRecord=205;Link=$id;ElapsedMs=2000.0001;Outcome='Protective action recorded'}
+    foreach ($record in $records) {
+        $record|Add-Member NoteProperty Stream 'test'
+        $record|Add-Member NoteProperty Log 'pair.evtx'
+        $record|Add-Member NoteProperty Area 'Detection'
+    }
+    $records[1]|Add-Member NoteProperty Action 'Quarantine'
+    $sequence=[pscustomobject]@{
+        Kind='Detection';StartId=1116;EndId=1117;StartRecord=200;EndRecord=205;Link=$id;ElapsedMs=2000.0001;Outcome='Protective action recorded'
+        Stream='test';Log='pair.evtx';StartUtc=$records[0].Timestamp;FirstUtc=$records[0].Timestamp;EndUtc=$records[1].Timestamp
+        Threat=$test;Responses=1;PriorErrors=0;Action=$records[1].Action;ErrorCode=$records[1].ErrorCode
+    }
+    $headers=@($records | ForEach-Object {
+        [pscustomobject]@{Provider='Microsoft-Windows-Windows Defender';Id=$_.Id;Record=$_.Record;Log=$_.Log
+            Timestamp=([datetimeoffset]$_.Timestamp).UtcDateTime.ToString('u')}
+    })
     [pscustomobject]@{
         ReportMetadata=[pscustomobject]@{BundleType='EVTX';SourceSha256='a'*64}
         SupportBundle=[pscustomobject]@{
-            Detections=$records;Events=@($records|ForEach-Object {[pscustomobject]@{Provider='Microsoft-Windows-Windows Defender';Id=$_.Id;Record=$_.Record}})
+            Detections=$records;Events=$headers
             Activity=[pscustomobject]@{Limited=$false;Rejected=0;Incidents=@($sequence)}
         }
     }
 }
+$decimalCase=New-SampleResponse
+$decimalCase.SupportBundle.Activity.Incidents[0].ElapsedMs=[decimal]::Parse('2000.000100000001',[cultureinfo]::InvariantCulture)
+Check-Window ((Get-ValidationResponse $decimalCase ('a'*64)).Matched) 'Windows PowerShell JSON decimals retain tick precision'
+$decimalCase.SupportBundle.Activity.Incidents[0].ElapsedMs='2000.0001'
+Expect-Rejected { Get-ValidationResponse $decimalCase ('a'*64) } 'a string cannot supply an elapsed measurement'
 $positive=Get-ValidationResponse (New-SampleResponse) ('a'*64)
 Check-Window ($positive.Matched -and $positive.ElapsedMs -eq 2000.0001 -and $positive.ActionId -eq '2') 'exact saved pair'
 Check-Window (($positive|ConvertTo-Json -Compress) -notmatch 'd14313bd|Virus:DOS') 'no raw record identifiers or names in summary'
 foreach ($alter in @(
+    {$s.Detections[1].Threat='Virus:DOS/EICAR_Other'},
+    {$s.Activity.Incidents[0].Threat='Virus:DOS/EICAR_Other'},
+    {$s.Activity.Incidents[0].StartUtc='2026-03-05T05:30:25.1230002Z'},
+    {$s.Activity.Incidents[0].EndUtc='2026-03-05T05:30:27.1230003Z'},
+    {$s.Activity.Incidents[0].Responses=2},
+    {$s.Activity.Incidents[0].PriorErrors=1},
+    {$s.Activity.Incidents[0].Action='Allow'},
+    {$s.Activity.Incidents[0].ErrorCode='0x00000001'},
+    {$s.Activity.Incidents[0].ElapsedMs=[double]::NaN},
+    {$s.Events[1].Timestamp='2026-03-05 05:30:28Z'},
+    {$s.Detections[0].Stream='different'},
+    {$s.Detections[1].Log='different.evtx'},
+    {$s.Events[0].Log='different.evtx'},
     {$s.Detections[0].Threat='other-Eicarish'},
     {$s.Detections[1].DetectionId='11dab23f-894b-41a3-a427-8413e42ad443'},
     {$s.Detections[1].ActionId='9'},
@@ -280,6 +333,10 @@ Expect-Rejected {Test-ValidationManifest $area $anchor} 'added file'
 Expect-Rejected {Write-ValidationManifest $area} 'no overwriting evidence'
 $receipt=Join-Path $area 'integrity.json'
 $copy=Get-Content -LiteralPath $receipt -Raw -Encoding UTF8|ConvertFrom-Json
+$copy.Files[0].Bytes='3'
+$copy|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $receipt -Encoding UTF8
+Expect-Rejected {Test-ValidationManifest $area ''} 'invalid byte counter type'
+$copy.Files[0].Bytes=3
 $copy.Files[0].File='../outside.json'
 $copy|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $receipt -Encoding UTF8
 Expect-Rejected {Test-ValidationManifest $area ''} 'ignore external paths in untrusted receipts'

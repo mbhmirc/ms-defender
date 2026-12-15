@@ -24,7 +24,7 @@ The protection check compares field hashes in memory and saves counts, without p
 
 ### Preserve the result
 
-Keep the manifest digest from the console separately. Check a copied run with the original digest. The verifier walks only the specified directory and rejects links, missing files, additions and changed bytes.
+Keep the manifest digest from the console separately. Check a copied run with the original digest. On Windows the verifier checks for redirected ancestors and OneDrive roots before walking the selected directory. It rejects links, missing files, additions and changed bytes.
 
 ```powershell
 .\tests\Test-ValidationDirectory.ps1 -Path $run.Directory -ExpectedSha256 $run.ManifestSha256
@@ -34,7 +34,7 @@ Omit `-ExpectedSha256` for a consistency check against the adjacent manifest onl
 
 ### Replay an existing EICAR pair
 
-Pass a filtered Defender Operational EVTX containing exactly the known 1116 and 1117 records. Only a complete, ordered pair with a shared detection ID, successful action and matching elapsed time passes. `-EventsOnly` skips the workload but still checks ordinary events on this PC. Omit it to combine saved replay with the capture tests. The saved pair describes its original test. Replay does not create an EICAR file or prove the current machine would detect one.
+Pass a nonempty local Defender Operational EVTX up to 64 MiB containing just the known 1116 and 1117 records. Keep it outside synced folders and links. The reader checks the event headers, ordered record IDs, shared detection ID, matching test name, source, UTC timestamps, successful action and elapsed time. `-EventsOnly` skips the workload but still checks ordinary events on this PC. Omit it to combine saved replay with the capture tests. The saved pair describes its original test. Replay does not create an EICAR file or prove the current machine would detect one.
 
 ```powershell
 $replay = .\tests\Invoke-WindowsValidation.ps1 -EventsOnly -EicarEventLog C:\Evidence\pair.evtx

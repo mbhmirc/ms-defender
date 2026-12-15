@@ -111,6 +111,7 @@ function Write-ValidationPage($Result,[string]$Path) {
 # Walk the directory itself, never a path supplied by the manifest. Skip only
 # the manifest at its root. Refuse links and case collisions on any platform.
 function Get-ValidationFileList([string]$Directory) {
+    $Directory=Resolve-LocalEvidencePath -Path $Directory -InputEntry
     $base=Get-Item -LiteralPath $Directory -Force -ErrorAction Stop
     if (-not $base.PSIsContainer -or ($base.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Expected a local validation directory without links.'
@@ -134,6 +135,7 @@ function Get-ValidationFileList([string]$Directory) {
 }
 
 function Write-ValidationManifest([string]$Directory) {
+    $Directory=Resolve-LocalEvidencePath -Path $Directory -InputEntry
     $path=Join-Path $Directory 'integrity.json'
     if (Test-Path -LiteralPath $path) {throw 'The evidence directory already has an integrity manifest.'}
     $list=@(Get-ValidationFileList $Directory | Sort-Object File)
@@ -144,6 +146,7 @@ function Write-ValidationManifest([string]$Directory) {
 }
 
 function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
+    $Directory=Resolve-LocalEvidencePath -Path $Directory -InputEntry
     $files=@(Get-ValidationFileList $Directory)
     $path=Join-Path $Directory 'integrity.json'
     $receipt=Get-Item -LiteralPath $path -Force -ErrorAction Stop
@@ -153,7 +156,8 @@ function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
     $digest=(Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
     if ($ExpectedSha256 -and $digest -ne $ExpectedSha256) {throw 'The manifest digest did not match the saved value.'}
     $manifest=Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
-    if ($manifest.Version -ne 1 -or $manifest.Algorithm -ne 'SHA-256' -or
+    if (($manifest.Version -isnot [int] -and $manifest.Version -isnot [long]) -or $manifest.Version -ne 1 -or
+        $manifest.Algorithm -isnot [string] -or $manifest.Algorithm -cne 'SHA-256' -or
         $manifest.Files -isnot [array] -or -not $files.Count -or $manifest.Files.Count -ne $files.Count -or
         $digest -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash) {
         throw 'Invalid or changed manifest, or a different number of files.'
@@ -163,7 +167,8 @@ function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
     foreach ($entry in $manifest.Files) {
         if ($entry.File -isnot [string] -or -not $lookup.ContainsKey($entry.File)) {throw 'An expected local member is missing or repeated.'}
         $actual=$lookup[$entry.File]
-        if ($entry.Sha256 -isnot [string] -or $actual.Sha256 -ne $entry.Sha256 -or $actual.Bytes -ne $entry.Bytes) {
+        if ($entry.Sha256 -isnot [string] -or $actual.Sha256 -ne $entry.Sha256 -or
+            ($entry.Bytes -isnot [int] -and $entry.Bytes -isnot [long]) -or $actual.Bytes -ne $entry.Bytes) {
             throw 'The local evidence failed its hash or size check.'
         }
         [void]$lookup.Remove($entry.File)
@@ -372,6 +377,18 @@ function Get-ValidationProtection($Before,$After) {
 
 # Accept only a deliberately filtered two-record file. Full logs and incidental
 # EICAR mentions are useful to investigate but are not an isolated replay test.
+function Get-ValidationUtc($Value) {
+    # DateKind is unavailable before PowerShell 7.5. Preserve all seven
+    # fractional digits whether the original UTC text was parsed or retained.
+    if ($Value -is [datetime] -and $Value.Kind -eq [DateTimeKind]::Utc) {return $Value}
+    $time=[datetime]::MinValue
+    if ($Value -is [string] -and $Value.EndsWith('Z',[StringComparison]::Ordinal) -and
+        [datetime]::TryParseExact($Value,'o',[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$time)) {
+        return $time
+    }
+    throw 'Expected an exact UTC event timestamp.'
+}
+
 function Get-ValidationResponse($Report,[string]$SourceHash) {
     $s=$Report.SupportBundle
     $info=$Report.ReportMetadata
@@ -388,19 +405,31 @@ function Get-ValidationResponse($Report,[string]$SourceHash) {
         -not [guid]::TryParse([string]$link.Link,[ref]$id) -or $id -eq [guid]::Empty -or
         $link.StartId -ne 1116 -or $link.EndId -ne 1117 -or
         $link.StartRecord -ne $rows[0].Record -or $link.EndRecord -ne $rows[1].Record -or
-        $link.EndRecord -le $link.StartRecord) {throw 'Expected one verified sequence in record order.'}
+        $link.StartRecord -le 0 -or $link.EndRecord -le $link.StartRecord -or
+        $link.Responses -ne 1 -or $link.PriorErrors -ne 0 -or -not $link.Log -or -not $link.Stream -or
+        $link.Action -cne $rows[1].Action -or $link.ErrorCode -cne $rows[1].ErrorCode) {throw 'Expected one verified sequence in record order.'}
+    $started=Get-ValidationUtc $link.StartUtc
+    $finished=Get-ValidationUtc $link.EndUtc
+    if ((Get-ValidationUtc $link.FirstUtc).Ticks -ne $started.Ticks) {throw 'Inconsistent first detection time.'}
+    $times=@($started,$finished)
     for ($i=0;$i -lt 2;$i++) {
         $r=$rows[$i]
         $event=$events[$i]
         if ($event.Provider -ne 'Microsoft-Windows-Windows Defender' -or $event.Record -ne $r.Record -or
             $event.Id -ne $r.Id -or $r.Id -ne (1116+$i) -or $r.DetectionId -ne $link.Link -or
+            $r.Area -cne 'Detection' -or $event.Log -cne $link.Log -or $r.Log -cne $link.Log -or $r.Stream -cne $link.Stream -or
+            $event.Timestamp -cne $times[$i].ToString('u',[cultureinfo]::InvariantCulture) -or
+            (Get-ValidationUtc $r.Timestamp).Ticks -ne $times[$i].Ticks -or $r.Threat -cne $link.Threat -or
             $r.Threat -notmatch '\A(?:[\w.-]+:[\w.-]+/)?EICAR(?:[._!:/-][\w.:!/-]+)?\z') {
             throw 'The event records did not match a Defender EICAR pair.'
         }
     }
-    $elapsed=(([datetimeoffset]$rows[1].Timestamp).UtcTicks-([datetimeoffset]$rows[0].Timestamp).UtcTicks)/10000.0
+    $elapsed=($finished.Ticks-$started.Ticks)/10000.0
     if ($rows[0].Outcome -ne 'Detected' -or $rows[1].Outcome -ne 'Protective action recorded' -or
-        $rows[1].ActionId -notin '1','2','3','10' -or $rows[1].ErrorCode -notmatch '^(0x)?0+$' -or
+        $rows[1].ActionId -notin '1','2','3','10' -or $rows[1].ErrorCode -notmatch '\A(0x)?0+\z' -or
+        ($link.ElapsedMs -isnot [double] -and $link.ElapsedMs -isnot [decimal] -and
+         $link.ElapsedMs -isnot [long] -and $link.ElapsedMs -isnot [int]) -or
+        [double]::IsNaN($link.ElapsedMs) -or
         $elapsed -lt 0 -or $null -eq $link.ElapsedMs -or [math]::Abs($link.ElapsedMs-$elapsed) -ge 0.00005) {
         throw 'The action code or elapsed time was not verified.'
     }

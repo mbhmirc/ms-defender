@@ -30,15 +30,9 @@ if ($EventsOnly -and ($IncludeCustomScan -or $PSBoundParameters.ContainsKey('Mod
     throw 'EventsOnly cannot include a workload or custom scan.'
 }
 if (-not $Mode.Count -or @($Mode|Sort-Object -Unique).Count -ne $Mode.Count) {throw 'Select each workload mode at most once.'}
-if ($EicarEventLog) {
-    $incoming=Get-Item -LiteralPath $EicarEventLog -ErrorAction Stop
-    if ($incoming.PSIsContainer -or $incoming.Extension -ne '.evtx' -or
-        $incoming.Length -gt 64MB -or $incoming.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw 'Use an existing, filtered EVTX file with the two EICAR records.'
-    }
-}
 $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'validation/WindowsEvidence.ps1')
+if ($EicarEventLog) { $incoming=Resolve-ValidationEventInput $EicarEventLog }
 Import-Module (Join-Path $repo 'MSDefender/MSDefender.psd1') -Force
 $before=Get-ValidationState
 if ($before.Status.AMRunningMode -ne 'Normal' -or -not $before.Status.AntivirusEnabled -or -not $before.Status.RealTimeProtectionEnabled) {
@@ -155,7 +149,8 @@ try {
                 & (Join-Path $PSScriptRoot 'Test-Detection.ps1') -Eicar -SaveEventLog $pair 6> (Join-Path $test 'validation.log')
             } else {
                 $summary.ResponseSource='Saved replay'
-                [IO.File]::Copy($incoming.FullName,$pair,$false)
+                # Repeat the path and size checks after any intervening captures.
+                [IO.File]::Copy((Resolve-ValidationEventInput $incoming),$pair,$false)
             }
             $saved=Import-SelectedEvents $pair $test
             $summary.Eicar=Get-ValidationResponse $saved (Get-FileHash -LiteralPath $pair).Hash
