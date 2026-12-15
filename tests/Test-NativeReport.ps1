@@ -65,10 +65,10 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $parent $leaf)).FullName
 try {
     $source=[IO.File]::ReadAllText((Join-Path $repo 'defender-single-run.ps1'))
     $stub=$source -replace '(?s)if \(-not \(Test-IsAdministrator\)\) \{.*?\r?\n\}', ''
-    if ($stub -eq $source -or $stub -match 'Start-Process') { throw 'Elevation branch cannot run in this fixture.' }
+    if ($stub -eq $source -or $stub -match 'Start-Process|Invoke-ElevatedRelaunch') { throw 'Elevation branch cannot run in this fixture.' }
     $test=Join-Path $dir 'defender-single-run.ps1'
     [IO.File]::WriteAllText($test,$stub,[Text.Encoding]::UTF8)
-    Copy-Item -LiteralPath (Join-Path $repo 'Resolve-ScheduledStart.ps1') -Destination $dir
+    foreach ($helper in 'Resolve-ScheduledStart.ps1','ElevationHelpers.ps1') { Copy-Item -LiteralPath (Join-Path $repo $helper) -Destination $dir }
     $fake=Join-Path $dir 'defender.ps1'
     foreach ($code in 37,0) {
         [IO.File]::WriteAllText($fake,"exit $code")
