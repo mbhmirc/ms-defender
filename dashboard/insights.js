@@ -1,6 +1,7 @@
   // Inlined into dashboard.js at export. Only the watch command can set the
   // refresh interval outside the individual reports, never a dropped JSON file.
   function startPage(r) {
+    if(r.Workstation) return 'workstation';
     if(r.BuildTimings) return 'steps';
     if(r.DeveloperBaseline) return 'developer';
     if(r.ScanBreakdown) return 'breakdown';
@@ -28,6 +29,7 @@
   }
   function visible(key,r) {
     const m=r.ReportMetadata;
+    if(key==='workstation'||r.Workstation) return key==='workstation'&&!!r.Workstation&&!m.Redacted;
     if(key==='steps'||r.BuildTimings) return key==='steps'&&!!r.BuildTimings&&!m.Redacted;
     if(key==='developer'||r.DeveloperBaseline) return key==='developer'&&!!r.DeveloperBaseline&&!m.Redacted;
     if(key==='breakdown'||r.ScanBreakdown) return key==='breakdown'&&!!r.ScanBreakdown&&!m.Redacted;

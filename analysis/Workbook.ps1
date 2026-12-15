@@ -88,6 +88,18 @@ function Write-DefenderWorkbookData {
         BreakdownThreads=@('ScanId','ThreadId','CallerIdToken','ScannedProcessId','ScannedProcessIdPath','Type','Flags','ResourceType')
         BreakdownActivities=@('Id','ScanId','Position','Kind','ScanType','Path','ProcessPath','Name','Message','StartFileTime','EndFileTime','Ticks')
         BreakdownMessages=@('ActivityId','Position','Text')
+        StationOptions=@('Version','LogicalProcessors','AvailableWarningMiB','CommitWarningPercent')
+        StationSources=@('Id','FileName','Format','Bytes','Sha256','Records','Segments','Flagged','Missing')
+        StationWindows=@('SourceId','Segment','Boundary','FirstRecord','LastRecord','FirstLabel','LastLabel','Flagged')
+        StationTrends=@('SourceId','Segment','Identity','Metric','Unit','Count','Missing','FirstRecord','LastRecord','MinimumRecord','MaximumRecord','First','Last','Minimum','Maximum','Mean','Change')
+        StationGroups=@('SourceId','Segment','Kind','Identity','Detail','Count','Measured','FirstRecord','LastRecord','Total','Peak','Unit')
+        StationMemory=@('SourceId','Record','Segment','Width','Marker','Review','time','os_up_h','boot','os_build','np_mb','pp_bytes_mb','pp_resident_mb','stby_core_mb','stby_norm_mb','stby_res_mb','freezero_mb','avail_mb','commit_mb','commit_limit_mb','modified_mb','cache_resident_mb','drv_resident_mb','code_resident_mb','ws_total_mb','ws_priv_mb','handles','threads','procs','pgin_s','pgout_s','pagefiles','commit_pct','headroom_mb','page_balance_mb')
+        StationResponse=@('SourceId','Record','Segment','Width','Marker','Review','time','probes','hung','nofg','p50_ms','p90_ms','p99_ms','max_ms','fg_proc','fg_procs_seen','cpu_pct','pgread_s','availmb','fgfault','hung_pct')
+        StationDesktop=@('SourceId','Record','Segment','Width','Marker','Review','time','dwm_pid','dwm_up_h','os_up_h','cpu_pct','hot_tid','hot_pct','pass_per_s','p50_ms','p90_ms','ms_per_pass','ms_per_pass_hot','private_mb','gpu_local_mb','gpu_pct','handles','threads','top_windows','vis_windows','crd_capturing','gdi_objects','user_objects','cpu_cores')
+        StationCpu=@('SourceId','Record','Segment','Width','Marker','Review','time','machine_pct','busy_cores','acct_cores','proc_total','idle_proc','dpc','isr','n_new','n_gone','n_proc','enum_ms','top1','top1_pct','top2','top2_pct','top3','top3_pct','top4','top4_pct','top5','top5_pct','top6','top6_pct','host_busy_cores','host_gap_cores','source_gap_cores','host_dpc_cores','host_isr_cores')
+        StationPool=@('SourceId','Record','Segment','Width','Marker','Review','time','os_up_h','os_build','tag','tag_hex','paged_kb','np_kb','paged_allocs','np_allocs','sum_paged_mb','sum_np_mb','pdh_paged_mb','pdh_np_mb','pdh_paged_resident_mb','avail_mb','vmmem_mb','tag_kb','paged_allocs_u32','np_allocs_u32')
+        StationProcesses=@('SourceId','Record','Segment','Width','Marker','Review','Name','ProcId','CpuPct','PrivMB','WsMB','Handles','Threads','cpu_cores')
+        StationEvents=@('SourceId','Record','Segment','Width','Marker','Review','TimeCreated','Id','ProviderName','LevelDisplayName','Message')
         BuildSources=@('Id','FileName','Bytes','Sha256')
         BuildRuns=@('Id','SourceId','Pass','Clock','Steps','StartUnixNs','EndUnixNs','SpanNs','WorkNs','GapNs','LongestStep','LongestNs','Matched','Changed','Added','Missing','MatchedReferenceNs','MatchedCurrentNs')
         BuildSteps=@('RunId','SourceId','Line','Step','Command','Start','End','Seconds','StartUnixNs','EndUnixNs','DurationNs','GapNs')
@@ -300,6 +312,11 @@ function Write-DefenderWorkbookData {
         BreakdownThreads='ScanBreakdown.Provider.Rows'
         BreakdownActivities='ScanBreakdown.Provider.Activities'
         BreakdownMessages='ScanBreakdown.Provider.Messages'
+        StationOptions='Workstation'
+        StationSources='Workstation.Sources'
+        StationWindows='Workstation.Windows'
+        StationTrends='Workstation.Trends'
+        StationGroups='Workstation.Groups'
         BuildSources='BuildTimings.Sources'
         BuildRuns='BuildTimings.Runs'
         BuildSteps='BuildTimings.Steps'
@@ -439,6 +456,8 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
+        StationMemory='Workstation';StationResponse='Workstation';StationDesktop='Workstation';StationCpu='Workstation'
+        StationPool='Workstation';StationProcesses='Workstation';StationEvents='Workstation'
         PreferenceSamples='Preferences';PreferenceFields='Preferences';PreferenceChanges='Preferences'
         PreferenceWindows='Preferences';PreferenceEvents='Preferences'
         FirewallRuleSources='PolicyStores';FirewallRules='PolicyStores';FirewallRulePairs='PolicyStores'
@@ -478,6 +497,7 @@ function Write-DefenderWorkbookData {
             Evidence=if ($bundle) { $bundle } else { $endpoint }
             HasPolicy=$null -ne $endpoint -or $null -ne $cab
             Benchmark=$windowsByInput.ContainsKey($pos+1);Timed=$null -ne (Get-Prop $report WorkloadMeasurement)
+            Workstation=$null -ne (Get-Prop $report Workstation)
             Watch=$null -ne (Get-Prop $report WatchHistory);Fleet=$null -ne $Profile
         }
     })
@@ -590,6 +610,18 @@ function Write-DefenderWorkbookData {
                     [pscustomobject]@{Iteration=$iteration;ElapsedMs=Get-ReportNumber $time}
                 }
             }
+            { $_ -in 'StationMemory','StationResponse','StationDesktop','StationCpu','StationPool','StationProcesses','StationEvents' } {
+                $data=$Report.Workstation
+                $format=$Name.Substring(7)
+                foreach ($reading in $data.Readings) {
+                    $source=$data.Sources[$reading.SourceId-1]
+                    if ($source.Format -cne $format) {continue}
+                    $row=@{SourceId=$reading.SourceId;Record=$reading.Record;Segment=$reading.Segment
+                        Width=$reading.Width;Marker=$reading.Marker;Review=$reading.Review}
+                    for ($j=0;$j -lt $source.Columns.Length;$j++) { $row[$source.Columns[$j]]=$reading.Values[$j] }
+                    $row
+                }
+            }
             ServiceRecords {
                 foreach ($entry in (Get-Prop (Get-Prop $bundle ServiceLogs) Entries)) {
                     $cells=$entry.Split('|')
@@ -658,6 +690,8 @@ function Write-DefenderWorkbookData {
                 $v=[string]$value -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]',''
                 if ($v.Length -gt 32767) { throw 'Text exceeds the Excel cell limit. Use the original JSON.' }
                 $v=[Security.SecurityElement]::Escape(($v -replace '_([xX][0-9a-fA-F]{4}_)','_x005F_$1'))
+                # Literal CR and CRLF normalize to LF even with xml:space="preserve".
+                $v=$v.Replace([string][char]13,'&#13;')
                 $xml.Write('<c r="'+$ref+'"'+$style+' t="inlineStr"><is><t xml:space="preserve">'+$v+'</t></is></c>')
             }
         }

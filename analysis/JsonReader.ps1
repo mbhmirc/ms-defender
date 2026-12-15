@@ -2,7 +2,7 @@
 function Initialize-DefenderJsonReader {
     if ('DefenderEvidence.FileIoTrace' -as [type]) { return }
     $code=@(foreach ($part in 'ReferenceFeed.cs','NvdReader.cs','AssessmentReader.cs','AssessmentStore.cs','RemediationModel.cs','Remediation.cs','RemediationCsv.cs','RemediationAudit.cs','ResponseReview.cs','ScanBatch.cs','ScanBatchCsv.cs','ScanBatchAudit.cs','ScanBreakdown.cs','BreakdownAudit.cs','ProviderDetails.cs','ReplaySummary.cs','ReplayValidation.cs','TrialEvidence.cs',
-        'DeveloperBaseline.cs','DeveloperTrials.cs','BuildTimings.cs',
+        'DeveloperBaseline.cs','DeveloperTrials.cs','BuildTimings.cs','Workstation.cs','WorkstationAudit.cs',
         'FileIo.cs','IoValidation.cs','NativeIoReport.cs','FileProbe.cs','IoLinks.cs','NativeIoNames.cs','WatchHistory.cs','WatchValidation.cs') {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
     }) -join [environment]::NewLine

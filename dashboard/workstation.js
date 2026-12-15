@@ -1,0 +1,443 @@
+  // Trusted layouts. Width excludes derived values. Names are labels only.
+  const stationLayouts={
+    Memory:{width:26,
+      columns:'time os_up_h boot os_build np_mb pp_bytes_mb pp_resident_mb stby_core_mb stby_norm_mb stby_res_mb freezero_mb avail_mb commit_mb commit_limit_mb modified_mb cache_resident_mb drv_resident_mb code_resident_mb ws_total_mb ws_priv_mb handles threads procs pgin_s pgout_s pagefiles commit_pct headroom_mb page_balance_mb'.split(' '),
+      units:'- h - - MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB MiB count count count pages/s pages/s - % MiB MiB'.split(' ')},
+    Response:{width:14,
+      columns:'time probes hung nofg p50_ms p90_ms p99_ms max_ms fg_proc fg_procs_seen cpu_pct pgread_s availmb fgfault hung_pct'.split(' '),
+      units:'- count count count ms ms ms ms - count % reads/s MiB count %'.split(' ')},
+    Desktop:{width:22,
+      columns:'time dwm_pid dwm_up_h os_up_h cpu_pct hot_tid hot_pct pass_per_s p50_ms p90_ms ms_per_pass ms_per_pass_hot private_mb gpu_local_mb gpu_pct handles threads top_windows vis_windows crd_capturing gdi_objects user_objects cpu_cores'.split(' '),
+      units:'- - h h %/core - %/core passes/s ms ms ms ms MiB MiB % count count count count flag count count cores'.split(' ')},
+    Cpu:{width:24,
+      columns:'time machine_pct busy_cores acct_cores proc_total idle_proc dpc isr n_new n_gone n_proc enum_ms top1 top1_pct top2 top2_pct top3 top3_pct top4 top4_pct top5 top5_pct top6 top6_pct host_busy_cores host_gap_cores source_gap_cores host_dpc_cores host_isr_cores'.split(' '),
+      units:'- % cores cores cores cores cores cores count count count ms - %/core - %/core - %/core - %/core - %/core - %/core cores cores cores cores cores'.split(' ')},
+    Pool:{width:16,
+      columns:'time os_up_h os_build tag tag_hex paged_kb np_kb paged_allocs np_allocs sum_paged_mb sum_np_mb pdh_paged_mb pdh_np_mb pdh_paged_resident_mb avail_mb vmmem_mb tag_kb paged_allocs_u32 np_allocs_u32'.split(' '),
+      units:'- h - - - KiB KiB - - MiB MiB MiB MiB MiB MiB MiB KiB count count'.split(' ')},
+    Processes:{width:7,
+      columns:'Name ProcId CpuPct PrivMB WsMB Handles Threads cpu_cores'.split(' '),
+      units:'- - %/core MiB MiB count count cores'.split(' ')},
+    Events:{width:5,
+      columns:'TimeCreated Id ProviderName LevelDisplayName Message'.split(' '),
+      units:'- - - - -'.split(' ')}
+  };
+  // Rebuild every summary independently of the PowerShell reader. Decimal
+  // calculations use millionths and ties round away from zero.
+  function validWorkstation(report) {
+    try {
+      const t=report.Workstation,m=report.ReportMetadata;
+      const check=v=>{if(!v)throw Error('Station record');};
+      const schema=(row,names)=>check(row&&typeof row==='object'&&!Array.isArray(row)&&
+        Object.keys(row).length===names.length&&names.every(k=>Object.hasOwn(row,k)));
+      const same=(actual,expected)=>{
+        schema(actual,Object.keys(expected));
+        for(const [k,v] of Object.entries(expected))check(actual[k]===v);
+      };
+      const count=(n,max,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+      const list=(a,max,min=0)=>check(Array.isArray(a)&&count(a.length,max,min));
+      const notAvailable=s=>s===''||s==='na';
+      const textOk=(s,width,lines=false)=>check(typeof s==='string'&&s.length<=width&&
+        !/[\p{Cc}\p{Cs}]/u.test(lines?s.replace(/[\n\r\t]/g,''):s));
+      const validClock=s=>{
+        check(typeof s==='string'&&s.length===19&&/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/.test(s)&&!s.startsWith('0000'));
+        const stamp=s.replace(' ','T')+'.000Z';
+        check(new Date(stamp).toISOString()===stamp);
+      };
+      const scale=1000000n,pct=100n*scale;
+      const divide=(a,b)=>a<0n?-((-a+b/2n)/b):(a+b/2n)/b;
+      const print=n=>n===null?null:n<0n?'-'+print(-n):String(n/scale)+('.'+String(n%scale).padStart(6,'0')).replace(/\.?0+$/,'');
+      const read=(s,signed=false)=>{
+        if(notAvailable(s))return null;
+        check(/^-?[0-9]{1,14}(?:\.[0-9]{1,6})?$/.test(s)&&(signed||s[0]!=='-'));
+        const [i,f='']=s.replace(/^-/,'').split('.');
+        return (BigInt(i)*scale+BigInt(f.padEnd(6,'0')))*(s[0]==='-'?-1n:1n);
+      };
+      const integer=(n,max=4294967295n*scale)=>{
+        check(n!==null&&n%scale===0n&&n>=0n&&n<=max);
+        return n;
+      };
+      const alloc=s=>{
+        const v=read(s,true);
+        if(v===null)return null;
+        check(v>=-2147483648n*scale);
+        return integer(v<0n?v+4294967296n*scale:v);
+      };
+      const diff=(a,b)=>a===null||b===null?null:a-b;
+      const less=(a,b)=>a!==null&&b!==null&&a<b;
+      const times=(v,num,den)=>v===null?null:divide(v*num,den);
+      const sum=(...a)=>a.includes(null)?null:a.reduce((x,y)=>x+y);
+      check(m.Kind==='Workstation'&&m.SchemaVersion===3&&m.PrivateOutput===true&&!m.Redacted);
+      list(report.PerformanceImpactTable,0);
+      schema(t,'Version LogicalProcessors AvailableWarningMiB CommitWarningPercent Sources Readings Windows Trends Groups'.split(' '));
+      check(t.Version===1&&count(t.LogicalProcessors,4096)&&count(t.AvailableWarningMiB,16777216,1)&&count(t.CommitWarningPercent,100,1));
+      list(t.Sources,32,1);list(t.Windows,1024,1);list(t.Readings,50000,1);list(t.Trends,65536);list(t.Groups,50000);
+      const cpu=BigInt(t.LogicalProcessors),low=BigInt(t.AvailableWarningMiB)*scale,high=BigInt(t.CommitWarningPercent);
+      const hashes=new Set(),windows=[],trends=[],groups=[];
+      let bytes=0,cells=0,chars=0,index=0;
+      for(const [k,s] of t.Sources.entries()){
+        schema(s,'Id Bytes Records Segments Flagged Missing FileName Sha256 Format Columns'.split(' '));
+        textOk(s.FileName,255);
+        check(s.Id===k+1&&s.FileName.length>4&&/\.csv$/i.test(s.FileName)&&!/[\\/:*?"<>|]/.test(s.FileName));
+        check(typeof s.Sha256==='string'&&/^[A-F0-9]{64}$/.test(s.Sha256)&&!hashes.has(s.Sha256));
+        hashes.add(s.Sha256);
+        check(count(s.Bytes,8388608,1)&&(bytes+=s.Bytes)<=16777216&&count(s.Records,50000,1));
+        const type=s.Format;
+        check(typeof type==='string'&&Object.hasOwn(stationLayouts,type));
+        const {columns,units,width}=stationLayouts[type];
+        list(s.Columns,columns.length,columns.length);
+        check(columns.every((name,i)=>s.Columns[i]===name));
+        const timed=type!=='Processes'&&type!=='Events';
+        const processes=new Set(),parallel=new Set(),series=new Map(),summaries=new Map();
+        let prior,old,window,segment=0,flags=0,missing=0;
+        for(let record=1;record<=s.Records;record++){
+          const r=t.Readings[index++];
+          schema(r,'SourceId Record Segment Width Marker Review Values'.split(' '));
+          check((cells+=columns.length)<=750000&&(r.Width===width||(type==='Desktop'&&r.Width===20)||(type==='Response'&&r.Width===11)));
+          const v=r.Values;
+          list(v,columns.length,columns.length);
+          const n=Array(columns.length).fill(null);
+          for(let i=0;i<width;i++){
+            const msg=type==='Events'&&i===4;
+            textOk(v[i],msg?32767:1024,msg);
+            check((chars+=v[i].length)<=16777216&&(i<r.Width||v[i]===''));
+            if(units[i]==='-')continue;
+            n[i]=read(v[i],type==='Cpu'&&(i===3||i===4||i>=13));
+            if(units[i]==='count'&&n[i]!==null)integer(n[i],99999999999999n*scale);
+          }
+          if(timed)validClock(v[0]);
+          if(r.Marker!==null){
+            check(type==='Cpu'&&typeof r.Marker==='string');
+            const started=/^# start ([0-9-]{10}T[0-9:]{8})  interval [1-9][0-9]{0,5}s$/.exec(r.Marker);
+            check(started);
+            validClock(started[1].replace('T',' '));
+          }
+          const reason=!old?'First record':r.Marker?'Session marker':!timed?null:
+            type==='Memory'&&v[2]!==old[2]?'Boot changed':
+            (type==='Memory'&&v[3]!==old[3])||(type==='Pool'&&v[2]!==old[2])?'Build changed':
+            type==='Desktop'&&(v[1]!==old[1]||less(n[2],prior[2]))?'Desktop process changed':
+            (type==='Desktop'&&less(n[3],prior[3]))||(['Pool','Memory'].includes(type)&&less(n[1],prior[1]))?'Uptime decreased':
+            v[0]<old[0]||(v[0]===old[0]&&type!=='Pool')?'Clock did not advance':null;
+          if(reason){
+            series.clear();summaries.clear();segment++;
+            window={SourceId:s.Id,Segment:segment,Boundary:reason,FirstRecord:record,FirstLabel:timed?v[0]:null,Flagged:0};
+            windows.push(window);check(windows.length<=t.Windows.length);
+          }
+          window.LastRecord=record;window.LastLabel=timed?v[0]:null;
+          check(r.SourceId===s.Id&&r.Record===record&&r.Segment===segment);
+          const group=(Kind,Identity,Detail,value,Unit)=>{
+            const key=JSON.stringify([Kind,Identity,Detail]);
+            if(!summaries.has(key)){
+              const g={SourceId:s.Id,Segment:segment,Kind,Identity,Detail,Unit,Count:0,Measured:0,FirstRecord:record,Total:null,Peak:null};
+              groups.push(g);check(groups.length<=t.Groups.length);
+              summaries.set(key,g);
+            }
+            const g=summaries.get(key);
+            g.LastRecord=record;g.Count++;
+            if(value!==null){
+              g.Measured++;
+              g.Total=(g.Total??0n)+value;
+              if(g.Peak===null||value>g.Peak)g.Peak=value;
+            }
+          };
+          const review=[];
+          const available=v=>{if(less(v,low))review.push('Low available memory');};
+          if(type==='Memory'){
+            if(!notAvailable(v[2]))validClock(v[2]);
+            if(n[13]>0n)n[26]=times(n[12],pct,n[13]);
+            n[27]=diff(n[13],n[12]);
+            n[28]=diff(sum(n[7],n[8],n[9],n[10]),n[11]);
+            available(n[11]);
+            if(n[13]>0n&&n[12]!==null&&n[12]*100n>=n[13]*high)review.push('High commit');
+            if(n[28]<-3n*scale||n[28]>3n*scale)review.push('Page state mismatch');
+            if(n[28]===null||n[26]===null)review.push('Incomplete memory readings');
+            if(!reason&&!notAvailable(v[25])&&!notAvailable(old[25])&&v[25]!==old[25])review.push('Page file list changed');
+          }else if(type==='Response'){
+            const probes=integer(n[1]);
+            integer(n[2],probes);integer(n[3]);check(n[10]<=pct);
+            let last=null;
+            for(let i=4;i<=7;i++){
+              check(!less(n[i],last)&&(probes>0n||!(n[i]>0n)));
+              if(n[i]!==null)last=n[i];
+              if(!probes)n[i]=null;
+            }
+            if(!probes)review.push('No foreground probes');
+            else {
+              n[14]=times(n[2],pct,probes);
+              if(n[2]>0n)review.push('Unanswered probes');
+              if(!notAvailable(v[8])&&v[8]!=='-')group('Foreground windows',v[8],null,n[2],'unanswered probes');
+            }
+            available(n[12]);
+          }else if(type==='Desktop'){
+            integer(read(v[1]));
+            if(!notAvailable(v[5]))integer(read(v[5]));
+            if(n[19]!==null)integer(n[19],scale);
+            check(!less(n[9],n[8]));
+            n[22]=times(n[4],1n,100n);
+          }else if(type==='Cpu'){
+            check(n[1]<=pct);
+            if(n[4]===-scale)n[4]=null;
+            else check(n[4]>=0n);
+            const top=new Set();
+            let ended=false;
+            for(let i=12;i<24;i+=2){
+              if(v[i]===''&&v[i+1]===''){ended=true;continue;}
+              check(!ended&&v[i]!==''&&n[i+1]!==null&&!top.has(v[i]));
+              top.add(v[i]);
+              group('Top process observations',v[i],null,n[i+1],'%/core');
+            }
+            if(cpu){
+              n[24]=times(n[1],cpu,100n);
+              if(n[1]!==null&&n[3]!==null)n[25]=divide(n[1]*cpu-100n*n[3],100n);
+              n[27]=times(n[6],cpu,16n);n[28]=times(n[7],cpu,16n);
+            }
+            n[26]=diff(n[2],n[3]);
+            if(n[3]<0n)review.push('Negative accounted CPU');
+          }else if(type==='Pool'){
+            check(/^[0-9A-Fa-f]{8}$/.test(v[4]));
+            const bytes=v[4].match(/../g).reverse().map(x=>parseInt(x,16));
+            check(v[3]===bytes.map(x=>x>=32&&x<127?String.fromCharCode(x):'.').join(''));
+            if(reason||v[0]!==old[0])parallel.clear();
+            const id=v[4].toUpperCase();
+            check(!parallel.has(id));parallel.add(id);
+            n[16]=sum(n[5],n[6]);
+            n[17]=alloc(v[7]);n[18]=alloc(v[8]);
+            available(n[14]);
+          }else if(type==='Processes'){
+            const id=integer(read(v[1]));
+            check(v[0].trim()&&!processes.has(id));processes.add(id);
+            n[7]=times(n[2],1n,100n);
+            group('Process private memory',v[0],null,n[3],'MiB');
+          }else{
+            check(v[2].trim());
+            const id=integer(read(v[1]),65535n*scale);
+            group('Event provider and ID',v[2],print(id),scale,'events');
+          }
+          check(r.Review===review.join(', '));
+          if(review.length){flags++;window.Flagged++;}
+          const Identity=type==='Pool'?v[4].toUpperCase():null;
+          if(!series.has(Identity)){
+            const counters=[];
+            for(let i=0;i<units.length;i++){
+              if(units[i]==='-')continue;
+              const a={SourceId:s.Id,Segment:segment,Identity,Metric:columns[i],Unit:units[i],Count:0,Missing:0,
+                FirstRecord:0,LastRecord:0,MinimumRecord:0,MaximumRecord:0,First:null,Last:null,Minimum:null,Maximum:null,Mean:null,Change:null};
+              counters[i]=a;trends.push(a);check(trends.length<=t.Trends.length);
+            }
+            series.set(Identity,counters);
+          }
+          const counters=series.get(Identity);
+          for(let i=0;i<n.length;i++){
+            const metric=counters[i],z=n[i];
+            if(i>=width)check(v[i]===(print(z)??''));
+            if(!metric)continue;
+            if(z===null){metric.Missing++;if(i<width)missing++;continue;}
+            if(!metric.Count){metric.First=z;metric.FirstRecord=record;}
+            if(!metric.Count||z<metric.Minimum){metric.Minimum=z;metric.MinimumRecord=record;}
+            if(!metric.Count||z>metric.Maximum){metric.Maximum=z;metric.MaximumRecord=record;}
+            metric.Last=z;metric.LastRecord=record;
+            metric.Count++;metric.Mean=(metric.Mean??0n)+z;
+          }
+          old=v;prior=n;
+        }
+        check(s.Segments===segment&&s.Flagged===flags&&s.Missing===missing);
+      }
+      check(index===t.Readings.length&&windows.length===t.Windows.length&&
+        groups.length===t.Groups.length&&trends.length===t.Trends.length);
+      windows.forEach((v,i)=>same(t.Windows[i],v));
+      groups.forEach((v,i)=>same(t.Groups[i],{...v,Peak:print(v.Peak),Total:print(v.Total)}));
+      trends.forEach((v,i)=>{
+        if(v.Count)v.Mean=divide(v.Mean,BigInt(v.Count));
+        if(v.Count>1&&t.Sources[v.SourceId-1].Format!=='Processes')v.Change=v.Last-v.First;
+        for(const key of ['Mean','Minimum','Maximum','Change','First','Last'])v[key]=print(v[key]);
+        same(t.Trends[i],v);
+      });
+      return true;
+    } catch {return false;}
+  }
+
+  function showWorkstation(report) {
+    if(!validWorkstation(report)){
+      main.append(notice('Invalid workstation report. Check original values, segment boundaries and calculated totals.','bad'));
+      return;
+    }
+    const t=report.Workstation;
+    const descriptionsBySource={
+      Memory:'Available memory below '+fmt(t.AvailableWarningMiB)+' MiB and commit at or above '+fmt(t.CommitWarningPercent)+'% are flagged. The page balance checks standby plus free pages against available memory.',
+      Response:'Latency percentiles describe separate foreground windows. Windows with no probes keep their raw placeholders but contribute no latency measurements.',
+      Desktop:'Process and thread CPU use one logical processor as 100%. A new desktop process starts a separate segment. Global window counts do not measure composition cost.',
+      Cpu:(t.LogicalProcessors?fmt(t.LogicalProcessors)+' logical processors supplied.':'Processor count unknown. Capacity-adjusted rates are blank.')+
+        ' The source scales busy, DPC and interrupt rates to 16 processors. Gaps subtract accounted process cores. A gap alone does not establish a cause.',
+      Pool:'Allocation tags use all four bytes. Missing tags may be outside the saved ranking. Global memory totals repeat across tags and must not be added.',
+      Processes:'Snapshot in file order. CPU uses one logical processor as 100%. A shared process name may represent unrelated applications.',
+      Events:'Event times retain the original date format. Provider and event ID summaries count occurrences in this export only.'
+    };
+    const focus={Memory:'avail_mb',Response:'p99_ms',Desktop:'private_mb',Cpu:t.LogicalProcessors?'host_gap_cores':'source_gap_cores',Pool:'tag_kb'};
+    const spotlight={
+      Memory:['time','avail_mb','commit_pct','headroom_mb','np_mb','pgin_s'],Response:['time','probes','hung','p99_ms','fg_proc','availmb'],
+      Desktop:['time','dwm_pid','cpu_pct','private_mb','gpu_local_mb','ms_per_pass'],Cpu:['time','machine_pct','acct_cores','host_busy_cores','host_gap_cores','source_gap_cores'],
+      Pool:['time','tag','tag_hex','paged_kb','np_kb','tag_kb'],Processes:['Name','ProcId','CpuPct','PrivMB','WsMB'],Events:['TimeCreated','Id','ProviderName','LevelDisplayName']
+    };
+    const label=s=>s.Id+' · '+s.Format+' · '+s.FileName;
+    const recordNumber=r=>r.SourceId+'.'+r.Segment;
+    const tabs=['Readings','Trends','Groups','Segments','Sources'];
+    const holder=el('div','review-target batch-panels'),cards=el('div','metrics breakdown-metrics');
+    const chart=el('div','station-plot'),controls=el('div','station-controls'),help=hint(''),tools=el('div','station-tools');
+    const nav=el('div','review-nav'),target=el('div','review-target');
+    let source=1,segment=1,metric,tagId,view='Readings',table;
+    const sourcePicker=select('Workstation source',t.Sources.map(s=>[s.Id,label(s)]),1,v=>choose(Number(v),1));
+    const pickRecord=(id,record)=>t.Readings.find(row=>row.SourceId===id&&row.Record===record);
+    function inspect(row){
+      const s=t.Sources[row.SourceId-1],form=stationLayouts[s.Format];
+      const fields=s.Columns.map((key,i)=>[key+(form.units[i]!=='-'?' · '+form.units[i]:''),row.Values[i]]);
+      detail(s.Format+' · record '+row.Record,
+        group('Source',descriptions([['File',label(s)],['Segment',row.Segment],['Reason to review',row.Review],['Session marker',row.Marker]])),
+        group('Recorded columns',descriptions(fields.slice(0,row.Width))),
+        fields.length>form.width?group('Calculated values',descriptions(fields.slice(form.width))):null,
+        hint('Time labels stay in the source clock. Empty cells and unavailable counters have no assumed value.'));
+    }
+    function inspectTrend(item){
+      const fields=[['First','FirstRecord'],['Last','LastRecord'],['Minimum','MinimumRecord'],['Maximum','MaximumRecord']];
+      const links=el('div','station-controls');
+      for(const [role,key] of fields)if(item[key])links.append(button(role+' · #'+item[key],()=>inspect(pickRecord(item.SourceId,item[key]))));
+      detail(item.Metric,group('Segment '+recordNumber(item),descriptions([
+        ['Tag bytes',item.Identity],['Measured',item.Count],['Missing',item.Missing],
+        ...fields.map(([name])=>[name,item[name]==null?null:item[name]+' '+item.Unit]),
+        ['Mean',item.Mean],['Change',item.Change]])),links,hint('The mean gives equal weight to each measured row. Change uses the last minus the first measured value in this segment.'));
+    }
+    function choose(id,n){
+      source=id;sourcePicker.value=String(id);segment=n;metric=null;tagId=null;view='Readings';
+      render();
+    }
+    const decimal=(title,key)=>col(title,key,v=>text(v),true);
+    function renderChart(s,rows,trends) {
+      chart.replaceChildren();tools.replaceChildren();
+      const distinct=[...new Set(trends.map(t=>t.Metric))];
+      if(!segment||!focus[s.Format]||!distinct.length){
+        chart.hidden=true;
+        return;
+      }
+      chart.hidden=false;
+      if(!distinct.includes(metric))metric=focus[s.Format];
+      const ids=[...new Set(trends.map(t=>t.Identity))];
+      if(!ids.includes(tagId))tagId=ids[0];
+      if(ids.length>1)tools.append(select('Allocation tag',ids.map(id=>[id,id]),tagId,value=>{tagId=value;renderChart(s,rows,trends);}));
+      tools.append(select('Workstation metric',distinct.map(name=>[name,name]),metric,value=>{metric=value;renderChart(s,rows,trends);}));
+      const active=trends.find(item=>item.Identity===tagId&&item.Metric===metric);
+      const column=s.Columns.indexOf(metric);
+      const sample=tagId===null?rows:rows.filter(r=>r.Values[4].toUpperCase()===tagId);
+      const summary=fmt(active.Count)+' measured · '+fmt(active.Missing)+' missing · '+active.Unit;
+      const names={avail_mb:'Available memory',commit_pct:'Commit charge',headroom_mb:'Commit headroom',page_balance_mb:'Page balance',
+        p99_ms:'99th percentile latency',p90_ms:'90th percentile latency',p50_ms:'Median latency',private_mb:'Private memory',
+        host_gap_cores:'Unaccounted CPU',source_gap_cores:'Original CPU gap',tag_kb:'Allocation size',np_mb:'Nonpaged pool'};
+      const title=head((names[metric]||metric)+(tagId?' · '+tagId:''),summary,tools);
+      if(!active.Count){chart.append(panel(title,body(hint('No measured values for this counter.'))));return;}
+      const lo=Number(active.Minimum),hi=Number(active.Maximum),span=hi-lo;
+      const level=y=>span?100-80*(Number(y)-lo)/span:60;
+      const picture=svg('svg',{viewBox:'0 0 820 121',class:'station-chart',role:'img','aria-label':metric+' by record order. '+summary});
+      for(const y of [20,60,100])picture.append(svg('line',{x1:0,x2:820,y1:y,y2:y,stroke:'var(--border)'}));
+      // Large files use a min/max range per bucket. No connection across gaps.
+      const stride=Math.ceil(sample.length/260);
+      for(let start=0;start<sample.length;start+=stride){
+        let low=Infinity,high=-Infinity,measured=0;
+        const end=Math.min(start+stride,sample.length);
+        for(let i=start;i<end;i++){
+          const v=sample[i].Values,z=v[column];
+          if(z===''||z==='na'||(s.Format==='Response'&&column>=4&&column<=7&&!Number(v[1]))||
+              (s.Format==='Cpu'&&column===4&&Number(z)===-1))continue;
+          low=Math.min(low,Number(z));high=Math.max(high,Number(z));measured++;
+        }
+        const x=6+808*((start+end)/2)/sample.length;
+        if(!measured){
+          picture.append(svg('path',{d:'M'+(x-3)+' 113h6',stroke:'var(--muted)','stroke-width':3}));
+          if(sample.length<=6){
+            const label=svg('text',{x,y:101,'text-anchor':'middle',fill:'var(--muted)'});
+            label.textContent='Missing';picture.append(label);
+          }
+          continue;
+        }
+        const y=level(high),bottom=level(low);
+        const item=svg('g',{}),title=svg('title',{});
+        title.textContent='Record '+sample[start].Record+(stride>1?'–'+sample[end-1].Record:'')+' · '+low+(low!==high?' to '+high:'')+' '+active.Unit;
+        item.append(title,svg('line',{x1:x,x2:x,y1:y,y2:bottom,stroke:'var(--c1)','stroke-width':2}),
+          svg('circle',{cx:x,cy:y,r:stride===1&&sample.length<100?4:2,fill:'var(--c1)'}));
+        if(sample.length<=6){
+          const label=svg('text',{x,y:y<33?y+22:y-12,'text-anchor':'middle',fill:'var(--ink)'});
+          label.textContent=fmt(high,3);
+          item.append(label);
+        }
+        picture.append(item);
+      }
+      const show=(name,value,id)=>button(name+' '+value+' '+active.Unit+' · #'+id,()=>inspect(pickRecord(s.Id,id)),'link');
+      const extrema=el('div','station-controls',
+        show('Minimum',active.Minimum,active.MinimumRecord),show('Maximum',active.Maximum,active.MaximumRecord),
+        button('View trend',()=>inspectTrend(active),'link'));
+      const note=stride===1?'One point per measured record. Lower ticks mark gaps.':'Each mark spans the minimum and maximum of up to '+stride+' records.';
+      chart.append(panel(title,body(picture,extrema,hint('Record order, from #'+sample[0].Record+' to #'+sample.at(-1).Record+'. '+note+' Table filters leave this segment unchanged.'))));
+    }
+    function render(){
+      table?.dispose?.();
+      const s=t.Sources[source-1],form=stationLayouts[s.Format];
+      const windows=t.Windows.filter(w=>w.SourceId===source);
+      const current=x=>x.SourceId===source&&(!segment||x.Segment===segment);
+      const rows=t.Readings.filter(current),trends=t.Trends.filter(current),groups=t.Groups.filter(current);
+      const period=windows[segment-1];
+      const selectWindow=select('Workstation segment',[
+        ...(windows.length>1?[[0,'All segments']]:[]),
+        ...windows.map(w=>[w.Segment,'Segment '+w.Segment+' · '+w.Boundary])
+      ],segment,v=>{segment=Number(v);render();});
+      controls.replaceChildren(sourcePicker,selectWindow);
+      const subtitle=period?.FirstLabel?period.FirstLabel+
+        (period.LastLabel===period.FirstLabel?'':(' – '+(period.FirstLabel.slice(0,10)===period.LastLabel.slice(0,10)?period.LastLabel.slice(11):period.LastLabel))):'Original file order';
+      cards.replaceChildren(
+        kpi('Source',s.Format,fmt(source)+' of '+fmt(t.Sources.length)+' files','device'),
+        kpi('Records',fmt(rows.length),subtitle,'activity'),
+        kpi('Flagged',fmt(rows.filter(r=>r.Review).length),'Records for review','alert','purple'),
+        kpi('Segments',segment?fmt(segment)+' / '+fmt(s.Segments):fmt(s.Segments),period?.Boundary||'All segments','timing'));
+      const names=tabs.filter(v=>v==='Groups'?groups.length:v==='Trends'?trends.length:true);
+      if(!names.includes(view))view='Readings';
+      nav.replaceChildren(segments('Workstation views',names,view,v=>{view=v;render();}));
+      help.textContent=descriptionsBySource[s.Format];
+      renderChart(s,rows,trends);
+      if(view==='Readings'){
+        const columns=s.Columns.map((key,i)=>col(key,row=>row.Values[i],v=>text(v),form.units[i]!=='-'));
+        const id=col('Record','Record',(v,row)=>button('#'+v,()=>inspect(row),'link'),true);
+        const lead=[numCol('SourceId','SourceId'),id,numCol('Segment','Segment'),numCol('Width','Width'),
+          col('Marker','Marker'),col('Review','Review',v=>v?tag(v,'warn'):'—')];
+        table=grid('Workstation readings',rows,[...lead,...columns],{
+          sub:'Select a record for all original and calculated fields. CSV includes hidden columns. Local clock labels carry no time zone.',
+          filters:[['Screening result',r=>r.Review?'Flagged':'Other',null,['Flagged','Other']]],
+          columnsLabel:'Reading columns',columnSets:{Summary:['Record','Segment','Review',...spotlight[s.Format]],
+            Original:['Record','Segment',...s.Columns.slice(0,form.width)],'All columns':null}});
+      }else if(view==='Trends'){
+        table=grid('Counter trends',trends,[openCol('Metric','Metric',inspectTrend),numCol('Segment','Segment'),col('Tag bytes','Identity'),
+          col('Unit','Unit'),numCol('Measured','Count'),numCol('Missing','Missing'),decimal('Minimum','Minimum'),decimal('Maximum','Maximum'),
+          decimal('Mean','Mean'),decimal('Change','Change'),decimal('First','First'),decimal('Last','Last'),numCol('First row','FirstRecord'),
+          numCol('Last row','LastRecord'),numCol('Low row','MinimumRecord'),numCol('High row','MaximumRecord'),numCol('Source','SourceId')],{
+          sub:'Choose a counter to inspect its high and low records. Missing measurements stay out of the arithmetic mean.',
+          filters:[['Counter unit',r=>r.Unit]],columnsLabel:'Trend columns',
+          columnSets:{Summary:['Metric','Segment',...(s.Format==='Pool'?['Tag bytes']:[]),'Unit','Measured','Missing','Minimum','Maximum','Mean','Change'],
+            Extrema:['Metric','Segment','Tag bytes','Minimum','Low row','Maximum','High row'],'All columns':null}});
+      }else if(view==='Groups'){
+        table=grid('Observation groups',groups,[openCol('Identity','Identity',g=>inspect(pickRecord(g.SourceId,g.FirstRecord))),
+          col('Detail','Detail'),col('Grouping','Kind'),numCol('Segment','Segment'),numCol('Records','Count'),
+          numCol('Measured','Measured'),decimal('Total','Total'),decimal('Peak','Peak'),col('Unit','Unit'),
+          numCol('First row','FirstRecord'),numCol('Last row','LastRecord'),numCol('Source','SourceId')],{
+          sub:'Select an identity to see its first record. Totals add reported values, including repeated observations. A sum of CPU percentages is not elapsed CPU time.'});
+      }else if(view==='Segments'){
+        table=grid('Clock segments',t.Windows,[openCol('Source.segment',recordNumber,w=>choose(w.SourceId,w.Segment)),
+          col('Format',w=>t.Sources[w.SourceId-1].Format),col('Boundary','Boundary'),numCol('First record','FirstRecord'),
+          numCol('Last record','LastRecord'),numCol('Flagged','Flagged'),col('From','FirstLabel'),col('Through','LastLabel'),
+          numCol('Source','SourceId'),numCol('Segment','Segment')],{sub:'All files. Choose a segment to open its records. Time labels from separate files are never aligned automatically.'});
+      }else {
+        table=grid('Workstation sources',t.Sources,[numCol('Source','Id'),openCol('File','FileName',f=>choose(f.Id,1)),
+          col('Format','Format'),numCol('Records','Records'),numCol('Segments','Segments'),numCol('Flagged','Flagged'),
+          numCol('Missing','Missing'),numCol('Bytes','Bytes'),col('SHA-256','Sha256')],{
+          sub:'All files. Missing counts unavailable raw counter cells, including unfilled process rankings. Check the original bytes to verify a digest.'});
+      }
+      target.replaceChildren(table);
+    }
+    holder.append(panel(body(controls,help)),chart,nav,target);
+    main.append(cards,holder);
+    render();
+  }

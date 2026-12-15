@@ -39,6 +39,9 @@ function Save-DefenderReport {
         (Test-PlatformReplaySource $Report)) -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
         throw 'Scan report exceeds the 64 MiB input limit. Reduce the number of rankings or examples.'
     }
+    if ((Get-Prop $Report Workstation) -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
+        throw 'Workstation report exceeds the 64 MiB input limit. Select fewer input files.'
+    }
     if ($ValidateFileIo) { $null=ConvertFrom-DefenderReportJson $document 'captured file operations' }
     if ($PrivateOutput) { $null=Resolve-ValidationOutput $folder.FullName $script:RepositoryRoot }
     if ($sensitive) { $null=Resolve-PrivateEvidenceFile $json }

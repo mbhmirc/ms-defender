@@ -43,6 +43,7 @@
         'Import-MsDefenderTrialTrace'
         'Measure-MsDefenderBuildTimings'
         'Import-MsDefenderBuildTimings'
+        'Import-MsDefenderWorkstation'
         'Measure-MsDefenderDeveloperBaseline'
         'Get-MsDefenderBuildProfile'
         'Get-MsDefenderVersionReference'

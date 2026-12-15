@@ -34,6 +34,7 @@
     support:'M3 5h7l3 3h8v12H3z M9 13h6m-3-3v6',
     events:'M4 5h16M4 12h8M4 19h6 M19 11a5 5 0 1 0 .1 0 M19 14v2l2 1',
     endpoint:'M4 5h16M4 12h16M4 19h16 M8 3v4 M16 10v4 M11 17v4',
+    workstation:'M3 4H21V17H3Z M9 21H15 M12 17V21 M6 11H9L11 7L13 14L15 10H18',
     steps:'M4 5h2 M10 5h10 M4 12h2 M10 12h7 M4 19h2 M10 19h9',
     developer:'M3 5h18v14H3z M6 9l3 3-3 3 M12 15h5',
     breakdown:'M3 4h7v5H3z M14 8h7v5h-7z M14 16h7v5h-7z M6 9v9h8 M6 11h8',
@@ -310,7 +311,7 @@
 
   const payload=JSON.parse($('#report-data').textContent);
   const reports=payload.Reports;
-  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',recordings:'Recording comparison',breakdown:'Scan breakdown',developer:'Developer baseline',steps:'Build timings',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',preferences:'Preference history',firewallrules:'Firewall rules',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',remediation:'Remediation review',response:'Response history',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
+  const pages={overview:'Overview',impact:'Impact explorer',build:'Build costs',map:'Treemap',activity:'Scan activity',timing:'Scan timing',stream:'Scan stream',recordings:'Recording comparison',breakdown:'Scan breakdown',developer:'Developer baseline',steps:'Build timings',workstation:'Workstation',fileio:'File I/O latency',watch:'Scan history',mdatp:'Activity sources',resources:'Resources',compare:'Compare runs',fleet:'Fleet',exclusions:'Exclusions',endpoint:'Endpoint',preferences:'Preference history',firewallrules:'Firewall rules',firewall:'Firewall logs',events:'Event review',exposure:'Exposure',remediation:'Remediation review',response:'Response history',updates:'Intelligence updates',support:'Support bundle',commands:'Command logs',service:'Service logs',registry:'Registry stores',operational:'Operational logs',diagnostics:'Diagnostics'};
   const titles={...pages,overview:'Scan performance',exclusions:'Exclusion review'};
   let current=reports.length-1, baseline=Math.max(current-1,0), view=payload.Comparison?'compare':reports[0].FleetErrors?'fleet':startPage(reports[current]);
   const main=$('main'),nav=$('nav');
@@ -355,7 +356,7 @@
       reports.length>1?select('Active report',options,current,v=>choose(+v)):el('span','',text(identity)));
     document.title=`${titles[view]} · ${text(identity)} · Defender`;
     const length=report.WatchHistory?fmt(report.WatchHistory.Summary.RecordSeconds)+' s requested':report.IoTrace&&!m.RecordDuration?'File operations':report.Mdatp?'Saved statistics':m.Kind==='Firewall'?'Firewall snapshot':report.SupportBundle? (m.BundleType==='EVTX'?'Event archive':'Support snapshot'):
-      policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':m.Kind==='Remediation'?'Saved assessments':m.Kind==='Response'?'Local response review':m.Kind==='ScanBatch'?'Saved ETL recordings':m.Kind==='ScanBreakdown'?'Native rankings':m.Kind==='DeveloperBaseline'?'Developer benchmark':m.Kind==='BuildTimings'?'Saved step timings':
+      policyLabel?'Saved policy':m.Kind==='Diagnostics'?'Endpoint snapshot':m.Kind==='Exposure'?'Exposure snapshot':m.Kind==='Remediation'?'Saved assessments':m.Kind==='Response'?'Local response review':m.Kind==='ScanBatch'?'Saved ETL recordings':m.Kind==='ScanBreakdown'?'Native rankings':m.Kind==='DeveloperBaseline'?'Developer benchmark':m.Kind==='BuildTimings'?'Saved step timings':m.Kind==='Workstation'?'Workstation evidence':
       (report.TraceStream?.Mode==='Replay'||report.TraceStream?.IsReplay===true)?
         (number(report.TraceStream.SpanMs)!=null?duration(report.TraceStream.SpanMs)+' retained span':'Replay'):
       number(m.RecordDuration)>0?fmt(m.RecordDuration,3)+' s recording':
@@ -391,7 +392,7 @@
       main.append(passive?notice('Defender is in a secondary mode. Confirm the intended primary antivirus provider.','info'):
         notice('Real-time protection was reported disabled. Check the operating mode and assigned policy.', 'bad'));
     }
-    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,preferences:showPreferences,firewallrules:showFirewallRules,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure,remediation:showRemediation,response:showResponse,recordings:showScanBatch,breakdown:showBreakdown,developer:showDeveloper,steps:showBuildTimings})[view](report,opts);
+    ({overview,impact:explorer,build:showBuildCosts,map:treemap,activity,timing:scanTiming,stream:renderScanStream,fileio:renderFileIo,watch:renderWatchHistory,mdatp:showMdatp,resources,compare,fleet,exclusions,endpoint,preferences:showPreferences,firewallrules:showFirewallRules,firewall:showFirewall,events:eventReview,updates:showSignatureHistory,commands:showCommandHistory,service:showServiceLogs,registry:showRegistry,operational:showOperationalLog,support,diagnostics,exposure,remediation:showRemediation,response:showResponse,recordings:showScanBatch,breakdown:showBreakdown,developer:showDeveloper,steps:showBuildTimings,workstation:showWorkstation})[view](report,opts);
   }
 
   /*@@INSIGHTS@@*/
@@ -413,6 +414,7 @@
   /*@@TRIALS@@*/
   /*@@DEVELOPER@@*/
   /*@@STEPS@@*/
+  /*@@WORKSTATION@@*/
   /*@@RESOURCES@@*/
   /*@@BENCHMARK@@*/
   /*@@DEVICE-ACCESS@@*/
@@ -889,7 +891,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','BuildTimings'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','BuildTimings','Workstation'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -981,6 +983,8 @@
     check(report.Endpoint,'Endpoint',['ASR','ControlledFolders','Services','Firewall','FirewallRules','FirewallLog']);
     check(report.Endpoint?.ASRReview,'Endpoint.ASRReview',['Rules','RuleExceptions','Reported']);
     check(report.Endpoint?.Readiness,'Endpoint.Readiness',['Checks']);
+    if((Object.hasOwn(report,'Workstation')||String(report.ReportMetadata.Kind).toLowerCase()==='workstation')&&
+      !validWorkstation(report))throw Error('Invalid workstation report. Check original readings, order, segments and totals.');
     if((Object.hasOwn(report,'BuildTimings')||String(report.ReportMetadata.Kind).toLowerCase()==='buildtimings')&&
       !validBuildTimings(report))throw Error('Invalid build timings. Check command order and timestamps.');
     if((Object.hasOwn(report,'DeveloperBaseline')||String(report.ReportMetadata.Kind).toLowerCase()==='developerbaseline')&&
@@ -1012,6 +1016,7 @@
         if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
            !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
         if(platformReplay(report)&&!uniquePreferenceKeys(source,true))throw Error('Invalid platform replay keys.');
+        if(report.Workstation&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid workstation keys or numbers.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');
         if(report.DeveloperBaseline&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid developer baseline keys or numbers.');
         if(report.ScanBreakdown&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid scan breakdown keys or numbers.');
@@ -1027,7 +1032,7 @@
         baseline=reports.length;
         reports.push(...added);
         const last=added.at(-1);
-        if(last.BuildTimings||reports[current].BuildTimings||last.DeveloperBaseline||reports[current].DeveloperBaseline||last.ScanBreakdown||reports[current].ScanBreakdown||last.ScanBatch||reports[current].ScanBatch||last.ResponseHistory||reports[current].ResponseHistory||last.Remediation||reports[current].Remediation||last.PreferenceHistory||reports[current].PreferenceHistory||last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        if(last.Workstation||reports[current].Workstation||last.BuildTimings||reports[current].BuildTimings||last.DeveloperBaseline||reports[current].DeveloperBaseline||last.ScanBreakdown||reports[current].ScanBreakdown||last.ScanBatch||reports[current].ScanBatch||last.ResponseHistory||reports[current].ResponseHistory||last.Remediation||reports[current].Remediation||last.PreferenceHistory||reports[current].PreferenceHistory||last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
           current=reports.length-1;
           baseline=previous.current;
           go(startPage(last));

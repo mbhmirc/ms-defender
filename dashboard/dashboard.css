@@ -369,6 +369,18 @@ details p,details li {margin:9px 0}
 .batch-select select{width:100%;max-width:100%;min-width:0}
 @media(max-width:720px){.batch-select{grid-template-columns:minmax(0,1fr);gap:10px}.batch-line{grid-template-columns:minmax(0,1fr) max-content;gap:6px}.batch-line .track{grid-row:2;grid-column:1/-1}.batch-line strong{grid-row:1;grid-column:2}}
 @media print{.batch-bars{max-height:none;overflow:visible}.batch-line{display:grid!important;break-inside:avoid}.batch-select{break-inside:avoid}}
+.station-controls,.station-tools{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;min-width:0}
+.station-controls select,.station-tools select{min-width:0;max-width:min(100%,400px);text-overflow:ellipsis}
+.station-controls+.hint{margin-top:12px}
+.station-plot{min-width:0}
+.station-chart{display:block;width:100%;height:auto;max-height:172px;margin-bottom:6px}
+.station-chart circle:hover{fill:var(--c3)}
+.station-chart text{font-size:13px;font-weight:600}
+@media(max-width:680px){
+  .station-controls select,.station-tools,.station-tools select{width:100%;max-width:100%}
+  .station-chart{min-height:84px}
+  .station-chart text{font-size:19px}
+}
 .step-picker{max-width:min(100%,390px);min-width:0;text-overflow:ellipsis}
 .step-chart{display:grid;min-width:0;gap:5px}
 .step-chart .build-bar{display:grid;grid-template-columns:26px minmax(0,35%) 1fr minmax(94px,auto);gap:10px;justify-items:stretch;align-items:center;width:100%;min-width:0;min-height:36px;border:0;text-align:left;background:transparent;color:var(--ink);box-shadow:none;padding:5px 8px}

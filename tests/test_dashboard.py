@@ -1053,6 +1053,102 @@ def insights(page, root):
     expect(summary).to_contain_text("1 skipped")
     page.get_by_role("button", name="Generated files", exact=True).click()
     expect(summary).to_contain_text("3 measured")
+    page.goto((root / "workstation.html").as_uri())
+    expect(page.get_by_role("heading", level=1)).to_have_text("Workstation")
+    station_data = (root / "workstation.json").read_text(encoding="utf-8-sig")
+    station_table = json.loads(station_data)["Workstation"]
+    station_source = page.get_by_label("Workstation source", exact=True)
+    station_window = page.get_by_label("Workstation segment", exact=True)
+    station_views = page.get_by_role("group", name="Workstation views")
+    station_readings = page.get_by_role("table", name="Workstation readings", exact=True)
+    expect(station_readings.locator("tbody tr")).to_have_count(3)
+    expect(station_readings).to_contain_text("High commit")
+    expect(page.get_by_label("Workstation metric", exact=True)).to_have_value("avail_mb")
+    expect(page.locator("main")).to_contain_text("1 missing")
+    station_readings.get_by_role("button", name="#2", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("headroom_mb")
+    expect(page.locator("dialog")).to_contain_text("Low available memory")
+    page.keyboard.press("Escape")
+    page.get_by_label("Screening result", exact=True).select_option("Flagged")
+    expect(station_readings.locator("tbody tr")).to_have_count(2)
+    station_window.select_option("2")
+    expect(station_readings).to_contain_text("Page state mismatch")
+    station_views.get_by_role("button", name="Segments", exact=True).click()
+    station_segments = page.get_by_role("table", name="Clock segments")
+    expect(station_segments.locator("tbody tr")).to_have_count(11)
+    expect(station_segments).to_contain_text("Boot changed")
+    station_segments.get_by_role("button", name="2.1", exact=True).click()
+    expect(station_source).to_have_value("2")
+    expect(station_readings).to_contain_text("No foreground probes")
+    station_views.get_by_role("button", name="Trends", exact=True).click()
+    page.get_by_label("Search counter trends", exact=True).fill("p99_ms")
+    station_trends = page.get_by_role("table", name="Counter trends", exact=True)
+    expect(station_trends.locator("tbody tr")).to_have_count(1)
+    station_trends.get_by_role("button", name="p99_ms", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Maximum")
+    expect(page.locator("dialog")).to_contain_text("28 ms")
+    page.keyboard.press("Escape")
+    station_views.get_by_role("button", name="Readings", exact=True).click()
+    def station_csv():
+        with page.expect_download() as downloaded:
+            page.get_by_role("button", name="CSV", exact=True).click()
+        with downloaded.value.path().open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.reader(stream))
+    for station_item in station_table["Sources"]:
+        index_station = station_item["Id"]
+        station_source.select_option(str(index_station))
+        if station_item["Segments"] > 1:
+            station_window.select_option("0")
+        station_export = station_csv()
+        assert len(station_export) == station_item["Records"] + 1
+        assert station_export[0][6:] == station_item["Columns"]
+        saved_station = [row for row in station_table["Readings"] if row["SourceId"] == index_station]
+        for station_raw, station_csv_row in zip(saved_station, station_export[1:]):
+            expected_values = [("'" if re.match(r"^[=+@-]", x) else "") + x for x in station_raw["Values"]]
+            assert station_csv_row[6:] == expected_values
+        if index_station == 4:
+            expect(page.locator("main")).to_contain_text("8 logical processors")
+        if index_station == 6:
+            station_views.get_by_role("button", name="Groups", exact=True).click()
+            expect(page.get_by_role("table", name="Observation groups")).to_contain_text("1148")
+            station_views.get_by_role("button", name="Readings", exact=True).click()
+    station_readings.get_by_role("button", name="#2", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("</script><img src=x>")
+    expect(page.locator("img")).to_have_count(0)
+    page.keyboard.press("Escape")
+    station_views.get_by_role("button", name="Sources", exact=True).click()
+    expect(page.get_by_role("table", name="Workstation sources").locator("tbody tr")).to_have_count(7)
+    for path_station, value in (("Readings.0.Values.26", "81"), ("Readings.1.Review", ""), ("Windows.0.LastRecord", 2),
+                                ("Groups.0.Count", 20), ("Trends.0.Mean", "9"), ("Sources.0.Segments", 2),
+                                ("Readings.16.Values.4", "00000000"), ("LogicalProcessors", 0), ("Version", 2)):
+        changed_station = json.loads(station_data)
+        member_station = changed_station["Workstation"]
+        parts_station = path_station.split(".")
+        for key in parts_station[:-1]:
+            member_station = member_station[int(key) if key.isdigit() else key]
+        key = parts_station[-1]
+        member_station[int(key) if key.isdigit() else key] = value
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json",
+                                                "buffer":json.dumps(changed_station).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid workstation")
+        expect(page.locator("#run option")).to_have_count(0)
+    for replacement_station in ('"Version":1,"Version":1,', '"Version":1e0,'):
+        broken_station = station_data.replace('"Version":1,', replacement_station)
+        assert broken_station != station_data
+        page.locator("#files").set_input_files({"name":"broken.json","mimeType":"application/json","buffer":broken_station.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid workstation")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(root / "workstation-edge.json")
+    expect(page.locator("#run option")).to_have_count(2)
+    station_source.select_option("2")
+    expect(page.locator("main")).to_contain_text("Processor count unknown")
+    page.locator("#files").set_input_files(root / "workstation-earlier.json")
+    expect(page.locator("#run option")).to_have_count(3)
+    expect(station_readings).to_contain_text("Unanswered probes")
+    station_readings.get_by_role("button", name="#1", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("33.333333")
+    page.keyboard.press("Escape")
     page.goto((root / "platform-replay.html").as_uri())
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     summary_platform = page.get_by_role("region", name="Scan timing summary")

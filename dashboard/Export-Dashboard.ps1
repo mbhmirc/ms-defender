@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -104,6 +104,12 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['Workstation'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Workstation') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { $report.Workstation=[DefenderEvidence.WorkstationStudy]::Restore($Text) }
+        catch { throw 'Invalid workstation report. Check column order, session boundaries, values and totals.' }
     }
     if ($fields['BuildTimings'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'BuildTimings') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
@@ -528,7 +534,7 @@ function ConvertTo-RedactedReport {
             Warmup=Get-ReportNumber (Get-Prop $measurement Warmup)
         }
     }
-    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or (Get-Prop $Report BuildTimings) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
+    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or (Get-Prop $Report BuildTimings) -or (Get-Prop $Report Workstation) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
         throw 'Support, endpoint-only and exposure reports contain restricted data with no redacted performance view.'
     }
     return [PSCustomObject]$view
@@ -544,7 +550,7 @@ function Test-CheckoutRestrictedEvidence($Reports) {
         if ((Get-Prop (Get-Prop $report ReportMetadata) PrivateOutput) -or (Test-PlatformReplaySource $report) -or
             (Get-Prop $report PreferenceHistory) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or
             (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or
-            (Get-Prop $report BuildTimings)) { return $true }
+            (Get-Prop $report BuildTimings) -or (Get-Prop $report Workstation)) { return $true }
     }
     return $false
 }
@@ -568,7 +574,7 @@ function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
 # assembled modules or interpret output from one component as another marker.
 function Join-DefenderDashboardScript([string]$Template) {
     $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $null=$expected.Add($part.ToUpperInvariant())
     }
     $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')
@@ -623,7 +629,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','DeveloperBaseline','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','DeveloperBaseline','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
