@@ -1438,6 +1438,30 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":complete_batch.replace(previous, modified).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid")
         page.reload()
+    mapped_batch = (root / "scan-batch-mapped.json").read_text(encoding="utf-8-sig")
+    for previous, modified in [
+        ('"Key":"\\\\Device\\\\HarddiskVolume2\\\\src\\\\alpha.cs"','"Key":"C:\\\\other\\\\beta.dll"'),
+        ('"Key":"\\\\Device\\\\HarddiskVolume2\\\\src\\\\alpha.cs"','"Key":"\\\\Device\\\\HarddiskVolume2\\\\src\\\\beta.cs"'),
+        ('"Drive":"D:"','"Drive":"F:"'),
+        ('"Device":"\\\\Device\\\\HarddiskVolume2"','"Device":"\\\\Device\\\\HarddiskVolume20"'),
+        ('"Device":"\\\\Device\\\\HarddiskVolume2"','"Device":"\\\\Device\\\\FakeMup"'),
+        ('"Mapped":3','"Mapped":2'),
+        ('"LocalDrives":true','"LocalDrives":false'),
+        ('"Volumes":','"volumes":'),
+    ]:
+        assert previous in mapped_batch
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":mapped_batch.replace(previous, modified).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    page.locator("#files").set_input_files(root / "scan-batch-mapped.json")
+    expect(page.get_by_label("Active report", exact=True)).to_be_visible()
+    batch_tabs.get_by_role("button", name="Volumes", exact=True).click()
+    translations = page.get_by_role("table", name="Recorded drive mappings", exact=True)
+    expect(translations.locator("tbody tr")).to_have_count(1)
+    expect(translations).to_contain_text("\\Device\\HarddiskVolume2")
+    expect(translations).to_contain_text("D:")
+    expect(translations).to_contain_text("3")
+    page.reload()
     alternate = json.loads(raw_batch)
     alternate["ScanBatch"]["Recordings"][2]["Sha256"] = "F" * 64
     for row in alternate["ScanBatch"]["Rankings"]:

@@ -13,16 +13,40 @@
       const times=['SpanTicks','BusyTicks','OverlapTicks','P50Ticks','P95Ticks','FirstFileTime','LastFileTime'];
       const b=report.ScanBatch;
       check(report.ReportMetadata.Kind==='ScanBatch'&&report.ReportMetadata.SchemaVersion===3&&!report.ReportMetadata.Redacted);
-      schema(b,['LocalDrives','Top','Recordings','Groups','Rankings']);
+      schema(b,['LocalDrives','Top','Recordings','Groups','Rankings',...(Object.hasOwn(b,'Volumes')?['Volumes']:[])]);
       check(typeof b.LocalDrives==='boolean'&&count(b.Top,100)&&b.Top>0&&
         Array.isArray(b.Recordings)&&b.Recordings.length>0&&b.Recordings.length<=128&&
         Array.isArray(b.Rankings)&&b.Rankings.length<=76800&&Array.isArray(b.Groups)&&b.Groups.length<=768);
+      const drives=new Map(),devices=new Map(),remaining=b.Recordings.map(()=>new Map());
+      const volumes=Object.hasOwn(b,'Volumes')?b.Volumes:[];
+      check(Array.isArray(volumes)&&volumes.length<=3328);
+      let prior=0,lastDrive='';
+      for(const row of volumes){
+        schema(row,['InputIndex','Device','Drive','Count']);
+        const {InputIndex:i,Drive:d,Device:vol}=row;
+        check(b.LocalDrives&&count(i,b.Recordings.length)&&i>0&&(i>prior||i===prior&&lastDrive<d)&&
+          typeof vol==='string'&&/^\\Device\\HarddiskVolume[0-9]{1,10}$/.test(vol)&&
+          typeof d==='string'&&/^[A-Z]:$/.test(d)&&count(row.Count,b.Recordings[i-1].Pairs)&&row.Count>0&&
+          (!drives.has(vol)||drives.get(vol)===d)&&(!devices.has(d)||devices.get(d)===vol));
+        drives.set(vol,d);devices.set(d,vol);remaining[i-1].set(d,row.Count);
+        prior=i;lastDrive=d;
+      }
+      const translate=row=>{
+        const m=/^\\Device\\HarddiskVolume([0-9]{1,10})(?=\\)/i.exec(row.Key);
+        const drive=m&&drives.get('\\Device\\HarddiskVolume'+m[1]);
+        if(!drive)return row.Key;
+        const left=remaining[row.InputIndex-1],n=left.get(drive)-row.Count;
+        check(n>=0);
+        left.set(drive,n);
+        return drive+row.Key.slice(m[0].length);
+      };
+      const outstanding=index=>Array.from(remaining[index].values()).reduce((a,r)=>a+r,0);
       const project=(from,to)=>{
         const present=new Map();
         let missing=from.Missing,unlabelled=ticks(from.MissingTicks);
         for(const row of from.rows){
           const k=row.Key,slash=Math.max(k.lastIndexOf('/'),k.lastIndexOf('\\')),dot=k.lastIndexOf('.');
-          const key=to.Dimension==='Process'?k.slice(slash+1):
+          const key=to.Dimension==='File'?translate(row):to.Dimension==='Process'?k.slice(slash+1):
             to.Dimension==='Folder'?slash<0?'':k.slice(0,slash+(slash===0||slash===2&&k[1]===':'?1:0)):
               dot<=slash||dot===k.length-1?'':k.slice(dot);
           if(!key){missing+=row.Count;unlabelled+=ticks(row.Ticks);continue;}
@@ -58,6 +82,7 @@
           !/[\\\/:\u0000-\u001f\u007f-\u009f]/.test(f.FileName)&&/\.etl$/i.test(f.FileName)&&
           typeof f.Sha256==='string'&&/^[A-F0-9]{64}$/.test(f.Sha256)&&count(f.Bytes,2147483648)&&f.Bytes>0&&
           count(f.Pairs)&&count(f.Mapped,f.Pairs)&&(b.LocalDrives||!f.Mapped)&&batchCounters.every(k=>count(f[k],4294967295)));
+        check(outstanding(index)===f.Mapped);
         const n=f.Pairs,ms=f.Starts-n-f.DroppedStarts-f.Pending-f.ExpiredStarts-f.DuplicateStarts-f.AmbiguousStops-f.IdConflicts-f.InvalidTimes;
         const me=f.MissingActivity-ms,bad=f.Stops-n-f.OrphanStops-f.AmbiguousStops-f.IdConflicts-me;
         check(f.Pending<=32768&&f.Starts+f.Stops+f.InvalidSchema<=f.Records&&f.AmbiguousStops<=f.DuplicateStarts&&
@@ -122,6 +147,10 @@
         check(x.Keys>=y.Keys&&x.Missing===y.Missing&&x.MissingTicks===y.MissingTicks&&f.Mapped<=n-y.Missing);
         if(!f.Mapped)check(x.Keys===y.Keys&&x.OtherCount===y.OtherCount&&x.OtherTicks===y.OtherTicks&&
           x.rows.every((r,i)=>['Key','Ordinal','Count','Ticks','MaxTicks'].every(k=>r[k]===y.rows[i][k])));
+        if(volumes.length){
+          project(x,y);
+          check(outstanding(index)<=x.OtherCount);
+        }
         project(dims.Executable,dims.Process);
         project(y,dims.Folder);
         project(y,dims.Extension);
@@ -166,6 +195,7 @@
     const fileFilter=['Source recording',x=>named(file(x.InputIndex))];
     const keys=batchDimensions.map(k=>[k,k]);
     const sections=['Recordings','Rankings','Compare','Coverage'];
+    if(b.Volumes?.length)sections.push('Volumes');
     main.append(el('div','metrics',
       kpi('Recordings',fmt(list.length),fmt(hashes.size)+(hashes.size===1?' distinct hash':' distinct hashes'),'recordings'),
       kpi('With matched scans',fmt(valid.length),fmt(read.length-valid.length)+' without pairs','activity'),
@@ -248,6 +278,13 @@
         filters:[['Coverage dimension',x=>x.Dimension],fileFilter]});
       target.replaceChildren(currentGrid);
     }
+    function volumes() {
+      currentGrid=grid('Recorded drive mappings',b.Volumes,[identify(),source(),col('Volume','Device'),
+        col('Drive','Drive'),numCol('Mapped requests','Count')],{
+        sub:'These local drive letters were applied during replay. Only volumes with mapped requests appear here.',
+        filters:[['Mapped drive',x=>x.Drive],fileFilter]});
+      target.replaceChildren(currentGrid);
+    }
     function compare() {
       const choices=list.map(x=>[x.InputIndex,named(x)]);
       const inputs=el('div','batch-select');
@@ -300,6 +337,7 @@
       if(next==='Recordings')recordings();
       else if(next==='Rankings')rankings();
       else if(next==='Compare')compare();
+      else if(next==='Volumes')volumes();
       else coverage();
     }
     change('Recordings');

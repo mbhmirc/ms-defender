@@ -21,11 +21,17 @@ namespace DefenderEvidence
         public int InputIndex,Rank,Ordinal,Count;
         public string Dimension,Key,Ticks,MaxTicks;
     }
+    public sealed class BatchVolume
+    {
+        public int InputIndex,Count;
+        public string Device,Drive;
+    }
     public sealed class BatchSource
     {
         public BatchRecording Recording;
         public BatchBreakdown[] Groups;
         public BatchRank[] Rankings;
+        public BatchVolume[] Volumes;
     }
 
     public sealed class ScanBatchCollector
@@ -48,6 +54,7 @@ namespace DefenderEvidence
         }
         readonly Group[] groups=new Group[Dimensions.Length];
         readonly Dictionary<string,string> drives;
+        readonly Dictionary<string,BatchVolume> used=new Dictionary<string,BatchVolume>(StringComparer.Ordinal);
         readonly List<long> starts=new List<long>(),ends=new List<long>(),durations=new List<long>();
         int keys,characters,mapped;
         long ticks;
@@ -100,14 +107,30 @@ namespace DefenderEvidence
             int dot=key.LastIndexOf('.');
             return dot<=slash || dot+1==key.Length?null:key.Substring(dot);
         }
+        internal static string VolumePrefix(string file)
+        {
+            const string prefix=@"\Device\HarddiskVolume";
+            if (!file.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)) return null;
+            int slash=file.IndexOf('\\',prefix.Length);
+            if (slash<=prefix.Length || slash>prefix.Length+10) return null;
+            for (int i=0;i<slash;i++)
+                if (file[i]>127 || (i>=prefix.Length && (file[i]<'0' || file[i]>'9'))) return null;
+            return prefix+file.Substring(prefix.Length,slash-prefix.Length);
+        }
         string Display(string file)
         {
-            if (drives.Count==0 || !file.StartsWith(@"\Device\",StringComparison.OrdinalIgnoreCase)) return file;
-            int slash=file.IndexOf('\\',8);
-            string drive;
-            if (slash<=8 || !drives.TryGetValue(file.Substring(0,slash),out drive)) return file;
+            if (drives.Count==0) return file;
+            string volume=VolumePrefix(file),drive;
+            if (volume==null || !drives.TryGetValue(volume,out drive)) return file;
+            BatchVolume item;
+            if (!used.TryGetValue(volume,out item))
+            {
+                item=new BatchVolume {Device=volume,Drive=drive};
+                used.Add(volume,item);
+            }
+            item.Count++;
             mapped++;
-            return drive+file.Substring(slash);
+            return drive+file.Substring(volume.Length);
         }
 
         void Observe(Group g,string key,long duration)
@@ -217,7 +240,10 @@ namespace DefenderEvidence
                     Keys=list.Count,Missing=g.Empty,MissingTicks=Number(g.EmptyTicks),
                     OtherCount=otherCount,OtherTicks=Number(otherTicks)});
             }
-            return new BatchSource {Recording=record,Groups=coverage.ToArray(),Rankings=details.ToArray()};
+            var volumes=new List<BatchVolume>(used.Values);
+            volumes.Sort(delegate(BatchVolume a,BatchVolume b){return String.CompareOrdinal(a.Drive,b.Drive);});
+            foreach (var item in volumes) item.InputIndex=record.InputIndex;
+            return new BatchSource {Recording=record,Groups=coverage.ToArray(),Rankings=details.ToArray(),Volumes=volumes.ToArray()};
         }
     }
 }

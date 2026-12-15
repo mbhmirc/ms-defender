@@ -177,6 +177,28 @@ Refuse-Batch $text.Replace('"Key":"worker.exe"','"Key":"unrelated.exe"') 'wrong 
 Refuse-Batch $text.Replace('"Key":"D:\\src"','"Key":"D:\\other"') 'wrong parent folder'
 Refuse-Batch $text.Replace('"Key":".cs"','"Key":".html"') 'wrong extension'
 [IO.File]::WriteAllText((Join-Path $OutputRoot 'scan-batch-all.json'),$text)
+$mapped=New-BatchPairs 'mapped.etl' 1 $true 20
+$all.ScanBatch=[pscustomobject]@{
+    Top=20;LocalDrives=$true;Recordings=@($mapped.Recording);Groups=$mapped.Groups;Rankings=$mapped.Rankings
+    Volumes=@([pscustomobject]@{InputIndex=1;Device='\Device\HarddiskVolume2';Drive='D:';Count=3})
+}
+$text=ConvertTo-Json -InputObject $all -Depth 15 -Compress
+$complete=[DefenderEvidence.ScanBatchReport]::Validate($text)
+Confirm-Batch ($complete.Volumes.Count -eq 1 -and $complete.Volumes[0].Count -eq 3) 'complete drive translation evidence'
+Confirm-Batch ($mapped.Volumes.Count -eq 1 -and $mapped.Volumes[0].Device -ceq '\Device\HarddiskVolume2' -and
+    $mapped.Volumes[0].Drive -ceq 'D:' -and $mapped.Volumes[0].Count -eq 3) 'retain only active drive counts'
+Refuse-Batch $text.Replace('"Key":"\\Device\\HarddiskVolume2\\src\\alpha.cs"','"Key":"C:\\other\\beta.dll"') 'impossible mapping from a DOS drive'
+Refuse-Batch $text.Replace('"Key":"\\Device\\HarddiskVolume2\\src\\alpha.cs"','"Key":"\\Device\\HarddiskVolume2\\src\\beta.cs"') 'changed mapped suffix'
+Refuse-Batch $text.Replace('"Drive":"D:"','"Drive":"F:"') 'wrong mapped drive'
+Refuse-Batch $text.Replace('"Device":"\\Device\\HarddiskVolume2"','"Device":"\\Device\\HarddiskVolume20"') 'wrong mapped volume'
+Refuse-Batch $text.Replace('"Device":"\\Device\\HarddiskVolume2"','"Device":"\\Device\\FakeMup"') 'ineligible volume'
+Refuse-Batch $text.Replace('"Mapped":3','"Mapped":2') 'wrong mapped requests'
+Refuse-Batch $text.Replace('"LocalDrives":true','"LocalDrives":false') 'mapping without permission'
+Refuse-Batch $text.Replace('"Volumes":','"volumes":') 'volume alias'
+$mappedFile=Join-Path $OutputRoot 'scan-batch-mapped.json'
+[IO.File]::WriteAllText($mappedFile,$text)
+$mappedBook=Export-MsDefenderWorkbook -ReportPath $mappedFile -OutputPath (Join-Path $dir 'mapped.xlsx')
+Confirm-Batch ($mappedBook.Length -gt 0) 'open mapped volume workbook'
 $text=$keptText
 Refuse-Batch $text.Replace('"Rank":1','"Rank":2') 'rank gaps'
 Refuse-Batch $text.Replace('"Mapped":0','"Mapped":1') 'unexpected drive mappings'

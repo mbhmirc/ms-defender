@@ -90,6 +90,7 @@ function Export-MsDefenderScanBatch {
     $recordings=[Collections.Generic.List[object]]::new()
     $groups=[Collections.Generic.List[object]]::new()
     $rankings=[Collections.Generic.List[object]]::new()
+    $volumes=[Collections.Generic.List[object]]::new()
     $index=0
     $chars=0L
     foreach ($pathItem in $paths) {
@@ -115,6 +116,7 @@ function Export-MsDefenderScanBatch {
                 continue
             }
             $recordings.Add($item.Recording)
+            foreach ($volume in $item.Volumes) { $volumes.Add($volume) }
             foreach ($group in $item.Groups) { $groups.Add($group) }
             foreach ($entry in $item.Rankings) {
                 $chars+=$entry.Key.Length
@@ -125,7 +127,7 @@ function Export-MsDefenderScanBatch {
     }
     $batch=[DefenderEvidence.ScanBatchReport]@{
         Top=$Top;LocalDrives=$UseLocalVolumes.IsPresent;Recordings=$recordings.ToArray()
-        Groups=$groups.ToArray();Rankings=$rankings.ToArray()
+        Groups=$groups.ToArray();Rankings=$rankings.ToArray();Volumes=$volumes.ToArray()
     }
     $batch.CheckEvidence()
     $report=[pscustomobject]@{

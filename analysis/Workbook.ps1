@@ -84,6 +84,7 @@ function Write-DefenderWorkbookData {
         ASR=@('RuleId','Action','Rule','Index')
         ScanBatchScope=@('Top','LocalDrives')
         ScanRecordings=@('InputIndex','FileName','State','Sha256','Bytes','Records','Pairs','Ticks','Mapped','FirstFileTime','LastFileTime','SpanTicks','BusyTicks','OverlapTicks','Peak','P50Ticks','P95Ticks','LostEvents','LostBuffers','Starts','Stops','MissingActivity','OrphanStops','IdConflicts','InvalidTimes','DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending')
+        ScanVolumes=@('InputIndex','Device','Drive','Count')
         ScanGroupCoverage=@('InputIndex','Dimension','Keys','Missing','MissingTicks','OtherCount','OtherTicks')
         ScanRanking=@('InputIndex','Dimension','Rank','Key','Count','Ticks','MaxTicks','Ordinal')
         ResponseSources=@('StartedUtc','FinishedUtc','Limit','Detections','Threats','Events','SkippedEvents','SkippedDetections','SkippedThreats')
@@ -264,6 +265,7 @@ function Write-DefenderWorkbookData {
         ASR='Endpoint.ASR'
         ScanBatchScope='ScanBatch'
         ScanRecordings='ScanBatch.Recordings'
+        ScanVolumes='ScanBatch.Volumes'
         ScanGroupCoverage='ScanBatch.Groups'
         ScanRanking='ScanBatch.Rankings'
         ResponseSources='ResponseHistory.Coverage'

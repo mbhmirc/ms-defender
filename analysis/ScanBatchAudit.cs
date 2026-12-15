@@ -27,11 +27,12 @@ namespace DefenderEvidence
                         case "Top": result.Top=(int)((JsonNumber)ReadValue(2)).Unsigned(100);break;
                         case "Recordings": result.Recordings=ReviewList<BatchRecording>(128);break;
                         case "Groups": result.Groups=ReviewList<BatchBreakdown>(768);break;
+                        case "Volumes": result.Volumes=ReviewList<BatchVolume>(3328);break;
                         case "Rankings": result.Rankings=ReviewList<BatchRank>(76800);break;
                         default: throw Invalid();
                     }
                 } while (More('}'));
-                if (seen.Count!=5) throw Invalid();
+                if (seen.Count!=(seen.Contains("Volumes")?6:5)) throw Invalid();
             } while (More('}'));
             Space();
             if (Peek()!=-1 || result.Top<1 || !ReviewMeta(Header.Map("ReportMetadata"),"ScanBatch")) throw Invalid();
@@ -46,6 +47,7 @@ namespace DefenderEvidence
         public BatchRecording[] Recordings;
         public BatchBreakdown[] Groups;
         public BatchRank[] Rankings;
+        public BatchVolume[] Volumes=new BatchVolume[0];
         const long Day=TimeSpan.TicksPerDay;
 
         static void Check(bool ok)
@@ -88,6 +90,64 @@ namespace DefenderEvidence
                 missingStarts>=0 && missingStops>=0 && badStops>=0 && badStops<=r.InvalidTimes);
         }
 
+        sealed class VolumeMap
+        {
+            readonly Dictionary<string,string> drives=new Dictionary<string,string>(StringComparer.Ordinal);
+            readonly Dictionary<string,int>[] counts;
+            internal VolumeMap(ScanBatchReport batch)
+            {
+                counts=new Dictionary<string,int>[batch.Recordings.Length];
+                var devices=new Dictionary<string,string>(StringComparer.Ordinal);
+                int prior=0;
+                string last=null;
+                foreach (var item in batch.Volumes)
+                {
+                    int input=item.InputIndex;
+                    Check(batch.LocalDrives && input>=1 && input<=counts.Length &&
+                        (input>prior || (input==prior && String.CompareOrdinal(last,item.Drive)<0)) &&
+                        !String.IsNullOrEmpty(item.Device) && ScanBatchCollector.VolumePrefix(item.Device+@"\")==item.Device &&
+                        item.Drive!=null && item.Drive.Length==2 && item.Drive[1]==':' && item.Drive[0]>='A' && item.Drive[0]<='Z' &&
+                        item.Count>0 && item.Count<=batch.Recordings[input-1].Pairs);
+                    string value;
+                    Check((!drives.TryGetValue(item.Device,out value) || value==item.Drive) &&
+                        (!devices.TryGetValue(item.Drive,out value) || value==item.Device));
+                    drives[item.Device]=item.Drive;
+                    devices[item.Drive]=item.Device;
+                    if (input!=prior) counts[input-1]=new Dictionary<string,int>(StringComparer.Ordinal);
+                    counts[input-1].Add(item.Drive,item.Count);
+                    prior=input;
+                    last=item.Drive;
+                }
+                for (int i=0;i<counts.Length;i++)
+                {
+                    int mapped=0;
+                    if (counts[i]!=null) foreach (int n in counts[i].Values) mapped+=n;
+                    Check(mapped==batch.Recordings[i].Mapped);
+                }
+            }
+
+            internal string Translate(string key,int input,int rows)
+            {
+                if (drives.Count==0) return key;
+                string device=ScanBatchCollector.VolumePrefix(key),drive;
+                if (device==null || !drives.TryGetValue(device,out drive)) return key;
+                var remaining=counts[input-1];
+                int n;
+                Check(remaining!=null && remaining.ContainsKey(drive));
+                n=remaining[drive]-rows;
+                Check(n>=0);
+                remaining[drive]=n;
+                return drive+key.Substring(device.Length);
+            }
+
+            internal void CheckRemainder(int input,int other)
+            {
+                var remaining=counts[input-1];
+                if (remaining!=null) foreach (int n in remaining.Values) other-=n;
+                Check(other>=0);
+            }
+        }
+
         // Derive what each retained source label fixes about its coarser
         // group. Unknown source labels may add observations, never erase them.
         sealed class Contribution
@@ -102,7 +162,7 @@ namespace DefenderEvidence
                 First=First==0?item.Ordinal:Math.Min(First,item.Ordinal);
             }
         }
-        void Project(int source,int target,int[] offsets,int first)
+        void Project(int source,int target,int[] offsets,int first,VolumeMap map=null)
         {
             var a=Groups[first+source];
             var b=Groups[first+target];
@@ -112,7 +172,8 @@ namespace DefenderEvidence
             for (int j=0;j<Math.Min(a.Keys,Top);j++)
             {
                 var item=Rankings[offsets[source]+j];
-                string key=ScanBatchCollector.Derived(item.Key,b.Dimension);
+                string key=map==null?ScanBatchCollector.Derived(item.Key,b.Dimension):
+                    map.Translate(item.Key,item.InputIndex,item.Count);
                 if (String.IsNullOrEmpty(key))
                 {
                     empty+=item.Count;emptyTime+=Ticks(item.Ticks);
@@ -122,6 +183,7 @@ namespace DefenderEvidence
                 if (!known.TryGetValue(key,out v)) { v=new Contribution();known.Add(key,v); }
                 v.Add(item);
             }
+            if (map!=null) map.CheckRemainder(a.InputIndex,a.OtherCount);
             int unseen=a.Keys-Math.Min(a.Keys,Top);
             Check(known.Count<=b.Keys && b.Keys<=known.Count+unseen && b.Missing>=empty && Ticks(b.MissingTicks)>=emptyTime &&
                 Ticks(b.MissingTicks)-emptyTime<=(b.Missing-empty)*Day);
@@ -222,6 +284,7 @@ namespace DefenderEvidence
         public void CheckEvidence()
         {
             Check(Recordings.Length>=1 && Recordings.Length<=128 && Top>=1 && Top<=100);
+            var volumes=new VolumeMap(this);
             int input=0,group=0,rank=0;
             foreach (var f in Recordings)
             {
@@ -271,6 +334,7 @@ namespace DefenderEvidence
                     group++;
                 }
                 Project(1,0,offsets,firstGroup);
+                if (Volumes.Length!=0) Project(2,3,offsets,firstGroup,volumes);
                 Project(3,4,offsets,firstGroup);
                 Project(3,5,offsets,firstGroup);
             }
