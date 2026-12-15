@@ -438,6 +438,29 @@ The Windows comparison used 16 pairs after warm-up. Every pair matched the five 
 
 For a separate stress test of extension matching, each of 160 synthetic scans had two comments. Some scans were skipped or had unknown status. Without nested attribution, the earlier implementation parsed each comment again for every extension. The new index parses comments once. Two warm-up pairs preceded ten measured pairs in alternating order in one PowerShell process. All 1,600 rows agreed on every pre-existing field, including the folder evidence. Median processing time fell from 3,797.01 ms to 109.04 ms. This result applies to that fallback step alone.
 
+### Repeated queries with the signed platform reader
+
+The [local replay command](field-guide.md#replay-and-verify-a-recording) can use either the PowerShell cmdlet or the installed signed Microsoft reader. This comparison measured the import and both output files in a loaded module at revision `be80150`. Each setting used one initial pair and 12 further pairs on the same saved Windows 11 recording. The order alternated. The input digest stayed fixed. The two readers share a Microsoft component, so agreement is a check of the projections and calculations. It cannot establish independent detection accuracy.
+
+| Shell | Rows in replay | First cmdlet call, ms | First platform call, ms | Cmdlet median after warm-up, ms | Platform median after warm-up, ms | Median paired saving, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PowerShell 7.7 | 20 | 1,615.47 | 2,873.65 | 825.51 | 646.51 | 180.20 |
+| PowerShell 7.7 | 1,819 | 5,469.16 | 4,377.65 | 2,067.36 | 954.23 | 1,117.94 |
+| Windows PowerShell 5.1 | 20 | 2,628.01 | 2,239.60 | 985.45 | 669.99 | 319.61 |
+| Windows PowerShell 5.1 | 1,819 | 10,536.48 | 2,943.07 | 8,487.67 | 1,378.12 | 7,100.28 |
+
+The 20-row case used `-TopN 20 -Nested 3 -ScanLimit 20`. The wider case used `-TopN 100 -Nested 10 -ScanLimit 50000`. The signed reader finished sooner in all 48 warm pairs. The first small query on PowerShell 7.7 took longer with the signed reader. This is a result for repeated queries on one machine. Neither execution time nor capture overhead generalises to all workloads.
+
+Across five saved recordings and 14 query configurations on each of four PowerShell versions, checks covered 1,981 ranking rows, 641 ranked contexts, 272 extension groups and 9,150 requests per version. Of those requests, 8,680 included a caller ID. The remaining requests included 22 with only a target ID and 448 with neither ID. The dashboard preserves those roles and leaves an unknown caller unassigned.
+
+### Reproducing saved generator evidence
+
+Four Windows 11 captures included mixed, native and PowerShell loads plus a separate mixed workload with a requested custom scan. The deeper replay retained 7,190 requests. Of those, 5,539 met the generated-file, measured-state and timing criteria. A separate count of 381 matches came from the initial rankings. They overlap the deeper results. The sum of distinct files per run was 3,449. The four reports attributed 3,062 matches to the path of that run's helper.
+
+The [saved-run verifier](windows-validation.md#recheck-the-recorded-observations) compares the original audit, inventory, recording hash, replay and investigation. On the four runs it checked 1,180,724 JSON fields. Filtering a report in offline Chrome preserved every source rank across 12,729 full and filtered observations per PowerShell version. An independent workbook reader checked 1,737,925 data positions on 172 sheets per version, including 1,476,603 stored cells and expected blanks. Those were exports of the same four recordings. They represent four workloads, regardless of how many times the reader or dashboard was exercised.
+
+The original 77-file workload run used an earlier saved EICAR pair. A separate 10-file run recorded a fresh pair. All four shells rejected 12 altered copies of the event-only evidence, including a substituted response, a one-tick timing change and a contradictory protection summary. Each altered copy had a newly calculated manifest. An intact manifest identifies file contents, while the separate replay checks whether the observations agree.
+
 ### Direct DefenderLens comparison
 
 The test isolated the two report calls and JSON conversion from the pinned [DefenderLens collector](https://github.com/Cyb5r4Gene/DefenderLens/blob/1288e53d3c07822a6f1d5ede09c276b6171300d4/DefenderLens-Collector.ps1). They ran against a saved Windows ETL with synthetic session labels. No third-party live recording or setup code ran. A separate offline browser check used the [viewer's normalization, naming, duration and relative-cost functions](https://github.com/Cyb5r4Gene/DefenderLens/blob/1288e53d3c07822a6f1d5ede09c276b6171300d4/DefenderLens.html) from the same commit.

@@ -13,11 +13,13 @@ Use the original audit JSON and its ETL from the same recording. The example cre
 ```powershell
 Import-Module .\MSDefender\MSDefender.psd1 -Force
 $local = Join-Path $env:LOCALAPPDATA ('Defender2\review-' + [guid]::NewGuid().ToString('N'))
-$deep = Import-MsDefenderRecording -Path .\capture.etl -TopN 100 -ScanLimit 50000 -OutputPath $local
+$deep = Import-MsDefenderRecording -Path .\capture.etl -TopN 100 -ScanLimit 50000 -OutputPath $local -LocalOnly
 $review = Join-MsDefenderTrace -AuditPath .\audit.json -ReplayPath $deep.JsonReport -OutputPath $local
 Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath (Join-Path $local 'review.xlsx')
 Invoke-Item -LiteralPath $review.HtmlReport
 ```
+
+Use [standalone replay](docs/field-guide.md#replay-and-verify-a-recording) for a fresh shell. Add `-PlatformReader` for repeated or wide Windows queries. To recheck a joined report in memory, run `Test-MsDefenderTrace` with the original audit, replay and optionally the ETL. Add `-RequireInventory` to verify generator matches against the private path list. For full Windows test runs, [recheck the saved evidence](docs/windows-validation.md#recheck-the-recorded-observations) from the run directory and its manifest digest.
 
 - **Scan timing** separates summed durations from elapsed time covered by one or more scans. Overlapping scans can make the sum exceed the duration of a recording. Check coverage, skipped rows, P95 and peak concurrency before interpreting a ranking.
 - **[File I/O latency](docs/field-guide.md#check-file-operation-latency)** records file activity in a selected Windows folder, shows when scans overlap those operations, measures a local reference, checks AvProfiler v1 captures and compares operations by process, folder, extension, file or operation. It keeps storage latency separate from scan time.

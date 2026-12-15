@@ -138,6 +138,42 @@ The reader handles English phase labels, four-part version numbers and UTC marke
 
 By default, the history and its compatibility summary omit command arguments, process strings and package directories. `-IncludeLogContext` explicitly includes selected private lines from signature logs, including raw commands, process identifiers and update locations. Use it only with trusted local storage. This also applies to the HTML, JSON, CSV and workbook. The context limit is 20,000 lines, 4,096 characters per line and 8,388,608 characters in total. Other support evidence can contain sensitive fields even with this option off.
 
+### Replay and verify a recording
+
+Use a private working folder on Windows. The standalone command loads the recording and report code without importing the rest of the module. It never starts a capture or opens a browser.
+
+```powershell
+$store = Join-Path $env:LOCALAPPDATA 'Defender2\evidence'
+$etl = Join-Path $store 'build.etl'
+$audit = Join-Path $store 'audit.json'
+$deep = .\defender-replay.ps1 -Path $etl -OutputPath $out -TopN 100 -Nested 10 -ScanLimit 50000 -PlatformReader
+$linked = Join-MsDefenderTrace -AuditPath $audit -ReplayPath $deep.JsonReport -OutputPath $out
+$verify = @{
+    ReportPath = $linked.JsonReport
+    AuditPath = $audit
+    ReplayPath = $deep.JsonReport
+    RecordingPath = $etl
+}
+Test-MsDefenderTrace @verify
+```
+
+| Choice | What it does |
+| --- | --- |
+| Default reader | Uses `Get-MpPerformanceReport`. A good starting point for a single small report. |
+| `-PlatformReader` | Uses the signed reader installed with Windows Defender. Reads the summary and rankings in one query. Checks the reader version, reader digest and recording digest. First use includes compilation. Useful for repeated or wide queries. Requires a local ETL up to 2 GiB. |
+| `-LocalOnly` on `Import-MsDefenderRecording` | Checks local inputs and keeps outputs outside this checkout and known OneDrive roots on Windows. The standalone command and `-PlatformReader` already apply these checks. |
+| `-TopN`, `-Nested` and `-ScanLimit` | Choose the size of the ranking, examples under a group and the separate scan list. The scan limit defaults to `TopN` and can reach 100,000. Lower it if a report exceeds 64 MiB. |
+| `-SourceHost` and `-RecordingSeconds` | Supply the original host and requested duration if available. The comparison still checks the recording clock, and a supplied host name cannot authenticate the file. |
+
+**Read the timing first.** A scan starts inside a window when its exact offset reaches the start and is strictly earlier than the end. The trace can begin between milliseconds. A filtered table preserves the original ranks. A scan on the timeline can appear in the initial audit and the deeper replay, so keep those counts separate. A target process ID identifies the scanned process. A missing caller ID remains unknown, even when the target ID is available.
+
+**Check the link.** The verifier reads only the inputs you specify. It rebuilds the digest-linked investigation in memory and checks field names, values, array order and timing. It accepts a different floating-point spelling only if the saved spelling occurs at the corresponding field or replay rank in the original input and both values have the same finite representation. `SourceNumbers` counts those cases. A different exporter may calculate a different result. Keep the original module version with the evidence.
+
+- Add `-RequireInventory` for a generator run. The original audit includes digests of the generated paths. An investigation omits that list. Reopening an investigation can check the visible matches, totals and repeated paths. Rebuilding with the original audit can also check membership of other paths against the list.
+- `RecordingChecked` means the named ETL matched the linked SHA-256. The verifier hashes it without decoding it. Run the reader again for an independent interpretation.
+- `DigestPinned` means you supplied `-ExpectedSha256` for the investigation. Retain the digest in a separate trusted location when you create the report. Source agreement alone cannot establish authorship.
+- A legacy join based on matching ranks has no recording digest in the original audit. It cannot pass this verification. Keep the original audit, replay, investigation and ETL together for future checks.
+
 ### Check a saved performance export
 
 Use [Get-MpPerformanceReport](https://learn.microsoft.com/en-us/defender-endpoint/tune-performance-defender-antivirus) on Windows for the original ETL. Keep the raw ticks and full FILETIME values. An ETL replay and a saved report can have different row limits. Compare like-sized samples and check the coverage label before comparing percentages or percentiles.

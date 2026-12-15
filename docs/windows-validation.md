@@ -32,6 +32,22 @@ Keep the manifest digest from the console separately. Check a copied run with th
 
 Omit `-ExpectedSha256` for a consistency check against the adjacent manifest only. Someone able to change both the manifest and the files could make them consistent. Hashes alone cannot establish authorship.
 
+### Recheck the recorded observations
+
+On Windows, recheck both the file list and the observations using only the archived run. This command works with a complete workload run or an events-only run. It reads no current Defender settings or live event channels. It starts no load, scan or detection test.
+
+```powershell
+$proof = .\tests\Test-ValidationDirectory.ps1 -Path $run.Directory -ExpectedSha256 $run.ManifestSha256 -RecheckEvidence
+$proof.Evidence.Captures | Format-Table Run, Mode, Generated, Children, Ranked, Replayed, Distinct, HelperScans, ScanElapsedMs
+$proof.Evidence | Select-Object SavedStatus, OrdinaryEvents, CustomScans, SavedResponseSource, EicarWithinRun, EicarActionId, EicarElapsedMs
+```
+
+The verifier checks the manifest at both ends of the run. It [rebuilds each investigation](field-guide.md#replay-and-verify-a-recording) with the original path inventory, compares the ETL digest and reconciles the capture summary. Each recording and event archive must belong to one run or control. The archived control must contain a completed 1000/1001 scan for the full generated project path, the same computer and the workload interval. Its elapsed time comes from the two event timestamps. The separate ordinary event sample must contain no threat detection. When an EICAR pair is present, the verifier checks its original Operational channel, identities, action and precise elapsed time.
+
+A run marked `Fresh test` must contain both EICAR timestamps within its own interval. A `Saved replay` can describe an earlier event. `EicarWithinRun` reports that timing check independently of the recorded source label. Timestamps alone cannot prove who initiated a test.
+
+`SavedStatus` reflects the original protection summary. The verifier checks the summary for consistency, including event counts. It cannot reconstruct earlier preferences or report current protection from the archive. Keep the run folder and its separate manifest digest.
+
 ### Replay an existing EICAR pair
 
 Pass a nonempty local Defender Operational EVTX up to 64 MiB containing just the known 1116 and 1117 records. Keep it outside synced folders and links. The reader checks the event headers, ordered record IDs, shared detection ID, matching test name, source, UTC timestamps, successful action and elapsed time. `-EventsOnly` skips the workload but still checks ordinary events on this PC. Omit it to combine saved replay with the capture tests. The saved pair describes its original test. Replay does not create an EICAR file or prove the current machine would detect one.
