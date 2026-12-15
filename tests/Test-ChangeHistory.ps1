@@ -86,7 +86,7 @@ $nest=Open-Changes ([IO.File]::ReadAllText($nested.JsonReport))
 Check-Changes ($nest.CABIntelligence.ChangeSources.Sources.Count -eq 1 -and $nest.CABIntelligence.ChangeHistory.Count -eq 4 -and
     @($nest.SupportBundle.Files|Where-Object {$_.File -like '*MDMLogs.zip*/*MPOperationalEvents.txt' -and $_.Parser -eq 'Text signals'}).Count -eq 1) 'nested files do not become host changes'
 Copy-Item -LiteralPath $nested.JsonReport -Destination (Join-Path $OutputRoot 'change-nested.json') -Force
-foreach ($mode in 'Field','Event','Remove','Oversize','Sampled','Reason','Failed') {
+foreach ($mode in 'NoHistory','NoLimited','Field','Event','Remove','Oversize','Sampled','Reason','Failed') {
     $shrink=Open-Changes $compact
     $c=$shrink.CABIntelligence
     $o=$c.ChangeSources
@@ -101,6 +101,11 @@ foreach ($mode in 'Field','Event','Remove','Oversize','Sampled','Reason','Failed
             $o.Events=@($o.Events[0])
             $o.Sources[0].Attempts--;$o.Sources[0].Ignored+=3
             $c.PolicySummary.ChangeEvents--;$c.PolicySummary.ChangeFieldsShown-=2
+        }
+        NoHistory { $c.PSObject.Properties.Remove('ChangeSources');$c.PSObject.Properties.Remove('ChangeHistory') }
+        NoLimited {
+            $c.PSObject.Properties.Remove('ChangeSources');$c.PSObject.Properties.Remove('ChangeHistory')
+            $c.PolicySummary.PSObject.Properties.Remove('ChangeLimited')
         }
         Remove { $c.PSObject.Properties.Remove('ChangeSources') }
         Sampled {
@@ -127,6 +132,26 @@ foreach ($mode in 'Field','Event','Remove','Oversize','Sampled','Reason','Failed
     try { $null=Open-Changes ($shrink|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*change source*' }
     Check-Changes $caught ('missing or impossible linked observations '+$mode)
 }
+# Repeated short entries cannot reach eight million characters in a tiny source.
+$short=[IO.Directory]::CreateDirectory((Join-Path $dir 'short')).FullName
+[IO.File]::WriteAllLines((Join-Path $short 'MPOperationalEvents.txt'),
+    [string[]]((@($header,$wrong,'************')*1000)+@($header,$new)))
+$shortReport=Import-MsDefenderSupportBundle -Path $short -OutputPath (Join-Path $dir 'short-report') -IncludeOperationalLog
+$tiny=Open-Changes ([IO.File]::ReadAllText($shortReport.JsonReport))
+$c=$tiny.CABIntelligence
+$o=$c.ChangeSources
+Check-Changes ($o.Events.Count -eq 1001 -and $c.ChangeHistory.Count -eq 1001 -and $o.Sources[0].Lines -eq 3002) 'complete small exclusion events'
+$o.Events=@($o.Events[0..999])
+$c.ChangeHistory=@($c.ChangeHistory[0..999])
+$o.Sources[0].Lines-=2;$o.Sources[0].Attempts--
+$o.Sources[0].Status='Sampled';$o.Sources[0].Limit='Index size limit'
+$c.PolicySummary.ChangeLimited=$true
+$c.PolicySummary.ChangeEvents--;$c.PolicySummary.ChangeFieldsShown--
+$smallEdit=ConvertTo-Json -InputObject $tiny -Depth 40 -Compress
+$caught=$false
+try { $null=Open-Changes $smallEdit } catch { $caught=$_.Exception.Message -like '*change source*' }
+Check-Changes $caught 'source bytes exclude a fictitious text limit'
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'change-small-edited.json'),$smallEdit)
 $minimal=Open-Changes $text
 $minimal.CABIntelligence.PSObject.Properties.Remove('Manifest')
 $null=Open-Changes ($minimal|ConvertTo-Json -Depth 40 -Compress)

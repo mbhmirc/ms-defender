@@ -375,6 +375,13 @@ function Get-SupportBundleDetails {
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=$match
     }
-    if ($facts.Count) { $result | Add-Member NoteProperty ComponentSchema 'AnalyzerComponents/1' }
+    if ($facts.Count) {
+        $totals=@{}
+        foreach ($fact in $facts) { $totals[$fact.SourceFile]++ }
+        foreach ($member in $result.Files) {
+            if ($totals[$member.File]) { $member | Add-Member NoteProperty ComponentCount $totals[$member.File] }
+        }
+        $result | Add-Member NoteProperty ComponentSchema 'AnalyzerComponents/1'
+    }
     $result
 }

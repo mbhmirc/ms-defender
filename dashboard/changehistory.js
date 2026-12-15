@@ -20,7 +20,8 @@
   }
   function requiresChangeSources(cab) {
     const summary=cab?.PolicySummary;
-    if(summary&&Object.hasOwn(summary,'ChangeLimited')&&(summary.ChangeLimited||summary.ChangeEvents||summary.ChangeFieldsShown))return true;
+    if(summary&&(Object.hasOwn(summary,'ChangeLimited')||Object.hasOwn(summary,'ChangeWithheld'))&&
+        (summary.ChangeLimited||summary.ChangeEvents||summary.ChangeFieldsShown||summary.ChangeWithheld))return true;
     return arr(cab?.ChangeHistory).some(x=>x&&['EventIndex','EventLine','SourceId','Line','Copy'].some(k=>Object.hasOwn(x,k)));
   }
   function validChangeSources(report) {
@@ -48,7 +49,7 @@
       if(src.Status==='Sampled'||src.Status==='Failed')limited=true;
       const start=ei,first=fi;
       if(!bytes.has(src.File)||src.Lines>bytes.get(src.File))return false;
-      let prior=0,links=0;
+      let prior=0,links=0,exclusions=0;
       while(ei<data.Events.length&&data.Events[ei]?.SourceId===src.Id){
         const e=data.Events[ei++];
         if(!shape(e,6)||!count(e.Line)||e.Line<=prior||e.Line>src.Lines||!count(e.Fields)||e.Fields>fields.length-fi||
@@ -73,7 +74,7 @@
           capacity+=r.File.length+r.Setting.length;
           if(/^Exclusions\\(?:Paths|Processes|Extensions|IpAddresses)$/i.test(r.Setting)){
             if(!cab.ExclusionTrail)return false;
-            capacity+=8192;
+            exclusions+=8192;
           }
           if(linked&&!(linked.cut&&r.Line>linked.last)){
             const row=linked.row,key=r.Field,line=row[key+'Line'],path=row[key+'Path'];
@@ -94,6 +95,7 @@
           if(moreOld+moreNew+pending>linked.conflicts)return false;
         }
       }
+      capacity+=Math.min(exclusions,bytes.get(src.File));
       used+=src.Lines;
       if(src.Status==='Sampled') {
         if(!(src.Limit==='Member line limit'&&src.Lines===250000||src.Limit==='Combined line limit'&&used===500000||

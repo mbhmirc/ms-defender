@@ -3268,7 +3268,7 @@ def insights(page, root):
     expect(page.locator("#message")).not_to_contain_text("Invalid")
     for issue in ("value","heading","alert","toggle","section","member","hash","extra","unknown","format",
                   "case","observation","legacy","shape","null","delete","duplicate","value-array","number","silent",
-                  "rounded","exponent"):
+                  "rounded","exponent","size","empty","manifest","kind","status","total","short","bom","nextline"):
         obj=json.loads(source)
         bundle=obj["SupportBundle"]
         item=bundle["Components"][1]
@@ -3291,6 +3291,15 @@ def insights(page, root):
         if issue=="value-array": bundle["Components"][0]["Value"]=[]
         if issue=="number": item["Withheld"]=1
         if issue=="silent": bundle["Files"][0]["Parser"]="Text signals"
+        if issue=="size": bundle["Files"][0]["Bytes"]=0
+        if issue=="empty": bundle["Files"][0]["Status"]="Empty"
+        if issue=="manifest": obj["CABIntelligence"]["Manifest"]["Files"][0]["Bytes"]=1
+        if issue=="kind": obj["CABIntelligence"]["Manifest"]["Files"][0]["Parser"]="Text signals"
+        if issue=="status": obj["CABIntelligence"]["Manifest"]["Files"][0]["ParserStatus"]="Failed"
+        if issue=="total": bundle["Files"][0]["ComponentCount"]+=1
+        if issue=="short": bundle["Components"].pop()
+        if issue=="bom": bundle["Components"][0]["Setting"]="\ufeff"
+        if issue=="nextline": bundle["Components"][0]["Setting"]="\u0085"
         raw=json.dumps(obj)
         if issue=="duplicate": raw=raw.replace('"Observation": 1,','"Observation": 1,"Observation": 1,',1)
         if issue=="rounded": raw=raw.replace('"Observation": 1,','"Observation": 1.00000000000000000001,',1)
@@ -3298,6 +3307,12 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"components.json","mimeType":"application/json","buffer":raw.encode()})
         expect(page.locator("#message:visible"),issue).to_contain_text("Invalid Analyzer components",timeout=1700)
         expect(page.get_by_label("Active report").locator("option")).to_have_count(2)
+    page.locator("#files").set_input_files(root/"analyzer-labels.json")
+    expect(page.get_by_label("Active report").locator("option")).to_have_count(3)
+    expect(components).to_contain_text("Active")
+    expect(components).to_contain_text("High")
+    expect(components).to_contain_text("Medium")
+    expect(components).not_to_contain_text("private-")
     page.goto((root / "change-history.html").as_uri())
     page.get_by_role("button",name="Diagnostics",exact=True).click()
     summary=page.get_by_role("table",name="Configuration change sources",exact=True)
@@ -3433,6 +3448,17 @@ def insights(page, root):
     for count,variant in enumerate(("change-edge","change-nested"),4):
         page.locator("#files").set_input_files(root / (variant+".json"))
         expect(page.locator("#run option")).to_have_count(count)
+    for issue in ("no-summary-detail","no-coverage-flag","fictional-limit"):
+        if issue=="fictional-limit":
+            page.locator("#files").set_input_files(root/"change-small-edited.json")
+        else:
+            sample=json.loads((root/"change-nested.json").read_text(encoding="utf-8-sig"))
+            cab=sample["CABIntelligence"]
+            del cab["ChangeSources"],cab["ChangeHistory"]
+            if issue=="no-coverage-flag": del cab["PolicySummary"]["ChangeLimited"]
+            page.locator("#files").set_input_files({"name":"missing.json","mimeType":"application/json","buffer":json.dumps(sample).encode()})
+        expect(page.locator("#message:visible"),issue).to_contain_text("Invalid change sources")
+        expect(page.locator("#run option")).to_have_count(5)
     page.goto((root / "exclusion-trail.html").as_uri())
     page.get_by_role("button", name="Support bundle", exact=True).click()
     trail_grid=page.get_by_role("table",name="Exclusion sources",exact=True)

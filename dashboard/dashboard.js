@@ -929,7 +929,8 @@
     const channelKeys=(obj,name)=>Object.keys(obj||{}).some(k=>k!==name&&k.toLowerCase()===name.toLowerCase());
     if(channelKeys(report.SupportBundle,'ComponentSchema')||
       (Object.hasOwn(report.SupportBundle??{},'ComponentSchema')?
-        !validAnalyzerComponents(report):arr(report.SupportBundle?.Components).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='observation'))))
+        !validAnalyzerComponents(report):arr(report.SupportBundle?.Components).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='observation'))||
+        arr(report.SupportBundle?.Files).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='componentcount'))))
       throw Error('Invalid Analyzer components.');
     const channels=['Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC'];
     if(channelKeys(report.SupportBundle,'Events')||arr(report.SupportBundle?.Events).some(row=>!record(row)||channelKeys(row,'Channel')||

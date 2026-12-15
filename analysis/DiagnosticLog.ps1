@@ -1,7 +1,7 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerComponents.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerComponents.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
         'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs','ChangeSources.cs','ChangeValidation.cs',
         'ArchiveJournal.cs','JournalValidation.cs','FirewallLog.cs','FirewallValidation.cs','FirewallPreview.cs','FirewallRules.cs',
         'PreferenceField.cs','Preferences.cs','PreferenceEvent.cs','PreferenceWindows.cs') {

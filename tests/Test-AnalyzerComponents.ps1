@@ -68,6 +68,14 @@ foreach ($edit in @(
     {$o[1].Withheld=$false}
     {$o[1].SourceHash='0'*64}
     {$o[1].SourceFile='other'}
+    {$clone.SupportBundle.Files[0].Status='Empty'}
+    {$clone.SupportBundle.Files[0].Bytes=0}
+    {$clone.CABIntelligence.Manifest.Files[0].Parser='Text signals'}
+    {$clone.CABIntelligence.Manifest.Files[0].ParserStatus='Failed'}
+    {$clone.CABIntelligence.Manifest.Files[0].Bytes=1}
+    {$clone.SupportBundle.Components=@($o[0..27])}
+    {$o[0].Setting=[string][char]0xfeff}
+    {$o[0].Setting=[string][char]0x85}
     {$o[1].Observation=999}
     {$clone.SupportBundle.PSObject.Properties.Remove('ComponentSchema')}
     {$clone.SupportBundle.Files[0].Parser='Text signals'}
@@ -105,11 +113,46 @@ $record.SupportBundle.Components[0].Value='unstaged'
 $caught=$false
 try { $null=Open-Components ($record | ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$true }
 Check-Component $caught 'invented registration reading'
+$secondary=Join-Path $reg 'MDMLogs.zip'
+Add-Type -AssemblyName System.IO.Compression
+$stream=[IO.File]::Open($secondary,[IO.FileMode]::CreateNew)
+try {
+    $archive=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $writer=[IO.StreamWriter]::new($archive.CreateEntry('dsregcmd.txt').Open())
+        try { $writer.WriteLine('DomainJoined : YES') } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
+} finally { $stream.Dispose() }
+$isolated=Import-MsDefenderSupportBundle -Path $reg -OutputPath (Join-Path $dir 'secondary')
+$proof=(Open-Components ([IO.File]::ReadAllText($isolated.JsonReport))).SupportBundle
+Check-Component (@($proof.Components | Where-Object Field -eq 'DomainJoined').Count -eq 1 -and $proof.Components.Count -eq 6 -and
+    ($proof.Files | Where-Object File -eq 'MDMLogs.zip/dsregcmd.txt').Parser -ceq 'Text signals') 'secondary registration stays outside host summary'
 [IO.File]::WriteAllLines((Join-Path $reg 'dsregcmd.txt'),[string[]](@('DomainJoined : NO')*5001))
 $bounded=Import-MsDefenderSupportBundle -Path $reg -OutputPath (Join-Path $dir 'registration-bound')
 $limited=(Open-Components ([IO.File]::ReadAllText($bounded.JsonReport))).SupportBundle
-Check-Component ($limited.Files[0].Status -ceq 'Truncated' -and $limited.Components.Count -eq 5000 -and
+Check-Component (($limited.Files|Where-Object File -eq 'dsregcmd.txt').Status -ceq 'Truncated' -and $limited.Components.Count -eq 5000 -and
     $limited.Components[-1].Observation -eq 5000) 'shared observation budget and truncation'
+$odd=[IO.Directory]::CreateDirectory((Join-Path $dir 'labels')).FullName
+[IO.File]::WriteAllText((Join-Path $odd 'MDEClientAnalyzerResult.xml'),@'
+<MDEResults><AVCompInfo>
+ <DefenderState displayName="&#xFEFF;"><value>Active</value></DefenderState>
+ <DefenderState displayName="&#x85;"><value>Passive</value></DefenderState>
+ <DefenderAVProxy><value>private-a</value><value>private-b</value><alert>High</alert></DefenderAVProxy>
+ <DefenderAVProxy><alert>Medium</alert></DefenderAVProxy>
+ <DefenderAVProxy><value>private-c</value><alert>None</alert><alert>High</alert></DefenderAVProxy>
+ <DefenderAVProxy><value>private-d</value><alert><unknown>High</unknown></alert></DefenderAVProxy>
+ <DefenderState displayName="Mode"><value>Active</value><alert/></DefenderState>
+ <DefenderState displayName="Mode"><value>Active</value><alert> Medium </alert></DefenderState>
+</AVCompInfo></MDEResults>
+'@)
+$check=Import-MsDefenderSupportBundle -Path $odd -OutputPath (Join-Path $dir 'alerts')
+$alerts=[IO.File]::ReadAllText($check.JsonReport)
+$a=(Open-Components $alerts).SupportBundle.Components
+Check-Component ($a[0].Setting -ceq 'DefenderState' -and $a[1].Setting -ceq 'DefenderState') 'invisible labels fall back to canonical field'
+Check-Component ($a.Count -eq 8 -and $alerts -notmatch 'private-' -and $a[2].Alert -ceq 'High' -and $a[3].Alert -ceq 'Medium' -and
+   $null -eq $a[4].Alert -and $null -eq $a[5].Alert) 'independent unambiguous alert retention'
+Check-Component (!$a[6].Withheld -and $a[6].Setting -eq 'Mode' -and !$a[6].Alert -and !$a[7].Withheld -and $a[7].Alert -ceq 'Medium') 'blank and padded alerts'
+Copy-Item -LiteralPath $check.JsonReport -Destination (Join-Path $OutputRoot 'analyzer-labels.json') -Force
 Copy-Item -LiteralPath $out.JsonReport -Destination (Join-Path $OutputRoot 'analyzer-components.json') -Force
 Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot 'analyzer-components.html') -Force
 Write-Host "[PASS] $($checks.Count) Client Analyzer component privacy and source checks."

@@ -127,6 +127,7 @@ namespace DefenderEvidence
                 if (s.Status=="Failed" || s.Status=="Sampled") limited=true;
                 Check(s.Lines<=bytes[s.File],"impossible line count");
                 int prior=0,start=i,first=k,linked=0;
+                long exclusions=0;
                 while (i<events.Length && events[i].SourceId==s.Id) {
                     var e=events[i++];
                     Check(e.Line>prior && e.Line<=s.Lines && e.Fields<=fields.Length-k &&
@@ -153,7 +154,7 @@ namespace DefenderEvidence
                         capacity+=r.File.Length+r.Setting.Length;
                         if (category.IsMatch(r.Setting)) {
                             Check(Get(cab,"ExclusionTrail") is PSObject,"missing exclusion observations");
-                            capacity+=8192;
+                            exclusions+=8192;
                         }
                         if (pair!=null) CheckSide(r,pair);
                         if (r.Field=="Old") old=true; else next=true;
@@ -168,6 +169,9 @@ namespace DefenderEvidence
                         Check(pair.Later+pending<=pair.Conflicts,"repeated field count");
                     }
                 }
+                // The sum of the hidden entry lengths cannot exceed the
+                // bytes available in this export, even for repeated entries.
+                capacity+=Math.Min(exclusions,bytes[s.File]);
                 used+=s.Lines;
                 if (s.Status=="Sampled") {
                     Check((s.Limit=="Member line limit" && s.Lines==PerFile) ||

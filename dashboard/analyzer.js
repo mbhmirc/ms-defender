@@ -1,23 +1,64 @@
   const analyzerComponentFields=/*@@ANALYZER_FIELDS@@*/{};
+  function analyzerInventory(report){
+    const files=report.SupportBundle?.Files,cab=report.CABIntelligence;
+    const index=rows=>{
+      if(!Array.isArray(rows)||rows.length>4096)return null;
+      const seen=new Set(),map=new Map();
+      for(const row of rows){
+        if(!row||typeof row.File!=='string'||!row.File||seen.has(lower(row.File)))return null;
+        map.set(row.File,row);
+        seen.add(lower(row.File));
+      }
+      return map;
+    };
+    if(!cab||Array.isArray(cab)||typeof cab!=='object')return null;
+    const members=index(files),second=Object.hasOwn(cab,'Manifest'),manifest=second&&index(cab.Manifest?.Files);
+    if(!members||second&&!manifest)return null;
+    const verify=(name,hash,parser)=>{
+      const member=members.get(name);
+      if(!member||member.Parser!==parser||member.Sha256!==hash||typeof member.Status!=='string'||
+         !Number.isSafeInteger(member.Bytes))return null;
+      const state=member.Status;
+      if(state==='Empty'?member.Bytes!==0||hash!==null:member.Bytes<=0||typeof hash!=='string'||
+         hash.length!==64||!/^[a-f0-9]{64}$/i.test(hash))return null;
+      if(second) {
+        const alt=manifest.get(name),status=state==='Analysed'||state==='CAB parser'?'Parsed':
+          state==='Conflicting snapshots'?'Conflict':state==='Unreadable or malformed'?'Failed':state;
+        if(!alt||alt.Parser!==(parser==='Defender state'?'MDE':parser)||alt.Sha256!==hash||
+            alt.Bytes!==member.Bytes||alt.ParserStatus!==status)return null;
+      }
+      return state;
+    };
+    return {members,verify};
+  }
   function analyzerNumber(key,token,parents) {
-    return parents[1]!=='supportbundle'||parents[2]!=='components'||/^\d+$/.test(token);
+    return !(parents[1]==='supportbundle'&&(parents[2]==='components'||key==='componentcount')||
+      key==='bytes'&&(parents[2]==='files'||parents[3]==='files'))||/^\d+$/.test(token);
   }
   function validAnalyzerComponents(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const bundle=report.SupportBundle,rows=bundle.Components;
     if(bundle.ComponentSchema!=='AnalyzerComponents/1'||!Array.isArray(rows)||!rows.length||rows.length>5000||
       !Array.isArray(bundle.Files)||bundle.Files.length>4096||!record(report.CABIntelligence))return false;
-    const sources=new Map(),members=new Map(bundle.Files.map(f=>[f?.File,f]));
+    const files=analyzerInventory(report),counts=new Map();
+    if(!files)return false;
+    for(const [name,file] of files.members) {
+      if(Object.hasOwn(file,'ComponentCount')){
+        if(!Number.isInteger(file.ComponentCount)||file.ComponentCount<1||file.ComponentCount>5000)return false;
+        counts.set(name,file.ComponentCount);
+      }
+    }
     const scalar=x=>typeof x==='string'&&x.length<=256&&!/[\r\n\0]/.test(x);
     for(const [i,row] of rows.entries()){
       if(!record(row)||Object.keys(row).length!==9||row.Observation!==i+1||typeof row.Withheld!=='boolean'||
          !scalar(row.Section)||!Object.hasOwn(analyzerComponentFields.Sections,row.Section)||!scalar(row.Field)||
-         !scalar(row.Setting)||!row.Setting.trim()||!scalar(row.Value)||typeof row.SourceFile!=='string'||
+         !scalar(row.Setting)||!/[^\s\u0085\u200b]/.test(row.Setting)||!scalar(row.Value)||typeof row.SourceFile!=='string'||
          row.SourceFile.length>1024||/[\r\n\0]/.test(row.SourceFile)||typeof row.SourceHash!=='string'||
          !/^[a-f0-9]{64}$/i.test(row.SourceHash)||row.SourceHash.length!==64)return false;
       const auth=row.Section==='Registration',rule=analyzerComponentFields.Sections[row.Section];
       const name=auth?/^(?:[^\\/]+\/)*dsregcmd\.txt$/i:/^(?:[^\\/]+\/)*MDEClientAnalyzer(?:Result)?\.xml$/i;
-      if(!name.test(row.SourceFile)||lower(members.get(row.SourceFile)?.Parser)!==(auth?'device registration':'client analyzer')||
+      if(!name.test(row.SourceFile)||!['Analysed','Truncated'].includes(files.verify(row.SourceFile,
+         row.SourceHash,auth?'Device registration':'Client Analyzer'))||
          row.Alert!==null&&(auth||!analyzerComponentFields.Alerts.includes(row.Alert)))return false;
       const visible=rule.Fields.includes(row.Field);
       if(row.Withheld){
@@ -25,10 +66,11 @@
            row.Setting!==row.Field||row.Value!=='Withheld')return false;
       }else if(!visible||row.Value==='Withheld'||auth&&(row.Setting!==row.Field||
          !analyzerComponentFields.RegistrationValues.includes(row.Value)))return false;
-      if(sources.has(row.SourceFile)&&sources.get(row.SourceFile).Sha256!==row.SourceHash)return false;
-      sources.set(row.SourceFile,{File:row.SourceFile,Sha256:row.SourceHash});
+      const remaining=counts.get(row.SourceFile);
+      if(!remaining)return false;
+      counts.set(row.SourceFile,remaining-1);
     }
-    return validSourceMembers([...sources.values()],report);
+    return [...counts.values()].every(n=>n===0);
   }
 
   function showAnalyzerComponents(s) {

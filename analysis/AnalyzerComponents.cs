@@ -56,21 +56,34 @@ namespace DefenderEvidence
             return true;
         }
 
-        // A single unadorned string is used by some earlier exports. Never
-        // flatten nested nodes or duplicate values into a health reading.
+        static bool Blank(string value)
+        {
+            foreach (char c in value) if (!Char.IsWhiteSpace(c) && c!='\uFEFF' && c!='\u200B') return false;
+            return true;
+        }
+
+        // A single unadorned string is used by some earlier exports. Keep
+        // a unique, direct scalar alert even when the value is malformed.
         internal static bool Content(XmlElement item,out string value,out string alert)
         {
             value=alert=null;
             if (item.NamespaceURI.Length!=0) return false;
             if (Scalar(item)) { value=item.InnerText;return true; }
+            bool valid=true,seenAlert=false,seenValue=false;
             foreach (XmlNode child in item.ChildNodes)
             {
-                if (child.NodeType!=XmlNodeType.Element || child.NamespaceURI.Length!=0 || !Scalar(child)) return false;
-                if (child.Name=="value" && value==null) value=child.InnerText;
-                else if (child.Name=="alert" && alert==null) alert=child.InnerText;
-                else return false;
+                if (child.NodeType!=XmlNodeType.Element) { valid=false;continue; }
+                bool direct=child.NamespaceURI.Length==0 && Scalar(child);
+                if (child.LocalName=="alert")
+                {
+                    if (seenAlert || !direct) { valid=false;alert=null; }
+                    else if (!Blank(child.InnerText)) alert=child.InnerText.Trim();
+                    seenAlert=true;
+                }
+                else if (child.Name=="value" && direct && !seenValue) { value=child.InnerText;seenValue=true; }
+                else valid=false;
             }
-            return value!=null;
+            return valid && seenValue;
         }
         public AnalyzerComponent[] Read(XmlElement root,int limit)
         {
@@ -89,9 +102,9 @@ namespace DefenderEvidence
                     bool recognized=area.Fields.TryGetValue(item.Name,out field);
                     if (!recognized) field="Other";
                     string label=item.GetAttribute("displayName");
-                    if (String.IsNullOrWhiteSpace(label)) label=field;
+                    if (Blank(label)) label=field;
                     bool valid=Content(item,out value,out alert);
-                    if (!valid || alert==null || !alerts.TryGetValue(alert,out known)) known=null;
+                    if (alert==null || !alerts.TryGetValue(alert,out known)) known=null;
                     bool hide=!recognized || area.Private.Contains(field) || !valid || !Text(label) ||
                         !Text(value) || (alert!=null && known==null) || value=="Withheld";
                     rows.Add(new AnalyzerComponent { Section=area.Name,Field=field,Withheld=hide,Alert=known,
@@ -118,9 +131,14 @@ namespace DefenderEvidence
             SavedLog.Require(SavedLog.Value(bundle,"ComponentSchema") as string=="AnalyzerComponents/1","format");
             var rows=SavedLog.Rows<AnalyzerComponent>(bundle,"Components",5000);
             var records=(object[])SavedLog.Value(bundle,"Components");
-            var xml=SavedLog.Members(bundle,"Client Analyzer",@"MDEClientAnalyzer(?:Result)?\.xml");
-            var reg=SavedLog.Members(bundle,"Device registration",@"dsregcmd\.txt");
-            var sources=new Dictionary<string,LogSource>(StringComparer.Ordinal);
+            var inventory=new AnalyzerInventory(report);
+            var counts=new Dictionary<string,int>(StringComparer.Ordinal);
+            foreach (var item in inventory.Members) if (item.Value.Properties["ComponentCount"]!=null) {
+                object total=SavedLog.Value(item.Value,"ComponentCount");
+                SavedLog.Require((total is int || total is long) && Convert.ToInt64(total)>0 &&
+                    Convert.ToInt64(total)<=5000,"component total");
+                counts.Add(item.Key,Convert.ToInt32(total));
+            }
             SavedLog.Require(rows.Length>0,"component rows");
             for (int i=0;i<rows.Length;i++)
             {
@@ -128,11 +146,12 @@ namespace DefenderEvidence
                 foreach (var p in ((PSObject)records[i]).Properties) count++;
                 var row=rows[i];
                 bool auth=row.Section=="Registration";
-                string hash,field,canonical;
+                string field,canonical;
                 SavedLog.Require(count==9 && row.Observation==i+1 && row.SourceFile!=null &&
-                    (auth?reg:xml).TryGetValue(row.SourceFile,out hash) && row.SourceHash==hash &&
-                    SavedLog.Matches(hash,"[a-f0-9]{64}"),"component source");
-                sources[row.SourceFile]=new LogSource {File=row.SourceFile,Sha256=row.SourceHash};
+                    SavedLog.Matches(row.SourceFile,@"(?:[^\\/]+/)*"+(auth?@"dsregcmd\.txt":@"MDEClientAnalyzer(?:Result)?\.xml")),
+                    "component source");
+                string state=inventory.Verify(row.SourceFile,row.SourceHash,auth?"Device registration":"Client Analyzer");
+                SavedLog.Require((state=="Analysed" || state=="Truncated") && --counts[row.SourceFile]>=0,"member count");
                 var area=areas[row.Section];
                 bool recognized=area.Fields.TryGetValue(row.Field,out field);
                 SavedLog.Require(area.Name==row.Section && (recognized?field==row.Field:!auth && row.Field=="Other") &&
@@ -140,11 +159,11 @@ namespace DefenderEvidence
                 if (row.Withheld)
                     SavedLog.Require(row.Value=="Withheld" && row.Setting==row.Field,"withheld details");
                 else
-                    SavedLog.Require(recognized && !area.Private.Contains(field) && !String.IsNullOrWhiteSpace(row.Setting) &&
+                    SavedLog.Require(recognized && !area.Private.Contains(field) && row.Setting!=null && !Blank(row.Setting) &&
                         row.Value!=null && row.Value!="Withheld" && (!auth || (row.Setting==field &&
                         registration.TryGetValue(row.Value,out canonical) && canonical==row.Value)),"visible details");
             }
-            SavedLog.Bind(new List<LogSource>(sources.Values).ToArray(),report);
+            foreach (int left in counts.Values) SavedLog.Require(left==0,"missing component reading");
         }
     }
 }

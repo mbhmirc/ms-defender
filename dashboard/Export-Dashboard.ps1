@@ -72,8 +72,11 @@ function ConvertFrom-DefenderReportJson {
                 [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
                 (New-DefenderAnalyzerComponents).ValidateReport($report)
             } catch { throw 'Invalid Analyzer components. Check field names, private values and source files.' }
-        } elseif ($bundle -and $bundle.PSObject.Properties['Components']) {
-            foreach ($row in $bundle.Components) {
+        } elseif ($bundle) {
+            foreach ($member in (Get-Prop $bundle Files)) {
+                if ($member -and $member.PSObject.Properties['ComponentCount']) {throw 'Invalid Analyzer components. Missing member readings.'}
+            }
+            foreach ($row in (Get-Prop $bundle Components)) {
                 if ($row -and $row.PSObject.Properties['Observation']) {throw 'Invalid Analyzer components. Missing component format.'}
             }
         }
@@ -293,13 +296,14 @@ function ConvertFrom-DefenderReportJson {
             [DefenderEvidence.ExclusionTrail]::ValidateReport($originCab.ExclusionTrail,$report)
         } catch { throw "Invalid exclusion trail. $($_.Exception.Message)" }
     }
-    if ($originCab -and !$originCab.PSObject.Properties['ChangeSources'] -and $originCab.PSObject.Properties['ChangeHistory']) {
+    if ($originCab -and !$originCab.PSObject.Properties['ChangeSources']) {
         $summary=Get-Prop $originCab PolicySummary
-        if ($summary -and $summary.PSObject.Properties['ChangeLimited'] -and
-                ($summary.ChangeLimited -or $summary.ChangeFieldsShown -or $summary.ChangeEvents)) {
+        if ($summary -and ($summary.PSObject.Properties['ChangeLimited'] -or $summary.PSObject.Properties['ChangeWithheld']) -and
+                ((Get-Prop $summary ChangeLimited) -or (Get-Prop $summary ChangeWithheld) -or
+                (Get-Prop $summary ChangeFieldsShown) -or (Get-Prop $summary ChangeEvents))) {
             throw 'Invalid change sources. Missing source inventory.'
         }
-        foreach ($row in $originCab.ChangeHistory) {
+        foreach ($row in (Get-Prop $originCab ChangeHistory)) {
             if ($row -and ($row.PSObject.Properties['EventIndex'] -or $row.PSObject.Properties['EventLine'] -or
                     $row.PSObject.Properties['SourceId'] -or $row.PSObject.Properties['Line'] -or $row.PSObject.Properties['Copy'])) {
                 throw 'Invalid change sources. Missing source inventory.'

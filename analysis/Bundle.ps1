@@ -149,7 +149,7 @@ function Import-MsDefenderSupportBundle {
         # effective settings, onboarding or Analyzer findings.
         if ($Nested) {
             if ($parser -in 'Embedded CAB','Network CAB','Nested ZIP') { $parser='Inventory only' }
-            elseif ($parser -in 'Defender state','Defender log','Client Analyzer','Onboarding','Diagnostics') {
+            elseif ($parser -in 'Defender state','Defender log','Client Analyzer','Device registration','Onboarding','Diagnostics') {
                 $parser=switch -Regex ($leaf) {
                     '\.json$' { 'Structured JSON' }
                     '\.xml$' { 'Structured XML' }
