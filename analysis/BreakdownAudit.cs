@@ -43,7 +43,7 @@ namespace DefenderEvidence
         void ValidateScope()
         {
             var s=Scope;
-            bool etl=s.Format=="ETL";
+            bool etl=s.Format=="ETL" || s.Format=="Platform";
             Check(etl || s.Format=="Raw");
             Check(!String.IsNullOrEmpty(s.FileName) && s.FileName.Length<=512 &&
                 s.FileName.EndsWith(etl?".etl":".json",StringComparison.OrdinalIgnoreCase));
@@ -225,6 +225,7 @@ namespace DefenderEvidence
         void Validate()
         {
             ValidateScope();
+            ValidateProvider();
             long start=0,end=2650467743999999999L,maximum=Int64.MaxValue;
             if (Overview!=null)
             {

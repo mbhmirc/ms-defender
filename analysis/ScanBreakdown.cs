@@ -41,8 +41,9 @@ namespace DefenderEvidence
 
     internal sealed partial class FeedDocument
     {
-        internal JsonFields NativeBreakdown()
+        internal JsonFields NativeBreakdown(bool platform)
         {
+            platformKeys=platform;
             maxNodes=1100000;
             maxText=16777216;
             return Descriptor();
@@ -66,6 +67,7 @@ namespace DefenderEvidence
                     if (!seen.Add(name)) throw Invalid();
                     switch (name)
                     {
+                        case "Provider":result.Provider=ReadProvider();break;
                         case "Scope":
                             result.Scope=ReviewFields<BreakdownScope>.Restore(ReadValue(2) as JsonFields,true);
                             break;
@@ -80,7 +82,7 @@ namespace DefenderEvidence
                         default: throw Invalid();
                     }
                 } while (More('}'));
-                if (seen.Count!=6) throw Invalid();
+                if (seen.Count!=(seen.Contains("Provider")?7:6)) throw Invalid();
             } while (More('}'));
             Space();
             if (Peek()!=-1 || result.Scope==null || !ReviewMeta(Header.Map("ReportMetadata"),"ScanBreakdown")) throw Invalid();
@@ -150,7 +152,13 @@ namespace DefenderEvidence
         {
             if (a==null || b==null) return a==b;
             if (a.GetType()!=b.GetType()) return false;
-            if (a is JsonNumber) return ((JsonNumber)a).Unsigned(Int64.MaxValue)==((JsonNumber)b).Unsigned(Int64.MaxValue);
+            if (a is JsonNumber)
+            {
+                var left=(JsonNumber)a;
+                var right=(JsonNumber)b;
+                if (left.IsNegativeOne || right.IsNegativeOne) return left.IsNegativeOne && right.IsNegativeOne;
+                return left.Unsigned(Int64.MaxValue)==right.Unsigned(Int64.MaxValue);
+            }
             if (a is List<object>)
             {
                 var x=(List<object>)a;
@@ -172,6 +180,7 @@ namespace DefenderEvidence
 
         sealed class Collector
         {
+            internal PlatformData provider;
             internal readonly List<BreakdownGroup> groups=new List<BreakdownGroup>();
             internal readonly List<BreakdownScan> scans=new List<BreakdownScan>();
             internal readonly List<BreakdownNote> notes=new List<BreakdownNote>();
@@ -210,17 +219,18 @@ namespace DefenderEvidence
                 {
                     var r=value as JsonFields;
                     Check(r!=null && scans.Count<75000);
-                    foreach (string key in r.Keys) Check(Array.IndexOf(Details,key)>=0);
+                    foreach (string key in r.Keys) Check(Array.IndexOf(provider==null?Details:ProviderScan,key)>=0);
                     var item=new BreakdownScan {
                         Id=scans.Count+1,GroupId=parent,Position=++index,
                         ScanType=r.Text("ScanType"),Reason=r.Text("Reason"),SkipReason=r.Text("SkipReason"),
                         Path=r.Text("Path"),ProcessPath=r.Text("ProcessPath"),ProcessName=r.Text("ProcessName"),
-                        Image=r.Text("Image"),ProcessId=CountOf(r,"ProcessId"),
+                        Image=r.Text("Image"),ProcessId=provider==null?CountOf(r,"ProcessId"):null,
                         StartFileTime=NumberText(r,"StartTime",false),EndFileTime=NumberText(r,"EndTime",false),
                         Ticks=NumberText(r,"Duration",false)};
                     item.State=ScanStatus(item.ScanType,item.SkipReason);
                     scans.Add(item);
-                    AddNotes(item.Id,r,"Comments");
+                    if (provider==null) AddNotes(item.Id,r,"Comments");
+                    else item.ProcessId=provider.Add(item.Id,r);
                 }
             }
 
@@ -238,11 +248,12 @@ namespace DefenderEvidence
                     {
                         var r=value as JsonFields;
                         Check(r!=null && groups.Count<50000);
+                        string label=provider!=null && k==1?"Process":Labels[k];
                         foreach (string key in r.Keys)
-                            Check(key==Labels[k] || Array.IndexOf(Stats,key)>=0 || Array.IndexOf(Children,key)>=0);
+                            Check(key==label || Array.IndexOf(Stats,key)>=0 || Array.IndexOf(Children,key)>=0);
                         var group=new BreakdownGroup {
                             Id=groups.Count+1,ParentId=parent,Position=++index,Dimension=Kinds[k],Sections=Provided(r,Children),
-                            Label=r.Text(Labels[k]),Count=Number(r,"Count",UInt32.MaxValue),
+                            Label=r.Text(label),Count=Number(r,"Count",UInt32.MaxValue),
                             TotalTicks=NumberText(r,"TotalDuration",false),MinTicks=NumberText(r,"MinDuration",false),
                             MeanTicks=NumberText(r,"AverageDuration",false),MedianTicks=NumberText(r,"MedianDuration",false),
                             MaxTicks=NumberText(r,"MaxDuration",false)};
@@ -255,16 +266,32 @@ namespace DefenderEvidence
 
         public static ScanBreakdown Import(BreakdownScope scope,string[] documents)
         {
-            bool etl=scope.Format=="ETL";
+            Check(scope.Format!="Platform");
+            return Analyze(scope,documents,null,null,null);
+        }
+        public static ScanBreakdown ImportPlatform(BreakdownScope scope,string[] documents,int[] warnings,string version,string hash)
+        {
+            Check(scope.Format=="Platform" && warnings!=null && warnings.Length==4);
+            return Analyze(scope,documents,warnings,version,hash);
+        }
+        static ScanBreakdown Analyze(BreakdownScope scope,string[] documents,int[] warnings,string version,string hash)
+        {
+            bool platform=warnings!=null,etl=scope.Format=="ETL" || platform;
             Check(documents.Length==(etl?4:1));
             var tree=new Collector();
+            if (platform) tree.provider=new PlatformData();
             var root=new JsonFields();
             long size=0;
             for (int i=0;i<documents.Length;i++)
             {
                 string json=documents[i];
                 Check(json!=null && (size+=json.Length)<=33554432L);
-                var part=new FeedDocument(new StringReader(json)).NativeBreakdown();
+                var part=new FeedDocument(new StringReader(json)).NativeBreakdown(platform);
+                if (platform)
+                {
+                    Check(warnings[i]>=0 && !part.ContainsKey("DuplicateStartWarnings"));
+                    part.Add("DuplicateStartWarnings",new JsonNumber(warnings[i].ToString(CultureInfo.InvariantCulture)));
+                }
                 foreach(string key in part.Keys) Check(Array.IndexOf(Roots,key)>=0 || key=="Overview" || key=="DuplicateStartWarnings");
                 if (etl)
                 {
@@ -286,6 +313,7 @@ namespace DefenderEvidence
             view.Groups=tree.groups.ToArray();
             view.Scans=tree.scans.ToArray();
             view.Notes=tree.notes.ToArray();
+            if (platform) view.Provider=tree.provider.Finish(version,hash);
             view.Validate();
             return view;
         }

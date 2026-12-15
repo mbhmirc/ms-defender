@@ -60,10 +60,10 @@
       }
       const b=report.ScanBreakdown,m=report.ReportMetadata;
       check(m.Kind==='ScanBreakdown'&&m.SchemaVersion===3&&!m.Redacted);
-      schema(b,Object.keys(breakdownFields));
+      schema(b,[...Object.keys(breakdownFields),...(Object.hasOwn(b,'Provider')?['Provider']:[])]);
       const s=b.Scope,o=b.Overview;
       schema(s,breakdownFields.Scope);
-      const native=s.Format==='ETL',types=provided(s.Sections);
+      const native=s.Format==='ETL'||s.Format==='Platform',types=provided(s.Sections);
       check((native||s.Format==='Raw')&&clean(s.FileName)&&s.FileName.length<=512&&!/[\/\\:\r\t\n]/.test(s.FileName)&&
         s.FileName.toLowerCase().endsWith(native?'.etl':'.json')&&uint(s.Bytes,native?2147483648:33554432)&&s.Bytes>0&&
         typeof s.Sha256==='string'&&/^[0-9A-F]{64}$/.test(s.Sha256));
@@ -216,6 +216,48 @@
         check(r.Position===++position&&position<=1024&&clean(r.Text));
         prior=r.ScanId;
       }
+      const provider=b.Provider;
+      if(s.Format==='Platform'){
+        schema(provider,['ReaderVersion','ReaderSha256','Rows','Activities','Messages']);
+        const version=provider.ReaderVersion;
+        check(typeof version==='string'&&version.length<=43&&version.split('.').length===4&&
+          version.split('.').every(n=>/^(?:0|[1-9]\d*)$/.test(n)&&Number(n)<=2147483647));
+        check(typeof provider.ReaderSha256==='string'&&/^[0-9A-F]{64}$/.test(provider.ReaderSha256));
+        check(Array.isArray(provider.Rows)&&provider.Rows.length===b.Scans.length&&
+          Array.isArray(provider.Activities)&&provider.Activities.length<=100000&&
+          Array.isArray(provider.Messages)&&provider.Messages.length<=100000&&b.Notes.every(x=>x.ScanId===0));
+        const optional=v=>v===null||clean(v);
+        const rowKeys='ScanId ThreadId CallerIdToken ScannedProcessId ScannedProcessIdPath Type Flags ResourceType'.split(' ');
+        const activityKeys='Id ScanId Position Kind ScanType Path ProcessPath Name Message StartFileTime EndFileTime Ticks'.split(' ');
+        provider.Rows.forEach((v,i)=>{
+          const scan=b.Scans[i],id=scan.ProcessId;
+          schema(v,rowKeys);
+          check(v.ScanId===i+1&&scan.ProcessName===null&&uint(v.ThreadId)&&(v.ScannedProcessId===null||uint(v.ScannedProcessId)));
+          check(id===null?[null,'-1','0'].includes(v.CallerIdToken):id>0&&String(id)===v.CallerIdToken);
+          check([v.ScannedProcessIdPath,v.Type,v.Flags,v.ResourceType].every(optional));
+        });
+        prior=position=0;
+        provider.Activities.forEach((a,i)=>{
+          schema(a,activityKeys);
+          check(a.Id===i+1&&uint(a.ScanId,b.Scans.length)&&a.ScanId>0&&a.ScanId>=prior);
+          if(a.ScanId!==prior)position=0;
+          check(a.Position===++position&&position<=4096);
+          prior=a.ScanId;
+          const scan=b.Scans[prior-1];
+          const first=ticks(a.StartFileTime,latest),final=ticks(a.EndFileTime,latest);
+          check(final-first===ticks(a.Ticks)&&first>=BigInt(scan.StartFileTime)&&final<=BigInt(scan.EndFileTime));
+          if(a.Kind==='Scan')check(a.Name===null&&a.Message===null&&clean(a.ScanType)&&a.ScanType.length&&optional(a.Path)&&optional(a.ProcessPath));
+          else check(a.Kind==='Operation'&&a.ScanType===null&&a.Path===null&&a.ProcessPath===null&&optional(a.Name)&&clean(a.Message));
+        });
+        prior=position=0;
+        for(const m of provider.Messages){
+          schema(m,['ActivityId','Position','Text']);
+          check(uint(m.ActivityId,provider.Activities.length)&&m.ActivityId>0&&m.ActivityId>=prior&&provider.Activities[m.ActivityId-1].Kind==='Operation');
+          if(prior!==m.ActivityId)position=0;
+          check(m.Position===++position&&position<=1024&&clean(m.Text));
+          prior=m.ActivityId;
+        }
+      } else check(provider==null);
       return true;
     } catch {return false;}
   }
@@ -226,7 +268,9 @@
     }
     const b=report.ScanBreakdown,s=b.Scope,summary=b.Overview;
     const g=id=>b.Groups[id-1],kindNames=['Files','Processes','Extensions','Folders','Scans'];
-    const titles=['Explore','All groups','Scan appearances','Source'];
+    const provider=b.Provider;
+    const titles=['Explore','All groups','Scan appearances',...(provider?['Provider details']:[]),'Source'];
+    const inner=new Map(),operationText=new Map();
     const tab=el('div','review-nav'),target=el('div','review-target batch-panels breakdown-panels');
     const tables=[],tree=new Map(),sampleMap=new Map(),comments=new Map();
     function index(map,key,row) {
@@ -236,6 +280,8 @@
     for(const row of b.Groups)index(tree,row.ParentId+'-'+row.Dimension,row);
     for(const row of b.Scans)index(sampleMap,row.GroupId,row);
     for(const note of b.Notes)index(comments,note.ScanId,note);
+    for(const a of provider?.Activities||[])index(inner,a.ScanId,a);
+    for(const m of provider?.Messages||[])index(operationText,m.ActivityId,m);
     const top=sampleMap.get(0)||[],examples=id=>sampleMap.get(id)||[];
     const list=(id,k)=>k==='Scan'?examples(id):tree.get(id+'-'+k)||[];
     const supplied=value=>value==='None'?[]:value.split('|');
@@ -278,7 +324,7 @@
     const captured=s.Sections.includes('Scan');
     main.append(el('div','metrics breakdown-metrics',
       kpi('Ranked groups',fmt(b.Groups.length),fmt(b.Groups.filter(x=>!x.ParentId).length)+' at the top level','breakdown'),
-      kpi('Top scans',captured?fmt(top.length):'—',captured?(s.Format==='ETL'?'Shared across rankings':'Saved top list'):'List unavailable','activity'),
+      kpi('Top scans',captured?fmt(top.length):'—',captured?(s.Format==='Raw'?'Saved top list':'Shared across rankings'):'List unavailable','activity'),
       kpi('Longest scan',human(summary?.MaxScanTicks),'Provider overview','clock','purple'),
       kpi('Skipped scans',fmt(summary?.SkipScanCount),'Provider overview','timing')));
     if(b.Queries.some(q=>q.DuplicateStartWarnings>0))
@@ -287,11 +333,17 @@
 
     function scanDetail(row){
       const notes=comments.get(row.Id)||[],chain=trail(row.GroupId);
+      const thread=provider?.Rows[row.Id-1],items=inner.get(row.Id)||[];
       detail('Scan '+row.Id,el('div','actions',state(row.State),tag(idName(row.GroupId)),tag('Rank '+row.Position)),
         group('Recorded duration',descriptions([['Seconds',seconds(row.Ticks)],['Start UTC',clock(row.StartFileTime)],['End UTC',clock(row.EndFileTime)],
           ['Start FILETIME',row.StartFileTime],['End FILETIME',row.EndFileTime]])),
         group('Scan context',descriptions([['File',row.Path],['Process',row.ProcessPath],['PID',row.ProcessId],['Name',row.ProcessName],['Image',row.Image],
           ['Scan type',row.ScanType],['Reason',row.Reason],['Skip reason',row.SkipReason]])),
+        thread?group('Provider details',descriptions([['Thread ID',thread.ThreadId],['Caller ID token',thread.CallerIdToken],
+          ['Scanned PID',thread.ScannedProcessId],['Scanned process',thread.ScannedProcessIdPath],['Resource',thread.ResourceType],
+          ['Type',thread.Type],['Flags',thread.Flags]]),items.length?button('View '+items.length+(items.length===1?' activity':' activities'),()=>{
+            dialog.close();renderTab('Provider details',row.Id);focus();
+          },'link'):null):null,
         chain.length?group('Ranking trail',descriptions(chain.map(x=>[idName(x.Id),label(x)]))):null,
         notes.length?group('Provider comments',el('ol','breakdown-list',...notes.map(n=>el('li','',n.Text)))):null,
         button('Open scan list',()=>{dialog.close();navigate(row.GroupId,'Scan');},'link'));
@@ -333,11 +385,53 @@
         columnSets:{Summary:['Rank',...(all?['Context']:[]),'Duration','State','File','Process'],
           Details:['Duration','Name','PID','Type','Reason','Skip reason','Notes'],Timing:['Scan ID','Duration','Start FILETIME','End FILETIME'],'All columns':null}});
     }
+    function providerDetail(row){
+      const messages=operationText.get(row.Id)||[];
+      detail(row.Kind==='Scan'?row.ScanType:row.Message,
+        el('div','actions',tag('Activity '+row.Id),tag('Scan '+row.ScanId),tag(row.Kind)),
+        group('Within this scan',descriptions([['Duration (s)',seconds(row.Ticks)],['Start UTC',clock(row.StartFileTime)],['End UTC',clock(row.EndFileTime)],
+          ['Start FILETIME',row.StartFileTime],['End FILETIME',row.EndFileTime]])),
+        row.Kind==='Scan'?group('Scan context',descriptions([['File',row.Path],['Process',row.ProcessPath]])):
+          group('Operation',descriptions([['Name',row.Name],['Message',row.Message]])),
+        messages.length?group('Operation messages',el('ol','breakdown-list',...messages.map(m=>el('li','',m.Text)))):null,
+        button('View scan '+row.ScanId,()=>scanDetail(b.Scans[row.ScanId-1]),'link'));
+    }
+    function providerTables(id){
+      const link=v=>button('#'+v,()=>scanDetail(b.Scans[v-1]),'link');
+      const input=id?[provider.Rows[id-1]]:provider.Rows;
+      const events=id?inner.get(id)||[]:provider.Activities;
+      const lines=id?provider.Messages.filter(m=>provider.Activities[m.ActivityId-1].ScanId===id):provider.Messages;
+      const caller=v=>b.Scans[v.ScanId-1];
+      if(id)target.append(panel(head('Scan '+id,'Showing only this list entry and its related records.',
+        button('All appearances',()=>{renderTab('Provider details');focus();}))));
+      target.append(table('Scan threads',input,[
+        col('Scan ID','ScanId',link),numCol('Thread ID','ThreadId'),numCol('Caller PID',r=>caller(r).ProcessId),numCol('Scanned PID','ScannedProcessId'),
+        col('Resource','ResourceType'),numCol('Activities',r=>inner.get(r.ScanId)?.length??0),col('Type','Type'),col('Flags','Flags'),
+        col('Caller ID token','CallerIdToken'),col('Caller path',r=>caller(r).ProcessPath,null,false,'path'),col('Scanned process','ScannedProcessIdPath',null,false,'path')
+      ],{sub:'The scanned process can differ from its caller. An unavailable caller ID stays blank.',
+        columnsLabel:'Thread columns',columnSets:{Summary:['Scan ID','Thread ID','Caller PID','Scanned PID','Resource','Activities'],
+          Processes:['Scan ID','Caller PID','Caller path','Scanned PID','Scanned process'],Flags:['Scan ID','Thread ID','Caller ID token','Resource','Type','Flags'],'All columns':null}}));
+      target.append(table('Secondary activities',events,[
+        numCol('ID','Id'),col('Scan ID','ScanId',link),col('Kind','Kind'),
+        time('Duration','Ticks',r=>button(human(r.Ticks),()=>providerDetail(r),'link')),
+        col('Scan type','ScanType'),col('Message','Message'),numCol('Position','Position'),col('File','Path',null,false,'path'),
+        col('Process','ProcessPath',null,false,'path'),col('Name','Name',null,false,'path'),
+        col('Start FILETIME','StartFileTime'),col('End FILETIME','EndFileTime')
+      ],{sub:'These activities can overlap. Their durations fall inside the parent scan. Select a duration to inspect it.',
+        filters:[['Activity kind',r=>r.Kind]],blank:'No secondary activities were reported.',
+        columnsLabel:'Activity columns',columnSets:{Summary:['ID','Scan ID','Kind','Duration','Scan type','Message'],
+          Context:['ID','Duration','File','Process','Name'],Timing:['ID','Scan ID','Duration','Start FILETIME','End FILETIME'],'All columns':null}}));
+      target.append(table('Operation messages',lines,[
+        col('Activity ID','ActivityId',v=>button('#'+v,()=>providerDetail(provider.Activities[v-1]),'link')),
+        numCol('Position','Position'),col('Text','Text',null,false,'path')
+      ],{sub:'Messages belong to a secondary operation. Repeated entries are preserved.',blank:'No operation messages supplied.'}));
+    }
     function source(){
-      const native=s.Format==='ETL',hints=comments.get(0)||[];
+      const native=s.Format!=='Raw',hints=comments.get(0)||[];
       const message=native?'Four queries from one local ETL. Top scans and overview were checked for agreement.':
         'Limits unavailable for saved raw JSON. A missing section means the source did not supply it.';
       const attributes=[['Input',s.FileName],['Bytes',fmt(s.Bytes)],['SHA-256',s.Sha256],['Provided lists',sections(s)]];
+      if(provider)attributes.push(['Reader','Windows platform'],['Reader version',provider.ReaderVersion],['Reader SHA-256',provider.ReaderSha256]);
       if(native)attributes.push(['Top groups and scans',s.TopN],['Nested groups',s.Nested],['Scans per group',s.ScansPerGroup],
         ['Folder depth',s.PathDepth],['Minimum duration',fmt(s.MinDurationMs)+' ms']);
       target.append(panel(head('Source and limits',message),body(descriptions(attributes))),
@@ -403,6 +497,7 @@
       if(view==='Explore')explore(id,kind);
       else if(view==='All groups')target.append(groups(b.Groups,true));
       else if(view==='Scan appearances')target.append(scans(b.Scans,true));
+      else if(view==='Provider details')providerTables(id);
       else source();
     }
     renderTab(s.Sections==='None'?'Source':'Explore');

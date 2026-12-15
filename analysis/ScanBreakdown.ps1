@@ -25,6 +25,20 @@ function Read-ScanBreakdownPart($Options) {
     Get-DefenderNativeReport $Options
 }
 
+function Read-ScanPlatformParts($Stream,$Scope) {
+    if ($env:OS -ne 'Windows_NT' -or [IntPtr]::Size -ne 8) { throw 'Provider details require 64-bit Windows.' }
+    if (-not ('DefenderProvider.SavedReader' -as [type])) {
+        $compile=@{}
+        if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }
+        Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlatformReader.cs'))) -ErrorAction Stop @compile
+    }
+    try {
+        $result=[DefenderProvider.SavedReader]::Read($Stream,$Scope.TopN,$Scope.Nested,$Scope.ScansPerGroup,$Scope.PathDepth,$Scope.MinDurationMs)
+    } catch { throw 'Platform replay failed. Check the installed platform, trace, signature trust, size and query limits.' }
+    if ($result.Warnings -gt 0) { Write-Warning 'The platform reported duplicate starts. Review the counts in Source.' }
+    $result
+}
+
 function Import-MsDefenderScanBreakdown {
     <#
     .SYNOPSIS
@@ -32,6 +46,8 @@ function Import-MsDefenderScanBreakdown {
     .DESCRIPTION
         Reads one saved local ETL with Get-MpPerformanceReport, or accepts the JSON
         serialization of one raw report on any platform. Keep the output private.
+        ProviderDetails uses the active signed Windows platform directly and
+        retains thread IDs, target fields and secondary operation timings.
         The same scan can appear in many lists. Do not sum across lists.
     #>
     [CmdletBinding()]
@@ -42,7 +58,8 @@ function Import-MsDefenderScanBreakdown {
         [ValidateRange(1,25)][int]$Nested=5,
         [ValidateRange(1,25)][int]$ScansPerGroup=3,
         [ValidateRange(1,8)][int]$PathDepth=3,
-        [ValidateRange(0,900000)][int]$MinDurationMs=0
+        [ValidateRange(0,900000)][int]$MinDurationMs=0,
+        [switch]$ProviderDetails
     )
 
     $ErrorActionPreference='Stop'
@@ -52,7 +69,7 @@ function Import-MsDefenderScanBreakdown {
     if ($type -notin '.etl','.json') { throw 'Expected an ETL or JSON file.' }
     $native=$type -eq '.etl'
     if (-not $native) {
-        foreach ($name in 'TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs') {
+        foreach ($name in 'TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs','ProviderDetails') {
             if ($PSBoundParameters.ContainsKey($name)) {throw 'Ranking limits and duration filters apply to ETL only.'}
         }
     }
@@ -74,15 +91,21 @@ function Import-MsDefenderScanBreakdown {
             $scope.ScansPerGroup=$ScansPerGroup
             $scope.PathDepth=$PathDepth
             $scope.MinDurationMs=$MinDurationMs
-            $length=0L
-            $documents=[string[]]@(foreach ($category in 'File','Process','Extension','Path') {
-                $options=New-ScanBreakdownOptions $category $source $TopN $Nested $ScansPerGroup $PathDepth $MinDurationMs
-                $part=Read-ScanBreakdownPart $options
-                $doc=ConvertTo-Json -InputObject $part -Compress -Depth 40 -WarningAction Stop
-                $length+=$doc.Length
-                if ($length -gt 32MB) {throw 'Large native breakdown. Reduce ranking depth or the number of examples.'}
-                $doc
-            })
+            if ($ProviderDetails) {
+                $scope.Format='Platform'
+                $platform=Read-ScanPlatformParts $stream $scope
+                $documents=$platform.Documents
+            } else {
+                $length=0L
+                $documents=[string[]]@(foreach ($category in 'File','Process','Extension','Path') {
+                    $options=New-ScanBreakdownOptions $category $source $TopN $Nested $ScansPerGroup $PathDepth $MinDurationMs
+                    $part=Read-ScanBreakdownPart $options
+                    $doc=ConvertTo-Json -InputObject $part -Compress -Depth 40 -WarningAction Stop
+                    $length+=$doc.Length
+                    if ($length -gt 32MB) {throw 'Large native breakdown. Reduce ranking depth or the number of examples.'}
+                    $doc
+                })
+            }
         } else {
             $scope.Format='Raw'
             $bounded=[DefenderEvidence.FeedStream]::new($stream,32MB)
@@ -92,7 +115,11 @@ function Import-MsDefenderScanBreakdown {
             finally { $reader.Dispose() }
         }
     } finally { $stream.Dispose() }
-    try { $result=[DefenderEvidence.ScanBreakdown]::Import($scope,$documents) }
+    try {
+        if ($ProviderDetails) {
+            $result=[DefenderEvidence.ScanBreakdown]::ImportPlatform($scope,$documents,$platform.Warnings,$platform.Version,$platform.Hash)
+        } else { $result=[DefenderEvidence.ScanBreakdown]::Import($scope,$documents) }
+    }
     catch { throw 'Invalid native breakdown. Check native raw JSON, compatible queries, duration totals and ranking limits.' }
 
     $report=[pscustomobject]@{

@@ -80,6 +80,7 @@ namespace DefenderEvidence
     {
         readonly string token;
         public JsonNumber(string value) { token=value; }
+        internal bool IsNegativeOne { get {return token=="-1";} }
         // Durations and native status values use exact, unsigned integer
         // JSON tokens. Do not silently round decimal or exponential forms.
         public long Unsigned(long max)
@@ -336,9 +337,25 @@ namespace DefenderEvidence
                 }
             }
         }
+        // The signed platform reader emits bare ASCII field names. Enable
+        // this grammar only for that output. Saved files always require JSON.
+        bool platformKeys=false;
         string Field()
         {
-            string key=Quoted(256);
+            string key;
+            if (platformKeys)
+            {
+                var name=new StringBuilder();
+                while (name.Length<64)
+                {
+                    int ch=Peek();
+                    if ((ch>='A'&&ch<='Z') || (ch>='a'&&ch<='z') || (name.Length>0 && Digit(ch)))
+                        name.Append((char)Next());
+                    else break;
+                }
+                key=name.ToString();
+            }
+            else key=Quoted(256);
             if (key.Length==0) throw Invalid();
             Require(':');
             return key;

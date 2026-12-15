@@ -82,6 +82,10 @@ function Write-DefenderWorkbookData {
         SuppressedCandidates=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','SuppressedBecause')
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
+        BreakdownProvider=@('ReaderVersion','ReaderSha256')
+        BreakdownThreads=@('ScanId','ThreadId','CallerIdToken','ScannedProcessId','ScannedProcessIdPath','Type','Flags','ResourceType')
+        BreakdownActivities=@('Id','ScanId','Position','Kind','ScanType','Path','ProcessPath','Name','Message','StartFileTime','EndFileTime','Ticks')
+        BreakdownMessages=@('ActivityId','Position','Text')
         BreakdownScope=@('Format','FileName','Sha256','Sections','Bytes','TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs')
         BreakdownQueries=@('Name','DuplicateStartWarnings')
         BreakdownOverview=@('StartFileTime','EndFileTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount','RealTimeTicks','OnDemandTicks','FileTicks','ProcessTicks','MaxScanTicks','MedianScanTicks')
@@ -269,6 +273,10 @@ function Write-DefenderWorkbookData {
         CpuWindows='ResourceActivity.Windows'
         WorkloadGroups='ResourceActivity.Groups'
         ASR='Endpoint.ASR'
+        BreakdownProvider='ScanBreakdown.Provider'
+        BreakdownThreads='ScanBreakdown.Provider.Rows'
+        BreakdownActivities='ScanBreakdown.Provider.Activities'
+        BreakdownMessages='ScanBreakdown.Provider.Messages'
         BreakdownScope='ScanBreakdown.Scope'
         BreakdownQueries='ScanBreakdown.Queries'
         BreakdownOverview='ScanBreakdown.Overview'
