@@ -26,6 +26,8 @@ $path=Join-Path $dir 'example.etl'
 $raw=Join-Path $dir 'example.json'
 [IO.File]::WriteAllText($raw,'{"TopScans":[]}')
 Reject-Provider {Import-MsDefenderScanBreakdown -Path $raw -OutputPath $dir -ProviderDetails} 'ETL only' 'mixed readers'
+$disabled=Import-MsDefenderScanBreakdown -Path $raw -OutputPath $dir -ProviderDetails:$false
+Confirm-Provider ([IO.File]::Exists($disabled.JsonReport)) 'false switch forwards to JSON'
 $scan='{ScanType:"FileScan",Reason:"File open",SkipReason:"Not skipped",Path:"C:\\source\\file.cs",ProcessPath:"C:\\build.exe",ProcessId:100,ThreadId:4294967295,StartTime:133828416000000001,EndTime:133828416000003001,Duration:3000,Type:"Type A",Flags:"0x00000000",ResourceType:"File",Extra:[{ScanType:"ProcessScan",ProcessPath:"C:\\helper.exe",StartTime:133828416000000011,EndTime:133828416000000101,Duration:90},{Message:"Read",Name:"C:\\source\\file.cs",StartTime:133828416000000031,EndTime:133828416000000071,Duration:40,Debug:["Keep this, even } here","Keep this, even } here","=sample"]}]}'
 $process='{ScanType:"ProcessScan",SkipReason:"Optimization",ScannedProcessId:556,ScannedProcessIdPath:"C:\\tool.exe",Image:"tool.exe",ThreadId:400,StartTime:133828416000003001,EndTime:133828416000004000,Duration:999,Extra:[]}'
 $header='Overview:{StartTime:133828416000000001,EndTime:133828416000100001,FileScans:1,FileScansDuration:3000,ProcessScans:1,ProcessScansDuration:999,RealTimeScans:0,RealTimeScansDuration:0,SkipScanCount:1,MaxScanDuration:3000,MedianScanDuration:1999,PerfHints:["Review repeats"]},TopScans:['+$scan+','+$process+']'
@@ -65,6 +67,7 @@ Confirm-Provider (-not $text.Contains($dir)) 'no private source parent path'
 Copy-Item -LiteralPath $good.JsonReport -Destination (Join-Path $OutputRoot 'provider.json') -Force
 Copy-Item -LiteralPath $good.HtmlReport -Destination (Join-Path $OutputRoot 'provider.html') -Force
 $unavailable=Invoke-ProviderFixture $format.Replace('ProcessId:100','ProcessId:-1')
+Copy-Item -LiteralPath $unavailable.JsonReport -Destination (Join-Path $OutputRoot 'provider-unavailable.json') -Force
 $masked=([IO.File]::ReadAllText($unavailable.JsonReport)|ConvertFrom-Json).ScanBreakdown
 Confirm-Provider ($masked.Provider.Rows[0].CallerIdToken -ceq '-1' -and $null -eq $masked.Scans[0].ProcessId -and
     $masked.Scans[0].ProcessPath -ceq 'C:\build.exe') 'unavailable caller ID retains reported path and token'

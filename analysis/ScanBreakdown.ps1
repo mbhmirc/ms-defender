@@ -69,7 +69,8 @@ function Import-MsDefenderScanBreakdown {
     if ($type -notin '.etl','.json') { throw 'Expected an ETL or JSON file.' }
     $native=$type -eq '.etl'
     if (-not $native) {
-        foreach ($name in 'TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs','ProviderDetails') {
+        if ($ProviderDetails) {throw 'Provider details apply to ETL only.'}
+        foreach ($name in 'TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs') {
             if ($PSBoundParameters.ContainsKey($name)) {throw 'Ranking limits and duration filters apply to ETL only.'}
         }
     }

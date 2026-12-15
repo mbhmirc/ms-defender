@@ -1403,8 +1403,17 @@ def insights(page, root):
     page.get_by_role("dialog").get_by_role("button", name="View 2 activities",exact=True).click()
     expect(activities.locator("tbody tr")).to_have_count(2)
     expect(messages.locator("tbody tr")).to_have_count(3)
+    page.locator("#files").set_input_files(root / "provider-unavailable.json")
+    expect(page.get_by_label("Active report",exact=True).locator("option")).to_have_count(3)
+    details_tabs.get_by_role("button", name="Provider details", exact=True).click()
+    with page.expect_download() as grab:
+        threads.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    with grab.value.path().open(newline="", encoding="utf-8-sig") as file_provider:
+        token_row = next(csv.DictReader(file_provider))
+    assert token_row["Caller ID token"] == "-1" and token_row["Caller PID"] == ""
     raw_detail = (root / "provider.json").read_text(encoding="utf-8-sig")
     for previous, modified in [
+        ('"CallerIdToken":"100"','"CallerIdToken":"101"'),
         ('"Format":"Platform"','"Format":"ETL"'), ('"ActivityId":2','"ActivityId":30'),
         ('"ThreadId":400','"ThreadId":-1'), ('"Kind":"Operation"','"Kind":"Scan"'),
         ('"Ticks":"40"','"Ticks":"39"'), ('"ReaderVersion":"4.18.10000.100"','"ReaderVersion":"4.x"'),

@@ -407,7 +407,8 @@
       target.append(table('Scan threads',input,[
         col('Scan ID','ScanId',link),numCol('Thread ID','ThreadId'),numCol('Caller PID',r=>caller(r).ProcessId),numCol('Scanned PID','ScannedProcessId'),
         col('Resource','ResourceType'),numCol('Activities',r=>inner.get(r.ScanId)?.length??0),col('Type','Type'),col('Flags','Flags'),
-        col('Caller ID token','CallerIdToken'),col('Caller path',r=>caller(r).ProcessPath,null,false,'path'),col('Scanned process','ScannedProcessIdPath',null,false,'path')
+        col('Caller ID token',r=>r.CallerIdToken===null?null:Number(r.CallerIdToken),v=>v===null?'—':String(v),true),
+        col('Caller path',r=>caller(r).ProcessPath,null,false,'path'),col('Scanned process','ScannedProcessIdPath',null,false,'path')
       ],{sub:'The scanned process can differ from its caller. An unavailable caller ID stays blank.',
         columnsLabel:'Thread columns',columnSets:{Summary:['Scan ID','Thread ID','Caller PID','Scanned PID','Resource','Activities'],
           Processes:['Scan ID','Caller PID','Caller path','Scanned PID','Scanned process'],Flags:['Scan ID','Thread ID','Caller ID token','Resource','Type','Flags'],'All columns':null}}));
