@@ -2550,6 +2550,35 @@ def insights(page, root):
         response_tabs.get_by_role("button", name=section, exact=True).click()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     page.set_viewport_size({"width":1440,"height":920})
+    page.goto((root / "saved-hunting.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Remediation review")
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Evidence", exact=True).click()
+    saved_rows = page.get_by_role("table", name="Saved hunting coverage", exact=True)
+    expect(saved_rows.locator("tbody tr")).to_have_count(5)
+    expect(saved_rows.locator("tbody tr").first).to_contain_text("Rows")
+    expect(page.locator("main")).not_to_contain_text("PRIVATE-")
+    expect(page.locator("main")).to_contain_text("Account names")
+    saved_rows.get_by_role("button", name="#2", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Inventory rows")
+    expect(page.locator("dialog")).to_contain_text("Later observations")
+    expect(page.locator("dialog")).to_contain_text("No support fields")
+    page.keyboard.press("Escape")
+    with page.expect_download() as downloaded:
+        saved_rows.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    with downloaded.value.path().open(encoding="utf-8-sig",newline="") as stream:
+        counts=list(csv.reader(stream))
+    downloaded.value.delete()
+    assert len(counts)==6 and counts[1][:5]==["#2","Rows","12","6","2"]
+    assert "PRIVATE-" not in str(counts)
+    hunting_source = (root / "saved-hunting.json").read_text(encoding="utf-8-sig")
+    for key, value in (("Rows",13),("MatchedAdvisories",3),("MatchedDeviceRows",3),("AmbiguousInventory",2),
+                       ("SoftwareRows",1),("UndatedInventory",4),("Layout","made up"),("LoggedOnUsers",["PRIVATE-TEXT"])):
+        changed_saved=json.loads(hunting_source)
+        changed_saved["Remediation"]["Inputs"][1][key]=value
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json",
+                                               "buffer":json.dumps(changed_saved).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#run option")).to_have_count(0)
     page.goto((root / "remediation.html").as_uri())
     expect(page.locator("h1")).to_have_text("Remediation review")
     queue = page.get_by_role("table", name="Finding worklist", exact=True)

@@ -113,14 +113,16 @@ namespace DefenderEvidence
 
         // Files obtained from the file export API can have a .json suffix
         // even when the file contains a sequence of newline-delimited objects.
-        internal void Assessments(string extension,Action<JsonFields> accept)
+        internal void Assessments(string extension,Action<JsonFields> accept,HuntingCoverage hunting=null)
         {
             Take(0xfeff);
             if (extension==".csv") { AssessmentCsv(accept); return; }
             Space();
+            if (hunting!=null && Peek()==-1) return;
             bool document=extension==".json";
             if (document && Peek()=='[')
             {
+                if (hunting!=null) hunting.Layout="Array";
                 AssessmentArray(accept);
                 Space();
                 if (Peek()!=-1) throw Invalid();
@@ -133,22 +135,37 @@ namespace DefenderEvidence
                 Require('{');
                 var fields=new JsonFields();
                 bool collection=false;
+                HashSet<string> columns=null;
                 int received=0;
                 do
                 {
                     string key=Field();
                     if (fields.Count>=512 || fields.ContainsKey(key))
                         throw new InvalidDataException("Invalid or repeated JSON key.");
-                    if (document && first && key.Equals("value",StringComparison.OrdinalIgnoreCase))
+                    if (document && first && (key.Equals("value",StringComparison.OrdinalIgnoreCase) ||
+                        hunting!=null && key.Equals("results",StringComparison.OrdinalIgnoreCase)))
                     {
+                        if (collection) throw new InvalidDataException("Ambiguous saved results.");
                         collection=true;
+                        if (hunting!=null) {
+                            hunting.Layout=key.Equals("value",StringComparison.OrdinalIgnoreCase)?"Value":"Results";
+                            columns=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        }
                         fields.Add(key,null);
-                        AssessmentArray(delegate(JsonFields r) { accept(r); received++; });
+                        AssessmentArray(delegate(JsonFields r) {
+                            if (columns!=null) foreach (string column in r.Keys) {
+                                if (column.Equals("@odata.type",StringComparison.OrdinalIgnoreCase)) continue;
+                                if (column.Length>256 || (columns.Add(column) && columns.Count>512))
+                                    throw new InvalidDataException("Saved results have too many columns.");
+                            }
+                            accept(r);received++;
+                        });
                     }
                     else fields.Add(key,ReadValue(1));
                 } while (More('}'));
                 if (collection)
                 {
+                    if (hunting!=null) CheckSavedColumns(fields,columns);
                     if (fields.ContainsKey("@odata.count"))
                     {
                         try

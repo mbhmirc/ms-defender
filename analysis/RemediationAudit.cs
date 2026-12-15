@@ -183,12 +183,31 @@ namespace DefenderEvidence
                 b.EndingRows==s.BaselineObservations && c.EndingRows==s.ComparisonObservations);
         }
 
+        static long HuntingInput(JsonFields row,ReviewSummary summary)
+        {
+            string layout=row.Text("Layout");
+            var keys=new HashSet<string>(row.Keys,StringComparer.Ordinal);
+            RequireReview(keys.SetEquals(new[]{"Kind","Rows","Bytes","Sha256","Layout",
+                "InventoryRows","SoftwareRows","UnmatchedInventory","AmbiguousInventory","EmptyInventory","LaterInventory","UndatedInventory",
+                "AdvisoryRows","MatchedAdvisories","LaterAdvisories","DeviceUserRows","MatchedDeviceRows","LaterDeviceRows"}));
+            RequireReview(layout=="Rows" || layout=="Array" || layout=="Value" || layout=="Results");
+            long count=row.CountOf("Rows"),software=row.CountOf("SoftwareRows"),inventory=row.CountOf("InventoryRows");
+            long advisories=row.CountOf("AdvisoryRows"),user=row.CountOf("DeviceUserRows");
+            RequireReview(count<=MaxRows && count==inventory+advisories+user &&
+                inventory==software+row.CountOf("UnmatchedInventory")+row.CountOf("AmbiguousInventory")+
+                    row.CountOf("EmptyInventory")+row.CountOf("LaterInventory") &&
+                software>=row.CountOf("UndatedInventory") && advisories-row.CountOf("LaterAdvisories")>=row.CountOf("MatchedAdvisories") &&
+                user-row.CountOf("LaterDeviceRows")>=row.CountOf("MatchedDeviceRows") &&
+                (summary.AssessmentRows>summary.FutureRows || software+row.CountOf("MatchedDeviceRows")+row.CountOf("MatchedAdvisories")==0));
+            return count-software;
+        }
+
         int[] CheckInputs(JsonFields header,ReviewSummary s)
         {
             var files=header.Array("Inputs");
             RequireReview(files!=null && files.Count>0 && files.Count<=258);
             int[] lengths=new int[files.Count+1];
-            long observations=0,machines=0,software=0;
+            long observations=0,machines=0,software=0,extra=0;
             bool kevFile=false,scores=false;
             for (int i=0;i<files.Count;i++)
             {
@@ -201,6 +220,9 @@ namespace DefenderEvidence
                     case "Assessments": lengths[i+1]=row.CountOf("Rows"); observations+=lengths[i+1]; break;
                     case "Machines": machines+=row.CountOf("Rows"); break;
                     case "Software": software+=row.CountOf("Rows"); break;
+                    case "Hunting":
+                        extra+=HuntingInput(row,s);
+                        software+=row.CountOf("SoftwareRows"); break;
                     case "CISA KEV": RequireReview(!kevFile); kevFile=true; break;
                     case "FIRST EPSS": RequireReview(!scores); scores=true; break;
                     default: throw new InvalidDataException("Unknown review input.");
@@ -208,7 +230,7 @@ namespace DefenderEvidence
             }
             var reference=header.Map("Reference");
             RequireReview(observations==s.AssessmentRows && machines==s.MachineRows && software==s.SoftwareRows &&
-                observations+machines+software<=MaxRows && reference!=null &&
+                observations+machines+software+extra<=MaxRows && reference!=null &&
                 Object.Equals(reference.Value("KevSupplied"),kevFile) && Object.Equals(reference.Value("EpssSupplied"),scores));
             int date=Day(reference.Text("EpssDate"));
             RequireReview(header.Text("Scores")==(!scores?"Not supplied":date==0?"Undated scores withheld":

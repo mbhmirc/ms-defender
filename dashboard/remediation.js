@@ -28,6 +28,34 @@
       order(a.Identity,b.Identity)||order(a.CVE,b.CVE)||order(a.Vendor,b.Vendor)||
       order(a.Software,b.Software)||order(a.Version,b.Version);
   }
+  function savedHuntingTable(inputs) {
+    const rows=inputs.map((f,i)=>({...f,number:i+1})).filter(f=>f.Kind==='Hunting');
+    if(!rows.length)return null;
+    const inspect=f=>detail('Saved input #'+f.number,
+      group('Inventory rows',descriptions([
+        ['Inventory rows',fmt(f.InventoryRows)],['Applied to assessed software',fmt(f.SoftwareRows)],
+        ['Applied without an observation date',fmt(f.UndatedInventory)],['No assessment match',fmt(f.UnmatchedInventory)],
+        ['Ambiguous identity',fmt(f.AmbiguousInventory)],['No support fields',fmt(f.EmptyInventory)],
+        ['Later observations',fmt(f.LaterInventory)]
+      ])),
+      group('Coverage only',descriptions([
+        ['Advisory rows',fmt(f.AdvisoryRows)],['Matching assessments',fmt(f.MatchedAdvisories)],
+        ['Later advisory dates',fmt(f.LaterAdvisories)],['Device-user rows',fmt(f.DeviceUserRows)],
+        ['Matching assessed devices',fmt(f.MatchedDeviceRows)],['Later device rows',fmt(f.LaterDeviceRows)]
+      ])),
+      group('Source',descriptions([['Container',f.Layout],['Total rows',fmt(f.Rows)],['SHA-256',f.Sha256]])),
+      hint('Matches count rows, including duplicates. An undated inventory row cannot establish when a device was last active.'));
+    return grid('Saved hunting coverage',rows,[
+      openCol('Input',f=>'#'+f.number,inspect),col('Container','Layout'),numCol('Rows','Rows'),
+      numCol('Inventory','InventoryRows'),numCol('Applied','SoftwareRows'),numCol('Undated applied','UndatedInventory'),
+      numCol('Unmatched','UnmatchedInventory'),numCol('Ambiguous','AmbiguousInventory'),numCol('No support fields','EmptyInventory'),
+      numCol('Later inventory','LaterInventory'),numCol('Advisories','AdvisoryRows'),
+      numCol('Matched advisories','MatchedAdvisories'),numCol('Later advisories','LaterAdvisories'),
+      numCol('Device-user rows','DeviceUserRows'),numCol('Matched device rows','MatchedDeviceRows'),
+      numCol('Later device rows','LaterDeviceRows'),col('SHA-256','Sha256')
+    ],{sub:'Inventory matches the assessed device ID, vendor, product and version. Advisory and device-user rows count toward coverage only. Account names and descriptions are omitted.'});
+  }
+
   function validRemediation(report) {
     try {
       const r=report.Remediation, s=r.Summary;
@@ -60,13 +88,28 @@
         s.Priorities<=s.Comparison&&s.High+s.Critical<=s.Priorities&&s.Known<=s.Priorities&&s.ExploitReported<=s.Priorities&&
         s.Ended<=s.Priorities&&s.EndedInstallations<=s.Installations&&s.Actions<=s.Comparison&&s.Carried+s.Spanning<=s.Comparison);
       const supplied=new Map();
+      let extra=0;
       for(const f of r.Inputs) {
-        test(['Assessments','Machines','Software','CISA KEV','FIRST EPSS'].includes(f.Kind)&&count(f.Bytes,Number.MAX_SAFE_INTEGER)&&
+        test(['Assessments','Machines','Software','Hunting','CISA KEV','FIRST EPSS'].includes(f.Kind)&&count(f.Bytes,Number.MAX_SAFE_INTEGER)&&
           typeof f.Sha256==='string'&&/^[A-F0-9]{64}$/.test(f.Sha256));
+        if(f.Kind==='Hunting'){
+          const fields='Rows InventoryRows SoftwareRows UnmatchedInventory AmbiguousInventory EmptyInventory LaterInventory UndatedInventory AdvisoryRows MatchedAdvisories LaterAdvisories DeviceUserRows MatchedDeviceRows LaterDeviceRows';
+          check(f,fields);
+          test(Object.keys(f).length===fields.split(' ').length+4&&['Array','Value','Results','Rows'].includes(f.Layout)&&
+            f.Rows===f.InventoryRows+f.AdvisoryRows+f.DeviceUserRows&&
+            f.InventoryRows===f.SoftwareRows+f.UnmatchedInventory+f.AmbiguousInventory+f.EmptyInventory+f.LaterInventory&&
+            f.UndatedInventory<=f.SoftwareRows&&f.MatchedAdvisories+f.LaterAdvisories<=f.AdvisoryRows&&
+            f.MatchedDeviceRows+f.LaterDeviceRows<=f.DeviceUserRows&&
+            (s.AssessmentRows>s.FutureRows||f.SoftwareRows+f.MatchedAdvisories+f.MatchedDeviceRows===0));
+          extra+=f.Rows-f.SoftwareRows;
+          supplied.set('Software',(supplied.get('Software')||0)+f.SoftwareRows);
+          continue;
+        }
         if(['Assessments','Machines','Software'].includes(f.Kind)) test(count(f.Rows));
         else test(!supplied.has(f.Kind)&&f.Rows===undefined);
         supplied.set(f.Kind,(supplied.get(f.Kind)||0)+(f.Rows||0));
       }
+      test(s.AssessmentRows+s.MachineRows+s.SoftwareRows+extra<=2000000);
       test(supplied.get('Assessments')===s.AssessmentRows&&(supplied.get('Machines')||0)===s.MachineRows&&
         (supplied.get('Software')||0)===s.SoftwareRows&&r.Reference.KevSupplied===supplied.has('CISA KEV')&&
         r.Reference.EpssSupplied===supplied.has('FIRST EPSS')&&optional(r.Reference.EpssDate));
@@ -493,7 +536,9 @@
             ['EPSS model',r.Reference.EpssModel],['EPSS day',r.Reference.EpssDate],['Scores',r.Scores]]),
             hint('Priorities use reported critical or high severity, known exploitation by the review day, a supplied exploit signal or ended support.'),
             hint('Machine activity through the review day informs both dates. A grace period applies when there is no later machine reading.')))),sources);
-        detail.dispose=()=>sources.dispose?.();
+        const hunting=savedHuntingTable(r.Inputs);
+        if(hunting)detail.insertBefore(hunting,sources);
+        detail.dispose=()=>{sources.dispose?.();hunting?.dispose?.();};
         return detail;
       }
     };

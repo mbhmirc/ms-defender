@@ -145,7 +145,7 @@ function Write-DefenderWorkbookData {
         ReviewDevices=@('DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','Baseline','Comparison','Carried','AssessmentRows','Installed','Ended')
         InstalledSoftware=@('DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','Vendor','Software','Version','Support','SupportStatus','SupportEnd')
         UpdateCoverage=@('Action','Vendor','Software','Version','Update','UpdateId','Available','Findings','Devices','Cves','Critical','High','Known','ExploitReported','Ended','Carried','Priorities','MaxEpss')
-        ReviewInputs=@('SourceInput','Kind','Rows','Bytes','Sha256')
+        ReviewInputs=@('SourceInput','Kind','Rows','Bytes','Sha256','Layout','InventoryRows','SoftwareRows','UnmatchedInventory','AmbiguousInventory','EmptyInventory','LaterInventory','UndatedInventory','AdvisoryRows','MatchedAdvisories','LaterAdvisories','DeviceUserRows','MatchedDeviceRows','LaterDeviceRows')
         ReviewReferences=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group','NvdState','NvdScore','NvdSeverity')
         NvdSummary=@('Files','Records','Matched','Missing','Scored','Rejected','Unscored','Duplicates','Revisions','Conflicts','MetricConflicts','TextConflicts','DisputedRows','AfterSnapshot','ScoreDifferences','TextIncluded')

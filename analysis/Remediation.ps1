@@ -8,6 +8,9 @@ function Import-MsDefenderRemediation {
         activity is not proof of installation or successful remediation.
         DetailLimit applies separately to the ranked queue, device inventory,
         software inventory and update groups. Totals always use the full input.
+    .PARAMETER HuntingPath
+        Local saved results or current exports. Only assessed inventory keys
+        can add support data. User and advisory rows contribute counts only.
     #>
     [CmdletBinding()]
     param(
@@ -16,14 +19,14 @@ function Import-MsDefenderRemediation {
         [string[]]$MachinePath,[string[]]$SoftwarePath,[string]$KevPath,[string]$EpssPath,
         [ValidateRange(0,365)][int]$InactivityDays=30,
         [ValidateRange(0,50000)][int]$DetailLimit=10000,[ValidateRange(1,48)][int]$DetailMiB=24,
-        [switch]$FullCsv
+        [switch]$FullCsv,[string[]]$HuntingPath
     )
     $ErrorActionPreference='Stop'
     $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
     Initialize-DefenderJsonReader
     $store=[DefenderEvidence.RemediationReview]::new($Baseline,$AsOf,$InactivityDays)
     $inputs=[Collections.Generic.List[object]]::new()
-    $sets=[ordered]@{Assessments=$Path; Machines=$MachinePath; Software=$SoftwarePath}
+    $sets=[ordered]@{Assessments=$Path; Machines=$MachinePath; Software=$SoftwarePath; Hunting=$HuntingPath}
     foreach ($kind in $sets.Keys) {
         foreach ($file in $sets[$kind]) {
             $ext=[IO.Path]::GetExtension(($file -replace '\.gz$','')).ToLowerInvariant()
@@ -32,6 +35,12 @@ function Import-MsDefenderRemediation {
                 $store.Ingest($SourceStream,$ext,$kind)
             }
             $inputs[$inputs.Count-1]|Add-Member NoteProperty Rows ([int]$count)
+            if ($kind -eq 'Hunting') {
+                $facts=$store.LastHunting
+                foreach ($name in 'Layout','InventoryRows','SoftwareRows','UnmatchedInventory','AmbiguousInventory','EmptyInventory','LaterInventory','UndatedInventory','AdvisoryRows','MatchedAdvisories','LaterAdvisories','DeviceUserRows','MatchedDeviceRows','LaterDeviceRows') {
+                    $inputs[$inputs.Count-1]|Add-Member NoteProperty $name $facts.$name
+                }
+            }
         }
     }
     $jsonOptions=@{}

@@ -304,9 +304,7 @@ namespace DefenderEvidence
                 if (support.First>today) { totals.FutureSoftware++; return; }
                 var asset=Asset(row,0,false);
                 long key=InstallKey(asset,Product(row));
-                ReviewSupport prior;
-                if (!inventory.TryGetValue(key,out prior)) inventory.Add(key,support);
-                else inventory[key]=ReviewSupport.Merge(prior,support);
+                AddInventory(key,support);
                 return;
             }
             totals.AssessmentRows++;
@@ -341,20 +339,29 @@ namespace DefenderEvidence
         public int Ingest(Stream stream,string extension,string kind)
         {
             if (finished) throw new InvalidOperationException("Review is complete.");
-            if (kind!="Assessments" && kind!="Machines" && kind!="Software")
-                throw new ArgumentException("Expected an assessment, machine or software export.");
+            bool hunting=kind=="Hunting";
+            if (!hunting && kind!="Assessments" && kind!="Machines" && kind!="Software")
+                throw new ArgumentException("Expected a supported review export.");
+            if (hunting) {
+                if (extension==".csv") throw new InvalidDataException("Use JSON rows for saved hunting data.");
+                PrepareHunting();
+            } else if (assessedKeys!=null) throw new InvalidOperationException("Read assessment rows before hunting records.");
             if (extension!=".json" && extension!=".csv" && extension!=".ndjson" && extension!=".jsonl")
                 throw new InvalidDataException("Expected JSON, CSV, NDJSON or JSONL.");
             if (++ordinal>256) throw new InvalidDataException("Too many review files.");
             var reader=new AssessmentText(stream,Math.Min(536870912L,2147483648L-bytes));
             int count=0;
             new FeedDocument(reader).Assessments(extension,delegate(JsonFields row) {
-                try { Add(row,kind,ordinal,++count); }
+                count++;
+                try {
+                    if (hunting) AddHunting(row);
+                    else Add(row,kind,ordinal,count);
+                }
                 catch (InvalidDataException ex)
                 {
                     throw new InvalidDataException(kind+" file "+ordinal+", row "+count+". "+ex.Message,ex);
                 }
-            });
+            },hunting?LastHunting:null);
             bytes+=reader.Bytes;
             return count;
         }
