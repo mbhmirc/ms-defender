@@ -181,6 +181,100 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         catch { $stopped=$_.Exception.Message -like '*Invalid workload replay*' }
         Confirm-Workload $stopped "reject $case"
     }
+    # Rebuild from the explicitly supplied originals. A file hash can be
+    # pinned separately. Never consult the paths embedded in a report.
+    $sourceArgs=@{AuditPath=$first.JsonReport;ReplayPath=$secondFile.JsonReport;ReportPath=$joined.JsonReport}
+    $beforeCount=[IO.Directory]::GetFiles($dir).Count
+    $digest=(Get-FileHash -LiteralPath $joined.JsonReport).Hash
+    $confirmation=Test-MsDefenderTrace @sourceArgs -ExpectedSha256 $digest
+    Confirm-Workload ($confirmation.Verified -and $confirmation.DigestPinned -and -not $confirmation.RecordingChecked -and
+        $confirmation.InventoryChecked -and $confirmation.RankedMatches -eq 1 -and $confirmation.ReplayMatches -eq 3 -and
+        $confirmation.ReplayRows -eq 8 -and $confirmation.Fields -gt 100) 'rebuild every field from both originals'
+    Confirm-Workload ([IO.Directory]::GetFiles($dir).Count -eq $beforeCount -and
+        (ConvertTo-Json $confirmation) -notmatch 'Demo|\.obj|[A-F0-9]{64}|defender-workload') 'no writes or path disclosure'
+    function Reject-Original([string]$Case,$Options) {
+        $stopped=$false
+        try { Test-MsDefenderTrace @Options | Out-Null }
+        catch { $stopped=$_.Exception.Message -like '*Trace verification*' }
+        Confirm-Workload $stopped "reject original $Case"
+    }
+    Reject-Original 'pin mismatch' ($sourceArgs+@{ExpectedSha256='0'*64})
+    $fake=Join-Path $dir 'untouched.etl'
+    [IO.File]::WriteAllText($fake,'fixture for byte identity only')
+    Reject-Original 'wrong recording' ($sourceArgs+@{RecordingPath=$fake})
+    $copy=[IO.File]::ReadAllText($joined.JsonReport)
+    $probe=Join-Path $dir 'probe.json'
+    $alternate=$sourceArgs.Clone()
+    $alternate.ReportPath=$probe
+    [IO.File]::WriteAllText($probe,([environment]::NewLine+$copy+'  '))
+    $fresh=Test-MsDefenderTrace @alternate
+    Confirm-Workload ($fresh.Verified -and -not $fresh.DigestPinned) 'insignificant whitespace has no effect on comparison'
+    $edits=[ordered]@{
+        host=$copy.Replace('"Example"','"Somewhere else"')
+        extra=$copy.Replace('"Example"','"Example", "Hidden": "extra"')
+        duplicate=$copy.Replace('"Example"','"Other", "ComputerName": "Example"')
+        valueCase=$copy.Replace('"Example"','"example"')
+        keyCase=$copy.Replace('"Children"','"children"')
+        changedKey=$copy.Replace('"CustomScan"','"Unknown"')
+        digits=[regex]::Replace($copy,'"Children"\s*:\s*2\b','"Children":2.00000000000000001')
+    }
+    foreach ($case in $edits.Keys) {
+        [IO.File]::WriteAllText($probe,$edits[$case])
+        Reject-Original $case $alternate
+    }
+    $lower=$sourceArgs.Clone()
+    $lower.AuditPath=$probe
+    [IO.File]::WriteAllText($probe,([IO.File]::ReadAllText($first.JsonReport)+' '))
+    Reject-Original 'different input bytes' $lower
+    $lower.AuditPath='env:\not-an-audit.json'
+    Reject-Original 'other provider' $lower
+    $lower.AuditPath=Join-Path $dir 'absent-source.json'
+    Reject-Original 'missing file' $lower
+    $byHash=(Get-FileHash -LiteralPath $fake).Hash
+    $fixture=$sourceArgs.Clone()
+    foreach ($key in 'AuditPath','ReplayPath') {
+        $fixture[$key]=Join-Path $dir "$key.json"
+        [IO.File]::WriteAllText($fixture[$key],([IO.File]::ReadAllText($sourceArgs[$key]) -replace ('(?i)'+('a'*64)),$byHash))
+    }
+    $fixture.ReportPath=(Join-MsDefenderTrace -AuditPath $fixture.AuditPath -ReplayPath $fixture.ReplayPath -OutputPath $dir).JsonReport
+    $checked=Test-MsDefenderTrace @fixture -RecordingPath $fake
+    Confirm-Workload ($checked.Verified -and $checked.RecordingChecked -and $checked.InventoryChecked) 'check explicit recording bytes without interpreting the file'
+    [IO.File]::AppendAllText($fake,'x')
+    Reject-Original 'recording changed' ($fixture+@{RecordingPath=$fake})
+    # Windows PowerShell sometimes emits 17 significant digits when a
+    # later runtime writes fewer. Accept the other spelling only if those
+    # exact source bytes support it at the same location.
+    $short='{"Counters":[1.4],"ScanProfile":{"Values":[1.4]}}'
+    $wide='{"ScanProfile":{"Values":[1.3999999999999999]},"Counters":[1.3999999999999999]}'
+    $wideAudit='{"Counters":[1.3999999999999999]}'
+    $wideReplay='{"ScanProfile":{"Values":[1.3999999999999999]}}'
+    $checked=[DefenderEvidence.TraceVerification]::Check($short,$wide,$wideAudit,$wideReplay)
+    Confirm-Workload ($checked.Fields -eq 3 -and $checked.SourceNumbers -eq 2) 'use exact floating tokens from the matching source'
+    foreach ($case in 'outsideSource','otherOrdinal','otherValue','precision','derived') {
+        $test=$wide
+        $original=$wideAudit
+        $projected=$short
+        switch ($case) {
+            outsideSource { $original=$short }
+            otherOrdinal { $original='{"Counters":[1.4,1.3999999999999999]}' }
+            otherValue { $original=$original.Replace('1.3999999999999999','1.41'); $test=$original; $projected='{"Counters":[1.4]}' }
+            precision { $test='{"Counters":[9007199254740993]}'; $original=$test; $projected='{"Counters":[9007199254740992]}' }
+            derived { $test='{"TraceLink":{"Value":1.3999999999999999}}'; $original=$test; $projected='{"TraceLink":{"Value":1.4}}' }
+        }
+        $caught=$false
+        try { $null=[DefenderEvidence.TraceVerification]::Check($projected,$test,$original,$wideReplay) }
+        catch { $caught=$true }
+        Confirm-Workload $caught "reject source token mismatch $case"
+    }
+    $projected='{"LoadReplay":{"Matches":[{"Rank":2,"DurationMs":1.4}]}}'
+    $saved=$projected.Replace('1.4','1.3999999999999999')
+    $rows='{"ScanProfile":{"Rows":[{"DurationMs":1.4},{"DurationMs":1.3999999999999999}]}}'
+    $checked=[DefenderEvidence.TraceVerification]::Check($projected,$saved,'{}',$rows)
+    Confirm-Workload ($checked.SourceNumbers -eq 1) 'duration spelling from the exact source rank'
+    $caught=$false
+    try { $null=[DefenderEvidence.TraceVerification]::Check($projected.Replace(':2',':1'),$saved.Replace(':2',':1'),'{}',$rows) }
+    catch { $caught=$true }
+    Confirm-Workload $caught 'another replay rank cannot explain a numerical difference'
     # A same-folder file that was never generated is invisible to a
     # projection-only reader. At join time we have the original inventory.
     foreach ($case in 'outsideList','hiddenRank','missingMember','unknownCount') {

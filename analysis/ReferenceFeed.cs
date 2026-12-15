@@ -91,6 +91,7 @@ namespace DefenderEvidence
     {
         readonly string token;
         public JsonNumber(string value) { token=value; }
+        internal string Literal { get {return token;} }
         internal bool IsNegativeOne { get {return token=="-1";} }
         // Durations and native status values use exact, unsigned integer
         // JSON tokens. Do not silently round decimal or exponential forms.

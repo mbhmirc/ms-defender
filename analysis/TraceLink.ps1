@@ -18,12 +18,19 @@ function Join-MsDefenderTrace {
         [switch]$MatchLegacyScans
     )
     $ErrorActionPreference='Stop'
-    $auditHash=(Get-FileHash -LiteralPath $AuditPath -Algorithm SHA256).Hash
-    $replayHash=(Get-FileHash -LiteralPath $ReplayPath -Algorithm SHA256).Hash
-    $audit=Read-DefenderReport $AuditPath
-    $replay=Read-DefenderReport $ReplayPath
-    if ((Get-FileHash -LiteralPath $AuditPath -Algorithm SHA256).Hash -ne $auditHash -or
-        (Get-FileHash -LiteralPath $ReplayPath -Algorithm SHA256).Hash -ne $replayHash) { throw 'Input changed while reading.' }
+    $original=Read-TraceLinkFile $AuditPath
+    $details=Read-TraceLinkFile $ReplayPath
+    $audit=New-DefenderTraceProjection $original $details -MatchLegacyScans:$MatchLegacyScans
+    $platform=Test-PlatformReplaySource $audit
+    Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation' -PrivateOutput:$platform -Compact:$platform
+}
+
+function New-DefenderTraceProjection {
+    param($Original,$Details,[switch]$MatchLegacyScans)
+    $auditHash=$Original.Sha256
+    $replayHash=$Details.Sha256
+    $audit=$Original.Report
+    $replay=$Details.Report
     $a=$audit.ReportMetadata
     $b=$replay.ReportMetadata
     $p=Get-Prop $replay ScanProfile
@@ -151,5 +158,90 @@ function Join-MsDefenderTrace {
         try { [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($audit,$inventory) }
         catch { throw 'Invalid workload replay. Check the original audit, inventory and recording.' }
     }
-    Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation' -PrivateOutput:$platform -Compact:$platform
+    $audit
+}
+
+# Freeze bytes and hash in the same read. JSON names and paths in a
+# report are evidence. Only the caller's explicit inputs are opened.
+function Read-TraceLinkFile([string]$Path,[switch]$OriginalText,[switch]$KeepText) {
+    $file=Resolve-LocalEvidencePath -Path $Path -InputFile
+    $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $size=$stream.Length
+        if ($size -le 0 -or $size -gt 64MB) {throw 'Use a nonempty local JSON file up to 64 MiB.'}
+        $reader=[IO.BinaryReader]::new($stream)
+        try { $bytes=$reader.ReadBytes([int]$size) } finally { $reader.Dispose() }
+        if ($bytes.Length -ne $size) {throw 'Incomplete trace input.'}
+    } finally { $stream.Dispose() }
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { $hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') }
+    finally { $sha.Dispose() }
+    $offset=if ($size -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) {3} else {0}
+    $text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes,$offset,$bytes.Length-$offset)
+    if ($OriginalText) { return [pscustomobject]@{Sha256=$hash;Text=$text} }
+    Initialize-DefenderJsonReader
+    [DefenderEvidence.BenchmarkJson]::CheckKeys($text)
+    [pscustomobject]@{
+        Sha256=$hash;Report=ConvertFrom-DefenderReportJson $text 'trace input'
+        Text=if ($KeepText) { $text } else { $null }
+    }
+}
+
+function Test-MsDefenderTrace {
+    <#
+    .SYNOPSIS
+        Reproduce a digest-linked investigation from its original local JSON files.
+    .DESCRIPTION
+        Recalculate the join, inventory matches and timing. Check every
+        property, array and numeric token in the reproduced investigation.
+        A different exporter or PowerShell version may format numbers
+        differently. Supply the original recording to compare its SHA-256,
+        or a separately retained investigation digest to pin the result.
+        No trace is executed or replayed. No output file is created.
+        Success establishes consistency, not authenticity.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ReportPath,
+        [Parameter(Mandatory)][string]$AuditPath,
+        [Parameter(Mandatory)][string]$ReplayPath,
+        [string]$RecordingPath,
+        [ValidatePattern('\A[a-fA-F0-9]{64}\z')][string]$ExpectedSha256,
+        [switch]$RequireInventory
+    )
+    $ErrorActionPreference='Stop'
+    $stage='reading the local investigation'
+    try {
+        $saved=Read-TraceLinkFile $ReportPath -OriginalText
+        if ($PSBoundParameters.ContainsKey('ExpectedSha256')) {
+            $stage='checking the saved investigation digest'
+            if ($ExpectedSha256 -ne $saved.Sha256) {throw 'Different investigation.'}
+        }
+        $stage='reading the original audit'
+        $original=Read-TraceLinkFile $AuditPath -KeepText
+        $stage='reading the original replay'
+        $details=Read-TraceLinkFile $ReplayPath -KeepText
+        $stage='rebuilding the digest link and workload evidence'
+        $report=New-DefenderTraceProjection $original $details
+        $inventory=$null -ne $report.PSObject.Properties['LoadReplay']
+        if ($RequireInventory -and -not $inventory) {throw 'Missing workload inventory.'}
+        $recording=$PSBoundParameters.ContainsKey('RecordingPath')
+        if ($recording) {
+            $stage='checking the supplied recording digest'
+            $file=Resolve-ScanBatchSource $RecordingPath
+            if ((Get-RecordedTraceDigest $file.FullName) -ne $report.TraceLink.RecordingSha256) {
+                throw 'Different recording.'
+            }
+        }
+        $stage='comparing the reproduced report with the saved investigation'
+        $rebuilt=ConvertTo-Json -InputObject $report -Depth 30 -Compress
+        $check=[DefenderEvidence.TraceVerification]::Check($rebuilt,$saved.Text,$original.Text,$details.Text)
+        [pscustomobject]@{
+            Verified=$true;Fields=$check.Fields;SourceNumbers=$check.SourceNumbers
+            DigestPinned=$PSBoundParameters.ContainsKey('ExpectedSha256')
+            RecordingChecked=$recording;InventoryChecked=$inventory;ReplayRows=$report.ScanProfile.SourceRows
+            RankedMatches=if ($inventory) { $report.LoadEvidence.MatchedCount } else { $null }
+            ReplayMatches=if ($inventory) { $report.LoadReplay.MatchedCount } else { $null }
+        }
+    } catch {throw "Trace verification failed while $stage."}
 }

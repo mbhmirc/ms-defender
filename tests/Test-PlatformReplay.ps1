@@ -195,6 +195,8 @@ $generatedAudit=Join-Path $dir 'workload-audit.json'
     [IO.File]::WriteAllText($Output,(ConvertTo-Json -InputObject $auditInput -Depth 14))
 } $generatedLeaf $generatedPath $generatedSource $sourceHash $generatedAudit
 $generatedLink=Join-MsDefenderTrace -AuditPath $generatedAudit -ReplayPath $generatedReplay.JsonReport -OutputPath $dir
+$proof=Test-MsDefenderTrace -AuditPath $generatedAudit -ReplayPath $generatedReplay.JsonReport -ReportPath $generatedLink.JsonReport -RequireInventory
+Confirm-Summary ($proof.Verified -and $proof.InventoryChecked -and $proof.ReplayMatches -eq 1) 'verify platform replay against the original audit and path inventory'
 $paired=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($generatedLink.JsonReport))
 Confirm-Summary ($paired.LoadReplay.MatchedCount -eq 1 -and $paired.LoadReplay.Matches[0].Rank -eq 2 -and
     $paired.LoadEvidence.Matches[0].Rank -eq 1) 'independent audit and replay ordinals'

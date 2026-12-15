@@ -294,6 +294,7 @@ Export-ModuleMember -Function `
     Import-MsDefenderPerformanceReport, `
     Import-MsDefenderPolicy, `
     Join-MsDefenderTrace, `
+    Test-MsDefenderTrace, `
     Import-MsDefenderExposure, `
     Import-MsDefenderRemediation, `
     Get-MsDefenderResponseReview, `

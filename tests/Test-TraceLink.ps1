@@ -69,6 +69,12 @@ Confirm-Link ($paired.ReportMetadata.Kind -eq 'Investigation' -and $paired.Repor
 Confirm-Link ($paired.ResourceActivity.CpuReadings -eq 4 -and $paired.ResourceActivity.MissingCpu -eq 1 -and $paired.ResourceActivity.CpuP95 -eq 20) 'backfill original audit activity without touching counters'
 Confirm-Link ($paired.TopScanContexts.Count -eq 4 -and $paired.ResourceSamples.Count -eq 5 -and $paired.PerformanceImpactTable.Count -eq $audit.PerformanceImpactTable.Count) 'retain ranked evidence and original counters'
 Confirm-Link ((Get-FileHash -LiteralPath $a).Hash -eq $hash) 'immutable input'
+$checked=Test-MsDefenderTrace -AuditPath $a -ReplayPath $b -ReportPath $result.JsonReport
+Confirm-Link ($checked.Verified -and -not $checked.InventoryChecked -and $null -eq $checked.RankedMatches -and $null -eq $checked.ReplayMatches) 'digest link without private inventory has no generated counts'
+$denied=$false
+try { Test-MsDefenderTrace -AuditPath $a -ReplayPath $b -ReportPath $result.JsonReport -RequireInventory | Out-Null }
+catch { $denied=$_.Exception.Message -like '*Trace verification*' }
+Confirm-Link $denied 'require the original inventory when checking generated scans'
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'linked.html') -Force
 $shared=Join-Path $dir 'shared.html'
 Confirm-Link ([IO.File]::ReadAllText($result.JsonReport) -match 'fixture-private-test\.exe') 'linked evidence contains the private process marker'
@@ -100,6 +106,10 @@ Reject-Link 'MatchLegacyScans'
 $result=Join-MsDefenderTrace -AuditPath $a -ReplayPath $b -OutputPath $dir -MatchLegacyScans
 $link=(Get-Content -Raw -LiteralPath $result.JsonReport -Encoding UTF8 | ConvertFrom-Json).TraceLink
 Confirm-Link ($link.Method -eq 'Ranked scan match' -and $link.MatchedRanks -eq 4) 'legacy evidence is labelled distinctly'
+$denied=$false
+try { Test-MsDefenderTrace -AuditPath $a -ReplayPath $b -ReportPath $result.JsonReport | Out-Null }
+catch { $denied=$_.Exception.Message -like '*Trace verification*' }
+Confirm-Link $denied 'legacy matches cannot establish a digest link'
 # Separate the historical audit from the current replay before changing precision.
 $audit.TopScanContexts=@($replay.TopScanContexts | ForEach-Object { $_.PSObject.Copy() })
 $replay.TopScanContexts[0].DurationMs=500.0012
