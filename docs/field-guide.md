@@ -373,6 +373,62 @@ Select an operation to chart its cycles. CSVs use whole nanoseconds rounded from
 
 The private report contains the computer name, CPU details and protection observations. It keeps the drive letter without the workload directory. No exclusion, service or policy change is required.
 
+## Compare build steps
+
+Compare ordered work such as restore, build and test. Use a private local directory. Timing files can contain full command lines, project names, package names, source hashes and precise dates. Keep the CSV, JSON, HTML, workbook and any recordings together. These reports do not offer a redacted export.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\Builds'
+$files = @('C:\BuildLogs\reference\timings.csv','C:\BuildLogs\repeat\timings.csv')
+$review = Import-MsDefenderBuildTimings -Path $files -OutputPath $out
+$review.HtmlReport
+$xlsx = [IO.Path]::ChangeExtension($review.JsonReport,'xlsx')
+Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath $xlsx
+```
+
+The first run is the reference. Choose a **Build run** to inspect its steps. Use **Compare steps** for matching commands, changes, additions and omissions. A match requires the same position and exactly the same command or label, including case. The difference is selected time minus reference time. The ratio divides the selected duration by the reference duration. Totals for matching steps exclude all other positions. Select the step number to inspect both sets of clocks.
+
+**Runs** separates the sum of step durations from the gaps between them. The span includes both. **Sources** keeps input order, basename, byte count and SHA-256. A digest identifies the original file at import time. Check it against the original before relying on a separately supplied report. Neither matching labels nor a clock format establishes the operating system, inputs, success, cache state or protection status.
+
+### Timing file format
+
+Use one headerless UTF-8 CSV per source. The [Linux](https://github.com/ayewo/meteor-windows-performance/blob/0eb69677dc2d29a720800ebb839f5608fe0d39a0/linux/timings.csv) and [Windows](https://github.com/ayewo/meteor-windows-performance/blob/0eb69677dc2d29a720800ebb839f5608fe0d39a0/windows/timings.csv) examples use different time formats. Each line contains a step number, a single-quoted command label, start, end and elapsed seconds. Double an apostrophe within a label. The importer treats each label as text. Use the HTML or workbook for review. Generic CSV readers can interpret the single quotes differently.
+
+```text
+1, 'Prepare', 1718620000.000000001, 1718620001.000000010, 1.000000009
+2, 'Compile, project''s main target', 1718620001.125000010, 1718620004.125000010, 3.000000000
+```
+
+A separate file can use round-trip ISO timestamps with seven fractional digits and a UTC designator or offset.
+
+```text
+1, 'Prepare', 2024-10-05T13:00:00.0000000+02:00, 2024-10-05T11:00:02.0000000Z, 2
+```
+
+- Choose one clock format per file. Use decimal seconds with up to nine fractional digits. End minus start must exactly equal the stated positive duration. Nanoseconds are the storage unit. Actual precision depends on the source clock.
+- Start at step 1 and increment by one. A new step 1 starts a separate pass. Steps in the same file must be chronological without overlap. Each pass spans at most seven days.
+- Limits are 32 files, 4 MiB per file, 8 MiB combined, 64 runs, 512 steps per run and 4,096 steps overall. Duplicate file digests are rejected. Each line allows up to 4,096 UTF-16 code units and the label up to 512. Control and formatting characters are rejected.
+
+### Record a local sequence
+
+Supply a new ordered dictionary of reviewed script blocks. The command runs those blocks at your shell's privilege level. The example uses in-memory work and never builds a command from a label or imported file.
+
+```powershell
+$steps = [ordered]@{
+    'Sort examples' = { 1..100 | Sort-Object -Descending }
+    'Format examples' = { 1..100 | ConvertTo-Json -Compress }
+}
+$run = Measure-MsDefenderBuildTimings -Step $steps -Repeat 3 -OutputPath $out
+$run.TimingCsv
+$run.HtmlReport
+```
+
+Labels are recorded. Script text and output are omitted. Use a stable label for the same operation across runs. Check the result of each native command in a multi-command block and throw on failure. An unsuppressed PowerShell error, an interrupted step or a nonzero final native exit code stops the sequence. A native warning on standard error with a successful exit can still be timed. The timer checks that the directory is writable before starting. A successful return alone cannot verify the output of a build.
+
+Windows PowerShell 5.1 buffers ordinary output from each script block in memory to handle native warnings. For verbose builds, discard unneeded output inside the block or send it to a private local log. This also applies to `Measure-MsDefenderWorkload`.
+
+On Windows, `-TrialTarget` adds [timing boundaries and counter readings](#link-trials-to-scan-requests) for each step. Each distinct label has its own series. The same target and output folder are checked for all steps. Add `-TrialFolder` to select a separate output tree and `-RecordTrials` for one dedicated performance recording across the entire sequence. Use no more than 32 labels of up to 256 characters and 2,000 total trial intervals, each at most one hour. Select a consistent recording mode for comparisons.
+
 ## Link trials to scan requests
 
 A slow launch can coincide with unrelated work. Pair a log of repeated operations with a Windows performance recording to see which requests overlapped each operation, where the paths matched, and how much of each trial the recording covered.

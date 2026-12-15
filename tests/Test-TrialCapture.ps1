@@ -8,9 +8,29 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('tim
 Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
 $module=Get-Module MSDefender
 if (-not (Get-Command Measure-MsDefenderWorkload).Parameters.ContainsKey('TrialTarget')) {throw 'Expected optional trial target.'}
+# Declare this operation outside the module. A script block can retain a
+# separate caller session with Stop, even inside a Continue scope in the module.
+$hostName=if ($PSVersionTable.PSEdition -eq 'Desktop') {'powershell.exe'} elseif ($env:OS -eq 'Windows_NT') {'pwsh.exe'} else {'pwsh'}
+$hostPath=Join-Path $PSHOME $hostName
+$outerWarning={& $hostPath -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('notice'); exit 0"}
+$outerFailed={& $hostPath -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('notice'); exit 9"}
+$external=[Collections.Generic.List[string]]::new()
+$outerEvent={$external.Add('Next'); 'output'}
+$global:LASTEXITCODE=12
+$result=Measure-MsDefenderBuildTimings -Step ([ordered]@{First=$outerWarning;Next=$outerEvent}) -OutputPath $dir
+if ($global:LASTEXITCODE -ne 12 -or $ErrorActionPreference -ne 'Stop' -or ($external -join '') -cne 'Next' -or
+    -not [IO.File]::Exists($result.JsonReport)) {throw 'Failed native warning with external caller'}
+$external.Clear()
+$prior=[IO.Directory]::GetFiles($dir,'BuildTimings-*.csv').Length
+$problem=$null
+try { Measure-MsDefenderBuildTimings -Step ([ordered]@{First=$outerFailed;Next=$outerEvent}) -OutputPath $dir }
+catch {$problem=$_.Exception.Message}
+if ($problem -notlike '*exit code 9*' -or $global:LASTEXITCODE -ne 12 -or $ErrorActionPreference -ne 'Stop' -or
+    $external.Count -or [IO.Directory]::GetFiles($dir,'BuildTimings-*.csv').Length -ne $prior) {throw 'Failed external exit-code check'}
+$global:LASTEXITCODE=0
 & $module {
     param($Folder,$Checkout)
-    $state=@{Calls=0;Clock=0;Mode='';Epoch=133820500000000001L;Checks=0}
+    $state=@{Calls=0;Clock=0;Mode='';Epoch=133820500000000001L;Checks=2}
     function Confirm-Recording([bool]$Pass,[string]$Case) {
         if (-not $Pass){throw "Trial capture failed for $Case"}
         $state.Checks++
@@ -90,6 +110,13 @@ if (-not (Get-Command Measure-MsDefenderWorkload).Parameters.ContainsKey('TrialT
         if ($Reject) { Confirm-Recording ($problem -like "*$Reject*") "reject $Case" }
         else { $value }
     }
+    $global:LASTEXITCODE=37
+    $legacy=Invoke-LedgerCase Legacy @{}
+    Confirm-Recording ($global:LASTEXITCODE -eq 37) 'preserve existing exit code after standard workload'
+    Remove-Variable LASTEXITCODE -Scope Global
+    Invoke-LedgerCase Exit @{} 'exit code 2'
+    Confirm-Recording (-not (Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue)) 'preserve unset exit code after failed workload'
+    $global:LASTEXITCODE=0
     $legacy=Invoke-LedgerCase Legacy @{}
     Confirm-Recording ($state.History.Count -eq 0 -and $state.Clock -eq 0 -and $null -eq $legacy.PSObject.Properties['TrialPath']) 'legacy unchanged'
     $one=@{TrialTarget='C:\app\hello.exe'}
@@ -219,5 +246,70 @@ if (-not (Get-Command Measure-MsDefenderWorkload).Parameters.ContainsKey('TrialT
     Confirm-Recording (($state.Events -join '') -ceq 'A' -and ($state.History -join ',') -ceq 'Start,Stop') 'reversed clock cleanup'
     Start-PlanCase $plan $options 'StopError' 'Recording failed'
     Confirm-Recording (($state.History -join ',') -ceq 'Start,Stop,Cancel') 'recording cleanup'
+    # A caller's unlabelled flow statement must not shorten a successful
+    # run. Preserve native diagnostics, but never turn errors into data.
+    $okChild={& $binary -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('notice'); exit 0"}
+    $badChild={& $binary -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('notice'); exit 9"}
+    $childSteps=[ordered]@{First=$okChild;After={$state.Events.Add('A')}}
+    $childResult=Start-PlanCase $childSteps @{Repeat=1}
+    Confirm-Recording (($state.Events -join '') -ceq 'A' -and [IO.File]::Exists($childResult.JsonReport)) 'step with harmless native stderr'
+    foreach ($faultCase in @(
+        @('Native',$badChild,'exit code 9'),
+        @('Error',{Write-Error 'synthetic error'},'failed'),
+        @('Nonterminating',{Write-Error 'synthetic error' -ErrorAction Continue},'failed'),
+        @('Break',{break},'failed'),
+        @('Continue',{continue},'failed')
+    )) {
+        foreach ($middle in $false,$true) {
+            $cases=[ordered]@{First={$state.Events.Add('A')};Second=$faultCase[1]}
+            if ($middle) {$cases.Add('Third',{$state.Events.Add('B')})}
+            $original=[IO.Directory]::GetFiles($Folder,'BuildTimings-*.csv').Length
+            Start-PlanCase $cases $options $faultCase[0] $faultCase[2]
+            Confirm-Recording (($state.Events -join '') -ceq 'A' -and ($state.History -join ',') -ceq 'Start,Stop' -and
+                [IO.Directory]::GetFiles($Folder,'BuildTimings-*.csv').Length -eq $original -and $ErrorActionPreference -eq 'Stop') "no partial evidence $($faultCase[0])"
+        }
+    }
+    # Repetitions share the same operation runner. Otherwise a swallowed
+    # continue could silently reduce five trials to four valid timings.
+    foreach ($case in 'Continue','Break','ErrorStream','WarningOnly') {
+        $state.Mode=$case
+        $state.Calls=$state.Clock=0
+        $state.History.Clear()
+        $problem=$null
+        $op={
+            $state.Calls++
+            if ($state.Calls -eq 4) {
+                if ($state.Mode -eq 'Break') { break }
+                if ($state.Mode -eq 'Continue') { continue }
+                if ($state.Mode -eq 'ErrorStream') {Write-Error 'test fault' -ErrorAction Continue}
+                if ($state.Mode -eq 'WarningOnly') {& $binary -NoProfile -NonInteractive -Command "[Console]::Error.WriteLine('notice'); exit 0"}
+            }
+        }
+        $global:LASTEXITCODE=42
+        try {
+            $savedWork=Measure-MsDefenderWorkload -WorkloadId 'repetition' -Workload $op -OutputPath $Folder -Warmup 0 -Iterations 5 @options
+        } catch { $problem=$_.Exception.Message }
+        Confirm-Recording ($global:LASTEXITCODE -eq 42) "preserve prior code after $case"
+        $global:LASTEXITCODE=0
+        if ($case -eq 'WarningOnly') {
+            Confirm-Recording (!$problem -and $state.Calls -eq 5 -and [IO.File]::Exists($savedWork.TrialPath)) 'workload continues after child stderr'
+        } else {
+            Confirm-Recording ($problem -and $state.Calls -eq 4) "failed repetition $case"
+        }
+        Confirm-Recording (($state.History -join ',') -ceq 'Start,Stop') "workload recorder released $case"
+    }
+    # Simulate a destination that passes path validation but cannot be
+    # opened for writing. The probe must run before reserving any provider.
+    $existing=Join-Path $Folder 'untouched.txt'
+    [IO.File]::WriteAllText($existing,'keep')
+    $refused=$false
+    try { Assert-MeasurementDestination $existing }
+    catch { $refused=$true }
+    Confirm-Recording ($refused -and [IO.File]::ReadAllText($existing) -ceq 'keep') 'never truncate an existing probe'
+    function Assert-MeasurementDestination {throw 'No write access'}
+    Start-PlanCase $plan $options 'Denied' 'write access'
+    Confirm-Recording (!$state.Events.Count -and !$state.History.Count -and !$state.Clock) 'check destination before running plan'
+    Invoke-LedgerCase WorkDenied $options 'write access'
+    Confirm-Recording (!$state.Calls -and !$state.History.Count -and !$state.Clock) 'workload checks destination before start'
     Write-Host "[PASS] $($state.Checks) trial capture checks."
 } $dir $PSScriptRoot

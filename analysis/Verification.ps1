@@ -212,6 +212,52 @@ function Get-MeasurementProtectionPoint([bool]$Windows,[bool]$Mac) {
     [pscustomobject]@{RealTimeProtection=$value}
 }
 
+# Verify create and write access before starting an expensive operation.
+# Never touch a pre-existing file. Close the temporary handle on any failure.
+function Assert-MeasurementDestination([string]$Path) {
+    $file=Resolve-PrivateEvidenceFile $Path
+    $writer=[IO.FileStream]::new($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,
+        [IO.FileOptions]::DeleteOnClose)
+    try { $writer.WriteByte(0);$writer.Flush($true) }
+    finally { $writer.Dispose() }
+}
+
+# Check errors as the operation produces them. Windows PowerShell wraps
+# native stderr in error records even for a successful compiler invocation.
+function Invoke-MeasuredOperation([scriptblock]$Operation) {
+    $normal=$false
+    $prior=$ErrorActionPreference
+    try {
+        $desktop=$PSVersionTable.PSEdition -eq 'Desktop'
+        if ($desktop) {
+            # Script blocks supplied from outside this module retain their own
+            # session state. Set Continue only in the invoked child scope.
+            $preferences=[Collections.Generic.List[Management.Automation.PSVariable]]::new()
+            $preferences.Add([Management.Automation.PSVariable]::new(
+                'ErrorActionPreference',[Management.Automation.ActionPreference]::Continue))
+            $ErrorActionPreference='Continue'
+        }
+        # An unlabelled break or continue must end here, not in the caller's
+        # iteration loop. A normal return sets the completion marker.
+        do {
+            # Keep normal program output out of the per-error pipeline.
+            & {
+                if ($desktop) { $null=$Operation.InvokeWithContext($null,$preferences) }
+                else { & $Operation 1>$null }
+            } 2>&1 3>$null 4>$null 5>$null 6>$null | ForEach-Object {
+                if ($_ -is [Management.Automation.ErrorRecord] -and
+                    -not ($_.FullyQualifiedErrorId -in 'NativeCommandError','NativeCommandErrorMessage' -and
+                        $_.Exception -is [Management.Automation.RemoteException])) {
+                    throw 'Operation reported a PowerShell error.'
+                }
+            }
+            $success=$?
+            $normal=$true
+        } while ($false)
+    } finally { $ErrorActionPreference=$prior }
+    if (-not $normal -or (-not $success -and $global:LASTEXITCODE -eq 0)) {throw 'Operation did not complete successfully.'}
+}
+
 function Measure-MsDefenderWorkload {
     <#
     .SYNOPSIS
@@ -264,40 +310,52 @@ function Measure-MsDefenderWorkload {
         $bytes=[Text.Encoding]::UTF8.GetBytes($Workload.ToString())
         $digest=[BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','')
     } finally { $hash.Dispose() }
+    $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
+    $null=[IO.Directory]::CreateDirectory($OutputPath)
+    Assert-MeasurementDestination (Join-Path $OutputPath ('Probe-'+[guid]::NewGuid().ToString('N')+'.tmp'))
     $windows=$env:OS -eq 'Windows_NT'
     $mac=$PSVersionTable['Platform'] -eq 'Unix' -and $IsMacOS
-    $initial=Get-MeasurementProtectionPoint $windows $mac
-    $job=$null
-    $samples=@()
-    $durations=[Collections.Generic.List[double]]::new()
-    $start=[datetimeoffset]::UtcNow
+    $previous=Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+    $old=if ($previous) {$previous.Value}
     try {
-        if ($RecordTrials) { $capture=Start-DefenderTrialRecording $OutputPath }
-        for ($i=-$Warmup;$i -lt $Iterations;$i++) {
-            if ($i -eq 0) {
-                if ($windows -or $mac) { $job=Start-DefenderSampler -IntervalSeconds 1 }
-                $start=[datetimeoffset]::UtcNow
-            }
-            $global:LASTEXITCODE=0
-            if ($log) { $firstTrial=Read-TrialSystemClock }
-            $watch=[Diagnostics.Stopwatch]::StartNew()
-            & $Workload *> $null
-            $success=$?
-            $watch.Stop()
-            if ($log) { $lastTrial=Read-TrialSystemClock }
-            if (-not $success -or $global:LASTEXITCODE -ne 0) { throw "Workload returned exit code $LASTEXITCODE." }
-            if ($log) { Add-DefenderTrial $log $firstTrial $lastTrial $watch.ElapsedTicks ($i -lt 0) }
-            if ($i -ge 0) { $durations.Add([math]::Max(0.0001,$watch.Elapsed.TotalMilliseconds)) }
-        }
-    } finally {
-        $end=[datetimeoffset]::UtcNow
+        $initial=Get-MeasurementProtectionPoint $windows $mac
+        $job=$null
+        $samples=@()
+        $durations=[Collections.Generic.List[double]]::new()
+        $start=[datetimeoffset]::UtcNow
         try {
-            if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
+            if ($RecordTrials) { $capture=Start-DefenderTrialRecording $OutputPath }
+            for ($i=-$Warmup;$i -lt $Iterations;$i++) {
+                if ($i -eq 0) {
+                    if ($windows -or $mac) { $job=Start-DefenderSampler -IntervalSeconds 1 }
+                    $start=[datetimeoffset]::UtcNow
+                }
+                $global:LASTEXITCODE=0
+                if ($log) { $firstTrial=Read-TrialSystemClock }
+                $watch=[Diagnostics.Stopwatch]::StartNew()
+                Invoke-MeasuredOperation $Workload
+                $watch.Stop()
+                if ($log) { $lastTrial=Read-TrialSystemClock }
+                if ($global:LASTEXITCODE -ne 0) { throw "Workload returned exit code $LASTEXITCODE." }
+                if ($log) { Add-DefenderTrial $log $firstTrial $lastTrial $watch.ElapsedTicks ($i -lt 0) }
+                if ($i -ge 0) { $durations.Add([math]::Max(0.0001,$watch.Elapsed.TotalMilliseconds)) }
+            }
         } finally {
-            if ($capture) { $recording=Stop-DefenderTrialRecording $capture }
+            $end=[datetimeoffset]::UtcNow
+            try {
+                if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
+            } finally {
+                if ($capture) { $recording=Stop-DefenderTrialRecording $capture }
+            }
         }
+        if ($durations.Count -ne $Iterations -or ($log -and $log.Trials.Count -ne $Iterations+$Warmup)) {
+            throw 'Incomplete workload repetitions. No timing report was produced.'
+        }
+        $final=Get-MeasurementProtectionPoint $windows $mac
+    } finally {
+        if ($previous) {$global:LASTEXITCODE=$old}
+        else {Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue}
     }
-    $final=Get-MeasurementProtectionPoint $windows $mac
     if ($inputs) {
         $current=try { Get-DefenderInputFingerprint $InputPath } catch { $null }
         if (-not $current -or $current.Sha256 -ne $inputs.Sha256) { throw 'Workload inputs changed during measurement.' }

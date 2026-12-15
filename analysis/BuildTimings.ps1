@@ -76,7 +76,7 @@ function Measure-MsDefenderBuildTimings {
     }
     $null=[IO.Directory]::CreateDirectory($folder)
     $name=Join-Path $folder ('BuildTimings-'+[guid]::NewGuid().ToString('N')+'.csv')
-    $null=Resolve-PrivateEvidenceFile $name
+    Assert-MeasurementDestination $name
     $culture=[cultureinfo]::InvariantCulture
     $lines=[Collections.Generic.List[string]]::new()
     $previous=Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
@@ -93,14 +93,13 @@ function Measure-MsDefenderBuildTimings {
                 if ($item.Id -eq 1) { $origin=$first }
                 $watch=[Diagnostics.Stopwatch]::StartNew()
                 try {
-                    & $action *> $null
-                    $success=$?
+                    Invoke-MeasuredOperation $action
                 } catch {
                     throw "Build pass $pass step $($item.Id) failed."
                 }
                 $watch.Stop()
                 $last=Read-BuildTimingClock
-                if (-not $success -or $global:LASTEXITCODE -ne 0) {
+                if ($global:LASTEXITCODE -ne 0) {
                     throw "Build pass $pass step $($item.Id) failed with exit code $global:LASTEXITCODE."
                 }
                 if ($last -le $first -or $last-$origin -gt 7L*[timespan]::TicksPerDay) {
@@ -120,6 +119,9 @@ function Measure-MsDefenderBuildTimings {
             if ($previous) {$global:LASTEXITCODE=$old}
             else {Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue}
         }
+    }
+    if ($lines.Count -ne $steps.Count*$Repeat -or ($log -and $log.Trials.Count -ne $lines.Count)) {
+        throw 'Incomplete build sequence. No timing report was produced.'
     }
     $null=Resolve-ValidationOutput $folder $script:RepositoryRoot
     $csv=Resolve-PrivateEvidenceFile $name

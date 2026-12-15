@@ -25,7 +25,7 @@ This review covers 21 public tools, scripts and workload examples. The links pin
 | [Defender Performance Analysis](https://github.com/corbett-npo/defender-performance/tree/d8662723b35506bbc49738c9cdbe7d9dca0507c6) and [Defender Performance Analyzer logs](https://github.com/sudheerroy/Defender--Performance-Analyzer-logs-/tree/223f37633400cba2fcc1466220cd86288a58c8b3) | Compare [developer operation timings](#developer-operations-on-windows), host status, capture prerequisites, ranked recordings and per-process costs. Two recordings taken under different conditions cannot establish a change in latency. |
 | [MDE Troubleshooter for Linux](https://github.com/v3rtho/MDE-Troubleshooter-for-Linux/tree/ae80f69a16347c2f76562e6ae01a675b83ab47ee) | Review saved real-time statistics, file and executable hot sources, eBPF and [complete Troubleshooter sessions](#linux-diagnostic-exports). Live sensor collection still requires an authorised Linux host. |
 | [CheckDevHealth](https://github.com/marcpems/CheckDevHealth/tree/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2) | [Group file and process costs](#developer-folders-and-process-costs), inspect workload labels, saved list entries and supporting rankings. Workstation administration, Dev Drive configuration and third-party installers remain outside the read-only comparison. |
-| [Meteor on Windows](https://github.com/ayewo/meteor-windows-performance/tree/0eb69677dc2d29a720800ebb839f5608fe0d39a0) and [CsCmdLine](https://github.com/citelao/CsCmdLine/tree/b5974e75ad4b9e231120ed28ad85512a584cd2f7) | The workload examples motivate repeated timings and distinct generated targets. A file-intensive build, command launch and synthetic generator exercise different operations. |
+| [Meteor on Windows](https://github.com/ayewo/meteor-windows-performance/tree/0eb69677dc2d29a720800ebb839f5608fe0d39a0) and [CsCmdLine](https://github.com/citelao/CsCmdLine/tree/b5974e75ad4b9e231120ed28ad85512a584cd2f7) | We compared both [published step files](#build-steps-from-two-published-sources) and linked [repeated launches](#timed-launches-with-windows-recording) to individual scan requests. A build, command launch and synthetic generator exercise different operations. |
 
 ## Local response records
 
@@ -219,6 +219,21 @@ The [Corbett project](https://github.com/corbett-npo/defender-performance/tree/d
 A second .NET 8 experiment checked the return values of the project's five partial-name lookups with the same DLL suffixes. All 250 returned null on the tested runtime. Full framework identities resolved the expected name and public key token in 250 of 250 attempts. This result is specific to the tested runtime. The [partial-name API](https://learn.microsoft.com/en-us/dotnet/api/system.reflection.assembly.loadwithpartialname) is obsolete. The project's assembly average therefore cannot establish successful loading or provide a speed baseline for verified binds.
 
 [Measure developer operations](field-guide.md#measure-developer-operations) checks each file round trip, assembly binding and fixed command result. Two 50-cycle runs in each of four PowerShell versions produced 3,600 checked intervals, with the same five aggregate categories and individual assembly distributions. Independent calculations from counter ticks verified every summary and each comparison. Offline CSV and workbook reads covered the raw observations. The tests detected altered identities, incomplete outcomes, inconsistent counters, invalid boundaries and reversed clocks. The original and revised commands ran separately, so differences in absolute speed cannot be attributed to either project or to a protection setting.
+
+## Build steps from two published sources
+
+The [Meteor project](https://github.com/ayewo/meteor-windows-performance/tree/0eb69677dc2d29a720800ebb839f5608fe0d39a0) includes separate [Unix](https://github.com/ayewo/meteor-windows-performance/blob/0eb69677dc2d29a720800ebb839f5608fe0d39a0/linux/timings.csv) and [Windows](https://github.com/ayewo/meteor-windows-performance/blob/0eb69677dc2d29a720800ebb839f5608fe0d39a0/windows/timings.csv) files. We verified their Git blob identities and recomputed every duration from source timestamps. The Unix durations agree with the rounded README table. The Windows file uses a version-pinned install command and its measurements differ from that table. There is no protection-state field in either file.
+
+| Time in seconds | Unix file | Windows file |
+| --- | ---: | ---: |
+| Five commands | 228.422889 | 626.990318 |
+| Between commands | 0.319878 | 30.869155 |
+| Total span | 228.742766 | 657.859473 |
+| Four matching commands | 209.285964 | 508.505510 |
+
+The [step comparison](field-guide.md#compare-build-steps) includes only positions two through five in the matched total. The first step has different text. These are elapsed times on different systems and dates. They cannot establish a protection-related slowdown or a performance advantage for either tool.
+
+All four PowerShell versions imported the files in both orders and the Windows file alone. Per version, independent checks covered 480 report values, 687 workbook cells, 572 exported CSV cells and 25 browser detail views. A separate 4,096-step test produced 3,080 exact matches, 504 changed commands and 28,672 missing steps across 64 runs. The reader refused a 4,097th step. An ordered in-memory sequence with three operations and twelve passes per runtime matched all 144 time intervals to a separate trial log. Recording lifecycle tests used a stand-in. The peer's cloud deployment, package installation and policy scripts did not run.
 
 ## Timed launches with Windows recording
 
