@@ -1,3 +1,4 @@
+param([switch]$ReplayTablesOnly)
 Set-StrictMode -Version Latest
 
 function Get-Prop($Object, [string]$Name) {
@@ -1151,21 +1152,26 @@ function Get-DefenderRecommendationResult {
     }
 }
 
-. (Join-Path $PSScriptRoot 'analysis/TextInput.ps1')
-. (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
-. (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
-. (Join-Path $PSScriptRoot 'analysis/ImpactLog.ps1')
-. (Join-Path $PSScriptRoot 'analysis/ScanSkipLog.ps1')
-. (Join-Path $PSScriptRoot 'analysis/DetectionLogs.ps1')
-. (Join-Path $PSScriptRoot 'analysis/OperationalHistory.ps1')
-. (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
-. (Join-Path $PSScriptRoot 'analysis/ProtectionVersions.ps1')
-. (Join-Path $PSScriptRoot 'analysis/VersionReference.ps1')
-. (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
-. (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
-. (Join-Path $PSScriptRoot 'analysis/CacheReferences.ps1')
-. (Join-Path $PSScriptRoot 'analysis/DiagnosticLog.ps1')
-. (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')
+if ($ReplayTablesOnly) {
+    . (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/ProtectionVersions.ps1')
+} else {
+    . (Join-Path $PSScriptRoot 'analysis/TextInput.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/Attribution.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/Policy.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/ImpactLog.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/ScanSkipLog.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/DetectionLogs.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/OperationalHistory.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/Configuration.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/ProtectionVersions.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/VersionReference.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/LoadEvidence.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/ProtectionPolicy.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/CacheReferences.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/DiagnosticLog.ps1')
+    . (Join-Path $PSScriptRoot 'analysis/CabFindings.ps1')
+}
 
 function Get-DefenderCabIntelligenceFromExtractedDirectory {
     param(

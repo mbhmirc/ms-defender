@@ -138,6 +138,7 @@ function Join-MsDefenderTrace {
         $audit | Add-Member NoteProperty ResourceActivity $review.Activity
     }
     $a.Kind='Investigation'
+    if (Get-Prop $b PrivateOutput) { $a | Add-Member NoteProperty PrivateOutput $true -Force }
     $a | Add-Member NoteProperty ReplayDuplicateStartWarnings (Get-ReportNumber (Get-Prop $b DuplicateStartWarnings)) -Force
     $audit | Add-Member NoteProperty TraceLink $link -Force
     $audit | Add-Member NoteProperty ScanProfile $p -Force

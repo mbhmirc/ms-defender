@@ -541,7 +541,7 @@ function Test-PlatformReplaySource($Report) {
 
 function Test-PrivateEvidenceOutput($Reports) {
     foreach ($report in $Reports) {
-        if ((Test-PlatformReplaySource $report) -or
+        if ((Get-Prop (Get-Prop $report ReportMetadata) PrivateOutput) -or (Test-PlatformReplaySource $report) -or
             (Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
             (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or (Get-Prop $report BuildTimings)) { return $true }
     }

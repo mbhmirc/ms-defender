@@ -36,6 +36,9 @@ function Import-MsDefenderRecording {
     .SYNOPSIS
         Reanalyse existing ETL files or directories locally, without running a new trace.
         Supply a duration only if all selected recordings have that duration.
+    .PARAMETER LocalOnly
+        Require local recordings and a private report folder outside this
+        checkout. The standalone command and PlatformReader enable it.
     .PARAMETER PlatformReader
         Read one summary directly through the active signed Microsoft platform
         on 64-bit Windows. Use a private local destination. The initial call
@@ -51,18 +54,25 @@ function Import-MsDefenderRecording {
         [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(0,900000)][int]$MinDurationMs=0,
         [ValidateRange(1,100)][int]$Nested=3,
-        [switch]$PlatformReader
+        [switch]$PlatformReader,
+        [switch]$LocalOnly
     )
     $ErrorActionPreference='Stop'
-    if ($PlatformReader) { $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot }
+    $private=$LocalOnly -or $PlatformReader
+    if ($private) { $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot }
     $files=@(foreach ($target in $Path) {
-        if ($PlatformReader) { $target=Resolve-LocalEvidencePath -Path $target -InputEntry }
+        if ($private) { $target=Resolve-LocalEvidencePath -Path $target -InputEntry }
         $file=Get-Item -LiteralPath $target -ErrorAction Stop
         if ($file.PSIsContainer) { Get-ChildItem -LiteralPath $file.FullName -File -Filter '*.etl' }
         elseif ($file.Extension -eq '.etl') { $file }
         else { throw 'Expected an ETL file or folder.' }
     })
     if (-not $files.Count) { throw 'No ETL recordings found.' }
+    if ($private) {
+        # Directory entries can themselves be redirected. Check the entire
+        # input set before starting a reader or creating the first report.
+        foreach ($file in $files) { $null=Resolve-LocalEvidencePath -Path $file.FullName -InputFile }
+    }
     if (-not $ScanLimit) { $ScanLimit=$TopN }
     if ($ScanLimit -lt $TopN) { throw 'ScanLimit must be at least TopN.' }
     $created=@(foreach ($file in $files) {
@@ -70,8 +80,9 @@ function Import-MsDefenderRecording {
             $report=Read-DefenderPlatformRecording $file $SourceHost $RecordingSeconds $TopN $ScanLimit $MinDurationMs $Nested
         } else {
             $report=Read-DefenderRecording $file $SourceHost $RecordingSeconds $TopN $ScanLimit $MinDurationMs $Nested
+            if ($private) { $report.ReportMetadata | Add-Member NoteProperty PrivateOutput $true }
         }
-        Save-DefenderReport $report $OutputPath 'DefenderPerf_Replay' -Compact:$PlatformReader -PrivateOutput:$PlatformReader
+        Save-DefenderReport $report $OutputPath 'DefenderPerf_Replay' -Compact:$PlatformReader -PrivateOutput:$private
     })
     $created
     if ($created.Count -gt 1) { Export-MsDefenderDashboard -ReportPath $created.JsonReport }
