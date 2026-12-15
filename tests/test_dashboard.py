@@ -1149,6 +1149,32 @@ def insights(page, root):
     station_readings.get_by_role("button", name="#1", exact=True).click()
     expect(page.locator("dialog")).to_contain_text("33.333333")
     page.keyboard.press("Escape")
+    for altered_field, replacement in (('"PrivateOutput":true', '"privateOutput":true'),
+                                        ('"Bytes":'+str(station_table["Sources"][0]["Bytes"]), '"Bytes":1')):
+        station_changed = station_data.replace(altered_field, replacement, 1)
+        assert station_changed != station_data
+        page.locator("#files").set_input_files({"name":"broken.json","mimeType":"application/json","buffer":station_changed.encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid workstation")
+        expect(page.locator("#run option")).to_have_count(3)
+    page.locator("#files").set_input_files([root / "workstation-allocations.json", root / "workstation-split.json"])
+    expect(page.locator("#run option")).to_have_count(5)
+    station_views.get_by_role("button", name="Segments", exact=True).click()
+    expect(station_segments.locator("tbody tr")).to_have_count(6)
+    expect(station_segments).to_contain_text("Uptime decreased")
+    page.get_by_label("Active report", exact=True).select_option("0")
+    station_views.get_by_role("button", name="Readings", exact=True).click()
+    station_source.select_option("1")
+    station_window.select_option("0")
+    station_readings.get_by_role("button", name="avail_mb", exact=True).click()
+    sorted_rows = station_csv()
+    field_pos = sorted_rows[0].index("avail_mb")
+    assert [r[field_pos] for r in sorted_rows[1:]] == ["2801", "2300", "1780", "800", "na"]
+    station_readings.get_by_role("button", name="avail_mb", exact=True).click()
+    assert [r[field_pos] for r in station_csv()[1:]] == ["800", "1780", "2300", "2801", "na"]
+    station_source.select_option("2")
+    station_views.get_by_role("button", name="Groups", exact=True).click()
+    expect(page.get_by_role("table", name="Observation groups")).to_contain_text("Multiple foreground names")
     page.goto((root / "platform-replay.html").as_uri())
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     summary_platform = page.get_by_role("region", name="Scan timing summary")

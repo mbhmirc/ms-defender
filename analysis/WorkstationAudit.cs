@@ -93,7 +93,11 @@ namespace DefenderEvidence
             var doc=new FeedDocument(new StringReader(text)).WorkstationReport();
             var meta=doc.Map("ReportMetadata");
             var tab=doc.Map("Workstation");
-            if (tab==null || meta==null || meta.Text("Kind")!="Workstation" || UInt(meta,"SchemaVersion")!=3 ||
+            var top=new HashSet<string>(doc.Keys,StringComparer.Ordinal);
+            if (meta==null || !top.IsSupersetOf(new[]{"ReportMetadata","Workstation","PerformanceImpactTable"}) ||
+                !new HashSet<string>(meta.Keys,StringComparer.Ordinal).IsSupersetOf(new[]{"Kind","SchemaVersion","PrivateOutput"}))
+                throw Bad("Unexpected header field.");
+            if (tab==null || meta.Text("Kind")!="Workstation" || UInt(meta,"SchemaVersion")!=3 ||
                 !Object.Equals(meta.Value("PrivateOutput"),true) || doc.Array("PerformanceImpactTable").Count!=0)
                 throw Bad("Unexpected report header.");
             var result=new WorkstationStudy(UInt(tab,"LogicalProcessors"),UInt(tab,"AvailableWarningMiB"),UInt(tab,"CommitWarningPercent"));

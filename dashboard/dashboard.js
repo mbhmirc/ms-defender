@@ -247,7 +247,8 @@
       if (cols[sortBy]) {
         const c=cols[sortBy];
         active.sort((x,y)=>{
-          const a=c.value(x),b=c.value(y);
+          const get=c.sortValue||c.value;
+          const a=get(x),b=get(y);
           if(a==null || b==null) return (a==null)-(b==null);
           if(c.seconds===true){
             const left=BigInt(a.replace('.','')),right=BigInt(b.replace('.',''));

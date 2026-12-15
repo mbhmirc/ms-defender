@@ -239,6 +239,14 @@ function Test-StationChange([scriptblock]$Change,[string]$Case) {
     Reject-Workstation {& $module {param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $text} 'Invalid workstation' $Case
 }
 Test-StationChange {$fake.ReportMetadata.PrivateOutput=$false} 'removed privacy marker'
+Test-StationChange {$t.Sources[0].Bytes=1} 'declared source smaller than header'
+Test-StationChange {$t.Sources[6].Bytes=180} 'declared source smaller than quoted input'
+foreach ($field in 'PrivateOutput','Kind','SchemaVersion','PerformanceImpactTable') {
+    $old='"'+$field+'":'
+    $adjusted=$data.Replace($old,$old.ToLowerInvariant())
+    Confirm-Workstation ($adjusted -cne $data) 'header mutation'
+    Reject-Workstation {& $module {param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $adjusted} 'Invalid workstation' 'header case'
+}
 Test-StationChange {$t.Version=2} 'unknown version'
 Test-StationChange {$t.LogicalProcessors=16} 'wrong processor correction'
 Test-StationChange {$t.Sources[2].Records++} 'record totals'
@@ -278,4 +286,29 @@ Copy-Item -LiteralPath $result.JsonReport -Destination (Join-Path $OutputRoot 'w
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'workstation.html') -Force
 Copy-Item -LiteralPath $short.JsonReport -Destination (Join-Path $OutputRoot 'workstation-earlier.json') -Force
 Copy-Item -LiteralPath $encoded.JsonReport -Destination (Join-Path $OutputRoot 'workstation-edge.json') -Force
+$uncertain=@($table.Groups|Where-Object {$_.SourceId -eq 2 -and $_.Identity -ceq 'Unattributed'})
+$single=@($table.Groups|Where-Object {$_.SourceId -eq 2 -and $_.Identity -ceq 'editor'})
+Confirm-Workstation ($uncertain.Count -eq 1 -and $uncertain[0].Detail -ceq 'Multiple foreground names' -and
+    $uncertain[0].Count -eq 1 -and $uncertain[0].Total -ceq '1' -and
+    $single.Count -eq 1 -and $single[0].Total -ceq '0') 'never assign a mixed-window timeout to the most frequent foreground process'
+$continuity=Join-Path $dir 'continuity.csv'
+$clock=$csv.Pool.Replace('10:00:00,2.1,26100.2,Test','10:00:30,na,26100.2,Test').Replace('10:03:00,2.15,','10:03:00,0.02,')
+[IO.File]::WriteAllText($continuity,$clock,$encoding)
+$session=Join-Path $dir 'session.csv'
+$clock=$csv.Desktop.Replace('321,1.12,3.82','321,na,na').Replace('511,0.01,3.83','321,0.01,3.83')
+[IO.File]::WriteAllText($session,$clock,$encoding)
+$system=Join-Path $dir 'uptime.csv'
+[IO.File]::WriteAllText($system,$clock.Replace('0.01,3.83','1.2,0.02'),$encoding)
+$split=Import-MsDefenderWorkstation -Path $continuity,$session,$system -OutputPath $dir
+$splitData=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($split.JsonReport))).Workstation
+Confirm-Workstation ($splitData.Windows.Count -eq 6 -and $splitData.Windows[1].Boundary -ceq 'Uptime decreased' -and
+    $splitData.Windows[3].Boundary -ceq 'Desktop process changed' -and $splitData.Windows[5].Boundary -ceq 'Uptime decreased') 'remember the last uptime across missing observations'
+$null=Export-MsDefenderDashboard -ReportPath $split.JsonReport -OutputPath (Join-Path $dir 'again-split.html')
+Copy-Item -LiteralPath $split.JsonReport -Destination (Join-Path $OutputRoot 'workstation-split.json') -Force
+$missingTags=Join-Path $dir 'missing.csv'
+[IO.File]::WriteAllText($missingTags,$csv.Pool.Replace('1400,90','na,').Replace('1480,na','1480,1200').Replace('1130,na','1130,1200'),$encoding)
+$plain=Import-MsDefenderWorkstation -Path $missingTags -OutputPath $dir
+$rawTable=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($plain.JsonReport))).Workstation
+Confirm-Workstation ($rawTable.Sources[0].Missing -eq 2) 'count missing signed allocation counters once'
+Copy-Item -LiteralPath $plain.JsonReport -Destination (Join-Path $OutputRoot 'workstation-allocations.json') -Force
 Write-Host "[PASS] $checks workstation checks."

@@ -73,7 +73,7 @@
       check(t.Version===1&&count(t.LogicalProcessors,4096)&&count(t.AvailableWarningMiB,16777216,1)&&count(t.CommitWarningPercent,100,1));
       list(t.Sources,32,1);list(t.Windows,1024,1);list(t.Readings,50000,1);list(t.Trends,65536);list(t.Groups,50000);
       const cpu=BigInt(t.LogicalProcessors),low=BigInt(t.AvailableWarningMiB)*scale,high=BigInt(t.CommitWarningPercent);
-      const hashes=new Set(),windows=[],trends=[],groups=[];
+      const hashes=new Set(),windows=[],trends=[],groups=[],encoder=new TextEncoder();
       let bytes=0,cells=0,chars=0,index=0;
       for(const [k,s] of t.Sources.entries()){
         schema(s,'Id Bytes Records Segments Flagged Missing FileName Sha256 Format Columns'.split(' '));
@@ -89,7 +89,9 @@
         check(columns.every((name,i)=>s.Columns[i]===name));
         const timed=type!=='Processes'&&type!=='Events';
         const processes=new Set(),parallel=new Set(),series=new Map(),summaries=new Map();
-        let prior,old,window,segment=0,flags=0,missing=0;
+        const minWidth=type==='Desktop'?20:type==='Response'?11:width;
+        let csvChars=columns.slice(0,minWidth).join(',').length,csvUtf8=csvChars;
+        let old,window,segment=0,flags=0,missing=0,osHours=null,desktopHours=null;
         for(let record=1;record<=s.Records;record++){
           const r=t.Readings[index++];
           schema(r,'SourceId Record Segment Width Marker Review Values'.split(' '));
@@ -112,14 +114,23 @@
             check(started);
             validClock(started[1].replace('T',' '));
           }
+          let punctuation=r.Width+(r.Marker===null?0:r.Marker.length+1);
+          for(let j=0;j<r.Width;j++){
+            const cell=v[j];
+            if(/[",\r\n]/.test(cell))punctuation+=2+cell.split('"').length-1;
+            csvChars+=cell.length;
+            csvUtf8+=/^[\x00-\x7f]*$/.test(cell)?cell.length:encoder.encode(cell).length;
+          }
+          csvUtf8+=punctuation;csvChars+=punctuation;
+          check(Math.min(csvUtf8,2+csvChars*2)<=s.Bytes);
           const reason=!old?'First record':r.Marker?'Session marker':!timed?null:
             type==='Memory'&&v[2]!==old[2]?'Boot changed':
             (type==='Memory'&&v[3]!==old[3])||(type==='Pool'&&v[2]!==old[2])?'Build changed':
-            type==='Desktop'&&(v[1]!==old[1]||less(n[2],prior[2]))?'Desktop process changed':
-            (type==='Desktop'&&less(n[3],prior[3]))||(['Pool','Memory'].includes(type)&&less(n[1],prior[1]))?'Uptime decreased':
+            type==='Desktop'&&(v[1]!==old[1]||less(n[2],desktopHours))?'Desktop process changed':
+            (type==='Desktop'&&less(n[3],osHours))||(['Pool','Memory'].includes(type)&&less(n[1],osHours))?'Uptime decreased':
             v[0]<old[0]||(v[0]===old[0]&&type!=='Pool')?'Clock did not advance':null;
           if(reason){
-            series.clear();summaries.clear();segment++;
+            series.clear();summaries.clear();segment++;osHours=desktopHours=null;
             window={SourceId:s.Id,Segment:segment,Boundary:reason,FirstRecord:record,FirstLabel:timed?v[0]:null,Flagged:0};
             windows.push(window);check(windows.length<=t.Windows.length);
           }
@@ -165,7 +176,9 @@
             else {
               n[14]=times(n[2],pct,probes);
               if(n[2]>0n)review.push('Unanswered probes');
-              if(!notAvailable(v[8])&&v[8]!=='-')group('Foreground windows',v[8],null,n[2],'unanswered probes');
+              if(n[9]===scale&&!notAvailable(v[8])&&v[8]!=='-'&&v[8]!=='?')
+                group('Foreground windows',v[8],'Single foreground name',n[2],'unanswered probes');
+              else group('Foreground windows','Unattributed',n[9]>scale?'Multiple foreground names':'Unknown foreground',n[2],'unanswered probes');
             }
             available(n[12]);
           }else if(type==='Desktop'){
@@ -202,6 +215,7 @@
             check(!parallel.has(id));parallel.add(id);
             n[16]=sum(n[5],n[6]);
             n[17]=alloc(v[7]);n[18]=alloc(v[8]);
+            if(n[17]===null)missing++;if(n[18]===null)missing++;
             available(n[14]);
           }else if(type==='Processes'){
             const id=integer(read(v[1]));
@@ -238,7 +252,9 @@
             metric.Last=z;metric.LastRecord=record;
             metric.Count++;metric.Mean=(metric.Mean??0n)+z;
           }
-          old=v;prior=n;
+          old=v;
+          if(type==='Desktop'){osHours=n[3]??osHours;desktopHours=n[2]??desktopHours;}
+          else if(type==='Memory'||type==='Pool')osHours=n[1]??osHours;
         }
         check(s.Segments===segment&&s.Flagged===flags&&s.Missing===missing);
       }
@@ -264,7 +280,7 @@
     const t=report.Workstation;
     const descriptionsBySource={
       Memory:'Available memory below '+fmt(t.AvailableWarningMiB)+' MiB and commit at or above '+fmt(t.CommitWarningPercent)+'% are flagged. The page balance checks standby plus free pages against available memory.',
-      Response:'Latency percentiles describe separate foreground windows. Windows with no probes keep their raw placeholders but contribute no latency measurements.',
+      Response:'Latency percentiles describe separate foreground windows. Windows with no probes contribute no latency measurements. Unanswered probes in mixed windows stay unattributed.',
       Desktop:'Process and thread CPU use one logical processor as 100%. A new desktop process starts a separate segment. Global window counts do not measure composition cost.',
       Cpu:(t.LogicalProcessors?fmt(t.LogicalProcessors)+' logical processors supplied.':'Processor count unknown. Capacity-adjusted rates are blank.')+
         ' The source scales busy, DPC and interrupt rates to 16 processors. Gaps subtract accounted process cores. A gap alone does not establish a cause.',
@@ -400,7 +416,17 @@
       help.textContent=descriptionsBySource[s.Format];
       renderChart(s,rows,trends);
       if(view==='Readings'){
-        const columns=s.Columns.map((key,i)=>col(key,row=>row.Values[i],v=>text(v),form.units[i]!=='-'));
+        const columns=s.Columns.map((key,i)=>{
+          const numeric=form.units[i]!=='-'||s.Format==='Pool'&&(i===7||i===8);
+          const field=col(key,row=>row.Values[i],v=>text(v),numeric);
+          if(numeric)field.sortValue=row=>{
+            const v=row.Values[i];
+            if(v===''||v==='na'||(s.Format==='Response'&&i>=4&&i<=7&&Number(row.Values[1])===0)||
+                (s.Format==='Cpu'&&i===4&&Number(v)===-1))return null;
+            return Number(v);
+          };
+          return field;
+        });
         const id=col('Record','Record',(v,row)=>button('#'+v,()=>inspect(row),'link'),true);
         const lead=[numCol('SourceId','SourceId'),id,numCol('Segment','Segment'),numCol('Width','Width'),
           col('Marker','Marker'),col('Review','Review',v=>v?tag(v,'warn'):'—')];

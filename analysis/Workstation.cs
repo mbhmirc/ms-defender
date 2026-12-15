@@ -231,7 +231,7 @@ namespace DefenderEvidence
         StationFile source;
         StationWindow window;
         StationReading previous;
-        decimal?[] prior;
+        decimal? lastOsHours,lastDesktopHours;
 
         WorkstationStudy(int logical,int low,int high)
         {
@@ -258,7 +258,7 @@ namespace DefenderEvidence
                 Format=form.Name,Columns=(string[])form.Columns.Clone()};
             sources.Add(source);
             previous=null;
-            prior=null;
+            lastOsHours=lastDesktopHours=null;
             processes.Clear();
         }
 
@@ -271,9 +271,9 @@ namespace DefenderEvidence
             if (form.Name=="Memory" && old[2]!=v[2]) return "Boot changed";
             if (form.Name=="Memory" && old[3]!=v[3] || form.Name=="Pool" && old[2]!=v[2])
                 return "Build changed";
-            if (form.Name=="Desktop" && (v[1]!=old[1] || n[2]<prior[2])) return "Desktop process changed";
-            if ((form.Name=="Desktop" && n[3]<prior[3]) ||
-                ((form.Name=="Pool" || form.Name=="Memory") && n[1]<prior[1])) return "Uptime decreased";
+            if (form.Name=="Desktop" && (v[1]!=old[1] || n[2]<lastDesktopHours)) return "Desktop process changed";
+            if ((form.Name=="Desktop" && n[3]<lastOsHours) ||
+                ((form.Name=="Pool" || form.Name=="Memory") && n[1]<lastOsHours)) return "Uptime decreased";
             int time=String.CompareOrdinal(v[0],old[0]);
             if (time<0 || time==0 && form.Name!="Pool") return "Clock did not advance";
             return null;
@@ -328,8 +328,11 @@ namespace DefenderEvidence
                     else {
                         n[14]=100m*n[2]/probes;
                         if (n[2]>0) flags.Add("Unanswered probes");
-                        if (!Missing(v[8]) && v[8]!="-")
-                            Group(row,"Foreground windows",v[8],null,n[2],"unanswered probes");
+                        // The most frequent name does not identify a failed probe.
+                        if (n[9]==1 && !Missing(v[8]) && v[8]!="-" && v[8]!="?")
+                            Group(row,"Foreground windows",v[8],"Single foreground name",n[2],"unanswered probes");
+                        else Group(row,"Foreground windows","Unattributed",
+                            n[9]>1?"Multiple foreground names":"Unknown foreground",n[2],"unanswered probes");
                     }
                     if (n[12]<AvailableWarningMiB) flags.Add("Low available memory");
                     break;
@@ -368,6 +371,8 @@ namespace DefenderEvidence
                     n[16]=n[5]+n[6];
                     n[17]=Allocations(v[7]);
                     n[18]=Allocations(v[8]);
+                    if (n[17]==null) source.Missing++;
+                    if (n[18]==null) source.Missing++;
                     if (n[14]<AvailableWarningMiB) flags.Add("Low available memory");
                     break;
                 case "Processes":
@@ -414,6 +419,33 @@ namespace DefenderEvidence
             }
         }
 
+        // Shortest CSV allowed by the grammar. Each additional record needs
+        // a line break. Quoted cells may require escaped interior quotes. A
+        // Unicode source can be shorter as BOM-prefixed UTF-16 than UTF-8.
+        int csvUtf8,csvChars;
+        void RequireSourceSize(string[] v,int width,string marker)
+        {
+            if (source.Records==0) {
+                int header=form.Name=="Desktop"?20:form.Name=="Response"?11:form.Width;
+                csvUtf8=csvChars=String.Join(",",form.Columns,0,header).Length;
+            }
+            int punctuation=width+(marker==null?0:marker.Length+1);
+            for (int i=0;i<width;i++) {
+                string s=v[i];
+                csvUtf8+=Encoding.UTF8.GetByteCount(s);
+                csvChars+=s.Length;
+                bool quote=false;
+                foreach (char c in s) {
+                    if (c=='"') punctuation++;
+                    if (c=='"' || c==',' || c=='\n' || c=='\r') quote=true;
+                }
+                if (quote) punctuation+=2;
+            }
+            csvUtf8+=punctuation;
+            csvChars+=punctuation;
+            if (Math.Min(csvUtf8,2+2*csvChars)>source.Bytes) throw Bad("Records exceed declared file size.");
+        }
+
         void Record(IList<string> raw,string marker)
         {
             if (!form.WidthOk(raw.Count)) throw Bad("CSV column count mismatch.");
@@ -435,6 +467,7 @@ namespace DefenderEvidence
                 n[i]=ReadNumber(s,form.Name=="Cpu" && (i==3 || i==4 || i>=13));
                 if (form.Units[i]=="count" && n[i].HasValue) Required(n[i],99999999999999m);
             }
+            RequireSourceSize(v,raw.Count,marker);
             if (form.Timed) Clock(v[0]);
             var row=new StationReading {SourceId=source.Id,Record=++source.Records,Values=v,Width=raw.Count,Marker=marker};
             string boundary=Boundary(row,n);
@@ -445,6 +478,7 @@ namespace DefenderEvidence
                 windows.Add(window);
                 series.Clear();
                 summaries.Clear();
+                lastOsHours=lastDesktopHours=null;
             }
             window.LastRecord=row.Record;
             if (form.Timed) window.LastLabel=v[0];
@@ -453,7 +487,10 @@ namespace DefenderEvidence
             Summarize(row,n);
             rows.Add(row);
             previous=row;
-            prior=n;
+            if (form.Name=="Desktop") {
+                lastOsHours=n[3]??lastOsHours;
+                lastDesktopHours=n[2]??lastDesktopHours;
+            } else if (form.Name=="Memory" || form.Name=="Pool") lastOsHours=n[1]??lastOsHours;
         }
 
         WorkstationStudy Finish()
