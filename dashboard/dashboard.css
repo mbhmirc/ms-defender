@@ -329,7 +329,15 @@ details p,details li {margin:9px 0}
 
 .review-nav,.review-target,.review-evidence{min-width:0}
 .review-nav .segments{width:fit-content;flex-wrap:wrap}
-.breakdown-panels:focus{outline:none}
+.developer-panels:focus,.breakdown-panels:focus{outline:none}
+.developer-panels .panel-body,.developer-panels .panel-head{overflow-wrap:anywhere}
+.developer-panels .panel-head{flex-wrap:wrap}
+.developer-panels select{max-width:100%}
+.dev-chart{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px;align-items:stretch}
+.dev-scale{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:var(--muted);text-align:right;padding-bottom:4px}
+.dev-trials{display:block;width:100%;border-left:1px solid var(--border);border-bottom:1px solid var(--border)}
+.dev-chart .hint{grid-column:1/-1}
+@media(max-width:720px){.dev-chart{grid-template-columns:minmax(0,1fr)}.dev-scale{flex-direction:row-reverse;padding:0}.developer-panels select{min-width:0}}
 .breakdown-panels .panel-body,.breakdown-list{overflow-wrap:anywhere}
 .breakdown-panels .link{overflow-wrap:anywhere;white-space:normal;max-width:100%}
 .breakdown-choices{padding:18px 21px;display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:12px;align-items:center}

@@ -1358,6 +1358,118 @@ def insights(page, root):
     page.keyboard.press("Escape")
     expect(page.locator("main")).to_contain_text("2 chart points")
     expect(page.locator("main")).not_to_contain_text("weight each populated bucket equally")
+    page.goto((root / "developer.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Developer baseline")
+    dev_views = page.get_by_role("group", name="Developer views")
+    dev_results = page.get_by_role("table", name="Operation timings", exact=True)
+    expect(dev_results.locator("tbody tr")).to_have_count(10)
+    expect(dev_results).to_contain_text("300 µs")
+    expect(dev_results).to_contain_text("92 µs")
+    dev_results.get_by_role("button", name="System.Core", exact=True).click()
+    expect(page.get_by_label("Measured operation", exact=True)).to_have_value("System.Core")
+    expect(page.get_by_role("img", name="System.Core duration by cycle")).to_be_visible()
+    dev_samples = page.get_by_role("table", name="Trial samples", exact=True)
+    expect(dev_samples.locator("tbody tr")).to_have_count(6)
+    expect(dev_samples).to_contain_text("Warm-up")
+    page.get_by_label("Trial phase", exact=True).select_option("Measured")
+    expect(dev_samples.locator("tbody tr")).to_have_count(5)
+    with page.expect_download() as grab:
+        dev_samples.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+    with grab.value.path().open(newline="", encoding="utf-8-sig") as file_dev:
+        downloaded = list(csv.DictReader(file_dev))
+    assert len(downloaded) == 5 and downloaded[0]["Operation"] == "System.Core"
+    assert downloaded[0]["Elapsed (ns)"] == "300000" and downloaded[-1]["Elapsed (ns)"] == "0"
+    dev_samples.get_by_role("button", name="300 µs", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("b77a5c561934e089")
+    page.keyboard.press("Escape")
+    page.get_by_label("Measured operation", exact=True).select_option("")
+    expect(page.locator("main")).to_contain_text("of 54")
+    dev_views.get_by_role("button", name="Environment", exact=True).click()
+    expect(page.get_by_role("table", name="Processor inventory")).to_contain_text("Example B")
+    statuses = page.get_by_role("table", name="Protection observations")
+    expect(statuses).to_contain_text("4.18.10.0")
+    expect(statuses).to_contain_text("Unknown")
+    expect(statuses).to_contain_text("Off")
+    expect(page.get_by_role("table", name="Assembly identities")).to_contain_text("b03f5f7f11d50a3a")
+    dev_views.get_by_role("button", name="Compare runs", exact=True).click()
+    expect(page.locator("main")).to_contain_text("Open another developer baseline")
+    page.locator("#files").set_input_files(root / "developer-update.json")
+    expect(page.locator("main")).to_contain_text("Platform changed")
+    dev_views.get_by_role("button", name="Compare runs", exact=True).click()
+    expect(page.locator("main")).to_contain_text("Cannot compare")
+    page.locator("#files").set_input_files(root / "developer-missing.json")
+    expect(page.locator("main")).to_contain_text("Protection details are incomplete")
+    dev_views.get_by_role("button", name="Environment", exact=True).click()
+    expect(page.locator("main")).to_contain_text("Processor inventory unavailable")
+    raw_dev = (root / "developer.json").read_text(encoding="utf-8-sig")
+    def load_dev(item):
+        page.locator("#files").set_input_files({"name":"run.json", "mimeType":"application/json", "buffer":item.encode()})
+    current_dev = json.loads(raw_dev)
+    plan_dev = current_dev["DeveloperBaseline"]
+    for state in plan_dev["Status"]:
+        state.update(Tamper=True, Antispyware=True, Behavior=True)
+    plan_dev["Processors"][1].update(Threads=12)
+    full_dev = json.dumps(current_dev)
+    load_dev(full_dev)
+    expect(page.get_by_role("table", name="Operation timings")).to_be_visible()
+    plan_dev["Status"][0]["AtUnixMs"] += 3000
+    plan_dev["Status"][1]["AtUnixMs"] += 3000
+    load_dev(json.dumps(current_dev))
+    expect(page.locator("main")).to_contain_text("Checked operations")
+    dev_views.get_by_role("button", name="Compare runs", exact=True).click()
+    paired = page.get_by_role("table", name="Run differences", exact=True)
+    expect(paired.locator("tbody tr")).to_have_count(10)
+    expect(paired).to_contain_text("50%")
+    plan_dev["Plan"]["Paced"] = True
+    load_dev(json.dumps(current_dev))
+    expect(page.get_by_role("table", name="Operation timings")).to_be_visible()
+    dev_views.get_by_role("button", name="Compare runs", exact=True).click()
+    expect(page.locator("main")).to_contain_text("Pacing differs")
+    expect(paired).to_have_count(0)
+    page.set_viewport_size({"width":390,"height":780})
+    for tab in ["Timings","Samples","Environment","Compare runs"]:
+        dev_views.get_by_role("button", name=tab, exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width":1440,"height":920})
+    page.reload()
+    for previous, modified in [
+        ("\"SchemaVersion\":3", "\"schemaVersion\":3"),
+        ("\"DeveloperBaseline\":", "\"developerBaseline\":"),
+        ("\"ComputerName\":\"DEV-EXAMPLE\"", "\"ComputerName\":\"OTHER\""),
+        ("\"Iterations\":5", "\"Iterations\":6"),
+        ("\"Volume\":\"C:\\\\\"", "\"Volume\":\"bad\""),
+        ("\"Socket\":2", "\"Socket\":1"),
+        ("\"Threads\":8", "\"Threads\":0"),
+        ("\"Frequency\":10000000", "\"Frequency\":9990000"),
+        ("\"Runtime\":\"8.0.0\"", "\"Runtime\":\"\""),
+        ("\"Ordinal\":1,", "\"Ordinal\":2,"),
+        ("\"Warmup\":true", "\"Warmup\":false"),
+        ("\"Cycle\":2,", "\"Cycle\":3,"),
+        ("\"ExitCode\":0", "\"ExitCode\":9"),
+        ("\"AlreadyLoaded\":true", "\"AlreadyLoaded\":false"),
+        ("\"ElapsedNs\":12000000", "\"ElapsedNs\":11999999"),
+        ("\"OffsetQpc\":120000", "\"OffsetQpc\":1"),
+        ("\"ElapsedQpc\":3000", "\"ElapsedQpc\":3001"),
+        ("\"ElapsedQpc\":0,", "\"ElapsedQpc\":0.0,"),
+        ("\"Count\":25", "\"Count\":24"),
+        ("\"FirstNs\":300000", "\"FirstNs\":1"),
+        ("\"MadNs\":20000", "\"MadNs\":20001"),
+        ("\"Point\":\"After\"", "\"Point\":\"Before\""),
+        ("\"Behavior\":false", "\"Behavior\":\"no\""),
+        ("\"Platform\":\"4.18.10.0\"", "\"Platform\":\"error\""),
+        ("b03f5f7f11d50a3a", "b77a5c561934e089"),
+        ("\"Operation\":\"Read\"", "\"Operation\":\"Write\""),
+        ("\"MeanNs\":92000", "\"MeanNs\":92001"),
+        ("\"SizeBytes\":10240", "\"SizeBytes\":10240,\"SizeBytes\":10240"),
+        ("\"OffsetQpc\":120000,", "\"OffsetQpc\":120001,"),
+        ("\"AtUnixMs\":1791000001000", "\"AtUnixMs\":1790999999999"),
+        ("\"ClockCheck\":\"Consistent\"", "\"ClockCheck\":\"Reversed\""),
+    ]:
+        invalid_dev = raw_dev.replace(previous,modified)
+        assert invalid_dev != raw_dev, previous
+        load_dev(invalid_dev)
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
     page.goto((root / "provider.html").as_uri())
     expect(page.locator("h1")).to_have_text("Scan breakdown")
     details_tabs = page.get_by_role("group", name="Breakdown views")
