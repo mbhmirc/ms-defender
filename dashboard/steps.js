@@ -13,7 +13,7 @@
         for(const [k,v] of Object.entries(derived))check(saved[k]===v);
       };
       const good=text=>typeof text==='string'&&text.length<=512&&text.trim()&&
-        !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text);
+        !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029\ufffe\uffff]/u.test(text);
       const maximum=9223372036854775807n,unit=1000000000n;
       const sec=s=>{
         check(typeof s==='string'&&s.length<=20&&/^(?:(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,9})?|\.[0-9]{1,9})$/.test(s));
@@ -45,7 +45,7 @@
       for(const [k,limit] of Object.entries({Sources:32,Runs:64,Steps:4096,Pairs:32768}))
         check(Array.isArray(t[k])&&t[k].length<=limit&&(k==='Pairs'||t[k].length>0));
       let total=0,pos=0,run=0,pairs=0,reference=null;
-      const hashes=new Set();
+      const hashes=new Set(),encoder=new TextEncoder();
       for(const [idx,src] of t.Sources.entries()) {
         schema(src,'Id FileName Bytes Sha256');
         check(src.Id===idx+1&&good(src.FileName)&&src.FileName.length<=255&&/\.csv$/i.test(src.FileName)&&!/[\\/:]/.test(src.FileName)&&
@@ -54,7 +54,7 @@
         hashes.add(src.Sha256);
         check(t.Steps[pos].SourceId===src.Id);
         const iso=t.Steps[pos].Start.includes('T');
-        let previous=0n,pass=0,line=0;
+        let previous=0n,pass=0,line=0,minBytes=0,maxBytes=3;
         while(t.Steps[pos]?.SourceId===src.Id) {
           const info={Id:++run,SourceId:src.Id,Pass:++pass,Clock:iso?'ISO offset':'Unix seconds',
             Steps:0,StartUnixNs:null,EndUnixNs:null,SpanNs:0,WorkNs:0,GapNs:0,LongestStep:0,LongestNs:0,
@@ -66,6 +66,9 @@
             check(row.RunId===run&&row.Step===++info.Steps&&row.Step<=512&&row.Line===++line&&good(row.Command));
             const a=time(row.Start,iso),b=time(row.End,iso),n=sec(row.Seconds);
             check(a>=previous&&b>a&&b-a===n);
+            const escaped=row.Command.replaceAll("'","''"),octets=encoder.encode(escaped).length;
+            minBytes+=6+String(row.Step).length+octets+row.Start.length+row.End.length+row.Seconds.length+(line===1?0:1);
+            maxBytes+=4096+2+octets-escaped.length;
             if(!steps.length)info.StartUnixNs=String(a);
             check(b-BigInt(info.StartUnixNs)<=604800n*unit);
             check(row.StartUnixNs===String(a)&&row.EndUnixNs===String(b)&&row.DurationNs===Number(n)&&
@@ -94,6 +97,7 @@
           }
           same(t.Runs[run-1],info);
         }
+        check(src.Bytes>=minBytes&&src.Bytes<=maxBytes);
       }
       check(pos===t.Steps.length&&run===t.Runs.length&&pairs===t.Pairs.length);
       return true;

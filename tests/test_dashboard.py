@@ -1546,6 +1546,8 @@ def insights(page, root):
     expect(build_run.locator("option")).to_have_count(3)
     body = (root/"build-timings.json").read_text(encoding="utf-8-sig")
     for section, index, field, value in [
+        ("Sources",1,"Bytes",1),("Sources",1,"Bytes",4194304),("Sources",0,"FileName","hidden\uffff.csv"),
+        ("Steps",0,"Command","a\U000e0061z"), ("Steps",0,"Command","a\ufffez"),
         ("Sources",0,"FileName","./parent.csv"), ("Sources",1,"Bytes","42"), ("Sources",0,"Sha256","A"),
         ("Steps",0,"Command","\u202eabc"), ("Steps",2,"EndUnixNs",123), ("Steps",0,"Line",None),
         ("Steps",0,"DurationNs",1000000008), ("Steps",0,"Start","1718620000.1"), ("Steps",1,"Step",1),
@@ -1559,6 +1561,11 @@ def insights(page, root):
         broken = json.loads(body)
         broken["BuildTimings"][section][index][field] = value
         page.locator("#files").set_input_files({"name":"broken.json","mimeType":"application/json","buffer":json.dumps(broken).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid build timing")
+    for version in ("3e0","3.0"):
+        broken = body.replace('"SchemaVersion":3','"SchemaVersion":'+version)
+        assert broken != body
+        page.locator("#files").set_input_files({"name":"schema.json","mimeType":"application/json","buffer":broken.encode()})
         expect(page.locator("#message")).to_contain_text("Invalid build timing")
     for token in ('"Step":','"Command":','"SpanNs":'):
         assert token in body

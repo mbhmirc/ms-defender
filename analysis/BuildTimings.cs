@@ -61,6 +61,7 @@ namespace DefenderEvidence
             Space();
             var meta=Header.Map("ReportMetadata");
             if (Peek()!=-1 || table.Sources==null || !ReviewMeta(meta,"BuildTimings") ||
+                !(meta.Value("SchemaVersion") is JsonNumber) || ((JsonNumber)meta.Value("SchemaVersion")).Unsigned(3)!=3 ||
                 !new HashSet<string>(meta.Keys,StringComparer.Ordinal).Contains("ComputerName") ||
                 meta.Text("ComputerName")!="Saved build timings") throw Invalid();
             return table;
@@ -116,12 +117,28 @@ namespace DefenderEvidence
             Check(elapsed>=0);
             return checked(elapsed*100);
         }
+        static readonly int[][] Formats=new int[][] {
+            new[]{0xAD,0xAD},new[]{0x600,0x605},new[]{0x61C,0x61C},
+            new[]{0x6DD,0x6DD},new[]{0x70F,0x70F},new[]{0x890,0x891},
+            new[]{0x8E2,0x8E2},new[]{0x180E,0x180E},new[]{0x200B,0x200F},
+            new[]{0x202A,0x202E},new[]{0x2060,0x2064},new[]{0x2066,0x206F},
+            new[]{0xFEFF,0xFEFF},new[]{0xFFF9,0xFFFB},new[]{0x110BD,0x110BD},
+            new[]{0x110CD,0x110CD},new[]{0x13430,0x1343F},new[]{0x1BCA0,0x1BCA3},
+            new[]{0x1D173,0x1D17A},new[]{0xE0001,0xE0001},new[]{0xE0020,0xE007F}
+        };
         static void Text(string value)
         {
             Check(!String.IsNullOrWhiteSpace(value) && value.Length<=512);
-            foreach (char ch in value)
-                Check(!Char.IsControl(ch) && Char.GetUnicodeCategory(ch)!=UnicodeCategory.Format &&
-                    ch!='\u2028' && ch!='\u2029');
+            for (int i=0;i<value.Length;i++)
+            {
+                int cp=Char.ConvertToUtf32(value,i);
+                Check(!Char.IsControl(value[i]) && cp!=0x2028 && cp!=0x2029 && cp!=0xFFFE && cp!=0xFFFF);
+                // Scalar values, including supplementary tags. Pin the
+                // Unicode 17.0 Cf ranges across Windows PowerShell and .NET.
+                foreach (var range in Formats)
+                    Check(cp<range[0] || cp>range[1]);
+                if (cp>0xFFFF) i++;
+            }
         }
         static void Source(BuildTimingSource input,int id,HashSet<string> hashes,ref long used)
         {
@@ -190,6 +207,7 @@ namespace DefenderEvidence
                 bool iso=input[pos].Start.IndexOf('T')>=0;
                 long last=0;
                 int pass=0,line=0;
+                long minBytes=0,maxBytes=3; // Optional UTF-8 BOM.
                 while (pos<input.Length && input[pos].SourceId==source.Id)
                 {
                     Check(runs.Count<64);
@@ -204,6 +222,13 @@ namespace DefenderEvidence
                         Check(raw.Step==rows.Count+1 && raw.Step<=512 && raw.Line==++line);
                         long a=FromClock(raw.Start,iso),b=FromClock(raw.End,iso),reported=FromSeconds(raw.Seconds);
                         Check(a>=last && b>a && b-a==reported);
+                        string escaped=raw.Command.Replace("'","''");
+                        int octets=Encoding.UTF8.GetByteCount(escaped);
+                        // Four commas, two quotes and at least one separator
+                        // between lines. Permitted padding is ASCII only.
+                        minBytes+=6+raw.Step.ToString(Inv).Length+octets+raw.Start.Length+raw.End.Length+
+                            raw.Seconds.Length+(line==1?0:1);
+                        maxBytes+=4096+2+octets-escaped.Length;
                         if (rows.Count==0) begin=a;
                         Check(b-begin<=Week);
                         var step=new BuildTimingStep { SourceId=s+1,Line=line,RunId=run.Id,Step=raw.Step,
@@ -229,6 +254,7 @@ namespace DefenderEvidence
                     else Compare(run,first,rows,links);
                     runs.Add(run);
                 }
+                Check(source.Bytes>=minBytes && source.Bytes<=maxBytes);
             }
             Check(pos==input.Length);
             return new BuildTimings { Sources=sources,Runs=runs.ToArray(),Steps=steps.ToArray(),Pairs=links.ToArray() };

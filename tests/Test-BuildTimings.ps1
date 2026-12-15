@@ -78,6 +78,28 @@ $null=[IO.Directory]::CreateDirectory($OutputRoot)
 Copy-Item -LiteralPath $control.HtmlReport -Destination (Join-Path $OutputRoot 'build-timings.html') -Force
 Copy-Item -LiteralPath $control.JsonReport -Destination (Join-Path $OutputRoot 'build-timings.json') -Force
 Copy-Item -LiteralPath $one.HtmlReport -Destination (Join-Path $OutputRoot 'build-one.html') -Force
+# Feasible source length accounts for UTF-8 bytes, doubled quotes, ordinal,
+# separators, spaces, optional BOM and the final line terminator.
+$face=[char]::ConvertFromUtf32(0x1F680)
+$literal="1,'$face''$face',1,2,1"
+foreach ($upper in $false,$true) {
+    $payload=if ($upper) {$literal.PadRight(4096)+$crlf} else {$literal}
+    $name=Write-BuildSample 'exact.csv' $payload $upper
+    $small=Import-MsDefenderBuildTimings -Path $name -OutputPath $dir
+    $body=[IO.File]::ReadAllText($small.JsonReport)
+    $v=[DefenderEvidence.BuildTimings]::Restore($body)
+    Confirm-Build ($v.Steps[0].Command -ceq "$face'$face") 'ordinary supplementary characters survive'
+    $size=$v.Sources[0].Bytes
+    $n=if($upper){$size+1}else{$size-1}
+    $badBytes=$body.Replace(('"Bytes":'+$size),('"Bytes":'+$n))
+    $refused=$false
+    try { $null=[DefenderEvidence.BuildTimings]::Restore($badBytes) } catch { $refused=$true }
+    Confirm-Build ($refused -and $badBytes -cne $body) 'reject impossible encoded file length'
+}
+foreach ($scalar in 0xE0061,0x1343E,0x891,0xFFFE,0xFFFF) {
+    $command="1,'a$([char]::ConvertFromUtf32($scalar))b',1,2,1"
+    Reject-BuildSample (Write-BuildSample 'unicode.csv' $command) "hidden or invalid scalar $scalar"
+}
 $blank=Write-BuildSample 'same.csv' ([IO.File]::ReadAllText($posix))
 Reject-BuildSample @($posix,$blank) 'same bytes under two names'
 Reject-BuildSample @($iso,$iso) 'duplicate file'
@@ -103,6 +125,8 @@ foreach ($invalid in @(
     Reject-BuildSample $file "input #$checks"
 }
 foreach ($replace in @(
+    @('"SchemaVersion":3','"SchemaVersion":3e0'),@('"SchemaVersion":3','"SchemaVersion":3.0'),
+    @('"FileName":"next.CSV"','"FileName":"new\uFFFF.CSV"'),@('"Command":"pack"','"Command":"a\uDB40\uDC61b"'),
     @('"Step":2','"Step":3'),@('"Step":2','"Step":1,"Step":2'),@('"BuildTimings":','"buildTimings":'),
     @('"Matched":3','"Matched":4'),@('"DeltaNs":"-2000000000"','"DeltaNs":"-2000000001"'),
     @('"Ratio":"0.333333333"','"Ratio":"0.333333334"'),@('"State":"Changed"','"State":"Matched"'),
