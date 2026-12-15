@@ -9,6 +9,7 @@ $script:EntryScripts = @{
     OfflineFixtures = Join-Path $script:RepositoryRoot 'defender-offline-fixture-tests.ps1'
     Dashboard       = Join-Path $script:RepositoryRoot 'dashboard\Export-Dashboard.ps1'
     ReportLib       = Join-Path $script:RepositoryRoot 'defender-report-lib.ps1'
+    ElevationHelpers = Join-Path $script:RepositoryRoot 'ElevationHelpers.ps1'
 }
 
 foreach ($scriptPath in $script:EntryScripts.Values) {
@@ -18,6 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 }
 
 . $script:EntryScripts.ReportLib
+. $script:EntryScripts.ElevationHelpers
 . $script:EntryScripts.Dashboard
 foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','ScanBreakdown','TrialTrace','TrialCapture','DeveloperBaseline','BuildTimings','Workstation','WorkstationCapture','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
@@ -75,7 +77,9 @@ function Invoke-MsDefenderScript {
     $hostExecutable = Get-MsDefenderHostExecutable
     $scriptArguments = @(ConvertTo-MsDefenderScriptArguments -Parameters $Parameters)
 
-    & $hostExecutable '-NoProfile' '-ExecutionPolicy' 'Bypass' '-File' $ScriptPath @scriptArguments
+    $nativeArguments = @(ConvertTo-NativeCommandArguments -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $scriptArguments))
+
+    & $hostExecutable @nativeArguments
     $exitCode = $LASTEXITCODE
 
     if ($exitCode -ne 0) {

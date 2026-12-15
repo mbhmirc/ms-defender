@@ -40,3 +40,99 @@ function Get-SafeElevationWorkingDirectory {
 
     return (Get-Location).Path
 }
+
+# Quotes one argument so CommandLineToArgvW reads it back unchanged.
+function ConvertTo-CommandLineArgument {
+    param([AllowNull()][AllowEmptyString()][string]$Value)
+
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') {
+        return $Value
+    }
+
+    $backslash = [char]92
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.Append('"')
+    $pending = 0
+    foreach ($character in $Value.ToCharArray()) {
+        if ($character -eq $backslash) { $pending++; continue }
+        if ($character -eq '"') { [void]$builder.Append($backslash, (2 * $pending) + 1) }
+        else { [void]$builder.Append($backslash, $pending) }
+        [void]$builder.Append($character)
+        $pending = 0
+    }
+    [void]$builder.Append($backslash, 2 * $pending)
+    [void]$builder.Append('"')
+    return $builder.ToString()
+}
+
+function Join-CommandLineArguments {
+    param([AllowEmptyCollection()][object[]]$Arguments)
+
+    $quoted = foreach ($argument in @($Arguments)) { ConvertTo-CommandLineArgument -Value ([string]$argument) }
+    return (@($quoted) -join ' ')
+}
+
+# Windows PowerShell 5.1 and pwsh in Legacy mode pass native arguments without
+# escaping quotes or trailing backslashes, so quote them here for those hosts.
+function ConvertTo-NativeCommandArguments {
+    param([AllowEmptyCollection()][object[]]$Arguments)
+
+    $legacy = $PSVersionTable.PSVersion.Major -lt 7
+    if (-not $legacy) {
+        $mode = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
+        $legacy = ($null -eq $mode) -or ([string]$mode -eq 'Legacy')
+    }
+
+    foreach ($argument in @($Arguments)) {
+        if ($legacy) { ConvertTo-CommandLineArgument -Value ([string]$argument) }
+        else { [string]$argument }
+    }
+}
+
+# Process.Start keeps the Win32Exception that Start-Process drops, so a UAC cancel stays detectable.
+function Start-PowerShellRelaunch {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string]$Arguments,
+        [Parameter(Mandatory)][string]$WorkingDirectory,
+        [AllowEmptyString()][string]$Verb = 'runas',
+        [Diagnostics.ProcessWindowStyle]$WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal
+    )
+
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $FilePath
+    $startInfo.Arguments = $Arguments
+    $startInfo.WorkingDirectory = $WorkingDirectory
+    $startInfo.UseShellExecute = $true
+    $startInfo.Verb = $Verb
+    $startInfo.WindowStyle = $WindowStyle
+    return [System.Diagnostics.Process]::Start($startInfo)
+}
+
+# Starts the relaunch, waits for that process only and returns its exit code.
+# A cancelled UAC prompt (ERROR_CANCELLED) returns 1223; other start failures throw.
+function Invoke-ElevatedRelaunch {
+    param([Parameter(Mandatory)][scriptblock]$StartProcess)
+
+    $ErrorActionPreference = 'Stop'
+    try {
+        $process = & $StartProcess
+        if ($null -eq $process) { throw 'No process was started.' }
+    }
+    catch {
+        $exception = $_.Exception
+        while ($exception) {
+            if ($exception -is [System.ComponentModel.Win32Exception] -and $exception.NativeErrorCode -eq 1223) {
+                Write-Stage -Stage 'ELEVATE' -Message 'Elevation was cancelled at the UAC prompt.' -Color Yellow
+                return 1223
+            }
+            $exception = $exception.InnerException
+        }
+        throw "Elevation was cancelled or failed: $_"
+    }
+
+    # Process.WaitForExit has no timeout ceiling and, unlike Start-Process -Wait,
+    # does not wait for windows the elevated run leaves open (such as the report).
+    if ($process -is [System.Diagnostics.Process]) { $process.WaitForExit() }
+    return [int]$process.ExitCode
+}

@@ -147,7 +147,7 @@ if (-not (Test-IsAdministrator)) {
         '-ExecutionPolicy'
         'Bypass'
         '-File'
-        ('"{0}"' -f $selfPath)
+        $selfPath
         '-Iterations'
         $Iterations
         '-RecordingSeconds'
@@ -159,7 +159,7 @@ if (-not (Test-IsAdministrator)) {
         '-WaitMinutes'
         $WaitMinutes
         '-OutputRoot'
-        ('"{0}"' -f $OutputRoot)
+        $OutputRoot
         '-SyntheticWorkloadMode'
         $SyntheticWorkloadMode
     )
@@ -167,7 +167,7 @@ if (-not (Test-IsAdministrator)) {
     if ($scheduleRequest) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled first cycle resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
         $argList += '-StartAt'
-        $argList += ('"{0}"' -f $scheduleRequest.StartAt.ToString('o'))
+        $argList += $scheduleRequest.StartAt.ToString('o')
     }
     if ($StrictCAB) {
         $argList += '-StrictCAB'
@@ -178,14 +178,10 @@ if (-not (Test-IsAdministrator)) {
         $argList += '-StopOnFailure'
     }
 
-    try {
-        Start-Process -FilePath $hostExecutable -Verb RunAs -WorkingDirectory $workingDirectory -ArgumentList $argList | Out-Null
-        Write-Stage -Stage 'ELEVATE' -Message 'Elevated loop started in a new PowerShell window.' -Color Green
-        return
-    }
-    catch {
-        throw "Elevation was cancelled or failed: $_"
-    }
+    $argumentLine = Join-CommandLineArguments -Arguments $argList
+    $elevatedExitCode = Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $workingDirectory }
+    Write-Stage -Stage 'ELEVATE' -Message ("Elevated loop finished with exit code {0}." -f $elevatedExitCode) -Color $(if ($elevatedExitCode -eq 0) { 'Green' } else { 'Yellow' })
+    exit $elevatedExitCode
 }
 
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
