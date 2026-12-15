@@ -586,20 +586,40 @@
       col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
     showDetectionEvents(s.Detections);
     showOrigins(cab);
+    const linkedOptions=s.OptionSchema==='AnalyzerOptions/1';
     function showOption(option) {
-      const names=new Set(arr(option.Members));
-      const list=files.filter(f=>names.has(f.File));
-      detail(text(option.Option)+' · '+text(option.Scenario),
-        descriptions([['Recorded in',option.SourceFile],['Coverage',option.Coverage],['Evidence',option.Evidence]]),
-        group('Matching files',...list.map(row=>el('div','event-step',icon('open'),el('div','',
+      function links(title,column,count) {
+        const names=new Set(arr(option[column]));
+        const list=files.filter(f=>names.has(f.File));
+        return group(title,...list.map(row=>el('div','event-step',icon('open'),el('div','',
           button(text(row.File),()=>showMember(row,cab),'link'),hint(text(row.Parser)+' · '+text(row.Status))))),
-          hint(list.length?'Showing '+fmt(list.length)+' of '+fmt(option.RelatedCount)+' matching names. Select a member for its digest and observations.':'No file links in this result.')),
-        hint('File links use known names and, for connectivity logs, recorded checks. A file alone cannot prove that collection succeeded.'));
+          hint(list.length?'Showing '+fmt(list.length)+' of '+fmt(count)+' matching names. Select a member for its digest and observations.':'No file links in this result.'));
+      }
+      const panels=[descriptions([['Recorded in',option.SourceFile],['Coverage',option.Coverage],['Evidence',option.Evidence]])];
+      if(linkedOptions){
+        const source=files.find(f=>f.File===option.SourceFile);
+        const off=new Set(option.OffLines);
+        panels.push(group('Command log',button(text(source.File),()=>showMember(source,cab),'link'),
+          descriptions([['SHA-256',option.SourceHash],['Section starts at line',fmt(option.HeaderLine)],
+            ['Option lines',option.Lines.map(n=>fmt(n)+(off.has(n)?' (off)':'')).join(', ')],
+            ['Request',option.Request],['Output files',fmt(option.RelatedCount)],
+            ['Processed in full',fmt(option.Full)],['Limited',fmt(option.Limited)],['Unavailable',fmt(option.Unavailable)]]),
+          hint(source.Status==='Truncated'?'Review the source log. A reader reached its limit.':'Argument values are omitted.')));
+      }
+      panels.push(links('Matching files','Members',option.RelatedCount));
+      if(linkedOptions&&option.CompanionCount)panels.push(links('Supporting files','Companions',option.CompanionCount),
+        hint('These files can accompany more than one type of collection. They do not establish that the requested output exists.'));
+      panels.push(hint('Links use names from this bundle or recorded connectivity results. They cannot establish which invocation created a file or whether collection succeeded.'));
+      detail(text(option.Option)+' · '+text(option.Scenario),...panels);
     }
     if(arr(s.Options).length) main.append(grid('Recorded Analyzer options',s.Options,[
       openCol('Option','Option',showOption),col('Purpose','Scenario'),
-      col('Coverage','Coverage',v=>tag(text(v),v==='Processed'?'ok':v==='Context only'?'info':'warn')),col('Related files','Evidence')],
-      {filters:[['Option coverage',r=>r.Coverage]],sub:'Select an option to inspect matching files. The command log records requested collection. Processed means a reader handled the evidence.'}));
+      ...(linkedOptions?[col('Request','Request'),numCol('First line','Line')]:[]),
+      col('Coverage','Coverage',v=>tag(text(v),v==='Processed'?'ok':['Context only','Disabled'].includes(v)?'info':'warn')),col('Related files','Evidence'),
+      ...(linkedOptions?[numCol('Supporting','CompanionCount')]:[])],
+      {filters:[['Option coverage',r=>r.Coverage],...(linkedOptions?[['Logged request',r=>r.Request],['Command log',r=>r.SourceFile]]:[])],
+       sub:linkedOptions?'Select a switch for the original line numbers, source digest and matching files. Processed describes the reader\'s coverage. Supporting files are counted separately.':
+         'Select an option to inspect matching files. This older report has no line references.'}));
     showAnalyzerConnectivity(s.Connectivity);
     if(files.length) main.append(grid('Scenario coverage',[...byScenario.values()],[
       col('Evidence family','Name'),numCol('Files','Files'),numCol('Parsed or routed','Parsed'),numCol('Limited','Limited'),numCol('Bytes','Bytes')],

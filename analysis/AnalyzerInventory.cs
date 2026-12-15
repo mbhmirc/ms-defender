@@ -49,7 +49,7 @@ namespace DefenderEvidence
             SavedLog.Require(bytes is int || bytes is long,"byte count");
             return Convert.ToInt64(bytes);
         }
-        internal string Verify(string file,string hash,string parser)
+        internal string Verify(string file,string hash,string parser,bool option=false)
         {
             var item=Members[file];
             string state=SavedLog.Value(item,"Status") as string;
@@ -63,11 +63,15 @@ namespace DefenderEvidence
                 SavedLog.Require(!SensorIdentity.Readable(state) || bytes<=4194304,"document size");
             SavedLog.Require(state!=null && SavedLog.Value(item,"Parser") as string==parser &&
                 Object.Equals(SavedLog.Value(item,"Sha256"),hash) &&
-                (state=="Empty" ? bytes==0 && hash==null : bytes>0 && SavedLog.Matches(hash,"[a-f0-9]{64}")),"member evidence");
+                (state=="Empty" ? bytes==0 && hash==null :
+                    option && state=="Over limit" ? bytes>0 && hash==null :
+                    option && state=="Inventory only" ? bytes>=0 && hash==null :
+                    bytes>0 && SavedLog.Matches(hash,"[a-f0-9]{64}")),"member evidence");
             if (manifest!=null)
             {
                 var other=manifest[file];
-                string expected=state=="Analysed" || state=="CAB parser"?"Parsed":
+                string expected=state=="Analysed" || state=="CAB parser" || state=="Expanded"?"Parsed":
+                    state=="Inventory only"?"Unsupported":
                     state=="Conflicting snapshots"?"Conflict":state=="Unreadable or malformed"?"Failed":state;
                 string kind=parser=="Defender state"?"MDE":parser;
                 SavedLog.Require(Size(other)==bytes && SavedLog.Value(other,"ModifiedUtc") as string==modified &&

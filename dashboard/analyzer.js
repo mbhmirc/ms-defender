@@ -22,7 +22,7 @@
            members.get(name).Parser!==(file.Parser==='MDE'?'Defender state':file.Parser))return null;
       }
     }
-    const verify=(name,hash,parser)=>{
+    const verify=(name,hash,parser,option=false)=>{
       const member=members.get(name);
       if(!member||member.Parser!==parser||member.Sha256!==hash||typeof member.Status!=='string'||
          !Number.isSafeInteger(member.Bytes))return null;
@@ -33,10 +33,14 @@
       if(parser==='Device registration'&&member.Bytes>16777216||
          ['Onboarding','Defender state'].includes(parser)&&['Analysed','Unknown schema','CAB parser'].includes(state)&&
          member.Bytes>4194304)return null;
-      if(state==='Empty'?member.Bytes!==0||hash!==null:member.Bytes<=0||typeof hash!=='string'||
+      if(state==='Empty'?member.Bytes!==0||hash!==null:
+         option&&state==='Over limit'?member.Bytes<=0||hash!==null:
+         option&&state==='Inventory only'?member.Bytes<0||hash!==null:
+         member.Bytes<=0||typeof hash!=='string'||
          hash.length!==64||!/^[a-f0-9]{64}$/i.test(hash))return null;
       if(second) {
-        const alt=manifest.get(name),status=state==='Analysed'||state==='CAB parser'?'Parsed':
+        const alt=manifest.get(name),status=['Analysed','CAB parser','Expanded'].includes(state)?'Parsed':
+          state==='Inventory only'?'Unsupported':
           state==='Conflicting snapshots'?'Conflict':state==='Unreadable or malformed'?'Failed':state;
         if(!alt||alt.Parser!==(parser==='Defender state'?'MDE':parser)||alt.Sha256!==hash||
             alt.Bytes!==member.Bytes||alt.ModifiedUtc!==time||alt.ParserStatus!==status)return null;
@@ -46,7 +50,8 @@
     return {members,verify};
   }
   function analyzerNumber(key,token,parents) {
-    return !(parents[1]==='supportbundle'&&(['components','sensoridentity'].includes(parents[2])||key==='componentcount'||key==='sensorsourceid')||
+    return !(parents[1]==='supportbundle'&&(['components','sensoridentity','options'].includes(parents[2])||
+      ['componentcount','sensorsourceid','optioncount','optionlinecount'].includes(key))||
       key==='bytes'&&(parents[2]==='files'||parents[3]==='files'))||/^\d+$/.test(token);
   }
   function validAnalyzerComponents(report) {

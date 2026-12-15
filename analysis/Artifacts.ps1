@@ -4,7 +4,7 @@ function Get-AnalyzerScenario([string]$Path) {
         '(^|/)(WindowsUpdate(\.\d{8}\.\d{6}\.\d{3}\.\d{1,5})?|UpdateSessionOrchestration|NotificationUxBroker)\.etl$' { 'Windows Update';break }
         '(\bDLP/|dlpdiagnos|dlppol|nodlp|dlptrace|FileEAs)' { 'Endpoint DLP';break }
         '(^|/)(PerfReport\.txt|merged\.etl)$' { 'Antivirus performance';break }
-        'CfaDiags' { 'Controlled folder access';break }
+        'CfaDiags|CfaTrustChecks' { 'Controlled folder access';break }
         '(\.m?dmp$|WerRegBackup)' { 'Memory diagnostics';break }
         '(\.pml$|Procmon.*csv$|Psr\.zip)' { 'Process activity';break }
         '(\.blg$|perfcounter|perfmon)' { 'Performance counters';break }
@@ -19,44 +19,12 @@ function Get-AnalyzerScenario([string]$Path) {
 }
 
 function Get-AnalyzerOptions([string]$Path) {
-    $labels=[ordered]@{
-        n='Network trace'; w='Windows Filtering Platform'
-        h='General performance'; l='Performance counters'; c='Process activity'; b='Boot activity'
-        i='Network diagnostics'; e='Antivirus client tracing'; a='Antivirus performance'
-        v='Verbose antivirus tracing'; t='DLP tracing'; q='DLP checks'; cfa='Controlled folder access'
-        d='Process dump'; z='System dump preparation'; k='Crash diagnostics'
-        o='Onboarding connectivity'; g='Regional connectivity'; r='Non-interactive'; m='Duration'
-    }
-    # Normalise short switches, aliases and the full parameter names in the
-    # package. Never retain their values, which may include tenant paths.
-    $aliases=@{
-        netTrace='n';wfp='w';wfpTrace='w';wprpTraceL='l';wprpTraceH='h';AppCompatC='c'
-        CrashDumpD='d';NetTraceI='i';BootTraceB='b';WDPerfTraceA='a';WDLiteTraceE='e'
-        WDVerboseTraceV='v';DlpT='t';DlpQ='q';FullCrashDumpZ='z';RemoteRun='r'
-        MinutesToRun='m';NotMyFault='k';OnboardingScriptPath='o';Geo='g';GeoRegion='g';DoCfaDiagnostics='cfa'
-    }
-    $inArgs=$false
-    $lines=0
-    $seen=@{}
-    # Windows PowerShell can leave the ReadLines handle open on early exit.
-    $reader=Open-DefenderText $Path
-    try {
-        while ($null -ne ($raw=$reader.ReadLine())) {
-            $line=$raw.Replace("`0",'').Trim()
-            if ($line -match 'MDE CommandLine usage information') { $inArgs=$true;continue }
-            if (-not $inArgs) {continue}
-            if ($line -match '^#{3}|^\d{4}-\d\d-\d\dT') { break }
-            if (++$lines -gt 100) { break }
-            if ($line -match '^-([A-Za-z]+)(?:$|[\s:])') {
-                $flag=$Matches[1].ToLowerInvariant()
-                if ($aliases.ContainsKey($flag)) { $flag=$aliases[$flag] }
-                if ($labels.Contains($flag) -and -not $seen[$flag]) {
-                    $seen[$flag]=$true
-                    [pscustomobject]@{Option='-'+$flag;Scenario=$labels[$flag];Evidence='Recorded command options'}
-                }
-            }
-        }
-    } finally { $reader.Dispose() }
+    # The static package checker uses this entry point on isolated spellings.
+    . (Join-Path $PSScriptRoot 'DiagnosticLog.ps1')
+    $reader=New-DefenderAnalyzerOptions
+    $stream=[IO.File]::OpenRead($Path)
+    try { $reader.Read((Read-DefenderBoundedText $stream 16MB),'','',100).Rows }
+    finally { $stream.Dispose() }
 }
 
 # Analyzer -a writes a formatted table, not a raw trace. Only accept complete

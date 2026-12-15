@@ -102,6 +102,29 @@ function ConvertFrom-DefenderReportJson {
                 }
             }
         }
+        if (Test-VersionAlias $bundle @('OptionSchema')) {throw 'Invalid Analyzer options format.'}
+        if ($bundle -and $bundle.PSObject.Properties['OptionSchema']) {
+            try {
+                if (!$bundle.PSObject.Properties['ComponentSchema'] -and !$bundle.PSObject.Properties['SensorIdentity']) {
+                    . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+                    . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+                    Initialize-DefenderJsonReader
+                    [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+                }
+                (New-DefenderAnalyzerOptions).ValidateReport($report)
+            } catch {throw 'Invalid Analyzer options. Check command lines, inventory and matching files.'}
+        } elseif ($bundle) {
+            foreach ($member in (Get-Prop $bundle Files)) {
+                if ($member -and ($member.PSObject.Properties['OptionCount'] -or $member.PSObject.Properties['OptionLineCount'])) {
+                    throw 'Invalid Analyzer options. Missing source format.'
+                }
+            }
+            foreach ($entry in (Get-Prop $bundle Options)) {
+                if ($entry -and ($entry.PSObject.Properties['SourceHash'] -or $entry.PSObject.Properties['HeaderLine'])) {
+                    throw 'Invalid Analyzer options. Missing command format.'
+                }
+            }
+        }
         if (Test-VersionAlias $bundle @('Events')) {throw 'Invalid saved event channel casing.'}
         if ($bundle -and $bundle.PSObject.Properties['Events'] -and $null -ne $bundle.Events) {
             if ($bundle.Events -isnot [array]) { throw 'Invalid saved event channel list.' }
@@ -727,7 +750,7 @@ function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
 # assembled modules or interpret output from one component as another marker.
 function Join-DefenderDashboardScript([string]$Template) {
     $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','exclusions','operationallog','changehistory','journal','firewall','firewallrules','preferences','mdatp','analyzer','sensor') {
+    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','exclusions','operationallog','changehistory','journal','firewall','firewallrules','preferences','mdatp','analyzer','sensor','analyzer-options') {
         $null=$expected.Add($part.ToUpperInvariant())
     }
     $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')
@@ -739,6 +762,9 @@ function Join-DefenderDashboardScript([string]$Template) {
         if ($name -eq 'FIREWALLRULES') {
             $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'FirewallRules.json'))
             $js=$js.Replace('/*@@FIREWALL_RULE_FIELDS@@*/[]',$fields.Trim())
+        } elseif ($name -eq 'ANALYZER-OPTIONS') {
+            $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'AnalyzerOptions.json'))
+            $js=$js.Replace('/*@@OPTION_RULES@@*/{}',$fields.Trim())
         } elseif ($name -eq 'SENSOR') {
             $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'SensorFields.json'))
             $js=$js.Replace('/*@@SENSOR_FIELDS@@*/{}',$fields.Trim())

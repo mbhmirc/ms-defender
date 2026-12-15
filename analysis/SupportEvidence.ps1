@@ -67,6 +67,8 @@ function Get-SupportBundleDetails {
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
+    $optionFiles=@{}
+    $optionReader=$null
     $components=$null
     $identity=$null
     $limits=@{}
@@ -92,10 +94,10 @@ function Get-SupportBundleDetails {
                     if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
                     $data=Read-ClientAnalyzerXml $file $components $facts.Count $identity $row.Sha256 (5001-$findings.Count)
                     foreach ($x in $data.Findings) {
+                        if ($findings.Count -ge 5000) { $row.Status='Truncated';break }
                         if ($x.category -match '^(Network )?Connectivity$' -and ($x.check -or $x.checkresult)) {
                             $connectivitySources[$row.File]=$true
                         }
-                        if ($findings.Count -ge 5000) { $row.Status='Truncated';break }
                         $x | Add-Member NoteProperty SourceFile $row.File
                         $x | Add-Member NoteProperty SourceHash $row.Sha256
                         $findings.Add($x)
@@ -204,6 +206,17 @@ function Get-SupportBundleDetails {
                     if ($selection.Rejected) { $row.Status='Partial event data' }
                 }
                 'Diagnostics' {
+                    $selected=$null
+                    if (-not $row.Nested -and $name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzerResult.txt') {
+                        if (!$optionReader) { $optionReader=New-DefenderAnalyzerOptions }
+                        # Verify the original digest and decode the entire bounded
+                        # document before accepting any switches from its prefix.
+                        $stream=Open-DefenderAnalyzerMember $file $row.Sha256
+                        try {
+                            $selected=$optionReader.Read((Read-DefenderBoundedText $stream 16MB),$row.File,$row.Sha256,(100-$options.Count))
+                        } finally { $stream.Dispose() }
+                        if ($selected.Limited) { $row.Status='Truncated' }
+                    }
                     if ($name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzer_User.txt','MDEClientAnalyzerResult.txt','URLCheckLog.txt') {
                         $methodCount=$connectivity.Attempts.Count
                         $certCount=$connectivity.Certificates.Count
@@ -219,12 +232,9 @@ function Get-SupportBundleDetails {
                         }
                         if (-not $complete) { $row.Status='Truncated' }
                     }
-                    if ($name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzerResult.txt') {
-                        foreach ($option in (Get-AnalyzerOptions $file)) {
-                            if ($options.Count -ge 100) { $row.Status='Truncated';break }
-                            $option | Add-Member NoteProperty SourceFile $row.File
-                            $options.Add($option)
-                        }
+                    if ($selected -and $selected.Rows.Count) {
+                        $optionFiles[$row.File]=$selected
+                        foreach ($option in $selected.Rows) { $options.Add($option) }
                     }
                     $errors=0;$warnings=0;$codes=@{}
                     if ($name -in 'MDEClientAnalyzer.txt','MDEClientAnalyzer_User.txt','MDEClientAnalyzerResult.txt','URLCheckLog.txt') {
@@ -342,38 +352,15 @@ function Get-SupportBundleDetails {
             }
         }
     }
-    # A recorded option is evidence of a request only. Match full member
-    # names, never a lookalike suffix or a nested support archive.
-    $outputs=@{
-        '-h'='FullSenseClient\.etl';'-l'='[^/]+\.blg';'-c'='[^/]+\.pml|Procmon[^/]*\.csv';'-b'='[^/]+\.pml|Procmon[^/]*\.csv'
-        '-n'='NetTrace\.etl|[^/]+\.pcap(ng)?';'-w'='WfpDiag\.cab|wfpstate\.xml'
-        '-i'='NetTraces/.+|NetTrace\.etl|[^/]+\.pcap(ng)?|pfirewall\.log'
-        '-a'='merged\.etl|PerfReport\.txt';'-e'='merged\.etl|MP[^/]*\.etl';'-v'='MP[^/]*\.etl|MpSupportFiles\.cab'
-        '-t'='DLP.*\.(etl|log|txt)';'-q'='DLPDiagnosing\.log|dlppol[^/]*\.txt'
-        '-cfa'='CfaDiags\.txt';'-d'='[^/]+\.m?dmp';'-k'='[^/]+\.m?dmp';'-z'='WerRegBackup\.reg'
-        '-o'='Connectivity';'-g'='Connectivity'
-    }
-    foreach ($option in $options) {
-        $pattern=$outputs[$option.Option]
-        $related=@(if ($pattern) {
-            if ($pattern -eq 'Connectivity') {
-                $Inventory | Where-Object { -not $_.Nested -and $connectivitySources.ContainsKey($_.File) }
-            } else {
-                $Inventory | Where-Object { -not $_.Nested -and $_.File -match "(?:^|/)(?:$pattern)$" }
+    if ($options.Count) {
+        # XML findings and logged connections count only when retained.
+        # Extractions from a secondary archive never satisfy a top-level option.
+        foreach ($member in $Inventory) {
+            if (!$member.Nested) {
+                $optionReader.Add($member.File,$member.Sha256,$member.Parser,$member.Status,$connectivitySources.ContainsKey($member.File))
             }
-        })
-        $parsed=@($related | Where-Object Status -In 'Analysed','Sampled','Expanded','CAB parser','Replayed')
-        $full=@($related | Where-Object Status -In 'Analysed','Expanded','CAB parser','Replayed')
-        $partialMembers=@($related | Where-Object Status -In 'Sampled','Metadata only','Header only','Truncated','Partial event data','Line count only','XML text only')
-        $state=if (-not $pattern) { 'Context only' } elseif (-not $related.Count) { 'Missing' }
-            elseif ($full.Count -eq $related.Count) { 'Processed' }
-            elseif ($parsed.Count -or $partialMembers.Count) { 'Partial' } else { 'Unavailable' }
-        $option.Evidence=if (-not $pattern) { 'Context only' }
-            elseif (-not $related.Count) { 'No corresponding file found' }
-            else { "$($related.Count) related, $($parsed.Count) processed" }
-        $option | Add-Member NoteProperty Coverage $state
-        $option | Add-Member NoteProperty Members @($related | Select-Object -First 100 -ExpandProperty File)
-        $option | Add-Member NoteProperty RelatedCount $related.Count
+        }
+        foreach ($option in $options) { $optionReader.Complete($option) }
     }
     $comparison=if ($identity) { $identity.Export() }
     $result=[pscustomobject]@{
@@ -391,6 +378,15 @@ function Get-SupportBundleDetails {
         } else { $null }
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=if ($comparison) { $identity.CurrentMatchesPolicy } else { $null }
+    }
+    if ($options.Count) {
+        foreach ($member in $result.Files) {
+            $saved=$optionFiles[$member.File]
+            if (!$saved) {continue}
+            $member | Add-Member NoteProperty OptionCount $saved.Rows.Count
+            $member | Add-Member NoteProperty OptionLineCount $saved.LineCount
+        }
+        $result | Add-Member NoteProperty OptionSchema 'AnalyzerOptions/1'
     }
     if ($comparison) {
         $byFile=@{}

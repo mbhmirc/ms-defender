@@ -1,7 +1,7 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerComponents.cs','SensorIdentity.cs','SensorValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerOptions.cs','OptionValidation.cs','AnalyzerComponents.cs','SensorIdentity.cs','SensorValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
         'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs','ChangeSources.cs','ChangeValidation.cs',
         'ArchiveJournal.cs','JournalValidation.cs','FirewallLog.cs','FirewallValidation.cs','FirewallPreview.cs','FirewallRules.cs',
         'PreferenceField.cs','Preferences.cs','PreferenceEvent.cs','PreferenceWindows.cs') {
@@ -16,6 +16,12 @@ function Initialize-DefenderDiagnosticLog {
         $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll','System.Xml.dll',[Management.Automation.PSObject].Assembly.Location))
         Add-Type -TypeDefinition $code -CompilerParameters $parameters -ErrorAction Stop
     }
+}
+
+function New-DefenderAnalyzerOptions {
+    Initialize-DefenderDiagnosticLog
+    $rules=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'AnalyzerOptions.json')))
+    [DefenderEvidence.AnalyzerOptions]::new($rules)
 }
 
 function New-DefenderSensorIdentity {

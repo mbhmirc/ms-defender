@@ -3245,6 +3245,87 @@ def insights(page, root):
             records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    page.goto((root / "analyzer-options.html").as_uri())
+    commands=page.get_by_role("table",name="Recorded Analyzer options")
+    expect(commands).to_be_visible()
+    source=(root/"analyzer-options.json").read_text(encoding="utf-8-sig")
+    request=page.get_by_label("Logged request",exact=True)
+    for option in ("Disabled","Mixed"):
+        request.select_option(option)
+        expect(commands.locator("tbody tr")).to_have_count(1)
+        expect(commands).to_contain_text(option)
+    request.select_option("Listed")
+    commands.get_by_text("-a",exact=True).click()
+    dialog=page.locator("dialog:visible")
+    for value in ("Command log","MDEClientAnalyzer.txt","5, 6","SHA-256","PerfReport.txt","merged.etl","Processed in full"):
+        expect(dialog).to_contain_text(value)
+    page.keyboard.press("Escape")
+    page.get_by_label("Option coverage",exact=True).select_option("Supporting only")
+    expect(commands.locator("tbody tr")).to_have_count(2)
+    commands.get_by_text("-q",exact=True).click()
+    expect(dialog).to_contain_text("Supporting files")
+    expect(dialog).to_contain_text("NoDlp.txt")
+    dialog.get_by_role("button",name="DLP/NoDlp.txt").click()
+    expect(dialog).to_contain_text("DLP/NoDlp.txt")
+    page.keyboard.press("Escape")
+    page.locator("#files").set_input_files(root/"analyzer-options.json")
+    expect(page.locator("#run option")).to_have_count(2)
+    for issue in ("schema","delete","entries","name","purpose","hash","source","header","line","last","mentions",
+                  "disabled","state","total","count","order","members","companions","evidence","coverage","full",
+                  "limited","unavailable","extra","optioncount","log","trace","finding","digest","cab","alternate",
+                  "lines","overlap","off","source-lines","fraction","duplicate"):
+        clone=json.loads(source)
+        bundle=clone["SupportBundle"]
+        first=next(x for x in bundle["Options"] if x["Option"]=="-a")
+        log=next(x for x in bundle["Files"] if x["File"]==first["SourceFile"])
+        alt=clone["CABIntelligence"]["Manifest"]["Files"]
+        if issue=="schema": bundle["OptionSchema"]="Other"
+        if issue=="delete": del bundle["OptionSchema"]
+        if issue=="entries": bundle["Options"].pop()
+        if issue=="name": first["Option"]="-t"
+        if issue=="purpose": first["Scenario"]="Other"
+        if issue=="hash": first["SourceHash"]="D"*64
+        if issue=="source": first["SourceFile"]="different.log"
+        if issue=="header": first["HeaderLine"]=first["Line"]
+        if issue=="line": first["Line"]=1
+        if issue=="last": first["LastLine"]=123
+        if issue=="mentions": first["Mentions"]=0
+        if issue=="disabled": first["Disabled"]=3
+        if issue=="state": first["Request"]="Disabled"
+        if issue=="total": first["RelatedCount"]=400
+        if issue=="count": first["CompanionCount"]=1
+        if issue=="order": first["Members"].reverse()
+        if issue=="members": first["Members"].pop()
+        if issue=="companions": first["Companions"]=["private"]
+        if issue=="evidence": first["Evidence"]="complete"
+        if issue=="coverage": first["Coverage"]="Processed"
+        if issue=="full": first["Full"]+=1
+        if issue=="limited": first["Limited"]+=1
+        if issue=="unavailable": first["Unavailable"]+=1
+        if issue=="extra": first["Raw"]="private"
+        if issue=="optioncount": log["OptionCount"]=3
+        if issue=="log": log["Status"]="Empty"
+        if issue=="trace": next(x for x in bundle["Files"] if x["File"]=="merged.etl")["Status"]="Replayed"
+        if issue=="finding": bundle["Findings"][0]["SourceFile"]="bad.xml"
+        if issue=="digest": bundle["Findings"][0]["SourceHash"]="F"*64
+        if issue=="cab": next(x for x in alt if x["File"]==log["File"])["Bytes"]+=10
+        if issue=="alternate": next(x for x in alt if x["File"]=="PerfReport.txt")["Sha256"]="F"*64
+        if issue=="lines": first["Lines"]=[5,5]
+        if issue=="overlap": first.update(Lines=[5,7],LastLine=7)
+        if issue=="off": first["OffLines"]=[14]
+        if issue=="source-lines": log["OptionLineCount"]=4
+        raw=json.dumps(clone)
+        if issue=="fraction": raw=raw.replace('"HeaderLine": 4','"HeaderLine": 4.00000000000000000001',1)
+        if issue=="duplicate": raw=raw.replace('"HeaderLine": 4','"HeaderLine": 4,"HeaderLine": 4',1)
+        page.locator("#files").set_input_files({"name":"choices.json","mimeType":"application/json","buffer":raw.encode()})
+        expect(page.locator("#message:visible"),issue).to_contain_text("Invalid Analyzer options",timeout=2000)
+        expect(page.locator("#run option")).to_have_count(2)
+    for index,name in enumerate(("analyzer-options-old","analyzer-options-limit"),3):
+        page.locator("#files").set_input_files(root/(name+".json"))
+        expect(page.locator("#run option"),name).to_have_count(index)
+    commands.get_by_text("-l",exact=True).click()
+    expect(dialog).to_contain_text("100 of 105")
+    page.keyboard.press("Escape")
     page.goto((root / "sensor-identity.html").as_uri())
     sensor=page.get_by_role("table",name="Sensor identity comparisons",exact=True)
     expect(sensor).to_be_visible()

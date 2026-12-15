@@ -438,6 +438,7 @@
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
   /*@@SENSOR@@*/
+  /*@@ANALYZER-OPTIONS@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -938,6 +939,8 @@
       (Object.hasOwn(report.SupportBundle??{},'SensorIdentity')?!validSensorIdentity(report):
         missingSensorIdentity(report.SupportBundle)))
       throw Error('Invalid sensor identity.');
+    if(channelKeys(report.SupportBundle,'OptionSchema')||!validAnalyzerOptions(report))
+      throw Error('Invalid Analyzer options.');
     if(channelKeys(report.SupportBundle,'Events')||arr(report.SupportBundle?.Events).some(row=>!record(row)||channelKeys(row,'Channel')||
       Object.hasOwn(row,'Channel')&&row.Channel!==null&&!channels.includes(row.Channel)))throw Error('Invalid saved event channel.');
     for(const part of ['Endpoint','CABIntelligence']) {
@@ -1049,10 +1052,11 @@
           if(nativeTraceLink(report)&&!report.LoadReplay)throw Error('Invalid native profile keys.');
           throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
         }
-        if((report.SupportBundle?.ComponentSchema||report.SupportBundle?.SensorIdentity)&&
+        if((report.SupportBundle?.ComponentSchema||report.SupportBundle?.SensorIdentity||report.SupportBundle?.OptionSchema)&&
             !uniquePreferenceKeys(source,true,false,analyzerNumber))
           throw Error([report.SupportBundle.ComponentSchema&&'Invalid Analyzer components keys.',
-            report.SupportBundle.SensorIdentity&&'Invalid sensor identity keys.'].filter(Boolean).join(' '));
+            report.SupportBundle.SensorIdentity&&'Invalid sensor identity keys.',
+            report.SupportBundle.OptionSchema&&'Invalid Analyzer options keys.'].filter(Boolean).join(' '));
         if((report.CABIntelligence?.SettingOrigins||report.CABIntelligence?.ExclusionTrail||report.CABIntelligence?.ChangeSources)&&!uniquePreferenceKeys(source,true,false,settingNumber))
           throw Error([report.CABIntelligence.SettingOrigins&&'Invalid setting origins keys.',report.CABIntelligence.ExclusionTrail&&'Invalid exclusion trail keys.',
             report.CABIntelligence.ChangeSources&&'Invalid change sources keys.'].filter(Boolean).join(' '));

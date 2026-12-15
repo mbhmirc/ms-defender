@@ -230,7 +230,8 @@ function Write-DefenderWorkbookData {
         ChangeSources=@('Id','File','Copy','Sha256','Verified','Status','DuplicateOf','Limit','Lines','Attempts','LongLines','Malformed','Ignored')
         ChangeEvents=@('SourceId','Line','Timestamp','Clock','Form','Fields')
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256','ComponentCount','SensorSourceId')
-        AnalyzerOptions=@('Option','Scenario','Coverage','Evidence','RelatedCount','Members','SourceFile')
+        AnalyzerOptions=@('Option','Scenario','Request','Coverage','Evidence','Full','Limited','Unavailable','RelatedCount','Members',
+            'CompanionCount','Companions','SourceFile','SourceHash','HeaderLine','Line','LastLine','Mentions','Disabled','Lines','OffLines')
         AnalyzerFindings=@('Severity','Category','Id','Check','CheckResult','Guidance','SourceFile','SourceHash')
         ConnectivityTests=@('Test','Target','Context','Status','Methods','Succeeded200','Failed','Absent','Other','SourceFile','Line','SourceHash')
         ProxyMethods=@('Test','Target','Context','Number','Method','Outcome','Code','SourceFile','Line','SourceHash')
