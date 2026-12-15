@@ -25,10 +25,9 @@ function Save-DefenderReport {
     param($Report,[string]$Directory,[string]$Prefix='DefenderPerf',[switch]$Compact,[switch]$ValidateFileIo,[switch]$PrivateOutput)
     $ErrorActionPreference='Stop'
     # Reviews can carry a private report through a different entry point.
-    # Validate its destination before even creating a directory. Only imports
-    # of saved firewall files may use the checkout for synthetic fixtures.
+    # Apply the same restrictions on the initial write and on later exports.
     $sensitive=Test-PrivateEvidenceOutput @($Report)
-    if ($sensitive -and ((Get-Prop (Get-Prop $Report ReportMetadata) PrivateOutput) -or (Test-PlatformReplaySource $Report) -or (Get-Prop $Report PreferenceHistory) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or (Get-Prop $Report BuildTimings) -or (Get-Prop $Report Reviews))) { $PrivateOutput=$true }
+    if ($sensitive -and ((Test-CheckoutRestrictedEvidence @($Report)) -or (Get-Prop $Report Reviews))) { $PrivateOutput=$true }
     if ($PrivateOutput) { $Directory=Resolve-ValidationOutput $Directory $script:RepositoryRoot }
     elseif ($sensitive) { $Directory=Resolve-LocalEvidencePath -Path $Directory }
     $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))

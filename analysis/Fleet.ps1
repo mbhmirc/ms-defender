@@ -63,7 +63,10 @@ function Import-MsDefenderRecording {
     $files=@(foreach ($target in $Path) {
         if ($private) { $target=Resolve-LocalEvidencePath -Path $target -InputEntry }
         $file=Get-Item -LiteralPath $target -ErrorAction Stop
-        if ($file.PSIsContainer) { Get-ChildItem -LiteralPath $file.FullName -File -Filter '*.etl' }
+        if ($file.PSIsContainer) {
+            # Win32 wildcard filtering can also return long extensions such as .etlx.
+            Get-ChildItem -LiteralPath $file.FullName -File -Filter '*.etl' | Where-Object { $_.Extension -eq '.etl' }
+        }
         elseif ($file.Extension -eq '.etl') { $file }
         else { throw 'Expected an ETL file or folder.' }
     })
@@ -221,7 +224,9 @@ function Invoke-MsDefenderFleet {
     # A failure entry can include the original name even if the corresponding
     # input could not be opened. Check the manifest before creating any files.
     $privateEvidence=$privateEvidence -or $failures.Count -gt 0 -or (Test-PrivateEvidenceOutput $success.ToArray())
-    if ($privateEvidence) { $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath }
+    $outsideCheckout=Test-CheckoutRestrictedEvidence $success.ToArray()
+    if ($outsideCheckout) { $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot }
+    elseif ($privateEvidence) { $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath }
     $out=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
     $name='DefenderDashboard_Fleet_'+[guid]::NewGuid().ToString('N')
     $aliases=@{}
@@ -239,14 +244,14 @@ function Invoke-MsDefenderFleet {
         $profile=Get-DefenderFleetProfile $success.ToArray() $ShareWarningPct
         if ($Redact) { Protect-DefenderFleetProfile $profile $reports }
     }
-    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $manifest }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $manifest -OutsideCheckout:$outsideCheckout }
     [ordered]@{Received=$reports.Count;Failed=$failed;Profile=$profile} | ConvertTo-Json -Depth 10 -Compress |
         Out-File -LiteralPath $manifest -Encoding utf8 -NoClobber
     if (-not $reports.Count) { throw "No reports received. Review $manifest" }
     $reports[0] | Add-Member NoteProperty FleetErrors $failed -Force
     $book=$null
     if ($IncludeWorkbook) {
-        $book=Write-DefenderWorkbookData -Reports $reports -Dest (Join-Path $out.FullName "$name.xlsx") -Redact:$Redact -Profile $profile -Failed $failed -PrivateOutput:$privateEvidence
+        $book=Write-DefenderWorkbookData -Reports $reports -Dest (Join-Path $out.FullName "$name.xlsx") -Redact:$Redact -Profile $profile -Failed $failed -PrivateOutput:$privateEvidence -OutsideCheckout:$outsideCheckout
     }
     if ($Compact) {
         # Only the in-memory copies are trimmed. Individual input files
@@ -257,7 +262,7 @@ function Invoke-MsDefenderFleet {
             }
         }
     }
-    $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html") -FleetProfile $profile -PrivateOutput:$privateEvidence
+    $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html") -FleetProfile $profile -PrivateOutput:$privateEvidence -OutsideCheckout:$outsideCheckout
     [pscustomobject]@{
         HtmlReport=$page.FullName;Manifest=$manifest;Received=$reports.Count;Failed=$failed.Count
         Measured=$profile.Measured;Eligible=$profile.Eligible;Review=$profile.Review;Workbook=if ($book) { $book.FullName } else { $null }

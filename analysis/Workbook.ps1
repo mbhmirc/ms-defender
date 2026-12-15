@@ -16,7 +16,8 @@ function Export-MsDefenderWorkbook {
     $ErrorActionPreference='Stop'
     $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
     $privateEvidence=Test-PrivateEvidenceOutput $original
-    $dest=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath }
+    $outsideCheckout=Test-CheckoutRestrictedEvidence $original
+    $dest=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath -OutsideCheckout:$outsideCheckout }
           else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($dest) -ne '.xlsx') { throw 'OutputPath must end in .xlsx' }
     if ([IO.File]::Exists($dest)) { throw 'Workbook already exists.' }
@@ -34,12 +35,12 @@ function Export-MsDefenderWorkbook {
         })
         if ($profile) { Protect-DefenderFleetProfile $profile $reports }
     }
-    Write-DefenderWorkbookData $reports $dest -Redact:$Redact -PrivateOutput:$privateEvidence -Profile $profile -MinCpuImprovementPoints $MinCpuImprovementPoints -MinCpuImprovementPct $MinCpuImprovementPct -MaxRamIncreasePoints $MaxRamIncreasePoints
+    Write-DefenderWorkbookData $reports $dest -Redact:$Redact -PrivateOutput:$privateEvidence -OutsideCheckout:$outsideCheckout -Profile $profile -MinCpuImprovementPoints $MinCpuImprovementPoints -MinCpuImprovementPct $MinCpuImprovementPct -MaxRamIncreasePoints $MaxRamIncreasePoints
 }
 
 function Write-DefenderWorkbookData {
     param([object[]]$Reports,[string]$Dest,[switch]$Redact,$Profile,[object[]]$Failed,
-          [double]$MinCpuImprovementPoints=5,[double]$MinCpuImprovementPct=15,[double]$MaxRamIncreasePoints=5,[switch]$PrivateOutput)
+          [double]$MinCpuImprovementPoints=5,[double]$MinCpuImprovementPct=15,[double]$MaxRamIncreasePoints=5,[switch]$PrivateOutput,[switch]$OutsideCheckout)
     $ErrorActionPreference='Stop'
     $windowsByInput=@{}
     if (-not $Redact) {
@@ -663,11 +664,12 @@ function Write-DefenderWorkbookData {
         $xml.Write('</row>')
     }
     Add-Type -AssemblyName System.IO.Compression
-    $privateEvidence=$PrivateOutput -or (Test-PrivateEvidenceOutput $Reports)
-    if ($privateEvidence) { $dest=Resolve-PrivateEvidenceFile $dest }
+    $outsideCheckout=$OutsideCheckout -or (Test-CheckoutRestrictedEvidence $Reports)
+    $privateEvidence=$outsideCheckout -or $PrivateOutput -or (Test-PrivateEvidenceOutput $Reports)
+    if ($privateEvidence) { $dest=Resolve-PrivateEvidenceFile $dest -OutsideCheckout:$outsideCheckout }
     $target=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
     $temp=[IO.Path]::Combine($target.FullName,[IO.Path]::GetRandomFileName())
-    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $temp }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $temp -OutsideCheckout:$outsideCheckout }
     $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
     $zip=$null
     try {
@@ -773,7 +775,7 @@ function Write-DefenderWorkbookData {
         Write-Part '[Content_Types].xml' ($types+'</Types>')
         $zip.Dispose()
         $stream.Dispose()
-        if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $dest }
+        if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $dest -OutsideCheckout:$outsideCheckout }
         [IO.File]::Move($temp,$dest)
     } finally {
         if ($zip) { $zip.Dispose() }

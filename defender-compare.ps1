@@ -233,7 +233,9 @@ if (-not $OutputPath) {
 $privateEvidence=Test-PrivateEvidenceOutput @($baseline,$current)
 if ($privateEvidence) {
     . (Join-Path $scriptDir 'analysis/LocalOutput.ps1')
-    $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
+    $outsideCheckout=Test-CheckoutRestrictedEvidence @($baseline,$current)
+    if ($outsideCheckout) { $OutputPath=Resolve-ValidationOutput $OutputPath $scriptDir }
+    else { $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath }
 }
 if (-not (Test-Path -LiteralPath $OutputPath)) {
     New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
@@ -323,8 +325,8 @@ $runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $jsonFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.json"
 $htmlFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.html"
 if ($privateEvidence) {
-    $null=Resolve-PrivateEvidenceFile $jsonFile
-    $null=Resolve-PrivateEvidenceFile $htmlFile
+    $null=Resolve-PrivateEvidenceFile $jsonFile -OutsideCheckout:$outsideCheckout
+    $null=Resolve-PrivateEvidenceFile $htmlFile -OutsideCheckout:$outsideCheckout
 }
 $compareResult | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $jsonFile -Encoding utf8 -NoClobber
 

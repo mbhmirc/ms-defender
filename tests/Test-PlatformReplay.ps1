@@ -309,20 +309,22 @@ if ($env:OS -eq 'Windows_NT') {
     try {
         $blocked=Join-Path $dir 'synthetic-sync'
         $env:OneDrive=$blocked
-        Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'reopened dashboard stays local'
-        Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'workbook stays local'
-        Reject-Summary {Join-MsDefenderTrace -AuditPath $audit -ReplayPath $evidence.JsonReport -OutputPath $blocked} 'blocked' 'joined output stays local'
-        Reject-Summary {Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'joined dashboard stays local'
-        Reject-Summary {Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'joined workbook stays local'
-        $compare=Join-Path $PSScriptRoot '../defender-compare.ps1'
-        Reject-Summary {& $compare -BaselineReport $r.JsonReport -CurrentReport $evidence.JsonReport -OutputPath $blocked -NoOpenReport} 'blocked' 'comparison JSON stays local'
-        Confirm-Summary (![IO.Directory]::Exists($blocked)) 'comparison cannot leave a partial summary'
-        Reject-Summary {Invoke-MsDefenderFleet -ReportPath $r.JsonReport,$joined.JsonReport -OutputPath $blocked -IncludeWorkbook} 'blocked' 'fleet manifest stays local'
-        Confirm-Summary (![IO.Directory]::Exists($blocked)) 'fleet cannot leave a partial manifest'
-        Reject-Summary {Invoke-MsDefenderFleet -ReportPath $r.JsonReport -OutputPath $blocked -Redact} 'blocked' 'masked fleet keeps destination policy'
-        Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'masked.html') -Redact} 'blocked' 'masked dashboard keeps destination policy'
-        Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'masked.xlsx') -Redact} 'blocked' 'masked workbook keeps destination policy'
-        Confirm-Summary (![IO.Directory]::Exists($blocked)) 'no sync folder created'
+        foreach ($blocked in $env:OneDrive,(Join-Path $PSScriptRoot ('results/blocked-'+[guid]::NewGuid().ToString('N')))) {
+            Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'reopened dashboard stays local'
+            Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'workbook stays local'
+            Reject-Summary {Join-MsDefenderTrace -AuditPath $audit -ReplayPath $evidence.JsonReport -OutputPath $blocked} 'blocked' 'joined output stays local'
+            Reject-Summary {Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'joined dashboard stays local'
+            Reject-Summary {Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'joined workbook stays local'
+            $compare=Join-Path $PSScriptRoot '../defender-compare.ps1'
+            Reject-Summary {& $compare -BaselineReport $r.JsonReport -CurrentReport $evidence.JsonReport -OutputPath $blocked -NoOpenReport} 'blocked' 'comparison JSON stays local'
+            Confirm-Summary (![IO.Directory]::Exists($blocked)) 'comparison cannot leave a partial summary'
+            Reject-Summary {Invoke-MsDefenderFleet -ReportPath $r.JsonReport,$joined.JsonReport -OutputPath $blocked -IncludeWorkbook} 'blocked' 'fleet manifest stays local'
+            Confirm-Summary (![IO.Directory]::Exists($blocked)) 'fleet cannot leave a partial manifest'
+            Reject-Summary {Invoke-MsDefenderFleet -ReportPath $r.JsonReport -OutputPath $blocked -Redact} 'blocked' 'masked fleet keeps destination policy'
+            Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'masked.html') -Redact} 'blocked' 'masked dashboard keeps destination policy'
+            Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'masked.xlsx') -Redact} 'blocked' 'masked workbook keeps destination policy'
+            Confirm-Summary (![IO.Directory]::Exists($blocked)) 'no sync folder created'
+        }
     } finally { $env:OneDrive=$previousRoot }
 }
 $combined=Join-Path $dir 'local-comparison'

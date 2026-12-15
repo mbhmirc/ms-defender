@@ -539,18 +539,29 @@ function Test-PlatformReplaySource($Report) {
         (Get-Prop (Get-Prop (Get-Prop $Report TraceLink) ReplaySource) Reader) -eq 'Platform'
 }
 
-function Test-PrivateEvidenceOutput($Reports) {
+function Test-CheckoutRestrictedEvidence($Reports) {
     foreach ($report in $Reports) {
         if ((Get-Prop (Get-Prop $report ReportMetadata) PrivateOutput) -or (Test-PlatformReplaySource $report) -or
-            (Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
-            (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or (Get-Prop $report BuildTimings)) { return $true }
+            (Get-Prop $report PreferenceHistory) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or
+            (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or
+            (Get-Prop $report BuildTimings)) { return $true }
     }
     return $false
 }
 
-function Resolve-PrivateEvidenceFile([string]$Path) {
+function Test-PrivateEvidenceOutput($Reports) {
+    if (Test-CheckoutRestrictedEvidence $Reports) { return $true }
+    foreach ($report in $Reports) {
+        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report Exposure)) { return $true }
+    }
+    return $false
+}
+
+function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
     . (Join-Path $PSScriptRoot '../analysis/LocalOutput.ps1')
-    Resolve-LocalEvidencePath -Path $Path -OutputFile
+    $roots=@($env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+    if ($OutsideCheckout) { $roots+=Split-Path -Parent $PSScriptRoot }
+    Resolve-LocalEvidencePath -Path $Path -OutputFile -Blocked $roots
 }
 
 # Expand the trusted script template once. Don't repeatedly copy the already
@@ -593,12 +604,14 @@ function Write-DefenderDashboard {
         [int]$LiveRefreshSeconds=0,
         [switch]$Force,
         $FleetProfile,
-        [switch]$PrivateOutput
+        [switch]$PrivateOutput,
+        [switch]$OutsideCheckout
     )
 
     $ErrorActionPreference = 'Stop'
-    $privateEvidence=$PrivateOutput -or (Test-PrivateEvidenceOutput $Reports)
-    $destination=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath }
+    $outsideCheckout=$OutsideCheckout -or (Test-CheckoutRestrictedEvidence $Reports)
+    $privateEvidence=$outsideCheckout -or $PrivateOutput -or (Test-PrivateEvidenceOutput $Reports)
+    $destination=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath -OutsideCheckout:$outsideCheckout }
                  else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($destination) -ne '.html') { throw 'OutputPath must end in .html' }
     # Leave raw ETW structures in the original JSON. The dashboard needs only
@@ -654,25 +667,25 @@ function Write-DefenderDashboard {
         return $fragments[$match.Groups[1].Value]
     })
 
-    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination -OutsideCheckout:$outsideCheckout }
     $directory = [IO.Path]::GetDirectoryName($destination)
     [void][IO.Directory]::CreateDirectory($directory)
     $temp = [IO.Path]::Combine($directory,[IO.Path]::GetRandomFileName())
-    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $temp }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $temp -OutsideCheckout:$outsideCheckout }
     $stream=[IO.File]::Open($temp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
     try {
         try {
             $writer=[IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
             try { $writer.Write($html) } finally { $writer.Dispose() }
         } finally { $stream.Dispose() }
-        if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }
+        if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination -OutsideCheckout:$outsideCheckout }
         if ($Force -and [IO.File]::Exists($destination)) {
             # A browser or an indexer can hold the live view during refresh.
             # Keep the old page in place and retry the same atomic replacement.
             $attempt=0
             while ($true) {
                 try {
-                    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }
+                    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination -OutsideCheckout:$outsideCheckout }
                     [IO.File]::Replace($temp, $destination, [NullString]::Value)
                     break
                 } catch [IO.IOException] {
@@ -714,6 +727,7 @@ function Export-MsDefenderDashboard {
         [ValidateNotNull()]$VersionReference
     )
     $privateEvidence=$false
+    $outsideCheckout=$false
     $aliases = @{}
     $index = 0
     $reports = @(
@@ -721,6 +735,7 @@ function Export-MsDefenderDashboard {
             $index++
             $data = Read-DefenderReport -Path $path
             if (Test-PrivateEvidenceOutput @($data)) { $privateEvidence=$true }
+            if (Test-CheckoutRestrictedEvidence @($data)) { $outsideCheckout=$true }
             if ($PSBoundParameters.ContainsKey('VersionReference')) { Add-DefenderVersionReference $data $VersionReference }
             if ($Redact) { ConvertTo-RedactedReport -Report $data -Aliases $aliases -Index $index }
             else { $data }
@@ -730,5 +745,5 @@ function Export-MsDefenderDashboard {
         $directory = Split-Path -Parent (Resolve-Path -LiteralPath $ReportPath[-1]).Path
         $OutputPath = Join-Path $directory ("DefenderDashboard_{0}.html" -f (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
     }
-    Write-DefenderDashboard -Reports $reports -OutputPath $OutputPath -Force:$Force -PrivateOutput:$privateEvidence
+    Write-DefenderDashboard -Reports $reports -OutputPath $OutputPath -Force:$Force -PrivateOutput:$privateEvidence -OutsideCheckout:$outsideCheckout
 }

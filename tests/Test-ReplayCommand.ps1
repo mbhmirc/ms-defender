@@ -18,6 +18,7 @@ $saved=[IO.Directory]::CreateDirectory((Join-Path $dir 'input [pair]')).FullName
 $out=Join-Path $dir 'results'
 foreach($n in 'a','b') { [IO.File]::WriteAllText((Join-Path $saved "$n.etl"),'Fixture '+$n) }
 $first=Join-Path $saved 'a.etl'
+[IO.File]::WriteAllText((Join-Path $saved 'a.etlx'),'PerfView index')
 $seen=[Collections.Generic.List[string]]::new()
 function Get-MpPerformanceReport {
     [CmdletBinding()]
@@ -78,17 +79,23 @@ if ($env:OS -eq 'Windows_NT') {
             try {& $entry -Path $first -OutputPath $unsafe|Out-Null} catch {$refused=$_.Exception.Message -like '*blocked*'}
             Confirm-ReplayCommand ($refused -and $seen.Count -eq 4) 'refuse unsafe destination before querying'
         }
-        foreach($op in 'dashboard','book','fleet','local') {
-            $refused=$false
-            try {
-                switch ($op) {
-                    dashboard {Export-MsDefenderDashboard -ReportPath $single.JsonReport -OutputPath (Join-Path $blocked 'test.html')|Out-Null}
-                    book {Export-MsDefenderWorkbook -ReportPath $single.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')|Out-Null}
-                    fleet {Invoke-MsDefenderFleet -ReportPath $single.JsonReport -OutputPath $blocked|Out-Null}
-                    local {Import-MsDefenderRecording -Path $first -OutputPath $blocked -LocalOnly|Out-Null}
-                }
-            } catch {$refused=$_.Exception.Message -like '*blocked*'}
-            Confirm-ReplayCommand ($refused -and ![IO.Directory]::Exists($blocked)) "preserve privacy on $op"
+        foreach ($blocked in $env:OneDrive,(Join-Path $PSScriptRoot ('results/blocked-'+[guid]::NewGuid().ToString('N')))) {
+            foreach($op in 'dashboard','book','fleet','local','compare','masked','maskedbook','maskedfleet') {
+                $refused=$false
+                try {
+                    switch ($op) {
+                        dashboard {Export-MsDefenderDashboard -ReportPath $single.JsonReport -OutputPath (Join-Path $blocked 'test.html')|Out-Null}
+                        book {Export-MsDefenderWorkbook -ReportPath $single.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')|Out-Null}
+                        fleet {Invoke-MsDefenderFleet -ReportPath $single.JsonReport -OutputPath $blocked|Out-Null}
+                        compare {& (Join-Path $repo 'defender-compare.ps1') -BaselineReport $single.JsonReport -CurrentReport $shared.JsonReport -OutputPath $blocked -NoOpenReport|Out-Null}
+                        masked {Export-MsDefenderDashboard -ReportPath $single.JsonReport -OutputPath (Join-Path $blocked 'masked.html') -Redact|Out-Null}
+                        maskedbook {Export-MsDefenderWorkbook -ReportPath $single.JsonReport -OutputPath (Join-Path $blocked 'masked.xlsx') -Redact|Out-Null}
+                        maskedfleet {Invoke-MsDefenderFleet -ReportPath $single.JsonReport -OutputPath $blocked -Redact|Out-Null}
+                        local {Import-MsDefenderRecording -Path $first -OutputPath $blocked -LocalOnly|Out-Null}
+                    }
+                } catch {$refused=$_.Exception.Message -like '*blocked*'}
+                Confirm-ReplayCommand ($refused -and ![IO.Directory]::Exists($blocked)) "preserve privacy on $op"
+            }
         }
         $env:OneDrive=$saved
         $refused=$false
