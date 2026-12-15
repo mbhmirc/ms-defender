@@ -348,6 +348,28 @@ Open the printed `index.html` path while the command runs. Select an interval or
 - Unless `-NoCounters` is set, the live reader also samples system resources and reports the change in kernel and user time for the whole engine process. The CPU clock has its own measured interval. It includes activity outside the files in the stream. CPU markers represent sampled peaks within the corresponding start-time bins. Empty bins have no inferred CPU value.
 - Redacted HTML and workbook exports replace names with aliases, use relative offsets and drop process, request and activity IDs, file hashes and absolute timestamps. The private originals stay in the output directory. Review the aliases and timings before sharing.
 
+### Compare saved ETL recordings
+
+Use `Export-MsDefenderScanBatch` with 64-bit PowerShell on Windows to compare stream requests from one to 128 local ETLs. Keep the output outside OneDrive and the repository. The command opens the recordings for reading and starts no trace or scan. It never follows paths found inside the recordings.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
+$traces = @((Join-Path $out 'before.etl'), (Join-Path $out 'after.etl'))
+$batch = Export-MsDefenderScanBatch -Path $traces -OutputPath $out -Top 30 -IncludeRoundedCsv
+$batch.HtmlReport
+$batch.SummaryCsv
+Export-MsDefenderWorkbook -ReportPath $batch.JsonReport -OutputPath (Join-Path $out 'recordings.xlsx')
+```
+
+- **Recordings** shows elapsed spans, summed request time, busy time, simultaneous time, peak concurrency and nearest-rank P50 and P95. Each clock belongs to one recording. Busy time measures the union of active intervals. Overlap counts time covered by at least two requests. Summed time includes every overlapping request. These are elapsed times. Use the CPU meter for processor time.
+- **Rankings** groups by process basename, full executable path, original file, displayed file, parent folder or extension. Names are case-sensitive. Equal totals use first completion order. Select a recording for its SHA-256, event loss, unmatched requests and time bounds. Repeated files retain separate input numbers.
+- **Compare** matches exact retained labels. A change equals the second duration minus the first. A blank change can indicate an unobserved label or a label outside retained detail. **Coverage** separates that omitted work from requests without a label. Look for workload changes before attributing an improvement.
+- With `-UseLocalVolumes`, **Volumes** lists the unambiguous hard disk volumes translated during replay. Only select this option for traces from the same volume layout. The application preserves original file keys and checks the recorded substitutions on reopen. A volume match cannot prove where a different machine mounted a volume.
+
+The main semicolon-delimited CSV includes coverage counters, the input hash and seconds to seven decimal places. `-IncludeRoundedCsv` adds a seven-column, two-decimal copy for tools that expect that layout. `-CsvOnly` skips HTML and JSON. Both CSV files include the recording order and protect spreadsheet-like text. All exports are private. These batch reports currently require local handling. Use the single-stream redaction option to share a bounded view.
+
+Each input must be nonempty and at most 2 GiB. Three readers can run together by default. `-MaxReaders` accepts one to four. Files over 16 MiB run alone. Each reader accepts two million matched pairs, 500,000 named groups across six dimensions and 32 million UTF-16 code units for group labels. `-Top` retains one to 100 labels per dimension with a combined limit of 12 million code units. A limit failure or an unreadable trace has no duration. A readable trace with no paired events has zero matched work and no percentiles. Review unmatched and lost event counts in either case.
+
 ### Check file operation latency
 
 In an elevated 64-bit Windows shell, choose an existing working directory. Start the recording and run the workload in another window. Keep the output in a private local folder outside the checkout and OneDrive. Use the directory's exact case.
