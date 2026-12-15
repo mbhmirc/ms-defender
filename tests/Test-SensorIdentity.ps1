@@ -95,6 +95,17 @@ foreach ($edit in @(
     {$copy.CABIntelligence.MDEOnboarding.HasTenant=$false}
     {$copy.CABIntelligence.MDEOnboarding.Onboarded=$true}
     {$copy.SupportBundle.PSObject.Properties.Remove('SensorIdentity')}
+    {
+        $copy.SupportBundle.PSObject.Properties.Remove('SensorIdentity')
+        foreach ($member in $copy.SupportBundle.Files) { $member.PSObject.Properties.Remove('SensorSourceId') }
+        $copy.SupportBundle.OnboardingOrgMatches=$false
+    }
+    {
+        $copy.SupportBundle.PSObject.Properties.Remove('SensorIdentity')
+        foreach ($member in $copy.SupportBundle.Files) { $member.PSObject.Properties.Remove('SensorSourceId') }
+        $copy.SupportBundle.ComponentSchema='AnalyzerComponents/1'
+        $copy.SupportBundle.Files[0] | Add-Member NoteProperty ComponentLimited $false
+    }
 )) {
     $copy=Open-Sensor $text
     $d=$copy.SupportBundle.SensorIdentity
@@ -202,6 +213,25 @@ $full=(Open-Sensor ([IO.File]::ReadAllText($entry.JsonReport))).SupportBundle
 Check-Sensor ($full.Findings.Count -eq 5000 -and $full.Components.Count -eq 1 -and
     (Outcome $full.SensorIdentity 'Organisation' 'Current' 'Analyzer') -ceq 'Match') 'finding limit separate from component coverage'
 Copy-Item -LiteralPath $entry.JsonReport -Destination (Join-Path $OutputRoot 'sensor-limited-findings.json') -Force
+# The previous reader treated an event limit as a limit on all readings.
+# With no component values it omitted both the schema and the limit marker.
+$entry=Save-Sensor 'legacy-events' @{$analyzer=('<MDEResults><events>'+('<event/>'*5001)+'</events></MDEResults>')}
+$old=Open-Sensor ([IO.File]::ReadAllText($entry.JsonReport))
+$source=$old.SupportBundle.Files[0]
+Check-Sensor ($old.SupportBundle.Components.Count -eq 0 -and $source.Status -eq 'Truncated' -and
+    !$source.ComponentLimited -and $old.SupportBundle.SensorIdentity.Checks.Count -eq 1 -and
+    $old.SupportBundle.SensorIdentity.Checks[0].Outcome -ceq 'Missing') 'events-only limit'
+$source.PSObject.Properties.Remove('ComponentLimited')
+foreach ($row in $old.SupportBundle.SensorIdentity.Readings) {$row.State='Unavailable'}
+$old.SupportBundle.SensorIdentity.Checks[0].Outcome='Incomplete'
+$original=$old | ConvertTo-Json -Depth 40 -Compress
+$legacy=Open-Sensor $original
+Check-Sensor ($legacy.SupportBundle.Findings.Count -eq 5000) 'older unversioned readings remain unavailable'
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'sensor-legacy-events.json'),$original)
+$old.SupportBundle.Findings=@($old.SupportBundle.Findings[0..4998])
+$caught=$false
+try { $null=Open-Sensor ($old|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*sensor identity*' }
+Check-Sensor $caught 'legacy limit still requires a full selection'
 $manyXml='<MDEResults><EDRCompInfo><OrgId>private-first</OrgId>'+('<Service>Running</Service>'*4999)+'<OrgId>private-other</OrgId></EDRCompInfo></MDEResults>'
 $entry=Save-Sensor 'many-components' @{$current=$ok;$analyzer=$manyXml}
 $full=(Open-Sensor ([IO.File]::ReadAllText($entry.JsonReport))).SupportBundle

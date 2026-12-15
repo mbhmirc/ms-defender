@@ -1,6 +1,16 @@
   // Match aliases in one report only. Never open a source path or contact a tenant.
   const sensorFields=/*@@SENSOR_FIELDS@@*/{};
 
+  function sensorMember(name,member) {
+    const leaf=lower(name.split('/').at(-1));
+    return sensorFields.Members.find(x=>x.Parser===member.Parser&&x.Files.some(f=>lower(f)===leaf));
+  }
+  function missingSensorIdentity(bundle){
+    return arr(bundle?.Files).some(row=>typeof row==='object'&&!Array.isArray(row)&&(
+      Object.keys(row).some(k=>['sensorsourceid','componentlimited'].includes(lower(k)))||
+      bundle.ComponentSchema==='AnalyzerComponents/2'&&sensorMember(row.File,row)));
+  }
+
   function compareSensorReadings(rows) {
     const rules=sensorFields.Readings;
     const checks=[],sides=new Map();
@@ -53,10 +63,9 @@
     let n=0,j=0,mapping,org=false,tenant=false;
     const copies=[],same=new Map();
     for(const [name,member] of inventory.members){
-      const leaf=lower(name.split('/').at(-1));
-      const kind=sensorFields.Members.find(x=>x.Parser===member.Parser&&x.Files.some(f=>lower(f)===leaf));
+      const kind=sensorMember(name,member);
       if(!kind){
-        if(Object.keys(member).some(k=>lower(k)==='sensorsourceid'))return false;
+        if(Object.keys(member).some(k=>['sensorsourceid','componentlimited'].includes(lower(k))))return false;
         continue;
       }
       const src=data.Sources[n++];
@@ -71,7 +80,8 @@
       const limited=Object.hasOwn(member,'ComponentLimited');
       if(src.Status==='Truncated'&&src.Role==='Analyzer'){
         if(!limited){
-          if(bundle.ComponentSchema!=='AnalyzerComponents/1')return false;
+          const oldEvents=!Object.hasOwn(bundle,'ComponentSchema')&&!bundle.Components.length&&bundle.Findings.length===5000;
+          if(bundle.ComponentSchema!=='AnalyzerComponents/1'&&!oldEvents)return false;
         }else{
           if(typeof member.ComponentLimited!=='boolean'||(member.ComponentLimited?bundle.Components:bundle.Findings).length!==5000)return false;
           readable=!member.ComponentLimited;

@@ -91,8 +91,15 @@ function ConvertFrom-DefenderReportJson {
                 (New-DefenderSensorIdentity).ValidateReport($report)
             } catch { throw 'Invalid sensor identity. Check source files, field groups and comparisons.' }
         } elseif ($bundle) {
-            foreach ($member in (Get-Prop $bundle Files)) {
-                if ($member -and $member.PSObject.Properties['SensorSourceId']) {throw 'Invalid sensor identity. Missing comparison.'}
+            if ($bundle.PSObject.Properties['ComponentSchema'] -and $bundle.ComponentSchema -ceq 'AnalyzerComponents/2') {
+                try { (New-DefenderSensorIdentity).ValidateAbsence($bundle) }
+                catch {throw 'Invalid sensor identity. Missing comparison.'}
+            } else {
+                foreach ($member in (Get-Prop $bundle Files)) {
+                    if ($member -and ($member.PSObject.Properties['SensorSourceId'] -or $member.PSObject.Properties['ComponentLimited'])) {
+                        throw 'Invalid sensor identity. Missing comparison.'
+                    }
+                }
             }
         }
         if (Test-VersionAlias $bundle @('Events')) {throw 'Invalid saved event channel casing.'}

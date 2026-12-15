@@ -3289,7 +3289,7 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"inventory.json","mimeType":"application/json","buffer":json.dumps(sample).encode()})
         expect(page.locator("#message:visible"),mode).to_contain_text("Invalid")
         expect(page.locator("#run option")).to_have_count(2)
-    for issue in ("format","extra","delete","member","status","parser","hash","source-order","short","count",
+    for issue in ("format","extra","delete","stripped","orphan-limit","member","status","parser","hash","source-order","short","count",
                   "role","marker","group","unreported","observation","occurrences","field","side","new",
                   "outcome","remove","right","file-total","summary","mapping","registration","number","duplicate"):
         clone=json.loads(source)
@@ -3301,6 +3301,13 @@ def insights(page, root):
         if issue=="format": data["Format"]="Unknown"
         if issue=="extra": data["Raw"]="private"
         if issue=="delete": del bundle["SensorIdentity"]
+        if issue in ("stripped","orphan-limit"):
+            del bundle["SensorIdentity"]
+            for f in bundle["Files"]: f.pop("SensorSourceId",None)
+            bundle["OnboardingOrgMatches"]=False
+            if issue=="orphan-limit":
+                bundle["ComponentSchema"]="AnalyzerComponents/1"
+                bundle["Files"][0]["ComponentLimited"]=False
         if issue=="member": first["File"]="other"
         if issue=="status": first["Status"]="Unknown schema"
         if issue=="parser": next(x for x in bundle["Files"] if x["Parser"]=="Onboarding")["Parser"]="Structured JSON"
@@ -3340,6 +3347,13 @@ def insights(page, root):
         page.locator("#files").set_input_files(root/("sensor-"+variant+".json"))
         expect(page.locator("#run option"),variant).to_have_count(count)
         expect(sensor).to_contain_text("Match" if variant=="limited-findings" else "Incomplete")
+    page.locator("#files").set_input_files(root/"sensor-legacy-events.json")
+    expect(page.locator("#run option")).to_have_count(9)
+    legacy=json.loads((root/"sensor-legacy-events.json").read_text(encoding="utf-8-sig"))
+    legacy["SupportBundle"]["Findings"].pop()
+    page.locator("#files").set_input_files({"name":"legacy.json","mimeType":"application/json","buffer":json.dumps(legacy).encode()})
+    expect(page.locator("#message:visible")).to_contain_text("Invalid sensor identity")
+    expect(page.locator("#run option")).to_have_count(9)
     page.goto((root / "analyzer-components.html").as_uri())
     components=page.get_by_role("table",name="Component health",exact=True)
     expect(components).to_be_visible()

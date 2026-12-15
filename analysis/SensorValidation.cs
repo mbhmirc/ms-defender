@@ -98,6 +98,14 @@ namespace DefenderEvidence
             }
         }
 
+        public void ValidateAbsence(PSObject bundle)
+        {
+            foreach (PSObject item in (object[])SavedLog.Value(bundle,"Files")) {
+                Check(item.Properties["SensorSourceId"]==null && item.Properties["ComponentLimited"]==null &&
+                    Role((string)SavedLog.Value(item,"File"),(string)SavedLog.Value(item,"Parser"))==null,"missing comparison");
+            }
+        }
+
         public void ValidateReport(PSObject report)
         {
             var inventory=new AnalyzerInventory(report,true);
@@ -114,6 +122,9 @@ namespace DefenderEvidence
             bool original=bundle.Properties["ComponentSchema"]!=null && SavedLog.Value(bundle,"ComponentSchema") as string=="AnalyzerComponents/1";
             int componentCount=((object[])SavedLog.Value(bundle,"Components")).Length;
             int findingCount=((object[])SavedLog.Value(bundle,"Findings")).Length;
+            // A findings-only archive predates the separate limit marker.
+            // It had no component schema, even when the XML hit its limit.
+            bool oldEvents=bundle.Properties["ComponentSchema"]==null && componentCount==0 && findingCount==5000;
             var mappings=new List<SensorSource>();
             SensorSource mapping=null;
             bool org=false,tenant=false;
@@ -122,7 +133,10 @@ namespace DefenderEvidence
                 string file=(string)SavedLog.Value(item,"File");
                 string parser=SavedLog.Value(item,"Parser") as string;
                 string role=Role(file,parser);
-                if (role==null) { Check(item.Properties["SensorSourceId"]==null,"unexpected member");continue; }
+                if (role==null) {
+                    Check(item.Properties["SensorSourceId"]==null && item.Properties["ComponentLimited"]==null,"unexpected member");
+                    continue;
+                }
                 var src=sources[n++];
                 Check(src.Id==n && Equal(SavedLog.Value(item,"SensorSourceId"),n) && src.Role==role &&
                     src.File==file && src.Status==inventory.Verify(file,src.Sha256,parser),"inventory");
@@ -133,7 +147,7 @@ namespace DefenderEvidence
                     src.Status==(role=="Analyzer"?"Truncated":"Unknown schema"),"file status");
                 bool readable=Readable(src.Status);
                 if (src.Status=="Truncated" && role=="Analyzer") {
-                    if (item.Properties["ComponentLimited"]==null) Check(original,"coverage");
+                    if (item.Properties["ComponentLimited"]==null) Check(original || oldEvents,"coverage");
                     else {
                         object marker=SavedLog.Value(item,"ComponentLimited");
                         Check(marker is bool && ((bool)marker?componentCount:findingCount)==5000,"component limit");

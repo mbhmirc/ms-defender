@@ -936,7 +936,7 @@
     const channels=['Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC'];
     if(channelKeys(report.SupportBundle,'SensorIdentity')||
       (Object.hasOwn(report.SupportBundle??{},'SensorIdentity')?!validSensorIdentity(report):
-        arr(report.SupportBundle?.Files).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='sensorsourceid'))))
+        missingSensorIdentity(report.SupportBundle)))
       throw Error('Invalid sensor identity.');
     if(channelKeys(report.SupportBundle,'Events')||arr(report.SupportBundle?.Events).some(row=>!record(row)||channelKeys(row,'Channel')||
       Object.hasOwn(row,'Channel')&&row.Channel!==null&&!channels.includes(row.Channel)))throw Error('Invalid saved event channel.');
