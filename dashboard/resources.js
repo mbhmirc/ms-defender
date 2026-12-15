@@ -94,7 +94,8 @@
       body(hint('Host CPU uses time outside the idle process. Processes are matched by name, ID and start time. A gap means that a pair was missing or unusable. Private memory excludes shared pages. CPU outside the observed processes stays unassigned.'))));
     if(mac)main.append(panel(head('macOS counter sources','Host CPU and physical memory come from the final top frame.'),
       body(hint('Defender CPU uses accumulated process time over the measured interval. Working set is the sum of resident sizes, which can include shared pages. Process gaps include other applications. A blank reading means the counter could not be verified.'))));
-    if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+percent(pressure.CoveragePct)+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
+    if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+
+      (pressure.CoverageMet===false&&pressure.CoveragePct===70?'just under 70%':percent(pressure.CoveragePct))+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
     resourceEvidence(r,stamp,all.length);
     const scans=arr(r.TopScanContexts).filter(p=>measuredContext(p)&&number(p.StartUnixMs)!=null);
     const holder=el('div','chart-zone'),legend=el('div','run-times'),cursor=el('input','scrub'),value=el('div','readings');

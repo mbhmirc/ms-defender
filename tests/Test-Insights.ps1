@@ -39,6 +39,12 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check ($s.DefenderCpuMean -eq 20 -and $s.DefenderCpuSamples -eq 3) 'means ignore missing samples'
     $p=Get-DefenderPressure $s 8 2
     Check ($p.Status -eq 'Elevated' -and $p.CoveragePct -eq 75) 'high CPU with coverage'
+    $fraction=Get-DefenderPressure $s 9 2
+    Check ($fraction.Status -eq 'Unknown' -and $fraction.CoveragePct -eq 66.7) 'four and a half expected intervals do not round to four'
+    $near=Get-DefenderPressure $s 8.575 2
+    Check ($near.Status -eq 'Unknown' -and $near.CoveragePct -eq 70 -and !$near.CoverageMet) 'rounded display does not grant coverage'
+    $exact=Get-DefenderPressure @{DefenderCpuSamples=7;DefenderCpuMean=20;DefenderCpuPeak=30} 20 2
+    Check ($exact.Status -eq 'Elevated' -and $exact.CoveragePct -eq 70 -and $exact.CoverageMet) 'include exactly seventy percent'
     $sparse=Get-DefenderPressure $s 10 2
     Check ($sparse.Status -eq 'Unknown') 'insufficient coverage'
     $suggestions=@(foreach ($v in 1,2,3) { @{EvidenceMs=1000*$v;RelativeSharePercent=50-11*$v;Value="sample$v"} })

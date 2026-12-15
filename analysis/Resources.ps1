@@ -219,12 +219,15 @@ function Get-DefenderResourceSummary {
 
 function Get-DefenderPressure {
     param($Summary,[double]$Seconds,[double]$IntervalSeconds=2)
-    $expected = [math]::Max(1,$Seconds / $IntervalSeconds)
-    $coverage = [math]::Min(100,[math]::Round(100*$Summary.DefenderCpuSamples / $expected,1))
-    $state = if ($Summary.DefenderCpuSamples -lt 3 -or $coverage -lt 70) { 'Unknown' }
+    # The first argument selects the Math overload on Windows PowerShell.
+    # Preserve fractional periods and apply the gate before display rounding.
+    $expected = [math]::Max(1.0,$Seconds / $IntervalSeconds)
+    $ratio = [math]::Min(100.0,100.0*$Summary.DefenderCpuSamples / $expected)
+    $coverage = [math]::Round($ratio,1)
+    $state = if ($Summary.DefenderCpuSamples -lt 3 -or $ratio -lt 70) { 'Unknown' }
         elseif ($Summary.DefenderCpuMean -ge 15 -or $Summary.DefenderCpuPeak -ge 30) { 'Elevated' }
         else { 'Below threshold' }
-    [pscustomobject]@{ Status=$state; CoveragePct=$coverage; MeanThreshold=15; PeakThreshold=30; MinimumTargetShare=20; MinimumTargetMs=2000 }
+    [pscustomobject]@{ Status=$state; CoveragePct=$coverage; CoverageMet=($ratio -ge 70); MeanThreshold=15; PeakThreshold=30; MinimumTargetShare=20; MinimumTargetMs=2000 }
 }
 
 function Select-DefenderReviewCandidates {
