@@ -21,6 +21,7 @@ function New-ExclusionValidationDetails([bool]$Requested) {
         CleanupVerificationAttempts = 0
         CleanupVerificationWaitMs   = 0
         StaleTestExclusions         = 0
+        StaleTestDirectories        = 0
     }
 }
 
@@ -37,6 +38,22 @@ function Find-StaleValidationExclusion([object[]]$Path) {
 # console and transcript do not reveal where an exclusion still applies.
 function Get-StaleValidationCleanupCommand {
     "(Get-MpPreference).ExclusionPath | Where-Object { `$_ -match '$(Get-ValidationExclusionPattern)' } | ForEach-Object { Remove-MpPreference -ExclusionPath `$_ }"
+}
+
+# Each run creates an administrator-only DefenderPerfTest-<32 hex> folder. A
+# killed or blocked run can leave one behind. Callers report these by count.
+function Find-StaleValidationDirectory([string]$Parent) {
+    if ([string]::IsNullOrWhiteSpace($Parent) -or -not [IO.Directory]::Exists($Parent)) { return @() }
+    try {
+        @([IO.Directory]::GetDirectories($Parent,'DefenderPerfTest-*') | Where-Object { [IO.Path]::GetFileName($_) -match '^DefenderPerfTest-[0-9a-f]{32}$' } | Sort-Object)
+    }
+    catch { @() }
+}
+
+# Deletes leftover folders only while no test exclusion remains, because an
+# exclusion may still point inside one of them.
+function Get-StaleValidationDirectoryCleanupCommand {
+    "if (-not ((Get-MpPreference).ExclusionPath | Where-Object { `$_ -match '$(Get-ValidationExclusionPattern)' })) { Get-ChildItem -LiteralPath `$env:ProgramData -Directory -Force | Where-Object { `$_.Name -match '^DefenderPerfTest-[0-9a-f]{32}$' } | Remove-Item -Recurse -Force }"
 }
 
 # The temporary exclusion lives inside a new folder that only SYSTEM and

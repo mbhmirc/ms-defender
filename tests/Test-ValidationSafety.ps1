@@ -44,6 +44,19 @@ Check-Safety ($lab.IndexOf('Find-StaleValidationExclusion') -gt 0 -and $lab.Inde
     $lab.Contains('Get-StaleValidationCleanupCommand')) 'the lab test refuses to start while an earlier test exclusion remains'
 Check-Safety (-not $lab.Contains('-notin $before') -and $lab -notmatch '(Add|Set|Remove)-MpPreference\s+-') 'the lab test reports every leftover and removes nothing'
 
+# Leftover administrator-only folders are found by their exact name shape.
+$dirRoot=Join-Path ([IO.Path]::GetTempPath()) ('vsdirs_'+[guid]::NewGuid().ToString('N'))
+try {
+    foreach ($n in ('DefenderPerfTest-'+('a'*32)),('DefenderPerfTest-'+('0'*32)),'DefenderPerfTest-short','DefenderPerfTestData','Other') { [void][IO.Directory]::CreateDirectory((Join-Path $dirRoot $n)) }
+    [IO.File]::WriteAllText((Join-Path $dirRoot ('DefenderPerfTest-'+('b'*32))),'synthetic')
+    $dirs=@(Find-StaleValidationDirectory $dirRoot)
+    Check-Safety ($dirs.Count -eq 2 -and @($dirs | Where-Object { (Split-Path -Leaf $_) -notmatch '^DefenderPerfTest-[0-9a-f]{32}$' }).Count -eq 0) 'leftover validation folders are recognised by name'
+    Check-Safety (@(Find-StaleValidationDirectory (Join-Path $dirRoot 'missing')).Count -eq 0) 'a missing parent has no leftover folders'
+} finally { Remove-Item -LiteralPath $dirRoot -Recurse -Force -ErrorAction SilentlyContinue }
+$dirCommand=Get-StaleValidationDirectoryCleanupCommand
+Check-Safety ($dirCommand -match 'Remove-Item' -and $dirCommand.Contains('DefenderPerfTest-') -and $dirCommand.Contains((Get-ValidationExclusionPattern)) -and
+    $dirCommand -match '^if \(-not') 'the folder cleanup command deletes nothing while a test exclusion remains'
+
 # ---------------------------------------------------------------------------
 # F11: the protected validation folder (real, in a fresh temporary parent).
 $elevated=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -76,9 +89,9 @@ Check-Safety ($null -ne $step) 'exclusion validation step located'
 $stepCode=$step.Extent.Text
 $stepFakes='Write-Section','Write-Info','Write-OK','Write-Warn','Write-Bad','Write-Host','Add-MpPreference','Remove-MpPreference','Get-MpPreference',
     'Get-ItemProperty','Get-Item','Start-Sleep','Test-Path','Invoke-ExternalTool','Get-MpSupportCabPath','Get-FileSha256Hex','New-Item',
-    'Read-DefenderCabRegistry','Test-DefenderCabExclusion','Remove-Item','Exit-Script','Get-Prop','New-ValidationProtectedDirectory'
+    'Read-DefenderCabRegistry','Test-DefenderCabExclusion','Remove-Item','Exit-Script','Get-Prop','New-ValidationProtectedDirectory','Find-StaleValidationDirectory'
 $pure='Where-Object','ForEach-Object','Join-Path','Get-Date','Select-Object','Out-Null','Invoke-ExclusionCleanupCheck','Update-ExclusionValidationDetails',
-    'New-ExclusionValidationDetails','Find-StaleValidationExclusion','Get-StaleValidationCleanupCommand'
+    'New-ExclusionValidationDetails','Find-StaleValidationExclusion','Get-StaleValidationCleanupCommand','Get-StaleValidationDirectoryCleanupCommand'
 Assert-OnlyFakes $stepCode ($stepFakes+$pure) 'exclusion validation step'
 Check-Safety ($stepCode -notmatch 'SystemDrive|GetPathRoot') 'the test path is not built from a drive root'
 
@@ -99,7 +112,10 @@ $harness={
         function New-ValidationProtectedDirectory([string]$Parent) {
             if ($case['DirFails']) { throw 'cannot secure folder' }
             $d="C:\FakeValidationRoot\DefenderPerfTest-$([guid]::NewGuid().ToString('N'))"; $s.Dirs+=,@($Parent,$d); $d }
-        function Add-MpPreference { param([string[]]$ExclusionPath) $s.Added+=$ExclusionPath; if ($case['AddFails']) {throw 'add blocked'}; foreach ($p in $ExclusionPath) {$s.Live.Add($p)} }
+        function Find-StaleValidationDirectory([string]$Parent) { $s.Scanned+=$Parent; @($case['StaleDirs'] | Where-Object { $_ }) }
+        function Add-MpPreference { param([string[]]$ExclusionPath) $s.Added+=$ExclusionPath
+            if ($case['AddApplies'] -or -not $case['AddFails']) { foreach ($p in $ExclusionPath) {$s.Live.Add($p)} }
+            if ($case['AddFails']) {throw 'add blocked'} }
         function Remove-MpPreference { param([string[]]$ExclusionPath) $s.Removed+=$ExclusionPath; if ($case['RemoveFails']) {throw 'remove blocked'}
             if (-not $case['StaysVisible']) { foreach ($p in $ExclusionPath) {[void]$s.Live.Remove($p)} } }
         function Get-MpPreference { [pscustomobject]@{ExclusionPath=@($case['Stale'])+@($s.Live)+'C:\Other'} }
@@ -123,7 +139,7 @@ $harness={
         try { . ([scriptblock]::Create($block)) } catch { $s.Failure=$_.Exception }
 }
 function New-StepState {
-    @{Added=@();Removed=@();Deleted=@();Messages=[Collections.Generic.List[string]]::new();Live=[Collections.Generic.List[string]]::new();Dirs=@();
+    @{Added=@();Removed=@();Deleted=@();Scanned=@();Messages=[Collections.Generic.List[string]]::new();Live=[Collections.Generic.List[string]]::new();Dirs=@();
         Details=$null;Failure=$null;Waiting=$false;Stopped=$false}
 }
 function Invoke-ValidationStep([hashtable]$Case) {
@@ -161,6 +177,7 @@ Check-Safety ($run.Details.StaleTestExclusions -eq 0) 'no leftover test exclusio
 $run=Invoke-ValidationStep @{Throw='error'}
 Check-Safety ("$($run.Failure.Message)" -eq 'probe failure' -and $run.Added.Count -eq 1 -and ($run.Removed -join '|') -eq $run.Added[0] -and $run.Live.Count -eq 0) 'the exclusion is removed when a probe fails'
 Check-Safety ($run.Deleted -notcontains $run.Dirs[0][1]) 'the protected folder is kept when removal is not verified after an error'
+Check-Safety (@($run.Messages | Where-Object { $_ -like 'warn Keeping the administrator-only folder*' }).Count -eq 1) 'a folder kept after an error is reported'
 $run=Invoke-StoppedValidationStep
 Check-Safety ($run.Waiting -and $run.Stopped -and $null -eq $run.Failure -and $run.Added.Count -eq 1) 'the run was stopped mid-probe, as Ctrl+C does'
 Check-Safety (($run.Removed -join '|') -eq $run.Added[0] -and $run.Live.Count -eq 0 -and $run.Deleted.Count -eq 0) 'the exclusion is removed when the run is stopped and the folder is kept'
@@ -169,8 +186,17 @@ $run=Invoke-ValidationStep @{AddFails=$true}
 Check-Safety ($null -eq $run.Failure -and -not $run.Details.Executed -and $run.Details.SkippedReason -like '*add blocked*') 'a failed add skips validation'
 Check-Safety (($run.Removed -join '|') -eq $run.Added[0] -and $run.Deleted -contains $run.Dirs[0][1]) 'a failed add is still followed by a removal request'
 
+$run=Invoke-ValidationStep @{AddFails=$true;RemoveFails=$true}
+Check-Safety ($null -eq $run.Failure -and $run.Deleted -contains $run.Dirs[0][1] -and
+    @($run.Messages | Where-Object { $_ -like '*Keeping the administrator-only folder*' -or $_ -like '*Manual cleanup*' }).Count -eq 0) 'a blocked add and removal leave no folder and no misleading warning'
+$run=Invoke-ValidationStep @{AddFails=$true;AddApplies=$true;RemoveFails=$true}
+Check-Safety ($null -eq $run.Failure -and $run.Deleted.Count -eq 0 -and
+    @($run.Messages | Where-Object { $_ -like 'warn Keeping the administrator-only folder*' }).Count -eq 1) 'a failed add that still shows as an exclusion keeps the folder'
+
 $run=Invoke-ValidationStep @{DirFails=$true}
-Check-Safety ($null -eq $run.Failure -and $run.Added.Count -eq 0 -and $run.Removed.Count -eq 0 -and $run.Details.SkippedReason -like '*cannot secure folder*') 'no exclusion is added without a protected folder'
+Check-Safety ($null -eq $run.Failure -and $run.Added.Count -eq 0 -and $run.Removed.Count -eq 0 -and $run.Details.SkippedReason -like 'Failed to create the protected test folder*cannot secure folder*') 'no exclusion is added without a protected folder'
+Check-Safety (@($run.Messages | Where-Object { $_ -match 'Tamper Protection|test exclusion' }).Count -eq 0 -and
+    @($run.Messages | Where-Object { $_ -like 'bad *protected test folder*' }).Count -eq 1) 'a folder failure is not reported as a blocked exclusion'
 
 $run=Invoke-ValidationStep @{RemoveFails=$true}
 Check-Safety ("$($run.Failure.Message)" -eq 'Exit-Script 1' -and $run.Details.CleanupVerified -eq $false -and $run.Deleted.Count -eq 0) 'a failed removal stops the run and keeps the protected folder'
@@ -181,6 +207,13 @@ $run=Invoke-ValidationStep @{Stale=@('C:\DefenderPerfTest_1a2b3c4d');RegistrySta
 Check-Safety ($null -eq $run.Failure -and $run.Details.StaleTestExclusions -eq 2) 'leftover test exclusions from the preference list and registry are counted'
 Check-Safety (@($run.Messages | Where-Object { $_ -like 'warn*Remove-MpPreference*' }).Count -eq 1 -and @($run.Messages | Where-Object { $_ -match '1a2b3c4d|99999999' }).Count -eq 0) 'leftovers are reported with a cleanup command but not named'
 Check-Safety ($run.Removed -notcontains 'C:\DefenderPerfTest_1a2b3c4d' -and $run.Removed.Count -eq 1) 'leftovers are never removed automatically'
+
+$staleDirs=@(('C:\FakeValidationRoot\DefenderPerfTest-'+('c'*32)),('C:\FakeValidationRoot\DefenderPerfTest-'+('d'*32)))
+$run=Invoke-ValidationStep @{StaleDirs=$staleDirs}
+Check-Safety ($null -eq $run.Failure -and $run.Details.StaleTestDirectories -eq 2 -and ($run.Scanned -join '|') -eq $commonData) 'leftover validation folders under ProgramData are counted'
+Check-Safety (@($run.Messages | Where-Object { $_ -like 'warn*2 administrator-only folder*' }).Count -eq 1 -and
+    @($run.Messages | Where-Object { $_ -like 'warn*Remove-Item*' }).Count -eq 1 -and @($run.Messages | Where-Object { $_ -match 'cccc|dddd' }).Count -eq 0) 'leftover folders are reported with a cleanup command but not named'
+Check-Safety (@($run.Deleted | Where-Object { $staleDirs -contains $_ }).Count -eq 0) 'leftover folders are never deleted automatically'
 
 # ---------------------------------------------------------------------------
 # F12: only a fresh CAB that Defender wrote to its own folder is used.
@@ -254,6 +287,18 @@ try {
     Reset-CabFolders
     $r=Invoke-CabCase @{Strict=$true;Candidates=$true;Owners=@{Support=$user};Writes=,@($support,1)}
     Check-Safety ($r.Failure -like '*no fresh*') 'strict mode rejects a CAB owned by a standard user'
+    Check-Safety ($r.Failure -like "*$user*") 'the rejected owner is reported in strict mode'
+    Reset-CabFolders
+    $r=Invoke-CabCase @{Candidates=$true;Owners=@{Support=$user};Writes=,@($support,1)}
+    Check-Safety ($null -eq $r.Snapshot.Path -and $r.Snapshot.Error -like "*$user*") 'the rejected owner is recorded with the snapshot'
+    $diag=@(& { param($cabCode,$support,$user)
+        function Get-Acl { [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { [pscustomobject]@{Value=$user} }.GetNewClosure() -PassThru }
+        function Get-Date { [datetime]'2026-01-01T12:00:00' }
+        function Start-Sleep { }
+        . ([scriptblock]::Create($cabCode))
+        function Get-MpSupportCabCandidates { Join-Path $support 'MpSupportFiles.cab' }
+        $d=@{}; $p=Get-MpSupportCabPath -TimeoutSeconds 0 -AllowStaleFallback:$false -Diagnostics $d; [pscustomobject]@{Path=$p;Rejected=$d['Rejected']} } $cabCode $support $user)
+    Check-Safety ($diag.Count -eq 1 -and $null -eq $diag[0].Path -and $diag[0].Rejected -like "*$user*") 'the CAB search returns the rejection reason to its caller'
 
     # The CAB Defender writes during this run is accepted.
     Reset-CabFolders
