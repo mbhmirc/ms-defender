@@ -337,6 +337,11 @@ details p,details li {margin:9px 0}
 .dev-scale{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:var(--muted);text-align:right;padding-bottom:4px}
 .dev-trials{display:block;width:100%;border-left:1px solid var(--border);border-bottom:1px solid var(--border)}
 .dev-chart .hint{grid-column:1/-1}
+.trial-chart{margin-top:14px}
+.trial-lanes{width:100%;display:block;background:var(--subtle);border-inline:1px solid var(--border)}
+.trial-scale{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:6px 0}
+.breakdown-panels .panel-head{flex-wrap:wrap}
+.breakdown-panels .panel-head select{max-width:100%;min-width:0}
 @media(max-width:720px){.dev-chart{grid-template-columns:minmax(0,1fr)}.dev-scale{flex-direction:row-reverse;padding:0}.developer-panels select{min-width:0}}
 .breakdown-panels .panel-body,.breakdown-list{overflow-wrap:anywhere}
 .breakdown-panels .link{overflow-wrap:anywhere;white-space:normal;max-width:100%}

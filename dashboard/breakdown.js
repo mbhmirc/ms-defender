@@ -60,15 +60,17 @@
       }
       const b=report.ScanBreakdown,m=report.ReportMetadata;
       check(m.Kind==='ScanBreakdown'&&m.SchemaVersion===3&&!m.Redacted);
-      schema(b,[...Object.keys(breakdownFields),...(Object.hasOwn(b,'Provider')?['Provider']:[])]);
+      schema(b,[...Object.keys(breakdownFields),...(Object.hasOwn(b,'Provider')?['Provider']:[]),...(Object.hasOwn(b,'TrialLink')?['TrialLink']:[])]);
       const s=b.Scope,o=b.Overview;
       schema(s,breakdownFields.Scope);
       const native=s.Format==='ETL'||s.Format==='Platform',types=provided(s.Sections);
-      check((native||s.Format==='Raw')&&clean(s.FileName)&&s.FileName.length<=512&&!/[\/\\:\r\t\n]/.test(s.FileName)&&
-        s.FileName.toLowerCase().endsWith(native?'.etl':'.json')&&uint(s.Bytes,native?2147483648:33554432)&&s.Bytes>0&&
+      const timed=s.Format==='TrialETL',file=native||timed;
+      check((file||s.Format==='Raw'||s.Format==='TrialRaw')&&clean(s.FileName)&&s.FileName.length<=512&&!/[\/\\:\r\t\n]/.test(s.FileName)&&
+        s.FileName.toLowerCase().endsWith(file?'.etl':'.json')&&uint(s.Bytes,file?2147483648:33554432)&&s.Bytes>0&&
         typeof s.Sha256==='string'&&/^[0-9A-F]{64}$/.test(s.Sha256));
       for(const [key,cap] of Object.entries({TopN:100,Nested:25,ScansPerGroup:25,PathDepth:8,MinDurationMs:900000})){
-        check(native?uint(s[key],cap)&&(key==='MinDurationMs'||s[key]>0):s[key]===null);
+        if(timed)check(key==='TopN'?uint(s[key],50000)&&s[key]>0:key==='MinDurationMs'?s[key]===0:s[key]===null);
+        else check(native?uint(s[key],cap)&&(key==='MinDurationMs'||s[key]>0):s[key]===null);
       }
       for(const [key,cap] of Object.entries({Queries:4,Groups:50000,Scans:75000,Notes:50000})){
         check(Array.isArray(b[key])&&b[key].length<=cap);
@@ -76,7 +78,7 @@
       check(b.Queries.length===(native?4:1)&&(native?types.length===5&&o:types.length||o));
       b.Queries.forEach((q,i)=>{
         schema(q,breakdownFields.Queries);
-        check(q.Name===(native?breakdownKinds[i]:'Raw')&&(uint(q.DuplicateStartWarnings)||(!native&&q.DuplicateStartWarnings===null)));
+        check(q.Name===(native?breakdownKinds[i]:'Raw')&&(uint(q.DuplicateStartWarnings)||(!file&&q.DuplicateStartWarnings===null)));
       });
       let start=0n,end=latest,maximum=full;
       if(o!==null){
@@ -258,6 +260,7 @@
           prior=m.ActivityId;
         }
       } else check(provider==null);
+      checkTrialLink(b,check,schema,ticks,start,end);
       return true;
     } catch {return false;}
   }
@@ -269,7 +272,7 @@
     const b=report.ScanBreakdown,s=b.Scope,summary=b.Overview;
     const g=id=>b.Groups[id-1],kindNames=['Files','Processes','Extensions','Folders','Scans'];
     const provider=b.Provider;
-    const titles=['Explore','All groups','Scan appearances',...(provider?['Provider details']:[]),'Source'];
+    const titles=[...(b.TrialLink?['Trial timings','Matched scans','Explore']:['Explore','All groups']),'Scan appearances',...(provider?['Provider details']:[]),'Source'];
     const inner=new Map(),operationText=new Map();
     const tab=el('div','review-nav'),target=el('div','review-target batch-panels breakdown-panels');
     const tables=[],tree=new Map(),sampleMap=new Map(),comments=new Map();
@@ -322,7 +325,9 @@
       if(tab.getBoundingClientRect().top<80)tab.scrollIntoView({block:'start'});
     }
     const captured=s.Sections.includes('Scan');
-    main.append(el('div','metrics breakdown-metrics',
+    const trial=b.TrialLink?trialViews(b,target,table,scanDetail,(tab,id)=>{renderTab(tab,id);focus();}):null;
+    if(trial)trial.header();
+    else main.append(el('div','metrics breakdown-metrics',
       kpi('Ranked groups',fmt(b.Groups.length),fmt(b.Groups.filter(x=>!x.ParentId).length)+' at the top level','breakdown'),
       kpi('Top scans',captured?fmt(top.length):'—',captured?(s.Format==='Raw'?'Saved top list':'Shared across rankings'):'List unavailable','activity'),
       kpi('Longest scan',human(summary?.MaxScanTicks),'Provider overview','clock','purple'),
@@ -428,8 +433,10 @@
       ],{sub:'Messages belong to a secondary operation. Repeated entries are preserved.',blank:'No operation messages supplied.'}));
     }
     function source(){
-      const native=s.Format!=='Raw',hints=comments.get(0)||[];
-      const message=native?'Four queries from one local ETL. Top scans and overview were checked for agreement.':
+      const native=s.Format==='ETL'||s.Format==='Platform',hints=comments.get(0)||[];
+      if(trial)trial.source();
+      const message=s.Format==='TrialETL'?'One native scan ranking. Limit '+fmt(s.TopN)+' requests.':
+        native?'Four queries from one local ETL. Top scans and overview were checked for agreement.':
         'Limits unavailable for saved raw JSON. A missing section means the source did not supply it.';
       const attributes=[['Input',s.FileName],['Bytes',fmt(s.Bytes)],['SHA-256',s.Sha256],['Provided lists',sections(s)]];
       if(provider)attributes.push(['Reader','Windows platform'],['Reader version',provider.ReaderVersion],['Reader SHA-256',provider.ReaderSha256]);
@@ -495,11 +502,13 @@
     function renderTab(view,id=0,kind){
       clear();
       tab.replaceChildren(segments('Breakdown views',titles,view,v=>{renderTab(v);focus();}));
-      if(view==='Explore')explore(id,kind);
+      if(view==='Trial timings')trial.timings();
+      else if(view==='Matched scans')trial.matches(id);
+      else if(view==='Explore')explore(id,kind);
       else if(view==='All groups')target.append(groups(b.Groups,true));
       else if(view==='Scan appearances')target.append(scans(b.Scans,true));
       else if(view==='Provider details')providerTables(id);
       else source();
     }
-    renderTab(s.Sections==='None'?'Source':'Explore');
+    renderTab(trial?'Trial timings':s.Sections==='None'?'Source':'Explore');
   }

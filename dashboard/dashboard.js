@@ -408,6 +408,7 @@
   /*@@RESPONSE@@*/
   /*@@SCANBATCH@@*/
   /*@@BREAKDOWN@@*/
+  /*@@TRIALS@@*/
   /*@@DEVELOPER@@*/
   /*@@RESOURCES@@*/
   /*@@BENCHMARK@@*/

@@ -1358,6 +1358,91 @@ def insights(page, root):
     page.keyboard.press("Escape")
     expect(page.locator("main")).to_contain_text("2 chart points")
     expect(page.locator("main")).not_to_contain_text("weight each populated bucket equally")
+    page.goto((root / "launch.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Scan breakdown")
+    trial_tabs = page.get_by_role("group", name="Breakdown views")
+    trial_table = page.get_by_role("table", name="Trial windows", exact=True)
+    stats_table = page.get_by_role("table", name="Operation series", exact=True)
+    expect(stats_table).to_contain_text("Warm launch")
+    expect(stats_table).to_contain_text("6 ms")
+    expect(stats_table).to_contain_text("3 ms")
+    expect(trial_table.locator("tbody tr")).to_have_count(5)
+    expect(trial_table).to_contain_text("Clock mismatch")
+    expect(trial_table).to_contain_text("Outside")
+    expect(trial_table).to_contain_text("Partial")
+    expect(page.locator("main")).to_contain_text("Reported counts match")
+    page.get_by_label("Window coverage", exact=True).select_option("Covered")
+    expect(trial_table.locator("tbody tr")).to_have_count(2)
+    with page.expect_download() as grab:
+        trial_table.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+    with grab.value.path().open(newline="", encoding="utf-8-sig") as file_trial:
+        downloaded = list(csv.DictReader(file_trial))
+    assert downloaded[0]["Start FILETIME"] == "133820500000100001"
+    assert downloaded[0]["Measured union (ticks)"] == "100000" and downloaded[0]["Measured sum (ticks)"] == "140000"
+    assert downloaded[1]["Covered (ticks)"] == "60000"
+    trial_table.get_by_role("button", name="#1", exact=True).click()
+    links_table = page.get_by_role("table", name="Trial matches", exact=True)
+    expect(links_table.locator("tbody tr")).to_have_count(4)
+    expect(page.get_by_role("img", name="Request intersections for trial 1")).to_be_visible()
+    expect(links_table).to_contain_text("Unknown")
+    expect(links_table).to_contain_text("Skipped")
+    expect(links_table).to_contain_text("Measured")
+    links_table.get_by_role("button", name="Scan 1", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("133820500000070001")
+    page.keyboard.press("Escape")
+    page.get_by_label("Selected trial", exact=True).select_option("2")
+    expect(links_table.locator("tbody tr")).to_have_count(2)
+    expect(links_table).to_contain_text("2.5 ms")
+    page.get_by_label("Selected trial", exact=True).select_option("5")
+    expect(page.locator("main")).to_contain_text("No matching claims")
+    page.get_by_label("Selected trial", exact=True).select_option("0")
+    expect(links_table.locator("tbody tr")).to_have_count(6)
+    page.get_by_label("Request state", exact=True).select_option("Measured")
+    expect(links_table.locator("tbody tr")).to_have_count(3)
+    trial_tabs.get_by_role("button", name="Source", exact=True).click()
+    expect(page.locator("main")).to_contain_text("rounds.json")
+    expect(page.get_by_role("table", name="Trial sources")).to_contain_text(r"C:\app\hello.exe")
+    page.locator("#files").set_input_files(root / "launch-partial.json")
+    expect(page.locator("main")).to_contain_text("lower bounds")
+    page.set_viewport_size({"width":390,"height":800})
+    for choice in ["Trial timings","Matched scans","Source"]:
+        trial_tabs.get_by_role("button", name=choice, exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width":1440,"height":920})
+    raw_trial = (root / "launch.json").read_text(encoding="utf-8-sig")
+    page.reload()
+    for previous, modified in [
+        ("\"Ordinal\":2,", "\"Ordinal\":6,"),
+        ("\"Coverage\":\"Covered\"", "\"Coverage\":\"Unverified\""),
+        ("\"Clock mismatch\"", "\"Covered\""),
+        ("\"Related\":4", "\"Related\":5"),
+        ("\"AllRequests\":5", "\"AllRequests\":6"),
+        ("\"CallerHits\":2", "\"CallerHits\":0"),
+        ("\"Skipped\":1", "\"Skipped\":2"),
+        ("\"MeasuredBusyTicks\":100000", "\"MeasuredBusyTicks\":140000"),
+        ("\"UnknownBusyTicks\":20000", "\"UnknownBusyTicks\":21000"),
+        ("\"MeasuredSumTicks\":140000", "\"MeasuredSumTicks\":100000"),
+        ("\"CoveredTicks\":50000", "\"CoveredTicks\":90000"),
+        ("\"Ordinal\":1,\"ScanId\":1", "\"Ordinal\":1,\"ScanId\":2"),
+        ("\"Target\":true", "\"Target\":false"),
+        ("\"Caller\":true", "\"Caller\":false"),
+        ("\"OverlapTicks\":90000", "\"OverlapTicks\":50000"),
+        ("\"RepeatMedianTicks\":30000", "\"RepeatMedianTicks\":60000"),
+        ("\"MeasuredWindows\":1", "\"MeasuredWindows\":0"),
+        ("\"CountCheck\":\"Reported counts match\"", "\"CountCheck\":\"Partial\""),
+        ("\"KnownFamilies\":1", "\"KnownFamilies\":4"),
+        ("\"Path\":\"C:\\\\app2\\\\hello.exe\"", "\"Path\":\"C:\\\\app\\\\hello.exe\""),
+        ("\"TrialLink\":", "\"triallink\":"),
+        ("\"TrialRaw\"", "\"Raw\""),
+        ("\"FileName\":\"rounds.json\"", "\"FileName\":\"..\\\\x.json\""),
+        ("\"CounterTicks\":100000", "\"CounterTicks\":1.0e5"),
+        ("\"FolderHits\":3", "\"FolderHits\":3,\"FolderHits\":3"),
+    ]:
+        invalid_trial = raw_trial.replace(previous, modified)
+        assert invalid_trial != raw_trial, previous
+        page.locator("#files").set_input_files({"name":"run.json", "mimeType":"application/json","buffer":invalid_trial.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
     page.goto((root / "developer.html").as_uri())
     expect(page.locator("h1")).to_have_text("Developer baseline")
     dev_views = page.get_by_role("group", name="Developer views")
