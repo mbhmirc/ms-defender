@@ -230,6 +230,26 @@ function Get-DefenderPressure {
     [pscustomobject]@{ Status=$state; CoveragePct=$coverage; CoverageMet=($ratio -ge 70); MeanThreshold=15; PeakThreshold=30; MinimumTargetShare=20; MinimumTargetMs=2000 }
 }
 
+# A caller can supply the measured status but cannot relax the review floor.
+# No pressure, or no status, holds every candidate as an unmeasured run does.
+function Resolve-DefenderReviewPressure {
+    param($Pressure)
+    $floor=Get-DefenderPressure ([pscustomobject]@{DefenderCpuSamples=0}) 0
+    if ($null -eq $Pressure) { return $floor }
+    $status=[string](Get-Prop $Pressure Status)
+    $minimumMs=Get-ValidCounter (Get-Prop $Pressure MinimumTargetMs)
+    $minimumShare=Get-ValidCounter (Get-Prop $Pressure MinimumTargetShare) -Percent
+    [pscustomobject]@{
+        Status=if ([string]::IsNullOrWhiteSpace($status)) { 'Unknown' } else { $status }
+        CoveragePct=Get-ValidCounter (Get-Prop $Pressure CoveragePct) -Percent
+        CoverageMet=(Get-Prop $Pressure CoverageMet) -eq $true
+        MeanThreshold=$floor.MeanThreshold
+        PeakThreshold=$floor.PeakThreshold
+        MinimumTargetShare=if ($null -ne $minimumShare -and $minimumShare -gt $floor.MinimumTargetShare) { $minimumShare } else { $floor.MinimumTargetShare }
+        MinimumTargetMs=if ($null -ne $minimumMs -and $minimumMs -gt $floor.MinimumTargetMs) { $minimumMs } else { $floor.MinimumTargetMs }
+    }
+}
+
 function Select-DefenderReviewCandidates {
     param($Analysis,$Pressure)
     $keep=[Collections.Generic.List[object]]::new()

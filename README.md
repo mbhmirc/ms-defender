@@ -251,7 +251,7 @@ Add `-IncludeProcesses` only if you want to keep process names locally. `Import-
 
 ## Parameter reference
 
-The [MSDefender module](MSDefender) also exposes commands for capture, comparison, analysis of extracted support files, workload generation and testing.  Run `Get-Command -Module MSDefender` after import for the complete list.  When passing serialised raw durations to `Get-MsDefenderRecommendationResult`, use `-RawTicks` for 100 ns ticks if type information was lost.  Previously exported duration fields in milliseconds should stay in milliseconds.
+The [MSDefender module](MSDefender) also exposes commands for capture, comparison, analysis of extracted support files, workload generation and testing.  Run `Get-Command -Module MSDefender` after import for the complete list.  When passing serialised raw durations to `Get-MsDefenderRecommendationResult`, use `-RawTicks` for 100 ns ticks if type information was lost.  Previously exported duration fields in milliseconds should stay in milliseconds.  This command applies the same review gate as an audit.  `Suggestions` holds only candidates with at least 2000 ms of verified evidence and 20% of the ranked category while Defender CPU was elevated.  The rest appear in `WithheldEvidence` with a reason and without a command.  Pass the audit's `ResourcePressure` object with `-ResourcePressure`.  A saved report's own `ResourcePressure` is used when the parameter is omitted.  Without either, every candidate is withheld.  A supplied object cannot lower the 2000 ms or 20% floor.
 
 ### [`defender.ps1`](defender.ps1)
 

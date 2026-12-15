@@ -61,7 +61,10 @@ $catalog = Get-DefenderRiskCatalog
 foreach ($path in @('D:\', 'D:\..\Temp', 'D:\Build\*', "$env:SystemRoot\Logs", 'D:\DefenderWorkload_example\logs')) {
     Add-TestResult 'Root, unsafe or synthetic folder rejected' (-not (Test-SafeSuggestedFolderPath $path $catalog.DangerousPathPrefixes))
 }
-Add-TestResult 'No global extension command in advice or fallbacks' (-not (($live.Suggestions | ConvertTo-Json -Depth 10) -match 'ExclusionExtension'))
+# The export holds these status-less rows, so inspect the engine's ranked output.
+$ranked = @((Get-DefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery).Suggestions)
+Add-TestResult 'Module export withholds rows without verified evidence' ($ranked.Count -gt 0 -and $live.Suggestions.Count -eq 0 -and $live.WithheldEvidence.Count -eq $ranked.Count)
+Add-TestResult 'No global extension command in advice or fallbacks' ($ranked.Count -gt 0 -and -not (($ranked | ConvertTo-Json -Depth 10) -match 'ExclusionExtension'))
 $raw.TopProcesses = @([PSCustomObject]@{Process='D:\Build\DefenderWorkload_demo\defender-workload-helper.exe';TotalDuration=[uint64]80000000})
 $mixed = Get-MsDefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery -ValidateLoad $true -ContextualExclusionsSupported $true -RequireExistingProcessPath
 Add-TestResult 'Synthetic capture has no live recommendations' ($mixed.Suggestions.Count -eq 0)
