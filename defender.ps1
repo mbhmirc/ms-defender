@@ -42,7 +42,9 @@
 .PARAMETER IncludeDiagnostics
     Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
-    Directory where reports are saved. Defaults to the script directory.
+    Directory where reports are saved. Defaults to %LOCALAPPDATA%\Defender2\reports.
+    The checkout, OneDrive and network paths are refused. New folders are
+    created for SYSTEM, Administrators and the current user only.
 
 .PARAMETER StartAt
     Exact future date and time to begin the run. Use this when you want a
@@ -151,13 +153,10 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 # ===============================================================================
 #  RESOLVE REPORT PATH
 # ===============================================================================
-if (-not $ReportPath) {
-    $ReportPath = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-}
-if (-not (Test-Path -LiteralPath $ReportPath)) {
-    New-Item -ItemType Directory -Path $ReportPath -Force -ErrorAction Stop | Out-Null
-}
-$ReportPath = (Resolve-Path -LiteralPath $ReportPath -ErrorAction Stop).Path
+# The transcript and reports list exclusions that Defender hides from standard
+# users. Keep them in a private local folder, never the checkout or OneDrive.
+if (-not $ReportPath) { $ReportPath = Get-DefenderPrivateOutputRoot 'reports' }
+$ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot
 
 $script:sessionId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $script:transcriptFile = Join-Path $ReportPath "DefenderPerf_$($script:sessionId).transcript.log"

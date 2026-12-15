@@ -912,7 +912,7 @@ Export-MsDefenderDiagnostics -OutputPath $out -Detailed -Limit 100
 
 The fleet collector uses existing authenticated sessions and leaves them open.  Remote captures need administrative access and local free space.  Budget for traces, reports and support files on the workers.  The dashboard uses the last loaded report for each named machine, displays collection failures and compares selected endpoint settings.  Investigate differences in workload, hardware and time period before attributing an outlier to Defender.  A host is flagged at ten percentage points above the median with three or more measured hosts.  The selected reference provides a comparison point. Establish compliance separately against an approved baseline.
 
-Detailed snapshots include recent event messages, firewall policy and proxy information.  Optional `-IncludePurview` reads metadata via an existing authorised Purview session.
+Detailed snapshots include recent event messages, firewall policy and proxy information.  Treat them as private: `Export-MsDefenderDiagnostics -Detailed` refuses an output folder in the checkout or OneDrive, and later exports of a detailed report refuse OneDrive.  Optional `-IncludePurview` reads metadata via an existing authorised Purview session.
 
 ### Compare recorded workers
 

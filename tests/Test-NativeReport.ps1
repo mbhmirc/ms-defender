@@ -66,10 +66,13 @@ try {
     $source=[IO.File]::ReadAllText((Join-Path $repo 'defender-single-run.ps1'))
     $stub=$source -replace '(?s)if \(-not \(Test-IsAdministrator\)\) \{.*?\r?\n\}', ''
     if ($stub -eq $source -or $stub -match 'Start-Process|Invoke-ElevatedRelaunch') { throw 'Elevation branch cannot run in this fixture.' }
-    $test=Join-Path $dir 'defender-single-run.ps1'
+    # The wrapper refuses output inside its own folder, so keep the copy in a subfolder.
+    $app=[IO.Directory]::CreateDirectory((Join-Path $dir 'app')).FullName
+    $null=[IO.Directory]::CreateDirectory((Join-Path $app 'analysis'))
+    $test=Join-Path $app 'defender-single-run.ps1'
     [IO.File]::WriteAllText($test,$stub,[Text.Encoding]::UTF8)
-    foreach ($helper in 'Resolve-ScheduledStart.ps1','ElevationHelpers.ps1') { Copy-Item -LiteralPath (Join-Path $repo $helper) -Destination $dir }
-    $fake=Join-Path $dir 'defender.ps1'
+    foreach ($helper in 'Resolve-ScheduledStart.ps1','ElevationHelpers.ps1','analysis/LocalOutput.ps1') { Copy-Item -LiteralPath (Join-Path $repo $helper) -Destination (Join-Path $app $helper) }
+    $fake=Join-Path $app 'defender.ps1'
     foreach ($code in 37,0) {
         [IO.File]::WriteAllText($fake,"exit $code")
         $target=Join-Path $dir "out-$code"
@@ -85,7 +88,11 @@ try {
     if ($global:LASTEXITCODE -ne 0) { throw 'A completed audit should succeed.' }
     $summary=Get-Content (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
     if ($summary.ExitCode -or -not $summary.JsonReport) { throw 'Expected fresh report in the summary.' }
-    Write-Host '[PASS] Single-run success, audit failure and missing report checks.'
+    $refused=$false
+    try { & $test -OutputRoot (Join-Path $app 'inside') -NoOpenReport *> $null } catch { $refused=$true }
+    if (-not $refused -or [IO.Directory]::Exists((Join-Path $app 'inside'))) { throw 'Output inside the checkout should be refused.' }
+    if (-not (Get-Acl -LiteralPath $target).AreAccessRulesProtected) { throw 'New output folder should have a private DACL.' }
+    Write-Host '[PASS] Single-run success, audit failure, missing report and private output checks.'
 } finally {
     $made=Get-Item -LiteralPath $dir -Force
     if ($made.Parent.FullName -ne $parent -or $made.Name -ne $leaf -or ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

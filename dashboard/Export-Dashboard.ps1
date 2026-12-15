@@ -734,7 +734,8 @@ function Test-CheckoutRestrictedEvidence($Reports) {
 function Test-PrivateEvidenceOutput($Reports) {
     if (Test-CheckoutRestrictedEvidence $Reports) { return $true }
     foreach ($report in $Reports) {
-        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report Exposure)) { return $true }
+        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report Exposure) -or
+            (Get-Prop (Get-Prop $report Endpoint) Detailed) -eq $true) { return $true }
     }
     return $false
 }

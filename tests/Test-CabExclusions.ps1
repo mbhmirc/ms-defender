@@ -177,16 +177,31 @@ try {
         $x=Invoke-Internal { param($p,$d) Read-DefenderCabRegistry $p $d } $goodCab (Join-Path $short 'out-short')
         Check-Cab ($x.Status -ceq 'Parsed' -and (@($x.Exclusions.Paths) -join '|') -ceq 'D:\Build|D:\Policy Cache') 'short destination path'
         $tempRoot=[IO.Directory]::CreateDirectory((Join-Path $dir 'temp')).FullName
-        $extractLog=Join-Path $dir 'extract.log'
+        # The extraction log previews CAB members, so it must stay outside the checkout.
+        $inside=Join-Path (Split-Path -Parent $PSScriptRoot) ('cab-refused-'+[guid]::NewGuid().ToString('N')+'.log')
+        $refused=$false
+        try { & (Join-Path $PSScriptRoot '../extract_cab.ps1') -CabPath $goodCab -LogPath $inside *> $null }
+        catch { $refused=$_.Exception.Message -match 'blocked directories' }
+        Check-Cab ($refused -and -not (Test-Path -LiteralPath $inside)) 'extract_cab refuses a log inside the checkout'
+        $logParent=(Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName
+        $logLeaf='cab-log-'+[guid]::NewGuid().ToString('N')
+        $extractLog=Join-Path (Join-Path $logParent $logLeaf) 'extract.log'
         $savedTemp=$env:TEMP
         try {
             $env:TEMP=$fso.GetFolder($tempRoot).ShortPath
             & (Join-Path $PSScriptRoot '../extract_cab.ps1') -CabPath $goodCab -LogPath $extractLog *> $null
+            Check-Cab (@(Get-ChildItem -LiteralPath $tempRoot -Force).Count -eq 0) 'extract_cab removes a short-path temp folder'
+            Check-Cab ((Get-Acl -LiteralPath (Split-Path -Parent $extractLog)).AreAccessRulesProtected) 'extract_cab creates a private log folder'
+            $logLines=[IO.File]::ReadAllLines($extractLog)
+            Check-Cab (@($logLines -match '^MPRegistry\.txt\s+\S+$').Count -eq 1 -and @($logLines -ceq '--- MPRegistry.txt ---').Count -eq 1) 'extract_cab member names'
         }
-        finally { $env:TEMP=$savedTemp }
-        Check-Cab (@(Get-ChildItem -LiteralPath $tempRoot -Force).Count -eq 0) 'extract_cab removes a short-path temp folder'
-        $logLines=[IO.File]::ReadAllLines($extractLog)
-        Check-Cab (@($logLines -match '^MPRegistry\.txt\s+\S+$').Count -eq 1 -and @($logLines -ceq '--- MPRegistry.txt ---').Count -eq 1) 'extract_cab member names'
+        finally {
+            $env:TEMP=$savedTemp
+            $made=Get-Item -LiteralPath (Join-Path $logParent $logLeaf) -Force -ErrorAction SilentlyContinue
+            if ($made -and $made.Name -eq $logLeaf -and -not ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $made.FullName -Recurse -Force
+            }
+        }
     }
     Write-Host "[PASS] $($checks.Count) CAB exclusion layout, matcher, placeholder and extraction checks."
 }

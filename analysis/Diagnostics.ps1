@@ -190,6 +190,9 @@ function Export-MsDefenderDiagnostics {
     .SYNOPSIS
         Snapshot the local endpoint without starting ETW or altering settings.
         Optionally include policy metadata from an existing Purview PowerShell session.
+    .PARAMETER Detailed
+        Add recent event messages, proxy settings and firewall details. The
+        report is private evidence: OutputPath must be outside the checkout and OneDrive.
     .PARAMETER IncludeFirewallRules
         Read the local active and persistent rule stores with their port,
         program, address, service and interface conditions. No settings change.
@@ -207,7 +210,8 @@ function Export-MsDefenderDiagnostics {
         [switch]$IncludePurview,[switch]$IncludeMitigations,[switch]$IncludeFirewallLog,[switch]$IncludeFirewallRules,[ValidateNotNull()]$VersionReference)
     if ($PSBoundParameters.ContainsKey('VersionReference')) { Assert-DefenderVersionReference $VersionReference }
     $additional=@{}
-    $private=$IncludeFirewallLog -or $IncludeFirewallRules
+    # Detailed evidence carries firewall rows, rule programs, proxy settings and raw event text.
+    $private=$Detailed -or $IncludeFirewallLog -or $IncludeFirewallRules
     if ($private) {
         $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
         if ($IncludeFirewallRules) {
