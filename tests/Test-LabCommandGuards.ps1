@@ -1,0 +1,94 @@
+#Requires -Version 5.1
+# Lab commands that change Defender exclusions must document it, honour -WhatIf
+# and ask for confirmation. The inner script call is replaced in the module, so
+# nothing starts a child process, a recording or an exclusion change.
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$repo = Split-Path -Parent $PSScriptRoot
+$manifest = Join-Path $repo 'MSDefender\MSDefender.psd1'
+$checks = 0
+function Confirm-Guard([bool]$Pass, [string]$Case) {
+    if (-not $Pass) { throw "Lab command guard check failed: $Case" }
+    $script:checks++
+}
+
+# Replaces the module's script runner with a recorder in the given module.
+$mockScript = {
+    $script:LabGuardCalls = New-Object System.Collections.Generic.List[object]
+    function script:Invoke-MsDefenderScript {
+        param([string]$ScriptPath, [hashtable]$Parameters = @{})
+        $script:LabGuardCalls.Add([PSCustomObject]@{ ScriptPath = $ScriptPath; Parameters = $Parameters.Clone() })
+    }
+}
+
+$labCommands = @(
+    @{ Name = 'Test-MsDefenderPerformanceAudit'; Script = 'defender-test.ps1' },
+    @{ Name = 'Invoke-MsDefenderValidationLoop'; Script = 'defender-validation-loop.ps1' }
+)
+
+$module = Import-Module $manifest -Force -PassThru
+try {
+    foreach ($lab in $labCommands) {
+        $name = $lab.Name
+        $command = Get-Command $name -Module MSDefender
+        $binding = @($command.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] })
+        Confirm-Guard ($binding.Count -eq 1 -and $binding[0].SupportsShouldProcess) "$name supports ShouldProcess"
+        Confirm-Guard ($binding.Count -eq 1 -and $binding[0].ConfirmImpact -eq [System.Management.Automation.ConfirmImpact]::High) "$name has high confirm impact"
+        Confirm-Guard ($command.Parameters.ContainsKey('WhatIf') -and $command.Parameters.ContainsKey('Confirm')) "$name exposes -WhatIf and -Confirm"
+
+        $help = Get-Help $name -Full
+        $text = (($help.Synopsis, ($help.description | Out-String)) -join ' ')
+        Confirm-Guard ($text -match 'exclusion') "$name help says it changes Defender exclusions"
+        Confirm-Guard ($text -match 'lab') "$name help says it is for a lab only"
+        Confirm-Guard (@($help.examples.example).Count -ge 1) "$name help has an example"
+
+        & $module $mockScript
+        $null = & $name -WhatIf -RecordingSeconds 30
+        $calls = @(& $module { $script:LabGuardCalls })
+        Confirm-Guard ($calls.Count -eq 0) "$name -WhatIf runs nothing"
+
+        & $module $mockScript
+        $null = & $name -Confirm:$false -RecordingSeconds 30
+        $calls = @(& $module { $script:LabGuardCalls })
+        Confirm-Guard ($calls.Count -eq 1) "$name -Confirm:`$false runs the script once"
+        if ($calls.Count -eq 1) {
+            Confirm-Guard ((Split-Path -Leaf $calls[0].ScriptPath) -eq $lab.Script) "$name starts $($lab.Script)"
+            $keys = @($calls[0].Parameters.Keys)
+            Confirm-Guard ($keys -notcontains 'Confirm' -and $keys -notcontains 'WhatIf') "$name does not pass -Confirm or -WhatIf to the script"
+            Confirm-Guard ($calls[0].Parameters['RecordingSeconds'] -eq 30) "$name passes its own parameters"
+        }
+    }
+}
+finally {
+    Remove-Module MSDefender -Force -ErrorAction SilentlyContinue
+}
+
+# Without -Confirm:$false the command must ask first. A runspace without a host
+# cannot answer a prompt, so the request surfaces as an error and nothing runs.
+foreach ($lab in $labCommands) {
+    $name = $lab.Name
+    $ps = [PowerShell]::Create()
+    try {
+        $null = $ps.AddScript({
+            param($Manifest, $Name, $Mock)
+            $ErrorActionPreference = 'Stop'
+            $module = Import-Module $Manifest -Force -PassThru
+            & $module ([scriptblock]::Create($Mock))
+            $failure = $null
+            try { $null = & $Name -RecordingSeconds 30 } catch { $failure = $_.Exception }
+            [PSCustomObject]@{
+                Calls   = @(& $module { $script:LabGuardCalls }).Count
+                Failure = $(if ($failure) { $failure.GetType().FullName + ': ' + $failure.Message } else { '' })
+            }
+        }).AddArgument($manifest).AddArgument($name).AddArgument($mockScript.ToString())
+        $result = @($ps.Invoke())
+        Confirm-Guard ($result.Count -eq 1) "$name default run returns a result ($(@($ps.Streams.Error) -join '; '))"
+        Confirm-Guard ($result[0].Calls -eq 0) "$name default run does not start the script before confirmation"
+        Confirm-Guard ($result[0].Failure -match 'request confirmation') "$name default run asks for confirmation ($($result[0].Failure))"
+    }
+    finally { $ps.Dispose() }
+}
+
+Write-Host "[PASS] $checks lab command guard checks."
