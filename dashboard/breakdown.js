@@ -107,11 +107,14 @@
       };
       const within=(path,folder)=>path.length>=folder.length&&path.slice(0,folder.length).toUpperCase()===folder.toUpperCase()&&
         (path.length===folder.length||path[folder.length]==='\\');
+      let expanded=0;
       function extend(previous,raw){
         const segment=pathText(raw);
         if(!segment)return previous;
         if(!previous||segment.includes('\\')&&within(segment,previous))return segment;
         check(!/^[\\/]$/.test(raw[0])&&segment[1]!==':'&&previous.length+segment.length+1<=32767);
+        expanded+=previous.length+segment.length+1;
+        check(expanded<=16777216);
         return previous+'\\'+segment;
       }
       function checkFile(p,path){
@@ -163,6 +166,7 @@
         check(total>=minimum&&mean===total/n&&low<=mean&&mean<=high&&low<=median&&median<=high&&
           high<=maximum&&high<=end-start&&high+(n-1n)*low<=total&&total<=low+(n-1n)*high);
         include(p,kind,row.Position,!ParentId||pathRoot?s.TopN:s.Nested,Count,total,low,high,Label);
+        if(p.row&&p.row.Count===Count)check(p.row.MedianTicks===row.MedianTicks);
         if(kind==='File')checkFile(p,Label);
         parents.push({row,allowed,depth,pathRoot,levels,folder:folder?extend(p.folder,Label):p.folder,
           extension:kind==='Extension'?Label:p.extension});
@@ -186,7 +190,10 @@
             const entry=families.get(key)||{count:0,sum:0n};
             entry.count++;entry.sum+=duration;families.set(key,entry);
             if(count!==null)check(entry.count<=count);
-            if(total!==null)check(entry.sum<=BigInt(total));
+            if(total!==null){
+              const remaining=BigInt(total)-entry.sum;
+              check(remaining>=0n&&(count===null||remaining<=BigInt(count-entry.count)*maximum));
+            }
           }
         }
         if(prior){
@@ -271,7 +278,7 @@
     const captured=s.Sections.includes('Scan');
     main.append(el('div','metrics breakdown-metrics',
       kpi('Ranked groups',fmt(b.Groups.length),fmt(b.Groups.filter(x=>!x.ParentId).length)+' at the top level','breakdown'),
-      kpi('Top scans',captured?fmt(top.length):'—',captured?'Shared across rankings':'List unavailable','activity'),
+      kpi('Top scans',captured?fmt(top.length):'—',captured?(s.Format==='ETL'?'Shared across rankings':'Saved top list'):'List unavailable','activity'),
       kpi('Longest scan',human(summary?.MaxScanTicks),'Provider overview','clock','purple'),
       kpi('Skipped scans',fmt(summary?.SkipScanCount),'Provider overview','timing')));
     if(b.Queries.some(q=>q.DuplicateStartWarnings>0))
@@ -378,7 +385,7 @@
       const rows=list(id,kind);
       if(kind==='Scan'){
         const sub=node?fmt(rows.length)+' of '+fmt(node.Count)+' scans shown. Select a duration to inspect it.':
-          'These are the top scans from the provider. Scan IDs identify list entries. Select a duration for details.';
+          'Scan IDs identify list entries. Select a duration for details.';
         target.append(scans(rows,false,sub));
       }else{
         const shown=rows.reduce((n,r)=>n+r.Count,0);

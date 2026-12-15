@@ -1437,7 +1437,21 @@ def insights(page, root):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width":1440,"height":920})
     raw_breakdown = (root / "breakdown.json").read_text(encoding="utf-8-sig")
+    def bad_groups(groups):
+        artifact = json.loads(raw_breakdown)
+        tree = artifact["ScanBreakdown"]
+        tree.update(Overview=None, Groups=groups, Scans=[], Notes=[])
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(artifact).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    first_group = dict(Id=1,ParentId=0,Position=1,Dimension="File",Label="test.cs",Sections="Process",
+                       Count=5,TotalTicks="15",MeanTicks="3",MinTicks="1",MaxTicks="5",MedianTicks="3")
+    bad_groups([first_group,dict(first_group,Id=2,Dimension="Process",Label="agent",ParentId=1,MedianTicks="2",Sections="None")])
+    wide_group = dict(first_group, Dimension="Folder", Sections="Folder", Label="x"*32740, Count=520,
+                      MaxTicks="0",MinTicks="0",TotalTicks="0",MeanTicks="0",MedianTicks="0")
+    bad_groups([wide_group]+[dict(wide_group, Id=i+1, ParentId=1, Label=str(i), Count=1, Position=i, Sections="None") for i in range(1,521)])
     for previous, modified in [
+        ('"FileTicks":"30003"','"FileTicks":"40000"'),
         ('"Label":".cs"','"Label":".dll"'), ('"Label":"src"','"Label":"other"'),
         ('"FileScans":1','"FileScans":0'), ('"MaxScanTicks":"70001"','"MaxScanTicks":"700010"'),
         ('"MedianTicks":"50002"','"MedianTicks":"50001"'),

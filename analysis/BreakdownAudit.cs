@@ -115,7 +115,7 @@ namespace DefenderEvidence
             return file.StartsWith(folder,StringComparison.OrdinalIgnoreCase) &&
                 (folder.Length==file.Length || file[folder.Length]=='\\');
         }
-        static string NextFolder(string previous,string raw)
+        static string NextFolder(string previous,string raw,ref long expanded)
         {
             string segment=PathText(raw);
             if (segment.Length==0) return previous;
@@ -125,6 +125,10 @@ namespace DefenderEvidence
             Check(!raw.StartsWith("\\",StringComparison.Ordinal) && !raw.StartsWith("/",StringComparison.Ordinal)
                 && !(segment.Length>1 && segment[1]==':'));
             Check(previous.Length+1+segment.Length<=32767);
+            // A long prefix can be shared by thousands of small child records.
+            // Account for expanded text before allocating any joined names.
+            expanded+=previous.Length+1+segment.Length;
+            Check(expanded<=16777216L);
             return previous+"\\"+segment;
         }
         static void CheckFile(Owner owner,string file)
@@ -146,7 +150,7 @@ namespace DefenderEvidence
             readonly long[] counts=new long[4];
             readonly decimal[] totals=new decimal[4];
             long skipped;
-            internal void Add(BreakdownOverview o,BreakdownScan s,long value)
+            internal void Add(BreakdownOverview o,BreakdownScan s,long value,long maximum)
             {
                 if (o==null) return;
                 if (s.State=="Skipped" && o.SkipScanCount.HasValue) Check(++skipped<=o.SkipScanCount.Value);
@@ -162,7 +166,10 @@ namespace DefenderEvidence
                     default:return;
                 }
                 if (count.HasValue) Check(++counts[i]<=count.Value);
-                if (total!=null) Check((totals[i]+=value)<=TickValue(total));
+                if (total==null) return;
+                totals[i]+=value;
+                decimal remaining=TickValue(total)-totals[i];
+                Check(remaining>=0 && (!count.HasValue || remaining<=(count.Value-counts[i])*(decimal)maximum));
             }
         }
 
@@ -245,6 +252,7 @@ namespace DefenderEvidence
             // The provider filters rankings by their total duration. It does
             // not remove short operations from a qualifying group's statistics.
             long threshold=10000L*(Scope.MinDurationMs??0);
+            long expanded=0;
             var owners=new Owner[Groups.Length+1];
             owners[0]=new Owner {allowed=Coverage(Scope.Sections)};
             int last=0;
@@ -280,10 +288,11 @@ namespace DefenderEvidence
                 Check(high+(g.Count-1)*(decimal)low<=total && total<=low+(g.Count-1)*(decimal)high);
                 int? limit=g.ParentId==0 || pathRoot?Scope.TopN:Scope.Nested;
                 parent.Part(kind).Add(g.Position,limit,g.Count,total,low,high,g.Label,parent.row);
+                if (parent.row!=null && parent.row.Count==g.Count) Check(parent.row.MedianTicks==g.MedianTicks);
                 if (kind==0) CheckFile(parent,g.Label);
                 owners[id]=new Owner {
                     row=g,depth=parent.depth+1,folders=folders,pathRoot=pathRoot,allowed=children,
-                    folder=kind==3?NextFolder(parent.folder,g.Label):parent.folder,
+                    folder=kind==3?NextFolder(parent.folder,g.Label,ref expanded):parent.folder,
                     extension=kind==2?g.Label:parent.extension};
             }
 
@@ -302,7 +311,7 @@ namespace DefenderEvidence
                 long first=TimeValue(s.StartFileTime),final=TimeValue(s.EndFileTime),ticks=TickValue(s.Ticks);
                 Check(first>=start && final<=end && final-first==ticks && ticks<=maximum && ticks>=threshold);
                 parent.Part(4).Add(s.Position,s.GroupId==0?Scope.TopN:Scope.ScansPerGroup,1,ticks,ticks,ticks,null,parent.row);
-                families.Add(Overview,s,ticks);
+                families.Add(Overview,s,ticks,maximum);
                 if (parent.row!=null)
                 {
                     CheckFile(parent,s.Path);

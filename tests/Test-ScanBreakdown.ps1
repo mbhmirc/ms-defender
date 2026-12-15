@@ -138,6 +138,14 @@ $fullLeaf='{"TopPaths":[{"Path":"c:","Count":1,"TotalDuration":3,"MaxDuration":3
 $allowed=Import-MsDefenderScanBreakdown -Path $cut -OutputPath $dir
 Confirm-Drill ([IO.File]::Exists($allowed.JsonReport)) 'full file name stored as final folder label'
 Reject-Raw $fullLeaf.Replace('"Path":"c:"','"Path":"d:"') 'detached full path in folder'
+Reject-Raw $raw.Replace('"FileScansDuration":30003','"FileScansDuration":40000') 'single known family sample exhausts declared count'
+Reject-Raw $raw.Replace('"SkipScanCount":1','"SkipScanCount":0') 'summary skipped count'
+Reject-Raw '{"Overview":{"RealTimeScans":2,"RealTimeScansDuration":10,"MaxScanDuration":6},"TopScans":[{"ScanType":"RealTimeScan","Duration":3,"StartTime":1,"EndTime":4}]}' 'unseen family work would exceed the maximum'
+$whole='{"TopFiles":[{"Path":"sample","Count":5,"TotalDuration":15,"AverageDuration":3,"MinDuration":1,"MaxDuration":5,"MedianDuration":3,"Processes":[{"ProcessPath":"app","Count":5,"TotalDuration":15,"AverageDuration":3,"MinDuration":1,"MaxDuration":5,"MedianDuration":2}]}]}'
+Reject-Raw $whole 'same population with incompatible medians'
+$many=@(foreach($i in 1..520){'{"Path":"'+$i+'","Count":1,"TotalDuration":0,"AverageDuration":0,"MinDuration":0,"MaxDuration":0,"MedianDuration":0}'})
+$wide='{"TopPaths":[{"Path":"'+('x'*32740)+'","Count":520,"TotalDuration":0,"AverageDuration":0,"MinDuration":0,"MaxDuration":0,"MedianDuration":0,"Folder":['+($many -join ',')+']}]}'
+Reject-Raw $wide 'expanded folder labels exceed the total text limit'
 Reject-Raw '{}' 'no analysis'
 Reject-Raw ($raw+' {}') 'trailing data'
 Reject-Drill {Import-MsDefenderScanBreakdown -Path $source -TopN 2 -OutputPath $dir} 'ETL only'
@@ -207,6 +215,7 @@ function Refuse-Drill([string]$Body,[string]$Case) {
 }
 Refuse-Drill $text.Replace('"Label":".cs"','"Label":".dll"') 'false extension membership'
 Refuse-Drill $text.Replace('"Label":"src"','"Label":"other"') 'false folder membership'
+Refuse-Drill $text.Replace('"FileTicks":"30003"','"FileTicks":"40000"') 'extra family time'
 Refuse-Drill $text.Replace('"FileScans":1','"FileScans":0') 'invalid family count'
 Refuse-Drill $text.Replace('"MaxScanTicks":"70001"','"MaxScanTicks":"700010"') 'impossible overview maximum'
 Refuse-Drill $text.Replace('"MedianTicks":"50002"','"MedianTicks":"50001"') 'inconsistent median'
