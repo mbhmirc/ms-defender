@@ -33,6 +33,23 @@ $headers=Join-Path $dir 'headers.json'
 [IO.File]::WriteAllText($headers,(ConvertTo-Json -InputObject $sampleIndex -Depth 10))
 $null=Export-MsDefenderDashboard -ReportPath $headers -OutputPath (Join-Path $dir 'headers.html')
 Copy-Item -LiteralPath (Join-Path $dir 'headers.html') -Destination (Join-Path $OutputRoot 'event-headers.html') -Force
+Copy-Item -LiteralPath $headers -Destination (Join-Path $OutputRoot 'event-headers.json') -Force
+$original=[IO.File]::ReadAllText($headers)
+$channel='Microsoft-Windows-Windows Defender/Operational'
+$token='"'+$channel+'"'
+foreach ($item in '"PrivateChannel"','["Microsoft-Windows-Windows Defender/Operational"]','false','"Microsoft-Windows-Windows Defender/Operational\n"') {
+    $changed=Join-Path $dir 'changed.json'
+    [IO.File]::WriteAllText($changed,$original.Replace($token,$item))
+    $stopped=$false
+    try { Export-MsDefenderWorkbook -ReportPath $changed -OutputPath (Join-Path $dir 'unexpected.xlsx')|Out-Null }
+    catch { $stopped=$_.Exception.Message -like '*event channel*' }
+    Check $stopped 'reject unrecognized archived channels before export'
+}
+$legacy=ConvertFrom-Json -InputObject $original
+foreach ($entry in $legacy.SupportBundle.Events) { $entry.PSObject.Properties.Remove('Channel') }
+[IO.File]::WriteAllText($changed,(ConvertTo-Json -InputObject $legacy -Depth 10))
+$oldBook=Export-MsDefenderWorkbook -ReportPath $changed -OutputPath (Join-Path $dir 'legacy.xlsx')
+Check $oldBook.Exists 'older headers without channels remain readable'
 function New-TestArchive($Members) {
     $path=Join-Path $dir ([guid]::NewGuid().ToString('N')+'.zip')
     $zip=[IO.Compression.ZipArchive]::new([IO.File]::Create($path),[IO.Compression.ZipArchiveMode]::Create)

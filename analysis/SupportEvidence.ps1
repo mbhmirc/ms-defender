@@ -6,7 +6,9 @@ function ConvertTo-DefenderEventHeader($Event,[string]$Log) {
     $source=$Event.LogName
     [pscustomobject]@{
         Log=$Log
-        Channel=if ($source -in 'Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC') { $source } else { $null }
+        Channel=if ([string]::Equals($source,'Microsoft-Windows-Windows Defender/Operational',[StringComparison]::OrdinalIgnoreCase)) { 'Microsoft-Windows-Windows Defender/Operational' }
+            elseif ([string]::Equals($source,'Microsoft-Windows-Windows Defender/WHC',[StringComparison]::OrdinalIgnoreCase)) { 'Microsoft-Windows-Windows Defender/WHC' }
+            else { $null }
         Provider=$Event.ProviderName;Id=$Event.Id
         Timestamp=if ($Event.TimeCreated) { $Event.TimeCreated.ToUniversalTime().ToString('u') } else { $null }
         Level=$Event.Level;Record=$Event.RecordId

@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','LoadEvidence','LoadReplay','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','LoadEvidence','LoadReplay','SupportBundle','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -56,6 +56,22 @@ function ConvertFrom-DefenderReportJson {
     if (-not $fields['ReportMetadata'] -or -not $report.ReportMetadata -or $fields['HandoffVersion'] -or
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
+    }
+    if ($fields['SupportBundle']) {
+        $bundle=$report.SupportBundle
+        if (Test-VersionAlias $bundle @('Events')) {throw 'Invalid saved event channel casing.'}
+        if ($bundle -and $bundle.PSObject.Properties['Events'] -and $null -ne $bundle.Events) {
+            if ($bundle.Events -isnot [array]) { throw 'Invalid saved event channel list.' }
+            foreach ($header in $bundle.Events) {
+                if ($null -eq $header) { throw 'Invalid saved event channel record.' }
+                $channel=$header.PSObject.Properties['Channel']
+                if ($null -eq $channel) { continue } # Older reports have no channel.
+                if ($channel.Name -cne 'Channel' -or ($null -ne $channel.Value -and
+                    ($channel.Value -isnot [string] -or $channel.Value -cnotmatch '\AMicrosoft-Windows-Windows Defender/(Operational|WHC)\z'))) {
+                    throw 'Invalid saved event channel.'
+                }
+            }
+        }
     }
     if ($fields['LoadReplay']) {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')

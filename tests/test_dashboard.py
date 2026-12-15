@@ -1809,6 +1809,14 @@ def insights(page, root):
     channels.select_option("Microsoft-Windows-Windows Defender/Operational")
     expect(headers.locator("tbody tr")).to_have_count(1)
     expect(headers).to_contain_text("/Operational")
+    saved_headers=(root / "event-headers.json").read_text(encoding="utf-8-sig")
+    for value in ("PrivateChannel",["Microsoft-Windows-Windows Defender/Operational"],False,
+                  "Microsoft-Windows-Windows Defender/Operational\n"):
+        invalid=json.loads(saved_headers)
+        invalid["SupportBundle"]["Events"][0]["Channel"]=value
+        page.locator("#files").set_input_files({"name":"channels.json","mimeType":"application/json","buffer":json.dumps(invalid).encode()})
+        expect(page.locator("#message")).to_contain_text("event channel")
+        expect(page.locator("#run option")).to_have_count(0)
     if (root / "skipped-events.html").is_file():
         page.goto((root / "skipped-events.html").as_uri())
         page.locator("nav").get_by_text("Event review", exact=True).click()
