@@ -91,9 +91,10 @@
         if(windows[mid].last<=a)l=mid+1;else h=mid;
       }
       const valid=qualifiedTrialPath(scan.Path);
+      const expanded=['Path','ProcessPath','ScanType','Reason','SkipReason'].reduce((n,k)=>n+(scan[k]?.length??0),0);
       for(;l<windows.length&&windows[l].first<z;l++){
         const win=windows[l],x=win.spec;
-        compared+=(scan.Path?.length??0)+(scan.ProcessPath?.length??0);
+        compared+=expanded+x.Label.length;
         check(++intersections<=100000&&compared<=67108864);
         if(!win.trusted)continue;
         win.all++;
@@ -154,7 +155,7 @@
         kpi('Timed operations',fmt(count('Count')),fmt(count('Warmups'))+' warm-ups excluded','developer'),
         kpi('Within recording',fmt(count('Covered')),'Complete time windows','clock'),
         kpi('Measured overlap',timing(count('MeasuredBusyTicks')),count('MeasuredWindows')+' linked windows','timing','purple'),
-        kpi('Skipped requests',fmt(count('SkippedWindows')),'Windows with at least one','activity')));
+        kpi('With skipped requests',fmt(count('SkippedWindows')),'Fully covered windows','activity')));
       const note=src.CountCheck+' · '+fmt(src.Listed)+' ranked requests · '+src.KnownFamilies+' reported categories.';
       const unsure=src.CountCheck!=='Reported counts match'||data.Queries[0].DuplicateStartWarnings>0;
       main.append(notice(note+(unsure?' Counts or warnings limit coverage. Treat related timings as lower bounds.':
@@ -218,7 +219,8 @@
         numCol('Trial','Ordinal'),col('Series',name),col('Scan','ScanId',v=>button('Scan '+v,()=>scanDetail(requests[v-1]),'link'),true),
         col('State',state,v=>tag(v,v==='Measured'?'info':'warn')),ticks('Overlap','OverlapTicks'),col('File','Target',yes),
         col('Caller','Caller',yes),col('Folder','Folder',yes),col('Type',r=>requests[r.ScanId-1].ScanType),
-        col('Reason',r=>requests[r.ScanId-1].SkipReason),col('Path',r=>requests[r.ScanId-1].Path,null,false,'path'),
+        col('Reason',r=>requests[r.ScanId-1].Reason),col('Skip reason',r=>requests[r.ScanId-1].SkipReason),
+        col('Path',r=>requests[r.ScanId-1].Path,null,false,'path'),
         col('Process',r=>requests[r.ScanId-1].ProcessPath,null,false,'path')
       ],{filters:[['Request state',state],['Series name',name]],sub:'File and caller use the exact target path. Folder matches strict descendants of the selected workload directory. Filters change the table and CSV only.'}));
     }

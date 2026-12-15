@@ -1387,6 +1387,11 @@ def insights(page, root):
     expect(links_table).to_contain_text("Unknown")
     expect(links_table).to_contain_text("Skipped")
     expect(links_table).to_contain_text("Measured")
+    with page.expect_download() as grab:
+        links_table.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+    with grab.value.path().open(newline="", encoding="utf-8-sig") as file_trial:
+        first_hit = next(csv.DictReader(file_trial))
+        assert first_hit["Reason"] == "OnAccess" and first_hit["Skip reason"] == "Not skipped"
     links_table.get_by_role("button", name="Scan 1", exact=True).click()
     expect(page.locator("dialog")).to_contain_text("133820500000070001")
     page.keyboard.press("Escape")

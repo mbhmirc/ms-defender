@@ -359,6 +359,11 @@ namespace DefenderEvidence
                 long first=TimeValue(scan.StartFileTime),stop=TimeValue(scan.EndFileTime);
                 if (stop==first) continue;
                 bool qualified=TrialPath(scan.Path);
+                // Account for every variable-length string in the flat
+                // match export. One request may span thousands of trials.
+                int text=0;
+                foreach(string value in new[]{scan.Path,scan.ProcessPath,scan.ScanType,scan.Reason,scan.SkipReason})
+                    if (value!=null) text+=value.Length;
                 int a=0,z=spans.Length;
                 while (a<z)
                 {
@@ -368,7 +373,7 @@ namespace DefenderEvidence
                 for (;a<spans.Length && spans[a].Start<stop;a++)
                 {
                     Check(++intersections<=100000);
-                    compared+=(scan.Path==null?0:scan.Path.Length)+(scan.ProcessPath==null?0:scan.ProcessPath.Length);
+                    compared+=text+spans[a].source.Label.Length;
                     Check(compared<=67108864L);
                     spans[a].Observe(scan,first,stop,qualified,links);
                 }

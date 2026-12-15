@@ -45,7 +45,7 @@ $body=ConvertTo-Json -InputObject $ledger -Compress -Depth 6
 [IO.File]::WriteAllText($trial,$body,[Text.UTF8Encoding]::new($true,$true))
 function New-Scan($First,$Time,$Name,$Process,$Reason) {
     [ordered]@{StartTime=$epoch+$First;EndTime=$epoch+$First+$Time;Duration=$Time;ScanType='RealTimeScan'
-        Path=$Name;ProcessPath=$Process;SkipReason=$Reason}
+        Path=$Name;ProcessPath=$Process;SkipReason=$Reason;Reason='OnAccess'}
 }
 $scans=@(
     New-Scan 70000 120000 $exe 'C:\bin\start.exe' 'Not skipped'
@@ -208,4 +208,37 @@ try {
         Confirm-Trial ($names.Contains('name="'+$name+'"')) "sheet $name"
     }
 } finally { $archive.Dispose() }
+# A small pair of requests can otherwise multiply a long field across the
+# full CSV. Test the bound before writing any trial dashboard.
+& $module {Initialize-DefenderJsonReader}
+$scope=[DefenderEvidence.BreakdownScope]::new()
+$scope.Format='TrialRaw'
+$scope.FileName='input.json'
+$scope.Sha256='A'*64
+$steps=@(for ($i=0;$i -lt 1100;$i++) {New-Trial ($i+1) 1 ($i+1) $false ($i*100) (($i+1)*100) 100})
+$longLog=[ordered]@{SchemaVersion=1;ComputerName='EXAMPLE';Frequency=10000000;Series=@($series[0]);Trials=$steps}
+$longText=$longLog|ConvertTo-Json -Compress -Depth 6
+$base=[ordered]@{
+    Overview=[ordered]@{StartTime=$epoch;EndTime=$epoch+110000;RealTimeScans=2;RealTimeScansDuration=220000}
+    TopScans=@(
+        New-Scan 0 110000 $exe 'C:\host.exe' 'Unrecognised'
+        New-Scan 0 110000 $exe 'C:\companion.exe' 'Unrecognised'
+    )
+}
+$shortText=$base|ConvertTo-Json -Compress -Depth 6
+$scope.Bytes=$shortText.Length
+$many=[DefenderEvidence.ScanBreakdown]::ImportTrials($scope,$shortText,$longText,'ledger.json',$longText.Length,('A'*64))
+Confirm-Trial ($many.TrialLink.Links.Length -eq 2200) 'many short edges'
+foreach($key in 'SkipReason','Reason') {
+    foreach ($s in $base.TopScans) {$s[$key]='x'*32000}
+    $wide=$base|ConvertTo-Json -Compress -Depth 6
+    $scope.Bytes=$wide.Length
+    $accepted=$false
+    try {
+        $null=[DefenderEvidence.ScanBreakdown]::ImportTrials($scope,$wide,$longText,'ledger.json',$longText.Length,('A'*64))
+        $accepted=$true
+    } catch { }
+    Confirm-Trial (-not $accepted) "bounded expanded $key"
+    foreach ($s in $base.TopScans) {$s[$key]='Unrecognised'}
+}
 Write-Host "[PASS] $checks trial timing checks."
