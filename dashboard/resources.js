@@ -47,6 +47,20 @@
     ],{sort:2,sub:'Means use only readings where a group and its counter were present. Process groups are based on names.'}));
   }
 
+  function cpuGateNote(pressure) {
+    const ge='\u2265',dot=' \u00b7 ',cores=v=>fmt(v,3)+(v===1?' core':' cores');
+    const coverage=pressure.CoverageMet===false&&pressure.CoveragePct===70?'just under 70%':percent(pressure.CoveragePct);
+    const mean=number(pressure.MeanThreshold)??15,peak=number(pressure.PeakThreshold)??30;
+    const count=number(pressure.Cores),meanCores=number(pressure.MeanThresholdCores),peakCores=number(pressure.PeakThresholdCores);
+    let note='CPU evidence'+dot+text(pressure.Status)+dot+coverage+' sample coverage. Review requires 3 readings, 70% coverage and ';
+    if(count==null||count<1||meanCores==null||peakCores==null) return note+'mean '+ge+mean+'% or peak '+ge+peak+'%.';
+    note+='a Defender mean of '+ge+mean+'% or '+ge+cores(meanCores)+', or a peak of '+ge+peak+'% or '+ge+cores(peakCores)+
+      ' on '+fmt(count)+' logical processors. The core rule keeps a few busy cores on a large host from being hidden by the machine-wide percentage.';
+    const used=[['mean',number(pressure.DefenderCpuMeanCores)],['peak',number(pressure.DefenderCpuPeakCores)]].filter(x=>x[1]!=null);
+    if(used.length) note+=' Measured '+used.map(x=>x[0]+' '+cores(x[1])).join(', ')+'.';
+    return note;
+  }
+
   function resources(r,opts={}) {
     if((r.StationTiming||r.ReportMetadata.Kind==='WorkstationHistory')&&!validStationTiming(r)){
       main.append(notice('Invalid workstation history. Check sample order and counter intervals.','bad'));
@@ -94,8 +108,7 @@
       body(hint('Host CPU uses time outside the idle process. Processes are matched by name, ID and start time. A gap means that a pair was missing or unusable. Private memory excludes shared pages. CPU outside the observed processes stays unassigned.'))));
     if(mac)main.append(panel(head('macOS counter sources','Host CPU and physical memory come from the final top frame.'),
       body(hint('Defender CPU uses accumulated process time over the measured interval. Working set is the sum of resident sizes, which can include shared pages. Process gaps include other applications. A blank reading means the counter could not be verified.'))));
-    if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+
-      (pressure.CoverageMet===false&&pressure.CoveragePct===70?'just under 70%':percent(pressure.CoveragePct))+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
+    if(pressure) main.append(notice(cpuGateNote(pressure),'info'));
     resourceEvidence(r,stamp,all.length);
     const scans=arr(r.TopScanContexts).filter(p=>measuredContext(p)&&number(p.StartUnixMs)!=null);
     const holder=el('div','chart-zone'),legend=el('div','run-times'),cursor=el('input','scrub'),value=el('div','readings');

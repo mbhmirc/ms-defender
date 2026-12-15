@@ -284,8 +284,13 @@ function Get-DefenderGateMessages {
         & $add 'Info' $line
     }
     if ($held.Count) {
-        if ($status -eq 'Unknown') {
+        # Scope and measurement checks run first, so count only the items held for the CPU gate.
+        $cpuHeld = @($held | Where-Object { [string](Get-Prop $_ Reason) -eq "Defender CPU evidence is $status." }).Count
+        if ($status -eq 'Unknown' -and $cpuHeld -eq $held.Count) {
             & $add 'Warn' "$($held.Count) candidate(s) were withheld for lack of CPU evidence. This is not a finding that no change is warranted."
+        }
+        elseif ($status -eq 'Unknown' -and $cpuHeld -gt 0) {
+            & $add 'Warn' "$($held.Count) candidate(s) were held back from review; $cpuHeld for lack of CPU evidence. This is not a finding that no change is warranted."
         }
         else { & $add 'Warn' "$($held.Count) candidate(s) were held back from review:" }
         foreach ($item in ($held | Select-Object -First $Limit)) {
