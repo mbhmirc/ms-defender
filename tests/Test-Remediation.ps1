@@ -288,4 +288,23 @@ $tooMany.Remediation.Actions[0].Findings=2
 $tooMany.Remediation.Actions[0].Priorities=2
 $tooMany.Remediation.Actions[0].ExploitReported=2
 Refuse-Report (ConvertTo-Json -InputObject $tooMany -Depth 20 -Compress) 'signal count exceeds missing findings'
+$double=Save-Period 'double.json' ('['+$valid+','+$valid.Replace('"x"','"y"')+']')
+$pair=Import-MsDefenderRemediation @q -Path $double -DetailLimit 1
+$partial=[IO.File]::ReadAllText($pair.JsonReport)
+$changed=$partial|ConvertFrom-Json
+$changed.Remediation.Actions[0].Known=1
+Refuse-Report (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) 'group signal contradicts total'
+$changed=$partial|ConvertFrom-Json
+$changed.Remediation.Actions[0].Critical=1
+$changed.Remediation.Actions[0].Priorities=1
+Refuse-Report (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) 'group undercounts total'
+$reopened=Export-MsDefenderWorkbook -ReportPath $pair.JsonReport -OutputPath (Join-Path $dir 'shared-action.xlsx')
+Check-Period ($reopened.Length -gt 0) 'shared limited action accepted'
+Copy-Item -LiteralPath $pair.JsonReport -Destination (Join-Path $OutputRoot 'remediation-shared.json') -Force
+$inline=Save-Period 'embedded.json' $valid.Replace('"x"','"x","NvdKevDate":"2024-01-15"')
+$inlineResult=Import-MsDefenderRemediation @q -Path $inline
+$reopened=Export-MsDefenderWorkbook -ReportPath $inlineResult.JsonReport -OutputPath (Join-Path $dir 'embedded.xlsx')
+$native=([IO.File]::ReadAllText($inlineResult.JsonReport)|ConvertFrom-Json).Remediation
+Check-Period ($reopened.Length -gt 0 -and $native.Summary.Known -eq 1 -and -not $native.Reference.KevSupplied) 'assessment supplies its own KEV date'
+Copy-Item -LiteralPath $inlineResult.HtmlReport -Destination (Join-Path $OutputRoot 'remediation-embedded.html') -Force
 Write-Host "[PASS] $checks remediation history and device coverage checks."

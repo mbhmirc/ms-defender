@@ -164,10 +164,19 @@
       const active=r.Findings.filter(f=>f.AtComparison);
       relation(active.length,Math.min(s.Comparison,r.Findings.length),false);
       relation(n(r.Findings,f=>f.Conflict||f.Support==='Conflict'),s.Conflicts,s.Omitted);
-      function checkScope(rows,totals,partial) {
-        for(const [field,predicate] of [['High',f=>f.Severity==='High'],['Critical',f=>f.Severity==='Critical'],
-          ['Known',f=>f.Known===true],['ExploitReported',f=>f.ExploitReported===true],['Carried',f=>f.DaysSinceSeen>0],
-          ['Ended',f=>f.Support==='Ended'],['Priorities',f=>f.Priority]]) relation(n(rows,predicate),totals[field],partial);
+      const signals=[['High',f=>f.Severity==='High'],['Critical',f=>f.Severity==='Critical'],
+        ['Known',f=>f.Known===true],['ExploitReported',f=>f.ExploitReported===true],['Carried',f=>f.DaysSinceSeen>0],
+        ['Ended',f=>f.Support==='Ended'],['Priorities',f=>f.Priority]];
+      function checkScope(rows,totals,partial,groups=[]) {
+        const left={};
+        for(const [field,predicate] of signals) {
+          const covered=groups.reduce((sum,g)=>sum+g[field],n(rows,predicate));
+          relation(covered,totals[field],partial);
+          left[field]=totals[field]-covered;
+        }
+        const severity=left.High+left.Critical;
+        test(Math.max(severity,left.Known,left.Ended,left.ExploitReported)<=left.Priorities&&
+          left.Priorities<=severity+left.Known+left.Ended+left.ExploitReported);
       }
       checkScope(active,s,s.Comparison-active.length);
       relation(n(active,f=>f.Last>r.AsOf),s.Spanning,s.Comparison-active.length);
@@ -175,6 +184,8 @@
       const outside=active.filter(f=>f.Action>r.Actions.length);
       const repeated=outside.length-new Set(outside.map(f=>f.Action)).size;
       test(members+repeated+n(active,f=>f.Conflict)<=s.Comparison&&(s.OmittedActions||members+s.Conflicts>=s.Comparison));
+      const other=active.filter(f=>!f.Action||f.Action>r.Actions.length);
+      checkScope(other,s,s.Comparison-(members-s.OmittedActions)-other.length,r.Actions);
       for(const g of actions.values()){
         const a=g.record,partial=a.Findings-g.rows.length;
         test(a.Findings-g.rows.length<=s.Comparison-active.length);

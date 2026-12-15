@@ -200,6 +200,7 @@ namespace DefenderEvidence
             int date=Day(reference.Text("EpssDate"));
             RequireReview(header.Text("Scores")==(!scores?"Not supplied":date==0?"Undated scores withheld":
                 date>today?"Later scores withheld":"Dated reference"));
+            // A dated assessment can carry NvdKevDate without a separate catalogue.
             catalog=kevFile;
             return lengths;
         }
@@ -267,16 +268,33 @@ namespace DefenderEvidence
             }
         }
 
+        // Every still unseen row contributes at most one severity and can
+        // count as a priority only when at least one of its signals is set.
+        static void CheckRemainder(int rows,int priority,int critical,int high,int known,int reported,int ended,int carried)
+        {
+            RequireReview(priority>=0 && priority<=rows && critical>=0 && high>=0 &&
+                critical+high<=priority && known>=0 && known<=priority && reported>=0 && reported<=priority &&
+                ended>=0 && ended<=priority && carried>=0 && carried<=rows &&
+                priority<=critical+high+known+reported+ended);
+        }
+
+        static void CheckSignals(ReviewAction covered,ReviewSummary s)
+        {
+            CheckRemainder(s.Comparison-covered.Findings,s.Priorities-covered.Priorities,
+                s.Critical-covered.Critical,s.High-covered.High,s.Known-covered.Known,
+                s.ExploitReported-covered.ExploitReported,s.Ended-covered.Ended,s.Carried-covered.Carried);
+        }
+
         static void CheckAction(ReviewAction observed,ReviewAction group,int fewer)
         {
             int missing=group.Findings-observed.Findings;
             RequireReview(missing>=0 && missing<=fewer &&
                 Match(observed.Assets.Count,group.Devices,missing) && Match(observed.Issues.Count,group.Cves,missing) &&
-                Match(observed.Known,group.Known,missing) && Match(observed.ExploitReported,group.ExploitReported,missing) &&
-                Match(observed.High,group.High,missing) && Match(observed.Critical,group.Critical,missing) &&
-                Match(observed.Priorities,group.Priorities,missing) && Match(observed.Carried,group.Carried,missing) &&
-                Match(observed.Ended,group.Ended,missing) && (missing==0?observed.MaxEpss==group.MaxEpss:
+                (missing==0?observed.MaxEpss==group.MaxEpss:
                 (!observed.MaxEpss.HasValue || group.MaxEpss>=observed.MaxEpss)));
+            CheckRemainder(missing,group.Priorities-observed.Priorities,group.Critical-observed.Critical,
+                group.High-observed.High,group.Known-observed.Known,group.ExploitReported-observed.ExploitReported,
+                group.Ended-observed.Ended,group.Carried-observed.Carried);
         }
 
         static void ObserveAction(ReviewAction group,ReviewFinding f,int device)
@@ -336,6 +354,7 @@ namespace DefenderEvidence
                     a.Devices>0 && a.Devices<=a.Findings && a.Cves>0 && a.Cves<=a.Findings &&
                     a.Priorities<=a.Findings && a.Critical+a.High<=a.Priorities && a.Known<=a.Priorities &&
                     a.ExploitReported<=a.Priorities && a.Ended<=a.Priorities && a.Carried<=a.Findings);
+            var covered=new ReviewAction();
             var expected=new ReviewSummary();
             ReviewChoice previous=null;
             foreach (var f in r.Findings)
@@ -362,6 +381,7 @@ namespace DefenderEvidence
                     if (f.Severity=="Critical") expected.Critical++;
                     if (f.Severity=="High") expected.High++;
                     if (f.Action>0 && f.Action<=linked.Length) ObserveAction(linked[f.Action-1],f,asset);
+                    else ObserveAction(covered,f,asset);
                 }
                 if (f.State=="Continuing") expected.Continuing++;
                 if (f.State=="Later activity") expected.LaterActivity++;
@@ -392,7 +412,22 @@ namespace DefenderEvidence
             // additional visible link to the same group raises that minimum.
             RequireReview(members+missingGroups+activeConflicts<=s.Comparison &&
                 (s.OmittedActions>0 || members+s.Conflicts>=s.Comparison));
-            for (int i=0;i<linked.Length;i++) CheckAction(linked[i],r.Actions[i],fewer);
+            // Add whole retained groups to the visible findings outside
+            // those groups. A hidden member must not be counted twice.
+            for (int i=0;i<linked.Length;i++)
+            {
+                var a=r.Actions[i];
+                CheckAction(linked[i],a,fewer);
+                covered.Findings+=a.Findings;
+                covered.Priorities+=a.Priorities;
+                covered.Critical+=a.Critical;
+                covered.High+=a.High;
+                covered.Known+=a.Known;
+                covered.ExploitReported+=a.ExploitReported;
+                covered.Ended+=a.Ended;
+                covered.Carried+=a.Carried;
+            }
+            CheckSignals(covered,s);
             foreach (var entry in devices)
             {
                 int[] v;
