@@ -222,6 +222,7 @@ function Write-DefenderWorkbookData {
         SettingOrigins=@('SettingIndex','Record','Origin','OriginMatch','Impact','ImpactState','ImpactIndex','MdmFlip','PoliciesState','PolicyCount','Compared','Different','TraceState','TraceCount')
         PolicyValues=@('SettingIndex','Position','Origin','Kind','Value','Comparison','ProcessField')
         SettingTrace=@('SettingIndex','Position','Token')
+        ExclusionSources=@('EntryIndex','Type','Kind','SourceFile','SourceHash','Line','Store','SettingIndex','ItemIndex','PolicyIndex','ChangeIndex')
         ExclusionOrigins=@('Type','Value','Effective','Assessment','ListConfiguredBy','EntryConfiguredBy','RegistryStores','HistoricalEvidence','Locations')
         ChangeHistory=@('Timestamp','Setting','Field','Source','File')
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
@@ -431,6 +432,7 @@ function Write-DefenderWorkbookData {
         PolicyValues='CABIntelligence.SettingOrigins.Policies'
         SettingTrace='CABIntelligence.SettingOrigins.Trace'
         ExclusionOrigins='CABIntelligence.ExclusionEvidence'
+        ExclusionSources='CABIntelligence.ExclusionTrail.Rows'
         ChangeHistory='CABIntelligence.ChangeHistory'
         AnalyzerFiles='SupportBundle.Files'
         AnalyzerOptions='SupportBundle.Options'

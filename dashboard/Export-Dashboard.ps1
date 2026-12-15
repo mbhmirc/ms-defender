@@ -267,6 +267,19 @@ function ConvertFrom-DefenderReportJson {
             [DefenderEvidence.SettingOrigins]::ValidateReport($originCab.SettingOrigins,$report)
         } catch { throw "Invalid setting origins. $($_.Exception.Message)" }
     }
+    if ($originCab -and $originCab.PSObject.Properties['ExclusionTrail']) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        Initialize-DefenderDiagnosticLog
+        try {
+            if (!$originCab.PSObject.Properties['SettingOrigins']) {
+                . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+                Initialize-DefenderJsonReader
+                [DefenderEvidence.BenchmarkJson]::CheckSettingNumbers($Text,$true)
+            }
+            if ($originCab.PSObject.Properties['ExclusionTrail'].Name -cne 'ExclusionTrail') {throw 'Unexpected field name.'}
+            [DefenderEvidence.ExclusionTrail]::ValidateReport($originCab.ExclusionTrail,$report)
+        } catch { throw "Invalid exclusion trail. $($_.Exception.Message)" }
+    }
     $registry=Get-Prop (Get-Prop $report SupportBundle) Registry
     if ($null -ne $registry) {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
@@ -649,7 +662,7 @@ function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
 # assembled modules or interpret output from one component as another marker.
 function Join-DefenderDashboardScript([string]$Template) {
     $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','exclusions','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $null=$expected.Add($part.ToUpperInvariant())
     }
     $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')

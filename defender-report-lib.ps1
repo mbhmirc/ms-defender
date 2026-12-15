@@ -90,7 +90,9 @@ function Get-DefenderCabExclusions {
     $stores = @{}
     $section = $null
     $store = $null
+    $lineNo = 0
     foreach ($line in ($Content -split '\r?\n')) {
+        $lineNo++
         $entry = $line.Trim()
         if ($entry -match '^(?:\[|HKLM[:\\]|HKEY_LOCAL_MACHINE\\)') {
             $section = $null
@@ -120,7 +122,7 @@ function Get-DefenderCabExclusions {
         if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
         if ($value) {
             [void]$found[$section].Add($value)
-            $records.Add([pscustomobject]@{ Type=$section; Value=$value; Source=$store })
+            $records.Add([pscustomobject]@{ Type=$section; Value=$value; Source=$store; Line=$lineNo })
         }
     }
     [pscustomobject]@{
@@ -1205,6 +1207,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     $cabIntel = [ordered]@{}
     $settingsEvidence = @()
     $effectiveLists = @()
+    $trail=New-ExclusionTrail
 
     $effConfigFile = $cabFiles | Where-Object Name -eq 'MPSupportEffectiveConfig.json' | Select-Object -First 1
     if ($effConfigFile) {
@@ -1216,7 +1219,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             Initialize-DefenderJsonReader
             [DefenderEvidence.BenchmarkJson]::CheckSettingNumbers($configText,$false)
             $config=ConvertFrom-Json -InputObject $configText -ErrorAction Stop
-            $projection = ConvertFrom-SupportSettings $config $effConfigFile.SourceMember $effConfigFile.MemberHash
+            $projection = ConvertFrom-SupportSettings $config $effConfigFile.SourceMember $effConfigFile.MemberHash $trail
             $effConfig = $projection.Values
             $settingsEvidence = $projection.Evidence
             $effectiveLists = $projection.Lists
@@ -1252,7 +1255,10 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
                 DisableScriptScanning         = $disableScriptScanning
             }
         }
-        catch { Write-Warning 'Could not parse effective config JSON.' }
+        catch {
+            $trail=New-ExclusionTrail
+            Write-Warning 'Could not parse effective config JSON.'
+        }
     }
 
     $fileVersionsFile = $cabFiles | Where-Object Name -eq 'FileVersions.txt' | Select-Object -First 1
@@ -1555,14 +1561,17 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
 
                 if ($trimmedLine -match '^PathExclusion:\s*(.+)$') {
                     [void]$pathExclusions.Add($Matches[1].Trim())
+                    Add-ExclusionLocation $trail Paths $Matches[1] 'MPLog mention' $mpLogFile.SourceMember $mpLogFile.MemberHash ($i+1)
                 }
                 elseif ($trimmedLine -match '^ProcessExclusion:\s*(.+)$') {
                     [void]$processExclusions.Add($Matches[1].Trim())
+                    Add-ExclusionLocation $trail Processes $Matches[1] 'MPLog mention' $mpLogFile.SourceMember $mpLogFile.MemberHash ($i+1)
                 }
                 elseif ($trimmedLine -match '^ExtensionExclusion:\s*(.+)$') {
                     $normalizedExtension = Normalize-Extension $Matches[1]
                     if ($normalizedExtension) {
                         [void]$extensionExclusions.Add($normalizedExtension)
+                        Add-ExclusionLocation $trail Extensions $normalizedExtension 'MPLog mention' $mpLogFile.SourceMember $mpLogFile.MemberHash ($i+1)
                     }
                 }
 
@@ -1679,7 +1688,8 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         }
     }
 
-    $origin = Get-SupportPolicyEvidence $cabFiles $settingsEvidence $effectiveLists (Get-Prop $cabIntel MPLogHighlights)
+    $origin = Get-SupportPolicyEvidence $cabFiles $settingsEvidence $effectiveLists (Get-Prop $cabIntel MPLogHighlights) $trail
+    if ($trail.Limited -or $trail.Observations -or $trail.PolicyItems) { $cabIntel['ExclusionTrail']=$trail }
     $cabIntel['ExclusionEvidence']=$origin.Evidence
     $cabIntel['ChangeHistory']=$origin.History
     $cabIntel['PolicySummary']=$origin.Summary

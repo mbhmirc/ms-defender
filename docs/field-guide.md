@@ -300,6 +300,12 @@ If the source exceeds 4,096 setting records, 12,000 policy entries or 24,000 tra
 | The archive contains different effective configuration files | The importer withholds effective settings when the files differ byte for byte.  Inspect the snapshots separately. |
 | An effective list is missing or unreadable | Availability is unknown.  No empty list is inferred. |
 
+Select **Exclusion provenance** in the support bundle or exclusions view. Open an entry to see its observations. **Exclusion sources** can filter by evidence type, entry type, saved policy label and source file. Select a member to check its SHA-256 digest and one-based source positions. CSV includes the full digest. In the workbook, the entry row in `ExclusionSources` refers to the same input's `ExclusionOrigins` list, starting at one after the header.
+
+For a **Policy overlap**, compare the item position inside the indicated `pol` array member with the effective list from that same setting. Positions include skipped items. Matching trims outer spaces, ignores case and normalizes a leading dot for extensions. It does not expand environment variables, wildcards or paths. Repeated items stay separate. Unmatched and unreadable policy items contribute to counts without exposing their values. If any observed scope of a list is incomplete, absence is unknown.
+
+The detailed positions are withheld together when the report exceeds 20,000 observations, 100,000 nested list items or the setting origin limits. Reopening checks links to the report inventory and consistency of the positions. Only comparison with the original archive can verify the recorded contents.
+
 Inspect `DisableLocalAdminMerge`, exclusion visibility, automatic exclusions and tamper protection evidence alongside the list.  Microsoft documents [how local and managed lists merge](https://learn.microsoft.com/en-us/defender-endpoint/configure-local-policy-overrides-microsoft-defender-antivirus).  A CSP name describes a policy field and cannot prove an Intune assignment.  If ownership matters, compare the effective settings with your managed policy assignment and change records.  Localised event text may yield fewer recognised changes.  The operational change table reports a maximum of 1,000 recognised old/new fields.
 
 **Windows event sources**

@@ -584,7 +584,7 @@
         group('Source',descriptions([['Member',x.SourceFile],['SHA-256',x.SourceHash]])))),
       col('Result','checkresult'),col('Guidance','guidance')],{filters:[['Severity',r=>r.severity],['Category',r=>r.category]],sub:'Text supplied by the imported file. Check its source before following guidance.'}));
     showDetectionEvents(s.Detections);
-    if(cab.ExclusionEvidence) showOrigins(cab.ExclusionEvidence);
+    showOrigins(cab);
     function showOption(option) {
       const names=new Set(arr(option.Members));
       const list=files.filter(f=>names.has(f.File));
@@ -632,11 +632,4 @@
     main.append(grid('File inventory',files,[openCol('Member','File',x=>showMember(x,cab)),col('Scenario','Scenario'),numCol('Bytes','Bytes'),col('Parser','Parser'),col('Result','Status'),
       col('SHA-256','Sha256',v=>v?text(v).slice(0,12)+'…':'—')],{filters:[['File family',r=>r.Scenario],['Results',r=>r.Status],['Parsers',r=>r.Parser]],sub:'Select a member for its full digest and findings. Inventory only means the contents were not analysed. CAB parser means the file was supplied to the shared parser.'}));
     if(m.BundleType!=='EVTX'&&Object.keys(cab).length) main.append(panel(head('Defender support data','Inspect settings, scan skips, drivers, updates and health information.',button('Open diagnostics',()=>go('diagnostics'),'link','next'))));
-  }
-  function showOrigins(rows) {
-    if(!arr(rows).length) return;
-    main.append(grid('Exclusion provenance',rows,[col('Type','Type'),openCol('Entry','Value',x=>detail(text(x.Value),descriptions(Object.entries(x))),'path'),
-      col('Source evidence','Sources'),col('Effective list','Effective'),col('Evidence','Assessment'),col('Locations','Locations')],
-      {sub:'A store identifies where an entry was seen. It cannot prove who set it or whether a particular scan was skipped. Select an entry to inspect the evidence.',
-      filters:[['Types',r=>r.Type],['Evidence states',r=>r.Assessment],['Sources',r=>r.Sources]]}));
   }

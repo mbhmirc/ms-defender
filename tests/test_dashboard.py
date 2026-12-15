@@ -3245,6 +3245,72 @@ def insights(page, root):
             records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    page.goto((root / "exclusion-trail.html").as_uri())
+    page.get_by_role("button", name="Support bundle", exact=True).click()
+    trail_grid=page.get_by_role("table",name="Exclusion sources",exact=True)
+    links=page.get_by_role("table",name="Exclusion provenance",exact=True)
+    expect(links.locator("tbody tr")).to_have_count(7)
+    links.get_by_role("button",name=r"D:\Sample",exact=True).click()
+    dialog=page.locator("#detail")
+    expect(dialog).to_contain_text("11 observations")
+    expect(dialog).to_contain_text("Origin_MDM")
+    expect(dialog).to_contain_text("MPRegistry.txt")
+    expect(dialog).to_contain_text("MPOperationalEvents.txt")
+    expect(dialog).not_to_contain_text("private-")
+    page.keyboard.press("Escape")
+    page.get_by_label("Exclusion source kind",exact=True).select_option("Policy overlap")
+    expect(trail_grid.locator("tbody tr")).to_have_count(6)
+    expect(trail_grid).to_contain_text("Origin_Store")
+    expect(trail_grid).not_to_contain_text("private-")
+    trail_grid.get_by_role("button",name=r"D:\Second",exact=True).click()
+    expect(dialog).to_contain_text("Origin_Entry")
+    expect(dialog).to_contain_text("Origin_MDM")
+    expect(dialog).to_contain_text("MPSupportEffectiveConfig.json")
+    page.keyboard.press("Escape")
+    page.get_by_label("Exclusion source kind",exact=True).select_option("5007 old")
+    expect(trail_grid.locator("tbody tr")).to_have_count(2)
+    expect(trail_grid).to_contain_text(r"D:\Gone")
+    expect(page.locator("main")).not_to_contain_text("WrongId")
+    expect(page.locator("main")).not_to_contain_text("WrongProvider")
+    expect(page.locator("main")).not_to_contain_text("WrongText")
+    initial=(root / "exclusion-trail.json").read_text(encoding="utf-8-sig")
+    for section,key,bad in [
+        ("Effective list","ItemIndex",4),("Effective list","Line",1),("Effective list","Type","Extensions"),
+        ("Effective list","SettingIndex",5),("Effective list","EntryIndex",0),
+        ("Policy overlap","PolicyIndex",3),("Policy overlap","PolicyIndex",None),
+        ("Policy overlap","SourceHash","b"*64),("Policy overlap","EntryIndex",7),
+        ("MPLog mention","Store","Policy registry"),("MPLog mention","SourceFile","MPLog-b.log"),
+        ("Registry value","Line",0),("Registry value","Store","Other"),("Registry value","SettingIndex",1),
+        ("5007 old","ChangeIndex",2),("5007 new","ChangeIndex",None),("5007 old","ChangeIndex",0),
+        ("5007 old","SourceFile",None),("5007 old","extra","invalid"),("5007 old","Line",-1),
+        ("root","Limited",True),("root","EntryCount",8),("root","PolicyItems",7),("root","PolicyUnreadable",-1),
+        ("root","PolicyUnmatched",0),("root","Observations",23),("root","extra",None),
+        ("fault","entry",None),("fault","manifest",None),("fault","remove",None),("fault","duplicate",None),
+        ("fault","counter",None),("fault","position",None),("fault","link",None)
+    ]:
+        clone=json.loads(initial)
+        cab=clone["CABIntelligence"]
+        note=cab["ExclusionTrail"]
+        rows=note["Rows"]
+        if section=="root":note[key]=bad
+        elif section=="fault":
+            if key=="entry":cab["ExclusionEvidence"][rows[0]["EntryIndex"]-1]["Effective"]="Unknown"
+            if key=="manifest":
+                next(x for x in cab["Manifest"]["Files"] if x["File"]=="MPRegistry.txt")["Sha256"]="c"*64
+            if key=="remove":
+                rows.pop(0)
+                note["Observations"]-=1
+            if key=="position":rows[1]["ItemIndex"]=rows[0]["ItemIndex"]
+            if key=="link":cab["ChangeHistory"][0]["Field"]="New"
+        else:next(x for x in rows if x["Kind"]==section)[key]=bad
+        payload=json.dumps(clone)
+        if key=="duplicate":payload=payload.replace('"EntryIndex":','"EntryIndex": 3, "EntryIndex":',1)
+        if key=="counter":payload=payload.replace('"EntryCount": 7,','"EntryCount": 7.0,',1)
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":payload.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid exclusion trail")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(root / "exclusion-trail.json")
+    expect(page.locator("#run option")).to_have_count(2)
     page.goto((root / "origins.html").as_uri())
     page.get_by_role("button",name="Setting origins",exact=True).click()
     expect(page.locator("h1")).to_have_text("Setting origins")

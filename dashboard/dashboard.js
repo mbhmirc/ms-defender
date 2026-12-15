@@ -428,6 +428,7 @@
   /*@@SERVICELOGS@@*/
   /*@@REGISTRY@@*/
   /*@@ORIGINS@@*/
+  /*@@EXCLUSIONS@@*/
   /*@@OPERATIONALLOG@@*/
   /*@@JOURNAL@@*/
   /*@@FIREWALLRULES@@*/
@@ -636,7 +637,7 @@
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
-    showOrigins(report.CABIntelligence?.ExclusionEvidence);
+    showOrigins(report.CABIntelligence);
     const suppressed=arr(report.SuppressedCandidates);
     const found=['Paths','Processes','Extensions','IpAddresses'].flatMap(k=>arr(d[k]).map(v=>({category:k,value:v,source:exclusionSource(d,k)||'Unconfirmed'})));
     const validation=report.ReportMetadata.SyntheticWorkload===true;
@@ -694,9 +695,9 @@
     ],{sub:'The protection summary omits conflicting values and names reported under multiple scopes. Check the key and policy field for each row.',
       filters:[['Sources',r=>r.Source],['Setting interpretation',r=>r.Projection]]}));
     if(arr(cab.ChangeHistory).length) main.append(grid('Configuration changes',cab.ChangeHistory,[col('Recorded','Timestamp'),col('Setting','Setting'),col('Field','Field'),col('Observed source','Source'),col('File','File')],{sub:'Historical events are evidence of change only.'}));
-    if(!report.SupportBundle) showOrigins(cab.ExclusionEvidence);
+    if(!report.SupportBundle) showOrigins(cab);
     if(!Object.keys(cab).length) main.append(notice('No CAB diagnostic fields were captured. Missing values are unknown.'));
-    const {Settings,SettingOrigins,ExclusionEvidence,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,CacheReferences,SignatureHistory,CommandHistory,...other}=cab;
+    const {Settings,SettingOrigins,ExclusionEvidence,ExclusionTrail,ChangeHistory,Manifest,Findings,OperationalHistory,DetectionLogs,CacheReferences,SignatureHistory,CommandHistory,...other}=cab;
     const rows=[...flatten(other,'',[],0,new Set(['MPLogHighlights.ImpactRecords','MpCmdRunLogs.Operations','MitigationPolicy.Settings','ScanSkips.Groups','ScanSkips.Sources'])),...flatten(m,'Capture'),...flatten(report.ExclusionValidationDetails,'Validation')];
     main.append(grid('Diagnostic evidence',rows,[
       col('Section','section'),openCol('Field','field',r=>detail(r.field,el('pre','',text(r.value)))),
@@ -831,7 +832,7 @@
     if(membership.length) section.append(grid('Report list coverage',membership,[
       col('List','area'),col('Reports','status'),numCol('Baseline','before'),numCol('Current','after'),numCol('Differences','changes')
     ],{sub:'Differences compare membership in the two reported lists. Top-ranked records represent a sample.'}));
-    const excluded=new Set(['Settings','SettingsSummary','SettingOrigins','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','SignatureHistory','CommandHistory','CacheReferences']);
+    const excluded=new Set(['Settings','SettingsSummary','SettingOrigins','ExclusionTrail','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','SignatureHistory','CommandHistory','CacheReferences']);
     const keepField=k=>!excluded.has(text(k).split('.')[0])&&!recordFields.has(k)&&k!=='ScanSkips.Sources';
     if(saved) for(const row of arr(saved.CABIntelligenceChanges)) {
       if(keepField(row.Field)) add('CAB',row.Field,row.Baseline,row.Current);
@@ -937,6 +938,8 @@
     check(report.CABIntelligence,'CABIntelligence',['Settings','Findings','ChangeHistory','ExclusionEvidence','CacheReferences']);
     if(channelKeys(report,'CABIntelligence')||channelKeys(report.CABIntelligence,'SettingOrigins')||
        (Object.hasOwn(report.CABIntelligence??{},'SettingOrigins')&&!validSettingOrigins(report)))throw Error('Invalid setting origins.');
+    if(channelKeys(report.CABIntelligence,'ExclusionTrail')||
+       (Object.hasOwn(report.CABIntelligence??{},'ExclusionTrail')&&!validExclusionTrail(report)))throw Error('Invalid exclusion trail.');
     check(report.CABIntelligence?.ScanSkips,'CABIntelligence.ScanSkips',['Groups','Sources']);
     check(report.CABIntelligence?.MPLogHighlights,'CABIntelligence.MPLogHighlights',['ImpactRecords']);
     check(report.CABIntelligence?.SignatureHistory,'CABIntelligence.SignatureHistory',['Sources','Attempts','Components','Files','Context'],true);
@@ -1031,7 +1034,8 @@
           if(nativeTraceLink(report)&&!report.LoadReplay)throw Error('Invalid native profile keys.');
           throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
         }
-        if(report.CABIntelligence?.SettingOrigins&&!uniquePreferenceKeys(source,true,false,settingNumber))throw Error('Invalid setting origins keys.');
+        if((report.CABIntelligence?.SettingOrigins||report.CABIntelligence?.ExclusionTrail)&&!uniquePreferenceKeys(source,true,false,settingNumber))
+          throw Error([report.CABIntelligence.SettingOrigins&&'Invalid setting origins keys.',report.CABIntelligence.ExclusionTrail&&'Invalid exclusion trail keys.'].filter(Boolean).join(' '));
         if(report.StationTiming&&!uniquePreferenceKeys(source,true,false,stationToken))throw Error('Invalid workstation history keys.');
         if(report.Workstation&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid workstation keys or numbers.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');

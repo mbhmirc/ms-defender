@@ -250,7 +250,7 @@ namespace DefenderEvidence
             switch(mode)
             {
                 case Guard.Report:return field=="CABIntelligence"?Guard.Cab:Guard.None;
-                case Guard.Cab:return field=="SettingOrigins"?Guard.Counters:field=="Settings"?Guard.Settings:Guard.None;
+                case Guard.Cab:return (field=="SettingOrigins" || field=="ExclusionTrail")?Guard.Counters:field=="Settings"?Guard.Settings:Guard.None;
                 case Guard.Settings:return field=="Value"?Guard.Input:Guard.None;
                 default:return mode;
             }

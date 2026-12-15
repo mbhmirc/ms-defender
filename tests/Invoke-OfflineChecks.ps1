@@ -34,6 +34,7 @@ try {
     .\tests\Test-ArchiveJournals.ps1
     .\tests\Test-CabFindings.ps1
     .\tests\Test-SettingOrigins.ps1
+    .\tests\Test-ExclusionTrail.ps1
     .\tests\Test-DashboardReplace.ps1
     .\tests\Test-ScanProfile.ps1
     .\tests\Test-RankEvidence.ps1
