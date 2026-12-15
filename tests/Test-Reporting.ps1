@@ -113,12 +113,16 @@ $new = $delta.ExtensionHotspotChanges | Where-Object Extension -eq '.pdb'
 Add-TestResult 'Missing top-N entry is not zero' ($new.Presence -eq 'Current only' -and $null -eq $new.DurationDeltaMs -and $null -eq $new.BaselineCount)
 Add-TestResult 'Legacy reports compare with a schema flag' ((Get-Prop $delta.Summary LegacySchema) -eq $true -and
     @($delta.Summary.ComparisonWarnings -match 'no ReportMetadata\.SchemaVersion').Count -eq 2)
+# A version given as a string is written as a raw JSON number, so 3.0 has the same spelling in both editions.
 function Save-Variant([string]$Name, $Version, [string]$Kind) {
     $copy = Get-Content -LiteralPath $baseline -Raw | ConvertFrom-Json
-    if ($null -ne $Version) { $copy.ReportMetadata | Add-Member NoteProperty SchemaVersion $Version -Force }
+    $raw = $Version -is [string] -and $Version -match '^[0-9.e+-]+$'
+    if ($null -ne $Version) { $copy.ReportMetadata | Add-Member NoteProperty SchemaVersion $(if ($raw) { '@raw' } else { $Version }) -Force }
     if ($Kind) { $copy.ReportMetadata | Add-Member NoteProperty Kind $Kind -Force }
     $path = Join-Path $dir.FullName "$Name.json"
-    $copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path -Encoding UTF8
+    $text = $copy | ConvertTo-Json -Depth 10
+    if ($raw) { $text = $text.Replace('"@raw"', $Version) }
+    $text | Set-Content -LiteralPath $path -Encoding UTF8
     return $path
 }
 function Get-Refusal([string]$Left, [string]$Right, [string]$Name) {
@@ -131,7 +135,15 @@ Add-TestResult 'Same schema version compares without a legacy flag' ((Get-Prop $
     @($versioned.Summary.ComparisonWarnings -match 'SchemaVersion').Count -eq 0 -and (Get-Prop $versioned.Current SchemaVersion) -eq 3 -and (Get-Prop $versioned.Current Kind) -eq 'Audit')
 $mixed = Invoke-Pair $baseline $audit3 'schema-mixed'
 Add-TestResult 'Legacy baseline still compares with a current audit' ((Get-Prop $mixed.Summary LegacySchema) -eq $true -and
-    @($mixed.Summary.ComparisonWarnings -match 'Baseline report has no ReportMetadata\.SchemaVersion').Count -eq 1)
+    @($mixed.Summary.ComparisonWarnings -match 'Baseline report has no ReportMetadata\.SchemaVersion').Count -eq 1 -and
+    @($mixed.Summary.ComparisonWarnings -match 'Different SchemaVersion').Count -eq 0)
+$whole = Invoke-Pair $audit3 (Save-Variant 'schema-decimal' '3.0' 'Audit') 'schema-decimal'
+Add-TestResult 'Whole-number decimal schema version compares' ((Get-Prop $whole.Summary LegacySchema) -eq $false -and
+    @($whole.Summary.ComparisonWarnings -match 'SchemaVersion').Count -eq 0)
+$fraction = Get-Refusal $audit3 (Save-Variant 'schema-fraction' '3.5' 'Audit') 'schema-fraction'
+Add-TestResult 'Fractional schema version refused' ("$fraction" -match 'unrecognised ReportMetadata\.SchemaVersion')
+$order = Get-Refusal (Save-Variant 'schema-replay-newer' 4 'Replay') $audit3 'schema-order'
+Add-TestResult 'Kind mismatch reported before the version limit' ("$order" -match 'Incompatible report kinds')
 $newer = Get-Refusal $audit3 (Save-Variant 'schema-newer' 4 'Audit') 'schema-newer'
 Add-TestResult 'Newer schema version refused' ("$newer" -match 'SchemaVersion 4' -and -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'schema-newer')))
 $unknown = Get-Refusal $audit3 (Save-Variant 'schema-text' 'three' 'Audit') 'schema-text'

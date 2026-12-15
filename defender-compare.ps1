@@ -32,18 +32,25 @@ if (-not (Test-Path -LiteralPath $reportLib)) {
 
 . (Join-Path $scriptDir 'dashboard\Export-Dashboard.ps1')
 
-# Newest ReportMetadata.SchemaVersion this comparison understands.
-$SupportedSchemaVersion = 3
+# Newest ReportMetadata.SchemaVersion this comparison understands. Versions
+# are per report kind: native file capture reports are 4, the rest are 3.
+$SupportedSchemaVersion = @{ Default = 3; FileIo = 4 }
 
-function Get-ReportSchemaVersion($Report, [string]$Role) {
+function Get-ReportSchemaVersion($Report, [string]$Role, [string]$Kind) {
     $value = Get-Prop (Get-Prop $Report ReportMetadata) SchemaVersion
     if ($null -eq $value) { return $null }
-    $number = 0
-    if ($value -isnot [ValueType] -or $value -is [bool] -or -not [int]::TryParse([string]$value, [ref]$number) -or $number -lt 1) {
+    # JSON 3.0 is a double in PowerShell 7 and a decimal in 5.1. Compare numerically.
+    $number = $null
+    if ($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal]) {
+        $real = [double]$value
+        if ($real -ge 1 -and $real -le [int]::MaxValue -and [math]::Floor($real) -eq $real) { $number = [int]$real }
+    }
+    if ($null -eq $number) {
         throw "$Role report has an unrecognised ReportMetadata.SchemaVersion ($value). Compare reports written by this tool."
     }
-    if ($number -gt $SupportedSchemaVersion) {
-        throw "$Role report uses ReportMetadata.SchemaVersion $number. This comparison supports version $SupportedSchemaVersion or earlier. Update the tool before comparing these reports."
+    $limit = if ($SupportedSchemaVersion.ContainsKey($Kind)) { $SupportedSchemaVersion[$Kind] } else { $SupportedSchemaVersion.Default }
+    if ($number -gt $limit) {
+        throw "$Role $Kind report uses ReportMetadata.SchemaVersion $number. This comparison supports version $limit or earlier. Update the tool before comparing these reports."
     }
     return $number
 }
@@ -252,19 +259,19 @@ function Get-SummaryBlock($Report, [string]$Path) {
 $baseline = Read-DefenderReport $BaselineReport
 $current = Read-DefenderReport $CurrentReport
 # Refuse before any output is written. Legacy reports have no version.
-$schemaWarnings = @(
-    foreach ($role in 'Baseline','Current') {
-        $report = if ($role -eq 'Baseline') { $baseline } else { $current }
-        if ($null -eq (Get-ReportSchemaVersion $report $role)) {
-            "$role report has no ReportMetadata.SchemaVersion (legacy format). Fields added since then are missing or may be read differently."
-        }
-    }
-)
 $baselineKind = Get-ReportKind $baseline
 $currentKind = Get-ReportKind $current
 if ($baselineKind -ne $currentKind) {
     throw "Incompatible report kinds: baseline is $baselineKind and current is $currentKind. Compare two reports of the same kind."
 }
+$schemaWarnings = @(
+    foreach ($role in 'Baseline','Current') {
+        $report = if ($role -eq 'Baseline') { $baseline } else { $current }
+        if ($null -eq (Get-ReportSchemaVersion $report $role $baselineKind)) {
+            "$role report has no ReportMetadata.SchemaVersion (legacy format). Fields added since then are missing or may be read differently."
+        }
+    }
+)
 foreach ($message in $schemaWarnings) { Write-Warning $message }
 
 if (-not $OutputPath) {
@@ -317,6 +324,8 @@ $warnings = @(
     foreach ($field in 'SchemaVersion','ComputerName','SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','RecordDuration') {
         $before = Get-Prop $baseline.ReportMetadata $field
         $after = Get-Prop $current.ReportMetadata $field
+        # A missing version already has the legacy warning above.
+        if ($field -eq 'SchemaVersion' -and ($null -eq $before -or $null -eq $after)) { continue }
         if ($before -ne $after) { "Different $field values ($before vs $after)." }
     }
     foreach ($report in $baseline, $current) {
