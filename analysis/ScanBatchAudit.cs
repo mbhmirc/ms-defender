@@ -140,11 +140,58 @@ namespace DefenderEvidence
                 return drive+key.Substring(device.Length);
             }
 
-            internal void CheckRemainder(int input,int other)
+            // The retained native labels are already fixed. Every unassigned
+            // request must fit either a displayed label or the one shared
+            // pool of omitted labels. A drive can only contribute to its own
+            // DOS prefix. A fixed native key cannot supply another raw row.
+            internal void CheckRemainder(BatchBreakdown native,BatchBreakdown display,
+                BatchRank[] rows,int raw,int shown,int top,Dictionary<string,Contribution> known)
             {
-                var remaining=counts[input-1];
-                if (remaining!=null) foreach (int n in remaining.Values) other-=n;
-                Check(other>=0);
+                var left=counts[native.InputIndex-1]??new Dictionary<string,int>(StringComparer.Ordinal);
+                int rawRows=native.OtherCount,kinds=0;
+                foreach (int n in left.Values) { rawRows-=n;if (n>0) kinds++; }
+                if (rawRows>0) kinds++;
+                Check(rawRows>=0 && kinds<=native.Keys-Math.Min(top,native.Keys));
+                var fixedLabels=new HashSet<string>(StringComparer.Ordinal);
+                for (int j=0;j<Math.Min(top,native.Keys);j++) fixedLabels.Add(rows[raw+j].Key);
+                int spare=native.OtherCount;
+                var space=new Dictionary<string,int>(StringComparer.Ordinal);
+                var required=new Dictionary<string,int>(StringComparer.Ordinal);
+                int rawSpace=0;
+                for (int j=0;j<Math.Min(top,display.Keys);j++)
+                {
+                    var item=rows[shown+j];
+                    string path=item.Key,prefix=ScanBatchCollector.VolumePrefix(path);
+                    Check(prefix==null || !drives.ContainsKey(prefix));
+                    Contribution before;
+                    int n=item.Count-(known.TryGetValue(path,out before)?before.Count:0);
+                    Check(n>=0);
+                    if (n==0) continue;
+                    spare-=n;
+                    bool free=!fixedLabels.Contains(path);
+                    if (free) rawSpace+=n;
+                    string drive=path.Length>2 && path[2]=='\\'?path.Substring(0,2):"";
+                    if (!left.ContainsKey(drive)) { Check(free);continue; }
+                    int previous;
+                    space.TryGetValue(drive,out previous);
+                    space[drive]=previous+n;
+                    if (!free)
+                    {
+                        required.TryGetValue(drive,out previous);
+                        required[drive]=previous+n;
+                    }
+                }
+                spare-=Math.Max(0,rawRows-rawSpace);
+                int omittedDrives=0;
+                foreach (var item in left)
+                {
+                    int capacity,minimum;
+                    space.TryGetValue(item.Key,out capacity);
+                    required.TryGetValue(item.Key,out minimum);
+                    Check(item.Value>=minimum);
+                    if (item.Value>capacity) {spare-=item.Value-capacity;omittedDrives++;}
+                }
+                Check(spare>=0 && omittedDrives<=display.Keys-Math.Min(top,display.Keys));
             }
         }
 
@@ -183,7 +230,7 @@ namespace DefenderEvidence
                 if (!known.TryGetValue(key,out v)) { v=new Contribution();known.Add(key,v); }
                 v.Add(item);
             }
-            if (map!=null) map.CheckRemainder(a.InputIndex,a.OtherCount);
+            if (map!=null) map.CheckRemainder(a,b,Rankings,offsets[source],offsets[target],Top,known);
             int unseen=a.Keys-Math.Min(a.Keys,Top);
             Check(known.Count<=b.Keys && b.Keys<=known.Count+unseen && b.Missing>=empty && Ticks(b.MissingTicks)>=emptyTime &&
                 Ticks(b.MissingTicks)-emptyTime<=(b.Missing-empty)*Day);

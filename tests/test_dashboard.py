@@ -1462,6 +1462,16 @@ def insights(page, root):
     expect(translations).to_contain_text("D:")
     expect(translations).to_contain_text("3")
     page.reload()
+    tail_batch = (root / "scan-batch-tail.json").read_text(encoding="utf-8-sig")
+    assert '"Drive":"D:"' in tail_batch
+    page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":tail_batch.replace('"Drive":"D:"','"Drive":"E:"').encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid")
+    page.reload()
+    page.locator("#files").set_input_files(root / "scan-batch-tail.json")
+    expect(page.get_by_label("Active report", exact=True)).to_be_visible()
+    batch_tabs.get_by_role("button", name="Volumes", exact=True).click()
+    expect(translations).to_contain_text("D:")
+    page.reload()
     alternate = json.loads(raw_batch)
     alternate["ScanBatch"]["Recordings"][2]["Sha256"] = "F" * 64
     for row in alternate["ScanBatch"]["Rankings"]:

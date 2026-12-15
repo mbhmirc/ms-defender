@@ -281,6 +281,29 @@ $mappedFile=Join-Path $OutputRoot 'scan-batch-mapped.json'
 [IO.File]::WriteAllText($mappedFile,$text)
 $mappedBook=Export-MsDefenderWorkbook -ReportPath $mappedFile -OutputPath (Join-Path $dir 'mapped.xlsx')
 Confirm-Batch ($mappedBook.Length -gt 0) 'open mapped volume workbook'
+# The top native label already uses D:. Only the omitted native row
+# contributes a mapped request. Its destination still has to fit.
+$map=[Collections.Generic.Dictionary[string,string]]::new()
+$map.Add('\Device\HarddiskVolume2','D:')
+$small=[DefenderEvidence.ScanBatchCollector]::new($map)
+$observer=$small.Observer()
+$observer.Invoke('D:\src\alpha.cs','one.exe',$base,30L)
+$observer.Invoke('\Device\HarddiskVolume2\src\alpha.cs','one.exe',$base+50,10L)
+$record=[DefenderEvidence.BatchRecording]@{
+    InputIndex=1;FileName='partial.etl';Sha256=('C'*64);Bytes=64L
+    Starts=2L;Stops=2L;Pairs=2;Records=4L
+}
+$smallSource=$small.Complete($record,1)
+$all.ScanBatch=[pscustomobject]@{
+    Top=1;LocalDrives=$true;Recordings=@($smallSource.Recording);Groups=$smallSource.Groups
+    Rankings=$smallSource.Rankings;Volumes=$smallSource.Volumes
+}
+$text=ConvertTo-Json -InputObject $all -Depth 15 -Compress
+$complete=[DefenderEvidence.ScanBatchReport]::Validate($text)
+Confirm-Batch ($complete.Volumes[0].Count -eq 1) 'omitted source maps to retained file'
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'scan-batch-tail.json'),$text)
+Refuse-Batch $text.Replace('"Drive":"D:"','"Drive":"E:"') 'omitted source cannot land on a different drive'
+Refuse-Batch $text.Replace('"Mapped":1','"Mapped":0').Replace(('"Volumes":'+(ConvertTo-Json -InputObject $smallSource.Volumes -Compress)),'"Volumes":[]') 'undocumented mapping'
 $text=$keptText
 Refuse-Batch $text.Replace('"Rank":1','"Rank":2') 'rank gaps'
 Refuse-Batch $text.Replace('"Mapped":0','"Mapped":1') 'unexpected drive mappings'
