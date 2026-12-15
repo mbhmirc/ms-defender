@@ -21,7 +21,7 @@ $out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\r
 | Saved JSON reports | `Invoke-MsDefenderFleet -ReportPath .\before.json,.\after.json -OutputPath $out` |
 | Assessment history, devices and installed software | [Compare saved assessment periods](#compare-saved-assessment-periods) |
 | Defender vulnerability export shards from one snapshot | `Import-MsDefenderExposure -Path .\devices.csv,.\machines.jsonl.gz -OutputPath $out` |
-| An Excel workbook of saved performance reports | `Export-MsDefenderWorkbook -ReportPath .\before.json,.\after.json -OutputPath .\review.xlsx` |
+| An Excel workbook of saved performance reports | `Export-MsDefenderWorkbook -ReportPath .\before.json,.\after.json -OutputPath (Join-Path $out 'review.xlsx')` |
 
 Use the [Client Analyzer result package](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) generated on the endpoint.  The Microsoft tool download itself has no collected device evidence.  A bundle import makes no network requests and starts no endpoint recording.  Files are staged in a new temporary directory and removed on exit.  The report shows a SHA-256 digest for an archive.  An optional `-SourceHost` names the source machine.  Leave it blank if unknown.
 
@@ -776,8 +776,8 @@ Save the original English [Microsoft security intelligence updates page](https:/
 ```powershell
 $ref = Get-MsDefenderVersionReference -Path .\defenderupdates.html
 Compare-MsDefenderVersion -ReportPath .\report.json -VersionReference $ref
-Export-MsDefenderDashboard -ReportPath .\report.json -OutputPath .\versions.html -VersionReference $ref
-Export-MsDefenderWorkbook -ReportPath .\report.json -OutputPath .\versions.xlsx -VersionReference $ref
+Export-MsDefenderDashboard -ReportPath .\report.json -OutputPath (Join-Path $out 'versions.html') -VersionReference $ref
+Export-MsDefenderWorkbook -ReportPath .\report.json -OutputPath (Join-Path $out 'versions.xlsx') -VersionReference $ref
 $snapshot = Export-MsDefenderDiagnostics -OutputPath $out -VersionReference $ref
 Compare-MsDefenderVersion -ReportPath $snapshot.JsonReport
 ```
