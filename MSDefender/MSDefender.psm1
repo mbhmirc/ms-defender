@@ -19,7 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
-foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','ScanBreakdown','TrialTrace','TrialCapture','DeveloperBaseline','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','ScanBreakdown','TrialTrace','TrialCapture','DeveloperBaseline','BuildTimings','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
 
@@ -300,6 +300,7 @@ Export-ModuleMember -Function `
     Export-MsDefenderScanBatch, `
     Import-MsDefenderScanBreakdown, `
     Import-MsDefenderTrialTrace, `
+    Import-MsDefenderBuildTimings, `
     Measure-MsDefenderDeveloperBaseline, `
     Get-MsDefenderBuildProfile, `
     Get-MsDefenderVersionReference, `

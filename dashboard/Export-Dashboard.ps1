@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -78,6 +78,12 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['BuildTimings'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'BuildTimings') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { $report.BuildTimings=[DefenderEvidence.BuildTimings]::Restore($Text) }
+        catch { throw 'Invalid build timings. Check command order, clock values, source counts and differences.' }
     }
     if ($fields['DeveloperBaseline'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'DeveloperBaseline') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
@@ -496,7 +502,7 @@ function ConvertTo-RedactedReport {
             Warmup=Get-ReportNumber (Get-Prop $measurement Warmup)
         }
     }
-    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
+    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or (Get-Prop $Report BuildTimings) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
         throw 'Support, endpoint-only and exposure reports contain restricted data with no redacted performance view.'
     }
     return [PSCustomObject]$view
@@ -505,7 +511,7 @@ function ConvertTo-RedactedReport {
 function Test-PrivateEvidenceOutput($Reports) {
     foreach ($report in $Reports) {
         if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
-            (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline)) { return $true }
+            (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or (Get-Prop $report BuildTimings)) { return $true }
     }
     return $false
 }
@@ -540,7 +546,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','DeveloperBaseline','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view
@@ -555,7 +561,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

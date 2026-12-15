@@ -1487,6 +1487,85 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"run.json", "mimeType":"application/json","buffer":invalid_trial.encode()})
         expect(page.locator("#message")).to_contain_text("Invalid")
         page.reload()
+    page.goto((root / "build-timings.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Build timings")
+    build_view = page.get_by_role("group",name="Build views",exact=True)
+    build_run = page.get_by_label("Build run",exact=True)
+    step_table = page.get_by_role("table",name="Recorded steps",exact=True)
+    compare_steps = page.get_by_role("table",name="Step comparison",exact=True)
+    expect(build_run.locator("option")).to_have_count(3)
+    expect(build_run).to_have_value("2")
+    expect(step_table.locator("tbody tr")).to_have_count(2)
+    expect(page.locator("main")).to_contain_text("protection state")
+    expect(page.locator("main")).to_contain_text("compile, project's local code")
+    build_view.get_by_role("button",name="Compare steps",exact=True).click()
+    expect(compare_steps.locator("tbody tr")).to_have_count(3)
+    expect(compare_steps).to_contain_text("Changed")
+    expect(compare_steps).to_contain_text("Missing")
+    page.get_by_label("Step match",exact=True).select_option("Matched")
+    expect(compare_steps.locator("tbody tr")).to_have_count(1)
+    with page.expect_download() as downloaded_steps:
+        compare_steps.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    with open(downloaded_steps.value.path(),encoding="utf-8-sig",newline="") as src:
+        pairs = list(csv.DictReader(src))
+    assert len(pairs)==1 and pairs[0]["Difference (ns)"]=="-2000000000" and pairs[0]["Ratio"]=="0.333333333"
+    build_run.select_option("3")
+    expect(compare_steps.locator("tbody tr")).to_have_count(4)
+    expect(compare_steps).to_contain_text("Added")
+    expect(page.locator("main")).to_contain_text("59 s")
+    build_view.get_by_role("button",name="Steps",exact=True).click()
+    expect(step_table.locator("tbody tr")).to_have_count(4)
+    expect(step_table).to_contain_text("<sample> & copy")
+    expect(page.locator("sample")).to_have_count(0)
+    step_table.get_by_role("button",name="=SUM(3,4)",exact=True).click()
+    expect(page.get_by_role("dialog")).to_contain_text("0.0000001")
+    expect(page.get_by_role("dialog")).to_contain_text("-05:30")
+    page.keyboard.press("Escape")
+    with page.expect_download() as exported_steps:
+        step_table.locator("xpath=ancestor::section[1]").get_by_role("button",name="CSV",exact=True).click()
+    with open(exported_steps.value.path(),encoding="utf-8-sig",newline="") as src:
+        steps = list(csv.DictReader(src))
+    item = next(x for x in steps if x["Command"].startswith("'="))
+    assert item["Elapsed (ns)"] == "100" and item["Command"]=="'=SUM(3,4)"
+    build_run.select_option("1")
+    expect(step_table).to_contain_text("1 ns")
+    build_view.get_by_role("button",name="Runs",exact=True).click()
+    expect(page.get_by_role("table",name="Build runs",exact=True).locator("tbody tr")).to_have_count(3)
+    build_view.get_by_role("button",name="Sources",exact=True).click()
+    expect(page.get_by_role("table",name="Timing sources",exact=True).locator("tbody tr")).to_have_count(2)
+    page.set_viewport_size({"width":370,"height":920})
+    for tab in ["Sources","Runs","Compare steps","Steps"]:
+        build_view.get_by_role("button",name=tab,exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    page.set_viewport_size({"width":1440,"height":1000})
+    page.goto((root / "build-one.html").as_uri())
+    expect(build_run.locator("option")).to_have_count(1)
+    expect(page.locator("main")).to_contain_text("Reference run")
+    expect(build_view.get_by_role("button",name="Compare steps",exact=True)).to_have_count(0)
+    page.locator("#files").set_input_files(root/"build-timings.json")
+    expect(build_run.locator("option")).to_have_count(3)
+    body = (root/"build-timings.json").read_text(encoding="utf-8-sig")
+    for section, index, field, value in [
+        ("Sources",0,"FileName","./parent.csv"), ("Sources",1,"Bytes","42"), ("Sources",0,"Sha256","A"),
+        ("Steps",0,"Command","\u202eabc"), ("Steps",2,"EndUnixNs",123), ("Steps",0,"Line",None),
+        ("Steps",0,"DurationNs",1000000008), ("Steps",0,"Start","1718620000.1"), ("Steps",1,"Step",1),
+        ("Steps",0,"StartUnixNs","1718620000000000000"), ("Steps",0,"Seconds","1.000000008"),
+        ("Steps",3,"Start","2024-10-05T13:00:00.0000000+15:00"),("Steps",3,"Start","2024-02-31T13:00:00.0000000+02:00"),
+        ("Steps",3,"End","2024-10-05T11:00:02.0000001Z"),("Steps",3,"Command","pack"),
+        ("Runs",1,"Matched",2), ("Runs",1,"GapNs",1), ("Runs",1,"MatchedReferenceNs",None),
+        ("Runs",2,"Clock","Unix seconds"), ("Runs",0,"Id",3),("Runs",0,"LongestNs",1), ("Runs",1,"Fake","1"),
+        ("Pairs",0,"State","Matched"), ("Pairs",1,"DeltaNs","-2000000001"), ("Pairs",1,"Ratio","0.333333332")
+    ]:
+        broken = json.loads(body)
+        broken["BuildTimings"][section][index][field] = value
+        page.locator("#files").set_input_files({"name":"broken.json","mimeType":"application/json","buffer":json.dumps(broken).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid build timing")
+    for token in ('"Step":','"Command":','"SpanNs":'):
+        assert token in body
+        broken=body.replace(token,token+"null,"+token,1)
+        page.locator("#files").set_input_files({"name":"duplicate.json","mimeType":"application/json","buffer":broken.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid build timing")
+    expect(page.get_by_label("Active report",exact=True).locator("option")).to_have_count(2)
     page.goto((root / "developer.html").as_uri())
     expect(page.locator("h1")).to_have_text("Developer baseline")
     dev_views = page.get_by_role("group", name="Developer views")

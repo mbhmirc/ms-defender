@@ -42,6 +42,7 @@ try {
     .\tests\Test-ScanBreakdown.ps1
     .\tests\Test-TrialTrace.ps1
     .\tests\Test-TrialCapture.ps1
+    .\tests\Test-BuildTimings.ps1
     .\tests\Test-DeveloperBaseline.ps1
     .\tests\Test-ProviderDetails.ps1
     .\tests\Test-FileIo.ps1

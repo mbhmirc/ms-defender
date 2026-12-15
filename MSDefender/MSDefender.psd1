@@ -41,6 +41,7 @@
         'Export-MsDefenderScanBatch'
         'Import-MsDefenderScanBreakdown'
         'Import-MsDefenderTrialTrace'
+        'Import-MsDefenderBuildTimings'
         'Measure-MsDefenderDeveloperBaseline'
         'Get-MsDefenderBuildProfile'
         'Get-MsDefenderVersionReference'

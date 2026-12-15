@@ -86,6 +86,10 @@ function Write-DefenderWorkbookData {
         BreakdownThreads=@('ScanId','ThreadId','CallerIdToken','ScannedProcessId','ScannedProcessIdPath','Type','Flags','ResourceType')
         BreakdownActivities=@('Id','ScanId','Position','Kind','ScanType','Path','ProcessPath','Name','Message','StartFileTime','EndFileTime','Ticks')
         BreakdownMessages=@('ActivityId','Position','Text')
+        BuildSources=@('Id','FileName','Bytes','Sha256')
+        BuildRuns=@('Id','SourceId','Pass','Clock','Steps','StartUnixNs','EndUnixNs','SpanNs','WorkNs','GapNs','LongestStep','LongestNs','Matched','Changed','Added','Missing','MatchedReferenceNs','MatchedCurrentNs')
+        BuildSteps=@('RunId','SourceId','Line','Step','Command','Start','End','Seconds','StartUnixNs','EndUnixNs','DurationNs','GapNs')
+        BuildPairs=@('RunId','Step','State','ReferenceNs','CurrentNs','DeltaNs','Ratio')
         DeveloperPlan=@('Machine','Os','PowerShell','Runtime','ProcessBits','IsAdmin','Volume','Iterations','Warmups','Paced','SizeBytes','Frequency','TotalQpc','ClockCheck')
         DeveloperProcessors=@('Socket','Model','Cores','LogicalProcessors','Threads','MaximumMHz')
         DeveloperStatus=@('Point','AtUnixMs','Platform','Engine','Intelligence','RealTime','OnAccess','Behavior','Antivirus','Antispyware','IOAV','Tamper')
@@ -292,6 +296,10 @@ function Write-DefenderWorkbookData {
         BreakdownThreads='ScanBreakdown.Provider.Rows'
         BreakdownActivities='ScanBreakdown.Provider.Activities'
         BreakdownMessages='ScanBreakdown.Provider.Messages'
+        BuildSources='BuildTimings.Sources'
+        BuildRuns='BuildTimings.Runs'
+        BuildSteps='BuildTimings.Steps'
+        BuildPairs='BuildTimings.Pairs'
         DeveloperPlan='DeveloperBaseline.Plan'
         DeveloperProcessors='DeveloperBaseline.Processors'
         DeveloperStatus='DeveloperBaseline.Status'
