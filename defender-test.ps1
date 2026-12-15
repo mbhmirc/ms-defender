@@ -37,8 +37,8 @@ else {
     $null
 }
 
-# Force UTF-8
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# Force UTF-8.  Hosts without a console, such as the ISE, refuse the console encoding.
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 $PSDefaultParameterValues['Tee-Object:Encoding'] = 'utf8'
 

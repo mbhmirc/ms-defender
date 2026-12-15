@@ -143,7 +143,8 @@ if (-not (Test-IsAdministrator)) {
     exit $elevatedExitCode
 }
 
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# Hosts without a console, such as the ISE, refuse this.  The log files still use UTF-8.
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 $PSDefaultParameterValues['Tee-Object:Encoding'] = 'utf8'
 
