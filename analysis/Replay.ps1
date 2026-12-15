@@ -22,7 +22,7 @@ function ConvertFrom-DefenderTrace {
     $rows=@(Get-DefenderImpactTable $ranked)
     [pscustomobject]@{
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Replay';ComputerName=$SourceHost
-            GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); RecordDuration=if ($Seconds) { $Seconds } else { $null }
+            GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture); RecordDuration=if ($Seconds) { $Seconds } else { $null }
             TopN=$TopN; MinDurationMs=$MinDurationMs; RawDurationUnit='ticks'; RecordingFile=$Name}
         TopScanContexts=$contexts; ExtensionHotspots=$hotspots
         ScanProfile=$profile

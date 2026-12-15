@@ -155,7 +155,7 @@ function Get-MsDefenderResponseReview {
     $review=[DefenderEvidence.ResponseReview]::Build($coverage,$sources.Detections,$sources.Threats,$sources.Events)
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
-            SchemaVersion=3;Kind='Response';ComputerName='Local response history';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+            SchemaVersion=3;Kind='Response';ComputerName='Local response history';GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         }
         PerformanceImpactTable=@()
         ResponseHistory=$review

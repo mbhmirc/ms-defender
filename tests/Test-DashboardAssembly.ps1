@@ -67,5 +67,15 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     if (!$page.Contains([Net.WebUtility]::HtmlEncode($hostile)) -or
         !$page.Contains('<td>Other</td><td>Missing fields</td><td></td><td>0</td>') -or
         !$page.Contains('<td></td><td></td><td></td><td>3</td>')) {throw 'Changed HTML fallback'}
-    Write-Host "[PASS] $($checks+3) script assembly and fallback checks."
+    # The published preview must embed the current script, policy hash and style.
+    $lf=[string][char]10
+    $crlf=[string][char]13+$lf
+    $demo=[IO.File]::ReadAllText((Join-Path $script:RepositoryRoot 'docs/demo.html')).Replace($crlf,$lf)
+    $demoCode=[regex]::Match($demo,'<script>(.*?)</script>','Singleline').Groups[1].Value
+    $demoStyle=[regex]::Match($demo,'<style>(.*?)</style>','Singleline').Groups[1].Value
+    $css=[IO.File]::ReadAllText((Join-Path $assets 'dashboard.css')).Replace($crlf,$lf)
+    if ($demoCode -cne $code -or !$demo.Contains("script-src 'sha256-$hash'") -or $demoStyle -cne $css) {
+        throw 'docs/demo.html is out of date. Regenerate it from examples/New-SampleDashboard.ps1 output with Export-MsDefenderDashboard -Redact.'
+    }
+    Write-Host "[PASS] $($checks+4) script assembly, fallback and published preview checks."
 } $folder

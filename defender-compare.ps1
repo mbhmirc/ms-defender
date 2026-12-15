@@ -343,7 +343,7 @@ $warnings = @(
 $summary = [ordered]@{
     ComparisonWarnings       = @($warnings | Select-Object -Unique)
     LegacySchema             = $schemaWarnings.Count -gt 0
-    ComparedAt               = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    ComparedAt               = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     AddedDiscoveredItems     = @($exclusionDiscovery.Paths.Added + $exclusionDiscovery.Processes.Added + $exclusionDiscovery.Extensions.Added + $exclusionDiscovery.IpAddresses.Added).Count
     RemovedDiscoveredItems   = @($exclusionDiscovery.Paths.Removed + $exclusionDiscovery.Processes.Removed + $exclusionDiscovery.Extensions.Removed + $exclusionDiscovery.IpAddresses.Removed).Count
     AddedSuggestions         = @($suggestionChanges.Added).Count
@@ -372,7 +372,7 @@ $compareResult = [ordered]@{
     EvidenceSets               = @(Compare-DefenderEvidenceSets $baseline $current $recordRules)
 }
 
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$runId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $jsonFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.json"
 $htmlFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.html"
 if ($privateEvidence) {

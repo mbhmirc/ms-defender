@@ -37,7 +37,7 @@ function Resolve-ScheduledStart {
         return [PSCustomObject]@{
             StartAt   = $ExplicitStart
             Mode      = 'DateTime'
-            InputText = $ExplicitStart.ToString('yyyy-MM-dd HH:mm:ss')
+            InputText = $ExplicitStart.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         }
     }
 

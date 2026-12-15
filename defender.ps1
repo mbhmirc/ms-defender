@@ -160,7 +160,7 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 if (-not $ReportPath) { $ReportPath = Get-DefenderPrivateOutputRoot 'reports' }
 $ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot
 
-$script:sessionId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$script:sessionId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $script:transcriptFile = Join-Path $ReportPath "DefenderPerf_$($script:sessionId).transcript.log"
 $script:transcriptStarted = $false
 
@@ -244,8 +244,8 @@ function Wait-UntilScheduledStart {
     if ($InputText) {
         Write-Info "Requested input : $InputText"
     }
-    Write-Info "Scheduled start : $($StartAt.ToString('yyyy-MM-dd HH:mm:ss'))"
-    Write-Info "Current time    : $($waitStartedAt.ToString('yyyy-MM-dd HH:mm:ss'))"
+    Write-Info "Scheduled start : $($StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))"
+    Write-Info "Current time    : $($waitStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))"
     Write-Info "Waiting         : $waitDescription"
 
     while ($true) {
@@ -386,7 +386,7 @@ function New-ReportCabSnapshot {
     $snapshot = [ordered]@{
         Purpose            = $Purpose
         StrictMode         = [bool]$Strict
-        RequestedAt        = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        RequestedAt        = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         GenerateExitCode   = $null
         Path               = $null
         LastWriteTime      = $null
@@ -412,7 +412,7 @@ function New-ReportCabSnapshot {
     }
 
     $requestedAt = Get-Date
-    $snapshot['RequestedAt'] = $requestedAt.ToString('yyyy-MM-dd HH:mm:ss')
+    $snapshot['RequestedAt'] = $requestedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
 
     try {
         $getFilesResult = Invoke-ExternalTool -FilePath $mpCmdRun -ArgumentList @('-GetFiles') -IgnoreExitCode
@@ -439,7 +439,7 @@ function New-ReportCabSnapshot {
     $isFresh = [bool]($cabItem -and $cabItem.LastWriteTime -ge $requestedAt.AddSeconds(-1))
 
     $snapshot['Path'] = $cabPath
-    $snapshot['LastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+    $snapshot['LastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
     $snapshot['FileSizeBytes'] = if ($cabItem) { [int64]$cabItem.Length } else { $null }
     $snapshot['SHA256'] = Get-FileSha256Hex $cabPath
     $snapshot['Fresh'] = $isFresh
@@ -708,7 +708,7 @@ if ($ValidateExclusions) {
                     if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
                         $cabItem = Get-Item -LiteralPath $cabPath -ErrorAction SilentlyContinue
                         $method3Evidence['CabPath'] = $cabPath
-                        $method3Evidence['CabLastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+                        $method3Evidence['CabLastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
                         $method3Evidence['CabSha256'] = Get-FileSha256Hex $cabPath
                         $method3Evidence['FreshCab'] = [bool]($cabItem -and $cabItem.LastWriteTime -ge $cabRequestedAt.AddSeconds(-1))
                         $extractDir = Join-Path $env:TEMP "DefenderCAB_Validate_$([guid]::NewGuid().ToString('N'))"
@@ -1116,7 +1116,7 @@ else {
 # ===============================================================================
 Write-Section "3 - Capturing Performance Recording ($RecordingSeconds s)"
 
-$etlFile = Join-Path $env:TEMP "DefenderPerf_$(Get-Date -Format 'yyyyMMdd_HHmmss_fff').etl"
+$etlFile = Join-Path $env:TEMP "DefenderPerf_$((Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)).etl"
 
 Write-Info "Trace file : $etlFile"
 Write-Info "Duration   : $RecordingSeconds seconds"
@@ -1252,8 +1252,8 @@ catch {
 # ===============================================================================
 Write-Section "5 - Converting Report to JSON"
 
-$timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+$runId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $htmlFile = Join-Path $ReportPath "DefenderPerf_$runId.html"
 $aiExportFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-export.json" } else { $null }
 $aiPromptFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-prompt.md" } else { $null }
@@ -1290,7 +1290,7 @@ $jsonData = [ordered]@{
         DuplicateStartWarnings = $perfReport.DuplicateStartWarnings
         RankedDurationDecimals = 4
         RecordDuration     = $RecordingSeconds
-        RecordingStartedAt = $traceStartedAt.ToString('yyyy-MM-dd HH:mm:ss')
+        RecordingStartedAt = $traceStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         TranscriptLog      = $script:transcriptFile
         DefenderEngine     = if ($status) { $status.AMProductVersion } else { 'N/A' }
         DefenderCoreEngine = if ($engineVersion) { $engineVersion } else { 'N/A' }
@@ -1305,8 +1305,8 @@ $jsonData = [ordered]@{
         AIPromptFile       = $aiPromptFile
         ScheduleMode       = $script:scheduleMode
         ScheduleInput      = $script:scheduleInput
-        ScheduledStartAt   = if ($script:scheduledStartAt) { $script:scheduledStartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
-        ActualRunStartedAt = if ($script:actualRunStartedAt) { $script:actualRunStartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+        ScheduledStartAt   = if ($script:scheduledStartAt) { $script:scheduledStartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
+        ActualRunStartedAt = if ($script:actualRunStartedAt) { $script:actualRunStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
         ScheduledWaitSeconds = $script:scheduledWaitSeconds
         StrictCAB          = [bool]$StrictCAB
         CABSnapshot        = $script:reportCabSnapshot

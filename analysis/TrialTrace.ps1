@@ -78,7 +78,7 @@ function Import-MsDefenderTrialTrace {
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             SchemaVersion=3;Kind='ScanBreakdown';ComputerName='Timed operations'
-            GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+            GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         }
         PerformanceImpactTable=@()
         ScanBreakdown=$result

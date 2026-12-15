@@ -5338,6 +5338,39 @@ def insights(page, root):
             expect(page.get_by_label("Inspect sample")).to_be_disabled()
 
 
+def check_host_clock(page, demo):
+    """Reports from fi-FI or da-DK hosts before the invariant culture fix used '14.32.18'."""
+    page.goto(demo.as_uri())
+    colon = json.loads(page.locator("#report-data").text_content())["Reports"][-1]
+    clock = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d)$")
+    assert clock.match(colon["ReportMetadata"]["GeneratedAt"])
+    assert sum(1 for r in colon["TopScanContexts"] if clock.match(r["StartTimeLocal"])) > 1
+    dotted = json.loads(json.dumps(colon))
+    dotted["ReportMetadata"]["GeneratedAt"] = clock.sub(r"\1 \2.\3.\4", colon["ReportMetadata"]["GeneratedAt"])
+    for row in dotted["TopScanContexts"]:
+        row["StartTimeLocal"] = clock.sub(r"\1 \2.\3.\4", row["StartTimeLocal"])
+    assert "." in dotted["TopScanContexts"][0]["StartTimeLocal"][11:]
+    label = "8 Apr 2026 " + chr(0xB7) + " 14:32:18"
+
+    def load(name, report):
+        # Uploads join the open reports, so choose the new one explicitly.
+        options = page.get_by_label("Active report", exact=True).locator("option")
+        last = options.count()
+        page.locator("#files").set_input_files({"name": name, "mimeType": "application/json", "buffer": json.dumps(report).encode()})
+        expect(options).to_have_count(last + 1)
+        page.get_by_label("Active report", exact=True).select_option(index=last)
+        expect(options.nth(last)).to_contain_text(label)
+        page.locator("nav").get_by_text("Scan activity", exact=True).click()
+        expect(page.locator(".timeline")).to_be_visible()
+        bounds = page.locator(".timeline").locator("xpath=following-sibling::div[contains(@class,'line')]")
+        return page.locator(".meta").first.inner_text(), bounds.inner_text()
+
+    meta, bounds = load("colon.json", colon)
+    expect(page.locator(".meta").first).to_contain_text(label)
+    assert re.search(r"\d\d:\d\d:\d\d", bounds), bounds
+    assert load("dotted.json", dotted) == (meta, bounds)
+
+
 def check_public_preview(page):
     path = Path(__file__).resolve().parents[1] / "docs" / "demo.html"
     page.goto(path.as_uri())
@@ -5382,6 +5415,7 @@ def main():
         page.context.set_offline(True)
         demo = args.demo.resolve()
         exercise(page, demo, Path(tmp))
+        check_host_clock(page, demo)
         if args.fixtures:
             check_fixtures(page, args.fixtures.resolve())
             insights(page, args.fixtures.resolve())

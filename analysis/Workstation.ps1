@@ -42,7 +42,7 @@ function Import-MsDefenderWorkstation {
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{
             Kind='Workstation';SchemaVersion=3;ComputerName='Saved workstation readings';PrivateOutput=$true
-            GeneratedAt=[datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss UTC')
+            GeneratedAt=[datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss UTC',[Globalization.CultureInfo]::InvariantCulture)
         }
         PerformanceImpactTable=@()
         Workstation=$table

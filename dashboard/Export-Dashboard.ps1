@@ -951,7 +951,7 @@ function Export-MsDefenderDashboard {
     )
     if (-not $OutputPath) {
         $directory = Split-Path -Parent (Resolve-Path -LiteralPath $ReportPath[-1]).Path
-        $OutputPath = Join-Path $directory ("DefenderDashboard_{0}.html" -f (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
+        $OutputPath = Join-Path $directory ("DefenderDashboard_{0}.html" -f ((Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)))
     }
     Write-DefenderDashboard -Reports $reports -OutputPath $OutputPath -Force:$Force -PrivateOutput:$privateEvidence -OutsideCheckout:$outsideCheckout
 }

@@ -28,7 +28,7 @@ $scriptDir  = Split-Path $MyInvocation.MyCommand.Path -Parent
 # Live results list exclusions and host paths. Keep them out of the checkout and OneDrive.
 if (-not $OutputRoot) { $OutputRoot = Get-DefenderPrivateOutputRoot 'runs' }
 $OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
-$runId      = Get-Date -Format 'yyyyMMdd_HHmmss'
+$runId      = (Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)
 $logFile    = Join-Path $OutputRoot "test_run_$runId.log"
 $reportDir  = Join-Path $OutputRoot "test_reports_$runId"
 $resultFile = Join-Path $OutputRoot "test_result_$runId.json"
@@ -53,7 +53,7 @@ $reportDir = New-PrivateOutputDirectory -Path $reportDir -Repository $scriptDir
 $totalTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
 function Write-Phase([string]$phase, [string]$msg) {
-    $elapsed = $totalTimer.Elapsed.ToString('mm\:ss')
+    $elapsed = $totalTimer.Elapsed.ToString('mm\:ss',[Globalization.CultureInfo]::InvariantCulture)
     Write-Host "[$elapsed] " -NoNewline -ForegroundColor DarkGray
     Write-Host "[$phase] " -NoNewline -ForegroundColor Cyan
     Write-Host $msg
@@ -75,7 +75,7 @@ Write-Host ""
 Write-Phase "RUN" "Executing defender.ps1 with -ValidateLoad -ValidateExclusions -SyntheticWorkloadMode $SyntheticWorkloadMode$(if($AIMode){' -AIMode'}else{''})..."
 Write-Phase "RUN" "Estimated time: ~$([math]::Ceiling($RecordingSeconds * 2.5))s (recording + analysis + CAB)"
 if ($PSBoundParameters.ContainsKey('StartAt') -or $PSBoundParameters.ContainsKey('StartAtTime')) {
-    Write-Phase "RUN" ("Scheduled start requested: {0}" -f $(if ($PSBoundParameters.ContainsKey('StartAt')) { $StartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $StartAtTime }))
+    Write-Phase "RUN" ("Scheduled start requested: {0}" -f $(if ($PSBoundParameters.ContainsKey('StartAt')) { $StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $StartAtTime }))
 }
 Write-Host ""
 
@@ -683,7 +683,7 @@ $totalElapsed = $totalTimer.Elapsed
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor $(if ($fail -gt 0) { 'Red' } elseif ($warn -gt 0) { 'Yellow' } else { 'Green' })
 Write-Host "  TEST RESULTS" -ForegroundColor White
-Write-Host "  Total time : $($totalElapsed.ToString('mm\:ss'))" -ForegroundColor Gray
+Write-Host "  Total time : $($totalElapsed.ToString('mm\:ss',[Globalization.CultureInfo]::InvariantCulture))" -ForegroundColor Gray
 Write-Host "  Tests run  : $($tests.Count)" -ForegroundColor Gray
 Write-Host "  PASS       : $pass" -ForegroundColor Green
 if ($warn -gt 0) { Write-Host "  WARN       : $warn" -ForegroundColor Yellow }
@@ -694,10 +694,10 @@ Write-Host "================================================================" -F
 # ── Save machine-readable result ────────────────────────────────────────────
 $resultData = [ordered]@{
     RunId        = $runId
-    Timestamp    = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    Timestamp    = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     ElapsedSec   = [math]::Round($totalElapsed.TotalSeconds, 1)
     ScheduleMode = if ($PSBoundParameters.ContainsKey('StartAt')) { 'DateTime' } elseif ($PSBoundParameters.ContainsKey('StartAtTime')) { 'TimeOfDay' } else { 'Immediate' }
-    ScheduleInput = if ($PSBoundParameters.ContainsKey('StartAt')) { $StartAt.ToString('yyyy-MM-dd HH:mm:ss') } elseif ($PSBoundParameters.ContainsKey('StartAtTime')) { $StartAtTime } else { $null }
+    ScheduleInput = if ($PSBoundParameters.ContainsKey('StartAt')) { $StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } elseif ($PSBoundParameters.ContainsKey('StartAtTime')) { $StartAtTime } else { $null }
     StrictCAB    = [bool]$StrictCAB
     TotalTests   = $tests.Count
     Passed       = $pass

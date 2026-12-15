@@ -59,7 +59,7 @@ function Select-DefenderFields {
     $picked=[ordered]@{}
     foreach ($name in $Names) {
         $value=Get-Prop $Source $name
-        if ($value -is [datetime]) { $value=$value.ToString('yyyy-MM-dd HH:mm:ss') }
+        if ($value -is [datetime]) { $value=$value.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) }
         if ($null -ne $value) { $picked[$name]=$value }
     }
     [pscustomobject]$picked
@@ -135,7 +135,7 @@ function Get-DefenderEndpointEvidence {
     }
     $result.Events=@(foreach ($entry in $result.MitigationActivity.Rows) {
         [pscustomobject]@{Source=$entry.Channel.Replace('Mode','');Area='Exploit protection';Id=$entry.Id;Level=$null
-            When=([datetimeoffset]$entry.Timestamp).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')
+            When=([datetimeoffset]$entry.Timestamp).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             Message=$entry.Mitigation+' - '+$entry.Outcome}
     }
     foreach ($key in $channels.Keys) {
@@ -146,7 +146,7 @@ function Get-DefenderEndpointEvidence {
                     5007 {'Configuration'} default {$key}
                 }
                 [pscustomobject]@{Source=$key; Area=$area; Id=$e.Id; Level=$e.LevelDisplayName
-                    When=$e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'); Message=[string]$e.Message}
+                    When=$e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture); Message=[string]$e.Message}
             }
         } catch { $missing.Add($key) }
     })
@@ -237,7 +237,7 @@ function Export-MsDefenderDiagnostics {
     }
     $report=[pscustomobject]@{
         ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Diagnostics';ComputerName=[Environment]::MachineName
-            GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss');RealTimeProtection=Get-Prop $status 'RealTimeProtectionEnabled'}
+            GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture);RealTimeProtection=Get-Prop $status 'RealTimeProtectionEnabled'}
         PerformanceImpactTable=@()
         ExclusionDiscovery=Get-DefenderExclusionDiscovery 'Get-MpPreference' $null $prefs $null
         Endpoint=$evidence

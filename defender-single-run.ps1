@@ -74,7 +74,7 @@ if (-not (Test-Path -LiteralPath $defenderScript)) {
 
 # Reports, logs and transcripts list exclusions. Keep them out of the checkout and OneDrive.
 if (-not $OutputRoot) {
-    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("single_run_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("single_run_{0}" -f ((Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)))
 }
 
 $OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
@@ -112,7 +112,7 @@ if (-not (Test-IsAdministrator)) {
     )
 
     if ($scheduleRequest) {
-        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
+        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
         $argList += '-StartAt'
         $argList += $scheduleRequest.StartAt.ToString('o')
     }
@@ -152,7 +152,7 @@ $PSDefaultParameterValues['Tee-Object:Encoding'] = 'utf8'
 
 $OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss'
+$runId = (Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)
 $logFile = Join-Path $OutputRoot "single_run_$runId.log"
 $summaryFile = Join-Path $OutputRoot 'run_summary.json'
 $startedUtc = [DateTime]::UtcNow
@@ -160,7 +160,7 @@ $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 Write-Stage -Stage 'START' -Message "Output root: $OutputRoot"
 if ($scheduleRequest) {
-    Write-Stage -Stage 'SCHEDULE' -Message ("Passing scheduled start {0} into defender.ps1" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
+    Write-Stage -Stage 'SCHEDULE' -Message ("Passing scheduled start {0} into defender.ps1" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
 }
     Write-Stage -Stage 'RUN' -Message "Launching defender.ps1 for ${RecordingSeconds}s"
 
@@ -214,13 +214,13 @@ catch {
 $stopwatch.Stop()
 
 $result = [ordered]@{
-    GeneratedAt         = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    GeneratedAt         = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     OutputRoot          = $OutputRoot
     RecordingSeconds    = $RecordingSeconds
     MinDurationMs       = $MinDurationMs
     ScheduleMode        = if ($scheduleRequest) { $scheduleRequest.Mode } else { 'Immediate' }
     ScheduleInput       = if ($scheduleRequest) { $scheduleRequest.InputText } else { $null }
-    ScheduledStartAt    = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+    ScheduledStartAt    = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
     StrictCAB           = [bool]$StrictCAB
     ValidateLoad        = [bool]$ValidateLoad
     SyntheticWorkloadMode = if ($ValidateLoad) { $SyntheticWorkloadMode } else { $null }

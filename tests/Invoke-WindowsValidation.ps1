@@ -51,7 +51,7 @@ if ($ProbeOnly) {
 }
 if (-not $OutputRoot) { $OutputRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Defender2\runs' }
 $base=Resolve-ValidationOutput $OutputRoot $repo
-$runName='win_'+[datetime]::UtcNow.ToString('yyyyMMdd_HHmmss')+'_'+[guid]::NewGuid().ToString('N').Substring(0,8)
+$runName='win_'+[datetime]::UtcNow.ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)+'_'+[guid]::NewGuid().ToString('N').Substring(0,8)
 $dir=(New-Item -ItemType Directory -Path (Join-Path $base $runName) -ErrorAction Stop).FullName
 $failures=[Collections.Generic.List[string]]::new()
 $captures=[Collections.Generic.List[object]]::new()

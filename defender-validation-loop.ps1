@@ -51,7 +51,7 @@ $testHarness = Join-Path $scriptDir 'defender-test.ps1'
 
 # Cycle reports list exclusions. Keep them out of the checkout and OneDrive.
 if (-not $OutputRoot) {
-    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("validation_loop_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("validation_loop_{0}" -f ((Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)))
 }
 
 function Wait-UntilScheduledStart {
@@ -78,7 +78,7 @@ function Wait-UntilScheduledStart {
     if ($InputText) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Requested input: {0}" -f $InputText) -Color Yellow
     }
-    Write-Stage -Stage 'SCHEDULE' -Message ("Waiting until {0} ({1})" -f $StartAt.ToString('yyyy-MM-dd HH:mm:ss'), $waitDescription) -Color Yellow
+    Write-Stage -Stage 'SCHEDULE' -Message ("Waiting until {0} ({1})" -f $StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture), $waitDescription) -Color Yellow
 
     while ($true) {
         $remaining = $StartAt - (Get-Date)
@@ -115,7 +115,7 @@ function Save-LoopSummary {
     )
 
     $payload = [ordered]@{
-        GeneratedAt = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         Settings    = $Settings
         Cycles      = @($History)
     }
@@ -167,7 +167,7 @@ if (-not (Test-IsAdministrator)) {
     )
 
     if ($scheduleRequest) {
-        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled first cycle resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
+        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled first cycle resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
         $argList += '-StartAt'
         $argList += $scheduleRequest.StartAt.ToString('o')
     }
@@ -197,7 +197,7 @@ $settings = [ordered]@{
     WaitMinutes      = $WaitMinutes
     ScheduleMode     = if ($scheduleRequest) { $scheduleRequest.Mode } else { 'Immediate' }
     ScheduleInput    = if ($scheduleRequest) { $scheduleRequest.InputText } else { $null }
-    ScheduledStartAt = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+    ScheduledStartAt = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
     ScheduledWaitSeconds = $scheduledWaitSeconds
     StrictCAB        = [bool]$StrictCAB
     SyntheticWorkloadMode = $SyntheticWorkloadMode
@@ -218,7 +218,7 @@ if ($scheduleRequest) {
 
 for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
     $cycleStartedAt = Get-Date
-    $cycleDir = Join-Path $OutputRoot ("cycle_{0:00}_{1}" -f $iteration, $cycleStartedAt.ToString('yyyyMMdd_HHmmss'))
+    $cycleDir = Join-Path $OutputRoot ("cycle_{0:00}_{1}" -f $iteration, $cycleStartedAt.ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture))
     $cycleDir = New-PrivateOutputDirectory -Path $cycleDir -Repository $scriptDir
 
     Write-Stage -Stage 'CYCLE' -Message "Starting cycle $iteration of $Iterations" -Color Yellow
@@ -283,8 +283,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
 
     $historyEntry = [ordered]@{
         Cycle      = $iteration
-        StartedAt  = $cycleStartedAt.ToString('yyyy-MM-dd HH:mm:ss')
-        FinishedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        StartedAt  = $cycleStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+        FinishedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         ExitCode   = $exitCode
         Verdict    = if ($resultData) { $resultData.Verdict } else { 'ERROR' }
         Passed     = if ($resultData) { $resultData.Passed } else { $null }
@@ -313,7 +313,7 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
 
     if ($iteration -lt $Iterations) {
         $nextRun = (Get-Date).AddMinutes($WaitMinutes)
-        Write-Stage -Stage 'WAIT' -Message "Sleeping $WaitMinutes minute(s) until $($nextRun.ToString('yyyy-MM-dd HH:mm:ss'))" -Color Yellow
+        Write-Stage -Stage 'WAIT' -Message "Sleeping $WaitMinutes minute(s) until $($nextRun.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))" -Color Yellow
         Start-Sleep -Seconds ($WaitMinutes * 60)
     }
 }
