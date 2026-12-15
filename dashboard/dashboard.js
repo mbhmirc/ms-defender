@@ -147,7 +147,7 @@
   // One data source for display, search, numeric sorting, pagination and exports.
   function csv(rows,cols,name) {
     const quote = (value,seconds=false) => {
-      let v=value==null?'':text(value);
+      let v=value==null||value===''?'':text(value);
       if(seconds&&typeof value==='string'&&/^-?(?:0|[1-9]\d{0,11})\.\d{7}$/.test(value))return '"'+value+'"';
       if (typeof value!=='number' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
       return '"'+v.replace(/"/g,'""')+'"';

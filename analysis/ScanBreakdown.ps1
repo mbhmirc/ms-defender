@@ -85,7 +85,8 @@ function Import-MsDefenderScanBreakdown {
             })
         } else {
             $scope.Format='Raw'
-            $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($true,$true),$false,65536,$true)
+            $bounded=[DefenderEvidence.FeedStream]::new($stream,32MB)
+            $reader=[IO.StreamReader]::new($bounded,[Text.UTF8Encoding]::new($false,$true),$false,65536)
             try { $documents=[string[]]@($reader.ReadToEnd()) }
             catch { throw 'Expected valid UTF-8 native breakdown JSON.' }
             finally { $reader.Dispose() }

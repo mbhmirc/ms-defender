@@ -108,6 +108,36 @@ Reject-Raw $raw.Replace('"Comments":[','"Comments":[false,') 'nontext comment'
 Reject-Raw $raw.Replace('"TopFiles":[','"Unsupported":[70],"TopFiles":[') 'unexpected root'
 Reject-Raw $raw.Replace('"TopPaths":[','"topPaths":[') 'wrong root spelling'
 Reject-Raw $raw.Replace('"TopScans":[','"TopScans":null,"TopScans":[') 'duplicate section'
+Reject-Raw $raw.Replace('"Extension":".cs"','"Extension":".dll"') 'incorrect extension membership'
+Reject-Raw $raw.Replace('"Path":"src"','"Path":"other"') 'incorrect nested folder membership'
+Reject-Raw '{"Overview":{"StartTime":100,"EndTime":110,"MaxScanDuration":50}}' 'impossible scan span'
+Reject-Raw '{"Overview":{"RealTimeScans":0,"RealTimeScansDuration":50}}' 'time without a matching family count'
+Reject-Raw '{"Overview":{"FileScans":2,"FileScansDuration":71,"MaxScanDuration":35}}' 'family duration outside bounds'
+Reject-Raw '{"Overview":{"StartTime":100,"EndTime":110,"MedianScanDuration":11}}' 'impossible median span'
+Reject-Raw '{"Overview":{"FileScans":1,"FileScansDuration":3},"TopScans":[{"ScanType":"FileScan","StartTime":10,"EndTime":14,"Duration":4}]}' 'root example exceeds overview family'
+$odd='{"TopFiles":[{"Path":"sample","Count":3,"TotalDuration":6,"AverageDuration":2,"MinDuration":1,"MaxDuration":3,"MedianDuration":2'
+Reject-Raw ($odd.Replace('"MedianDuration":2','"MedianDuration":1')+'}]}') 'infeasible odd median'
+$even='{"TopFiles":[{"Path":"sample","Count":4,"TotalDuration":13,"AverageDuration":3,"MinDuration":1,"MaxDuration":6,"MedianDuration":4}]}'
+Reject-Raw $even 'infeasible even median'
+$examples=',"Scans":[{"StartTime":50,"EndTime":53,"Duration":3},{"StartTime":60,"EndTime":62,"Duration":2},{"StartTime":70,"EndTime":71,"Duration":1}]}]}'
+Reject-Raw ($odd.Replace('"MinDuration":1','"MinDuration":0').Replace('"MaxDuration":3','"MaxDuration":4')+$examples) 'complete examples contradict extrema'
+Reject-Raw ($odd+',"Scans":[{"StartTime":50,"EndTime":52,"Duration":2}]}]}') 'first example is shorter than the maximum'
+$child=',"Processes":[{"ProcessPath":"app","Count":3,"TotalDuration":6,"AverageDuration":2,"MinDuration":1,"MaxDuration":3,"MedianDuration":2}]}]}'
+Reject-Raw ($odd.Replace('"MinDuration":1','"MinDuration":0').Replace('"MaxDuration":3','"MaxDuration":4')+$child) 'complete group contradicts extrema'
+$cut=Join-Path $dir 'cut.json'
+[IO.File]::WriteAllBytes($cut,[byte[]]([Text.Encoding]::UTF8.GetBytes('{"TopScans":[]}')+0xc2))
+Reject-Drill { Import-MsDefenderScanBreakdown -Path $cut -OutputPath $dir } 'native breakdown'
+[IO.File]::WriteAllText($cut,$odd+$examples,[Text.UTF8Encoding]::new($true,$true))
+$allowed=Import-MsDefenderScanBreakdown -Path $cut -OutputPath $dir
+Confirm-Drill ([IO.File]::Exists($allowed.JsonReport)) 'UTF-8 BOM and valid odd median'
+[IO.File]::WriteAllText($cut,$even.Replace('"MedianDuration":4','"MedianDuration":3'))
+$allowed=Import-MsDefenderScanBreakdown -Path $cut -OutputPath $dir
+Confirm-Drill ([IO.File]::Exists($allowed.JsonReport)) 'valid even median'
+$fullLeaf='{"TopPaths":[{"Path":"c:","Count":1,"TotalDuration":3,"MaxDuration":3,"MinDuration":3,"AverageDuration":3,"MedianDuration":3,"Folder":[{"Path":"C:\\item.exe","Count":1,"TotalDuration":3,"MaxDuration":3,"MinDuration":3,"AverageDuration":3,"MedianDuration":3,"Scans":[{"Path":"c:\\item.exe","StartTime":1,"EndTime":4,"Duration":3}]}]}]}'
+[IO.File]::WriteAllText($cut,$fullLeaf)
+$allowed=Import-MsDefenderScanBreakdown -Path $cut -OutputPath $dir
+Confirm-Drill ([IO.File]::Exists($allowed.JsonReport)) 'full file name stored as final folder label'
+Reject-Raw $fullLeaf.Replace('"Path":"c:"','"Path":"d:"') 'detached full path in folder'
 Reject-Raw '{}' 'no analysis'
 Reject-Raw ($raw+' {}') 'trailing data'
 Reject-Drill {Import-MsDefenderScanBreakdown -Path $source -TopN 2 -OutputPath $dir} 'ETL only'
@@ -175,6 +205,11 @@ function Refuse-Drill([string]$Body,[string]$Case) {
     catch { $blocked=$_.Exception.Message -like '*Invalid scan breakdown*' -or $_.Exception.Message -like '*Invalid Defender*' }
     Confirm-Drill ($blocked -and -not [IO.File]::Exists($dest)) "block $Case"
 }
+Refuse-Drill $text.Replace('"Label":".cs"','"Label":".dll"') 'false extension membership'
+Refuse-Drill $text.Replace('"Label":"src"','"Label":"other"') 'false folder membership'
+Refuse-Drill $text.Replace('"FileScans":1','"FileScans":0') 'invalid family count'
+Refuse-Drill $text.Replace('"MaxScanTicks":"70001"','"MaxScanTicks":"700010"') 'impossible overview maximum'
+Refuse-Drill $text.Replace('"MedianTicks":"50002"','"MedianTicks":"50001"') 'inconsistent median'
 Refuse-Drill $text.Replace('"ParentId":0','"ParentId":1') 'parent cycle'
 Refuse-Drill $text.Replace('"Position":1','"Position":3') 'position gaps'
 Refuse-Drill $text.Replace('"TotalTicks":"100004"','"TotalTicks":"100005"') 'modified totals'

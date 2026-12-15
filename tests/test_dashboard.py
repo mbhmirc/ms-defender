@@ -1399,6 +1399,7 @@ def insights(page, root):
         downloaded = list(csv.DictReader(file_breakdown))
     assert downloaded[0]["Start FILETIME"] == "133828416000000001"
     assert downloaded[0]["Duration (s)"] == "0.0070001"
+    assert downloaded[1]["Reason"] == ""
     assert downloaded[2]["File"] == "'=note.cs"
     breakdown_views.get_by_role("button", name="All groups", exact=True).click()
     all_groups = page.get_by_role("table", name="All ranked groups", exact=True)
@@ -1422,6 +1423,10 @@ def insights(page, root):
     expect(page.get_by_role("table",name="Query coverage").locator("tbody tr")).to_have_count(4)
     page.locator("#files").set_input_files(root / "breakdown-one.json")
     expect(ranking).to_contain_text("Empty extension")
+    with page.expect_download() as grab:
+        ranking.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+    with grab.value.path().open(newline="", encoding="utf-8-sig") as file_breakdown:
+        assert list(csv.DictReader(file_breakdown))[0]["Label"] == ""
     ranking.get_by_role("button", name="Empty extension", exact=True).click()
     expect(page.locator("main")).to_contain_text("No scans in this list")
     page.locator("#files").set_input_files(root / "breakdown-empty.json")
@@ -1433,6 +1438,9 @@ def insights(page, root):
     page.set_viewport_size({"width":1440,"height":920})
     raw_breakdown = (root / "breakdown.json").read_text(encoding="utf-8-sig")
     for previous, modified in [
+        ('"Label":".cs"','"Label":".dll"'), ('"Label":"src"','"Label":"other"'),
+        ('"FileScans":1','"FileScans":0'), ('"MaxScanTicks":"70001"','"MaxScanTicks":"700010"'),
+        ('"MedianTicks":"50002"','"MedianTicks":"50001"'),
         ('"ParentId":0','"ParentId":1'),('"Position":1','"Position":3'),
         ('"TotalTicks":"100004"','"TotalTicks":"100005"'),
         ('"Ticks":"70001"','"Ticks":70001'), ('"Ticks":"70001"','"Ticks":"70002"'),

@@ -14,6 +14,28 @@
     if(['0','NONE','NOT SKIPPED','NOTSKIPPED'].includes(reason))return 'Measured';
     return reason?.trim()?'Unknown':'Unspecified';
   }
+  // Descending top examples may be incomplete. Test whether any suffix
+  // can give the group's exact extrema, median (rounded down) and total.
+  function possibleBreakdown(row,prefix){
+    const n=row.Count,low=BigInt(row.MinTicks),high=BigInt(row.MaxTicks);
+    const median=BigInt(row.MedianTicks),total=BigInt(row.TotalTicks);
+    if(!prefix?.length)prefix=[high];
+    const k=prefix.length,edge=prefix[k-1];
+    if(prefix[0]!==high||k>n||(k===n&&edge!==low))return false;
+    if(n===1)return low===median&&median===high&&high===total;
+    if(n===2)return low+high===total&&median===total/2n;
+    const known=prefix.reduce((a,b)=>a+b,0n);
+    const left=Math.floor((n-1)/2),right=Math.floor(n/2);
+    for(let extra=0n;extra<=(left===right?0n:1n);extra++){
+      const a=k>left?prefix[left]:median+extra,z=2n*median+extra-a;
+      if(a<z||a>high||z<low||(left===right&&a!==z))continue;
+      if(k>right&&z!==prefix[right]||k<=left&&a>edge)continue;
+      const upper=BigInt(Math.max(0,left-k)),lower=BigInt(Math.max(0,n-1-Math.max(k,right+1)));
+      const fixed=known+(k<=left?a:0n)+(left!==right&&k<=right?z:0n)+(k<n?low:0n);
+      if(fixed+upper*a+lower*low<=total&&fixed+upper*edge+lower*(z<edge?z:edge)>=total)return true;
+    }
+    return false;
+  }
   function validBreakdown(report) {
     try {
       const check=pass=>{if(!pass)throw Error('Scan breakdown');};
@@ -69,8 +91,38 @@
           if(k.endsWith('Ticks'))ticks(v);
           else if(!k.endsWith('FileTime'))check(uint(v));
         }
-        if(o.MaxScanTicks!==null)maximum=ticks(o.MaxScanTicks);
+        maximum=o.MaxScanTicks===null?end-start:ticks(o.MaxScanTicks,end-start);
+        for(const family of ['RealTime','OnDemand','File','Process']){
+          const n=o[family+'Scans'],duration=o[family+'Ticks'];
+          if(n!==null&&duration!==null)check(ticks(duration)<=BigInt(n)*maximum);
+        }
         if(o.MedianScanTicks!==null)check(ticks(o.MedianScanTicks)<=maximum);
+      }
+      const pathText=v=>{
+        const path=v.replaceAll('/','\\');
+        let start=0,end=path.length;
+        while(start<end&&path[start]==='\\')start++;
+        while(end>start&&path[end-1]==='\\')end--;
+        return path.slice(start,end);
+      };
+      const within=(path,folder)=>path.length>=folder.length&&path.slice(0,folder.length).toUpperCase()===folder.toUpperCase()&&
+        (path.length===folder.length||path[folder.length]==='\\');
+      function extend(previous,raw){
+        const segment=pathText(raw);
+        if(!segment)return previous;
+        if(!previous||segment.includes('\\')&&within(segment,previous))return segment;
+        check(!/^[\\/]$/.test(raw[0])&&segment[1]!==':'&&previous.length+segment.length+1<=32767);
+        return previous+'\\'+segment;
+      }
+      function checkFile(p,path){
+        if(!path)return;
+        if(p.folder)check(within(pathText(path),p.folder));
+        if(p.extension==null)return;
+        const first=Math.max(path.lastIndexOf('/'),path.lastIndexOf('\\'))+1;
+        if(path.indexOf(':',first)>=0)return;
+        const at=path.lastIndexOf('.');
+        const suffix=at>=first&&at+1<path.length?path.slice(at):'';
+        check(suffix.toUpperCase()===p.extension.toUpperCase()||at===first&&!p.extension);
       }
       const minimum=BigInt(s.MinDurationMs??0)*10000n;
       const parents=[{row:null,allowed:types,depth:0,levels:0}];
@@ -88,6 +140,8 @@
         if(!p.row)return;
         const lo=BigInt(p.row.MinTicks),hi=BigInt(p.row.MaxTicks);
         u.count+=count;u.total+=total;
+        u.sawLow||=low===lo;u.sawHigh||=high===hi;
+        if(u.count===p.row.Count)check(u.sawLow&&u.sawHigh);
         const left=BigInt(p.row.Count-u.count),other=BigInt(p.row.TotalTicks)-u.total;
         check(low>=lo&&high<=hi&&left>=0n&&other>=left*lo&&other<=left*hi);
       }
@@ -109,24 +163,44 @@
         check(total>=minimum&&mean===total/n&&low<=mean&&mean<=high&&low<=median&&median<=high&&
           high<=maximum&&high<=end-start&&high+(n-1n)*low<=total&&total<=low+(n-1n)*high);
         include(p,kind,row.Position,!ParentId||pathRoot?s.TopN:s.Nested,Count,total,low,high,Label);
-        parents.push({row,allowed,depth,pathRoot,levels});
+        if(kind==='File')checkFile(p,Label);
+        parents.push({row,allowed,depth,pathRoot,levels,folder:folder?extend(p.folder,Label):p.folder,
+          extension:kind==='Extension'?Label:p.extension});
       }
       prior=0;
+      let families=new Map(),skipped=0;
       b.Scans.forEach((v,i)=>{
         schema(v,breakdownFields.Scans);
         check(v.Id===i+1&&uint(v.GroupId,b.Groups.length)&&v.GroupId>=prior&&(v.ProcessId===null||uint(v.ProcessId)));
+        if(prior!==v.GroupId){families=new Map();skipped=0;}
         prior=v.GroupId;
         for(const text of [v.ScanType,v.Reason,v.SkipReason,v.Path,v.ProcessPath,v.ProcessName,v.Image])check(text===null||clean(text));
         check(v.State===breakdownState(v));
         const duration=ticks(v.Ticks),first=ticks(v.StartFileTime,latest),final=ticks(v.EndFileTime,latest);
         check(first>=start&&final<=end&&duration===final-first&&duration>=minimum&&duration<=maximum);
         include(parents[prior],'Scan',v.Position,prior?s.ScansPerGroup:s.TopN,1,duration,duration,duration);
+        if(o){
+          if(v.State==='Skipped'&&o.SkipScanCount!==null)check(++skipped<=o.SkipScanCount);
+          if(['FileScan','ProcessScan','RealTimeScan','OnDemandScan'].includes(v.ScanType)){
+            const key=v.ScanType.slice(0,-4),count=o[key+'Scans'],total=o[key+'Ticks'];
+            const entry=families.get(key)||{count:0,sum:0n};
+            entry.count++;entry.sum+=duration;families.set(key,entry);
+            if(count!==null)check(entry.count<=count);
+            if(total!==null)check(entry.sum<=BigInt(total));
+          }
+        }
+        if(prior){
+          const owner=parents[prior];
+          checkFile(owner,v.Path);
+          (owner.examples??=[]).push(duration);
+        }
         for(let g=parents[prior].row;g;g=parents[g.ParentId].row){
           const value=g.Dimension==='File'?v.Path:g.Dimension==='Process'?v.ProcessPath:null;
           if(value&&g.Label)check(value===g.Label);
         }
       });
       prior=0;
+      for(const p of parents)if(p.row)check(possibleBreakdown(p.row,p.examples));
       let position=0;
       for(const r of b.Notes){
         schema(r,breakdownFields.Notes);
