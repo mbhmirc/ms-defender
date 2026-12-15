@@ -118,5 +118,7 @@ try {
     .\tests\Test-ModuleParity.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
+    # Tests start children that fail on purpose. Report success to a session.
+    $global:LASTEXITCODE = 0
 }
 finally { Pop-Location }

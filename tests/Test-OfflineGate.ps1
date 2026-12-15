@@ -33,6 +33,8 @@ try {
     foreach ($step in $steps) {
         $stub="[IO.File]::AppendAllText('$($log.Replace("'","''"))','$step'+[char]10)"
         if ($step -eq $fixture) {$stub+="`nif ([IO.File]::Exists('$($flag.Replace("'","''"))')) {exit 1}"}
+        # Passing tests may leave a deliberate child failure code behind.
+        elseif ($step -eq $steps[1]) {$stub+="`n`$global:LASTEXITCODE=5"}
         Write-Text $step $stub
     }
     # Broken files in excluded trees must not be parsed.
