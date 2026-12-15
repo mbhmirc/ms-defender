@@ -369,6 +369,10 @@ details p,details li {margin:9px 0}
 .batch-select select{width:100%;max-width:100%;min-width:0}
 @media(max-width:720px){.batch-select{grid-template-columns:minmax(0,1fr);gap:10px}.batch-line{grid-template-columns:minmax(0,1fr) max-content;gap:6px}.batch-line .track{grid-row:2;grid-column:1/-1}.batch-line strong{grid-row:1;grid-column:2}}
 @media print{.batch-bars{max-height:none;overflow:visible}.batch-line{display:grid!important;break-inside:avoid}.batch-select{break-inside:avoid}}
+.response-alert{border-inline-start:4px solid var(--bad)}
+.response-alert .panel-body{display:grid;gap:12px}
+.response-alert .panel-body .hint{margin:0;color:var(--ink);font-size:14px;line-height:1.55}
+.response-alert .panel-body .actions{margin-top:2px}
 .response-key{display:grid;justify-items:start;gap:3px}
 .response-key small{font-variant-numeric:tabular-nums}
 .response-timeline{padding:0;margin:10px 0;list-style:none}

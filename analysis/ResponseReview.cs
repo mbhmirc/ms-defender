@@ -37,6 +37,13 @@ namespace DefenderEvidence
         public int Detections,Threats,Events,MissingRecordIds,MissingEventIds,Blocked,ActiveReported,ExecutionReported;
         public int SuccessWithError,FollowUp,EventErrors,DetectionErrors,ClockConflicts,Cases,Repeated,Paired,Corroborated,Review;
     }
+    public sealed class ThreatActivity
+    {
+        public string ThreatId,Flag,FirstDetectionUtc,LastDetectionUtc,LastUnansweredUtc;
+        public int Summaries,ActiveFlags,InactiveFlags,UnknownFlags,ExecutionFlags;
+        public int Cases,Blocked,Corroborated,Conflicts,NoActionEvents,DetectedWithoutAction;
+        public int DetectionEvents,ActionEvents,ClockConflicts;
+    }
     public sealed class ResponseHistory
     {
         public ResponseCoverage Coverage;
@@ -45,6 +52,7 @@ namespace DefenderEvidence
         public ResponseThreat[] Threats;
         public ResponseCase[] Cases;
         public ResponseSummary Summary;
+        public ThreatActivity[] Activity;
     }
 
     public static class ResponseReview
@@ -199,6 +207,75 @@ namespace DefenderEvidence
             return g;
         }
 
+        static ThreatActivity ById(string id,Dictionary<string,ThreatActivity> known,List<ThreatActivity> rows)
+        {
+            ThreatActivity row;
+            if (!known.TryGetValue(id,out row))
+            {
+                row=new ThreatActivity { ThreatId=id };
+                known.Add(id,row);
+                rows.Add(row);
+            }
+            return row;
+        }
+        // Scope active/execution flags to the threat. A single status can
+        // describe multiple files, while a case can have repeated 1116s.
+        static ThreatActivity[] BuildActivity(ResponseThreat[] threats,List<ResponseCase> cases,
+            ResponseDetection[] detections,ResponseEvent[] events)
+        {
+            var known=new Dictionary<string,ThreatActivity>(StringComparer.Ordinal);
+            var rows=new List<ThreatActivity>();
+            foreach (var t in threats)
+            {
+                if (t.ThreatId==null) continue;
+                var row=ById(t.ThreatId,known,rows);
+                row.Summaries++;
+                if (t.Active==true) row.ActiveFlags++;
+                else if (t.Active==false) row.InactiveFlags++;
+                else row.UnknownFlags++;
+                if (t.ExecutionReported==true) row.ExecutionFlags++;
+            }
+            var records=new Dictionary<string,ResponseDetection>(StringComparer.Ordinal);
+            foreach (var d in detections) if (d.DetectionId!=null) records[d.DetectionId]=d;
+            var clocks=new Dictionary<string,ThreatActivity>(StringComparer.Ordinal);
+            var unanswered=new HashSet<string>(StringComparer.Ordinal);
+            foreach (var c in cases)
+            {
+                // Incomplete or conflicting IDs remain in the ungrouped view.
+                if (c.ThreatId==null || c.Link=="Incomplete identity") continue;
+                var row=ById(c.ThreatId,known,rows);
+                row.Cases++;
+                row.DetectionEvents+=c.Detections;
+                row.ActionEvents+=c.Responses;
+                if (c.ClockConflict) row.ClockConflicts++;
+                else clocks.Add(c.DetectionId,row);
+                if (c.Assessment=="Corroborated") row.Corroborated++;
+                if (c.Assessment=="Conflicting results") row.Conflicts++;
+                if (c.Responses==0) row.NoActionEvents++;
+                if (c.Records!=1) continue;
+                var item=records[c.DetectionId];
+                if (item.ExecutionId==1) row.Blocked++;
+                if (item.StatusId==1 && c.Responses==0)
+                {
+                    row.DetectedWithoutAction++;
+                    unanswered.Add(c.DetectionId);
+                }
+            }
+            foreach (var e in events)
+            {
+                ThreatActivity row;
+                if (e.Id!=1116 || e.DetectionId==null || !clocks.TryGetValue(e.DetectionId,out row)) continue;
+                if (row.FirstDetectionUtc==null || String.CompareOrdinal(e.Timestamp,row.FirstDetectionUtc)<0)
+                    row.FirstDetectionUtc=e.Timestamp;
+                if (String.CompareOrdinal(e.Timestamp,row.LastDetectionUtc)>0) row.LastDetectionUtc=e.Timestamp;
+                if (unanswered.Contains(e.DetectionId) && String.CompareOrdinal(e.Timestamp,row.LastUnansweredUtc)>0)
+                    row.LastUnansweredUtc=e.Timestamp;
+            }
+            foreach (var row in rows)
+                row.Flag=row.ActiveFlags>0?(row.InactiveFlags>0?"Mixed":"Active"):
+                    row.Summaries==0?"No summary":row.UnknownFlags>0?"Unknown":"Inactive";
+            return rows.ToArray();
+        }
         public static ResponseHistory Build(ResponseCoverage coverage,ResponseDetection[] detections,
             ResponseThreat[] threats,ResponseEvent[] events)
         {
@@ -265,7 +342,7 @@ namespace DefenderEvidence
             s.Cases=cases.Count;
             s.Review=s.Cases-s.Corroborated;
             return new ResponseHistory { Coverage=coverage,Detections=detections,Threats=threats,Events=events,
-                Cases=cases.ToArray(),Summary=s };
+                Cases=cases.ToArray(),Summary=s,Activity=BuildActivity(threats,cases,detections,events) };
         }
         static void Same<T>(T actual,T stored)
         {
@@ -280,6 +357,11 @@ namespace DefenderEvidence
             Same(calculated.Summary,saved.Summary);
             Check(calculated.Cases.Length==saved.Cases.Length);
             for (int i=0;i<saved.Cases.Length;i++) Same(calculated.Cases[i],saved.Cases[i]);
+            if (saved.Activity!=null)
+            {
+                Check(calculated.Activity.Length==saved.Activity.Length);
+                for (int i=0;i<saved.Activity.Length;i++) Same(calculated.Activity[i],saved.Activity[i]);
+            }
             return calculated;
         }
     }
@@ -306,6 +388,7 @@ namespace DefenderEvidence
                     {
                         case "Coverage": rows.Coverage=ReviewFields<ResponseCoverage>.Restore(ReadValue(2) as JsonFields);break;
                         case "Summary": rows.Summary=ReviewFields<ResponseSummary>.Restore(ReadValue(2) as JsonFields);break;
+                        case "Activity": rows.Activity=ReviewList<ThreatActivity>(30000);break;
                         case "Cases": rows.Cases=ReviewList<ResponseCase>(20000);break;
                         case "Detections": rows.Detections=ReviewList<ResponseDetection>(10000);break;
                         case "Threats": rows.Threats=ReviewList<ResponseThreat>(10000);break;
@@ -313,7 +396,7 @@ namespace DefenderEvidence
                         default: throw Invalid();
                     }
                 } while (More('}'));
-                if (seen.Count!=6) throw Invalid();
+                if (seen.Count!=(seen.Contains("Activity")?7:6)) throw Invalid();
             } while (More('}'));
             Space();
             var meta=Header.Map("ReportMetadata");

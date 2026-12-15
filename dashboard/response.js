@@ -1,3 +1,51 @@
+  // A threat ID groups many detection IDs. Keep this table separate
+  // from per-file execution states and never invent an ID for a missing one.
+  function responseActivity(r) {
+    const byId=new Map(),clocks=new Map(),unanswered=new Set();
+    function lookup(ThreatId) {
+      if(!byId.has(ThreatId))byId.set(ThreatId,{ThreatId,Flag:null,Summaries:0,ActiveFlags:0,InactiveFlags:0,
+        UnknownFlags:0,ExecutionFlags:0,Cases:0,Blocked:0,Corroborated:0,Conflicts:0,NoActionEvents:0,
+        DetectedWithoutAction:0,DetectionEvents:0,ActionEvents:0,ClockConflicts:0,
+        FirstDetectionUtc:null,LastDetectionUtc:null,LastUnansweredUtc:null});
+      return byId.get(ThreatId);
+    }
+    for(const t of r.Threats)if(t.ThreatId) {
+      const row=lookup(t.ThreatId);
+      row.Summaries++;
+      row[t.Active===true?'ActiveFlags':t.Active===false?'InactiveFlags':'UnknownFlags']++;
+      if(t.ExecutionReported)row.ExecutionFlags++;
+    }
+    const records=new Map(r.Detections.map(d=>[d.DetectionId,d]));
+    for(const c of r.Cases) {
+      if(!c.ThreatId||c.Link==='Incomplete identity')continue;
+      const row=lookup(c.ThreatId);
+      row.Cases++;row.DetectionEvents+=c.Detections;row.ActionEvents+=c.Responses;
+      if(c.ClockConflict)row.ClockConflicts++;
+      else clocks.set(c.DetectionId,row);
+      if(c.Assessment==='Corroborated')row.Corroborated++;
+      if(c.Assessment==='Conflicting results')row.Conflicts++;
+      if(!c.Responses)row.NoActionEvents++;
+      if(c.Records!==1)continue;
+      const item=records.get(c.DetectionId);
+      if(item.ExecutionId===1)row.Blocked++;
+      if(item.StatusId===1&&!c.Responses) {
+        row.DetectedWithoutAction++;
+        unanswered.add(c.DetectionId);
+      }
+    }
+    for(const e of r.Events) {
+      const row=clocks.get(e.DetectionId);
+      if(e.Id!==1116||!row)continue;
+      if(!row.FirstDetectionUtc||e.Timestamp<row.FirstDetectionUtc)row.FirstDetectionUtc=e.Timestamp;
+      if(!row.LastDetectionUtc||e.Timestamp>row.LastDetectionUtc)row.LastDetectionUtc=e.Timestamp;
+      if(unanswered.has(e.DetectionId)&&(!row.LastUnansweredUtc||e.Timestamp>row.LastUnansweredUtc))
+        row.LastUnansweredUtc=e.Timestamp;
+    }
+    for(const row of byId.values())row.Flag=row.ActiveFlags?(row.InactiveFlags?'Mixed':'Active'):
+      !row.Summaries?'No summary':row.UnknownFlags?'Unknown':'Inactive';
+    return [...byId.values()];
+  }
+
   // Rebuild every link when importing a saved report. Numeric event IDs
   // are not record numbers. Keep the 64-bit identifiers as decimal strings.
   function validResponse(report) {
@@ -27,7 +75,7 @@
       const expected=action=>({1:2,2:3,3:4,10:6})[action];
       const r=report.ResponseHistory;
       check(report.ReportMetadata.Kind==='Response'&&report.ReportMetadata.SchemaVersion===3&&!report.ReportMetadata.Redacted);
-      schema(r,'Coverage Summary Cases Detections Events Threats');
+      schema(r,'Coverage Summary Cases Detections Events Threats'+(Object.hasOwn(r,'Activity')?' Activity':''));
       const c=r.Coverage;
       schema(c,'StartedUtc FinishedUtc Limit Detections Threats Events SkippedDetections SkippedThreats SkippedEvents');
       check(time(c.StartedUtc)&&time(c.FinishedUtc)&&c.StartedUtc<=c.FinishedUtc&&Number.isInteger(c.Limit)&&c.Limit>=1&&c.Limit<=10000);
@@ -120,6 +168,11 @@
       }
       totals.Review=groups.size-totals.Corroborated;
       same(r.Summary,totals);
+      const calculated=responseActivity(r);
+      if(Object.hasOwn(r,'Activity')) {
+        check(Array.isArray(r.Activity)&&r.Activity.length===calculated.length);
+        calculated.forEach((value,i)=>same(r.Activity[i],value));
+      }
       return true;
     } catch {return false;}
   }
@@ -129,7 +182,7 @@
       return;
     }
     const r=report.ResponseHistory,s=r.Summary,c=r.Coverage;
-    const groups=['Cases','Service records','Events','Threat summaries','Sources'];
+    const groups=['Cases','Threat activity','Service records','Events','Threat summaries','Sources'];
     const sources=[
       {field:'Detections',name:'Get-MpThreatDetection',order:'Provider order'},
       {field:'Events',name:'Defender Operational',order:'Newest event first'},
@@ -176,7 +229,6 @@
     if(issues.length)main.append(notice(issues.join(' · ')+'. Check the original history.'));
     if(!s.Cases)main.append(notice('No detection IDs could be linked in this sample. Review source coverage and Protection History.', 'info'));
     const target=el('div','review-target'),nav=el('div','review-nav');
-    main.append(nav,target);
     const cases=new Map(r.Cases.map(row=>[row.DetectionId,row]));
     const labels=new Map(),recordMap=new Map();
     for(const e of r.Events)if(e.DetectionId&&e.Label!=='Missing'){
@@ -188,6 +240,31 @@
     const summary=c=>c.Records===1?recordMap.get(c.DetectionId):null;
     const showId=v=>v===null?'No ID':v;
     const stamp=v=>v?dateLabel(v)+' UTC':'—';
+    const activity=r.Activity||responseActivity(r),byId=new Map(activity.map(x=>[x.ThreatId,x]));
+    const groupOf=x=>x.Link==='Incomplete identity'?null:byId.get(x.ThreatId);
+    const pending=x=>!x.Responses&&summary(x)?.StatusId===1;
+    const missing=r.Cases.filter(x=>groupOf(x)?.ActiveFlags&&pending(x));
+    const onlyMissing={rows:missing,label:'Detected status without an action event under a threat ID with an active flag'};
+    const omitted=r.Cases.length-activity.reduce((sum,row)=>sum+row.Cases,0);
+    if(s.ActiveReported) {
+      const mixed=activity.filter(t=>t.Flag==='Mixed').length;
+      const noId=r.Threats.filter(t=>t.Active&&!t.ThreatId).length;
+      const facts=[];
+      if(missing.length)facts.push(fmt(missing.length)+(missing.length===1?' detection has':' detections have')+
+        ' status 1 (Detected) and no matching action event for a threat ID with an active flag.');
+      if(noId)facts.push(fmt(noId)+(noId===1?' active flag has':' active flags have')+' no threat ID.');
+      if(mixed)facts.push(fmt(mixed)+(mixed===1?' threat ID has':' threat IDs have')+' conflicting flags.');
+      const alertPanel=panel(head('Windows reported an active threat flag',
+          'Snapshot taken '+stamp(c.FinishedUtc),tag('Review now','bad')),
+        body(hint('Check Windows Security → Virus & threat protection → Protection history. A blocked detection alone cannot confirm cleanup. '+
+          'Threat-wide flags cannot establish that an individual file ran.'),
+          facts.length?hint(facts.join(' ')):null,
+          el('div','actions',missing.length?button('Review missing actions',()=>change('Cases',onlyMissing),'primary'):null,
+            button('Review active flags',()=>change('Threat summaries',{active:true})))));
+      alertPanel.classList.add('response-alert');
+      main.append(alertPanel);
+    }
+    main.append(nav,target);
     const idCol=()=>col('Detection ID','DetectionId',v=>v?button(v,()=>inspect(cases.get(v)),'link'):showId(v));
     const durationCol=col('Delay (ms)','DelayMs',v=>v==null?'—':fmt(Number(v),4),true);
     function inspect(item) {
@@ -204,6 +281,8 @@
         el('div','actions',tag(item.Assessment,tone(item.Assessment)),tag(item.Link)),
         descriptions([['Detection ID',item.DetectionId],['Threat ID',item.ThreatId],['Event interval (ms)',item.DelayMs],
           ['Clock conflict',yes(item.ClockConflict)],['Detection errors',item.DetectionErrors],['Action errors',item.EventErrors]]),
+        groupOf(item)&&hint('Threat-wide active flag · '+groupOf(item).Flag+'. This is a summary for the threat ID.'),
+        pending(item)&&notice('No matching action event was retained for this detection. Check its current status in Protection history.'),
         ...records.slice(0,6).map(d=>group('Service record',descriptions([
           ['Execution state',execution(d)+' · '+text(d.ExecutionId)],['Status',status(d)+' · '+text(d.StatusId)],
           ['Action ID',d.ActionId],['Success flag',yes(d.Success)],['Status error',error(d.ErrorCode)],['Follow-up flags',mask(d)],
@@ -213,12 +292,13 @@
         hint('An event interval measures time between log entries. Review any conflict in Windows Security under Protection History.'));
     }
     let table;
-    function change(next) {
+    function change(next,scope=null) {
       table?.dispose?.();
       let rows,cols,options,title;
       if(next==='Cases') {
         title='Detection cases';
-        rows=r.Cases;
+        rows=scope?.rows||r.Cases;
+        const reviewed=rows.filter(x=>x.Assessment==='Corroborated').length;
         cols=[col('Detection ID','DetectionId',(v,row)=>{
             const inspectButton=button('Inspect',()=>inspect(row),'link');
             inspectButton.title='Inspect '+v;
@@ -230,11 +310,33 @@
           numCol('Actions','Responses'),numCol('Action errors','EventErrors'),numCol('Detection errors','DetectionErrors'),
           col('Clock conflict','ClockConflict'),col('Threat ID','ThreatId'),col('Detection record','DetectionRecord'),
           col('Action record','ActionRecord'),col('Action UTC','ActionUtc'),col('Event label',labelOf)];
-        options={sort:5,sub:fmt(s.Review)+' to review · '+fmt(s.Corroborated)+' corroborated. Corroboration means a service status and a protective action agree. Cleanup still needs separate verification.',
+        options={sort:5,action:scope?button('Show all cases',()=>change('Cases')):null,
+          sub:(scope?scope.label+'. ':'')+fmt(rows.length-reviewed)+' to review · '+fmt(reviewed)+' corroborated. Corroboration means a service status and a protective action agree. Cleanup still needs separate verification.',
           filters:[['Assessment',x=>x.Assessment],['Event link',x=>x.Link],['Event label',labelOf]],
           columnsLabel:'Case columns',columnSets:{Summary:['Detection ID','Assessment','Event link','Execution','Service error','Detected UTC','Delay (ms)'],
             'Event counts':['Detection ID','Service rows','Detections','Actions','Action errors','Detection errors','Clock conflict'],
             'Record links':['Detection ID','Threat ID','Event label','Detection record','Action record','Detected UTC','Action UTC'],'All columns':null}};
+      } else if(next==='Threat activity') {
+        title='Activity by threat ID';
+        rows=activity;
+        cols=[col('Threat ID','ThreatId',(id,row)=>row.Cases?
+            button(id,()=>change('Cases',{label:'Threat ID '+id,rows:r.Cases.filter(x=>groupOf(x)?.ThreatId===id)}),'link'):id),
+          col('Flag','Flag',v=>tag(v,v==='Active'||v==='Mixed'?'bad':v==='Inactive'?'info':'warn')),
+          numCol('Cases','Cases'),numCol('Blocked','Blocked'),numCol('Conflicts','Conflicts'),
+          numCol('Detected without action','DetectedWithoutAction'),col('Most recent detection UTC','LastDetectionUtc',stamp),
+          numCol('No action event','NoActionEvents'),numCol('Corroborated','Corroborated'),
+          numCol('Detection events','DetectionEvents'),numCol('Action events','ActionEvents'),numCol('Clock conflicts','ClockConflicts'),
+          col('First detection UTC','FirstDetectionUtc',stamp),col('Most recent without action UTC','LastUnansweredUtc',stamp),
+          numCol('Summaries','Summaries'),numCol('Active','ActiveFlags'),numCol('Inactive','InactiveFlags'),
+          numCol('Unknown','UnknownFlags'),numCol('Execution flags','ExecutionFlags')];
+        const gap=omitted?fmt(omitted)+(omitted===1?' case omitted':' cases omitted')+' due to missing or conflicting threat IDs. ':'';
+        options={sort:5,sub:gap+'Select a threat ID for its cases. Blocked and Detected require one service record per case. '+
+          'Detected without action means status 1 with no retained action event. Times use event 1116 and exclude cases with conflicting clocks.',
+          filters:[['Threat flag',x=>x.Flag]],columnsLabel:'Activity columns',
+          columnSets:{Overview:['Threat ID','Flag','Cases','Blocked','Conflicts','Detected without action','Most recent detection UTC'],
+            Flags:['Threat ID','Flag','Summaries','Active','Inactive','Unknown','Execution flags'],
+            History:['Threat ID','Detection events','Action events','No action event','Clock conflicts','First detection UTC','Most recent detection UTC','Most recent without action UTC'],
+            'All columns':null}};
       } else if(next==='Service records') {
         title='Individual detections';
         rows=r.Detections;
@@ -260,7 +362,7 @@
         cols=[col('Threat ID','ThreatId'),col('Label','Label'),col('Active','Active',yes),col('Execution reported','ExecutionReported',yes),
           col('Severity ID','SeverityId')];
         options={sub:'These flags describe the threat as a whole. A recorded execution flag cannot establish that an individual file ran.',
-          filters:[['Active flag',t=>yes(t.Active)]]};
+          filters:[['Active flag',t=>yes(t.Active),scope?.active?'Yes':'']]};
       } else {
         title='Source coverage';
         rows=sources;

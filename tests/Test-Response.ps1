@@ -193,6 +193,69 @@ $f=Get-ResponseFixture $disputed
 Confirm-Response ($f.Summary.DetectionErrors -eq 1 -and $f.Summary.EventErrors -eq 0 -and $f.Cases[0].DetectionErrors -eq 1 -and $f.Summary.Corroborated -eq 0) 'detection-side error'
 Copy-Item -LiteralPath $disputed.HtmlReport -Destination (Join-Path $OutputRoot 'response-error.html') -Force
 $events[1].Xml=$xml
+# Join by the full decimal identifier, even for adjacent numbers that
+# JavaScript cannot represent as distinct doubles. Use one case per GUID.
+$second='9007199254740992'
+$active=[pscustomobject]@{ThreatID=[long]$large;IsActive=$true;DidThreatExecute=$true;SeverityID=5;ThreatName='sample'}
+$safe=[pscustomobject]@{ThreatID=[long]$second;IsActive=$false;DidThreatExecute=$false;SeverityID=2;ThreatName='EICAR_Test'}
+$both=[pscustomobject]@{ThreatID=3;IsActive=$false;DidThreatExecute=$true;SeverityID=4;ThreatName='sample'}
+$more=[pscustomobject]@{ThreatID=3;IsActive=$true;DidThreatExecute=$null;SeverityID=4;ThreatName='sample'}
+$noneFlag=[pscustomobject]@{ThreatID=4;IsActive=$null;DidThreatExecute=$null;SeverityID=3;ThreatName='sample'}
+$unidentified=[pscustomobject]@{ThreatID=$null;IsActive=$true;DidThreatExecute=$false;SeverityID=3;ThreatName='sample'}
+$recordSet=@(
+    New-ResponseRecord $g[0]
+    New-ResponseRecord $g[1] $large -2142207965 103
+    New-ResponseRecord $g[2] $large 0 1
+    New-ResponseRecord $g[3] $second 0 1
+    New-ResponseRecord $g[4] 8 0 1
+    New-ResponseRecord $g[5] $large 0 1
+    New-ResponseRecord $g[6] $large 0 1
+    New-ResponseRecord $g[7] $large 0 1
+    New-ResponseRecord $g[7] $large 0 1
+)
+foreach ($t in $recordSet[2..8]) { $t.CleaningActionID=9;$t.RemediationTime=$null }
+$timeline=@(
+    New-ResponseEvent $g[0] 1116 1 1 -Label 'sample'
+    New-ResponseEvent $g[0] 1116 2 2 -Label 'sample'
+    New-ResponseEvent $g[0] 1117 3 3 -Label 'sample'
+    New-ResponseEvent $g[1] 1116 4 2000 -Label 'sample'
+    New-ResponseEvent $g[1] 1117 5 3000 -Label 'sample'
+    New-ResponseEvent $g[2] 1116 6 4000 -Label 'sample'
+    New-ResponseEvent $g[3] 1116 7 5000 -Threat $second
+    New-ResponseEvent $g[5] 1116 8 6000 -Threat $second
+    New-ResponseEvent $g[6] 1116 9 7000 -Threat '' -Label 'sample'
+    New-ResponseEvent $g[7] 1116 10 8000 -Label 'sample'
+)
+$activityFixture=@{Fail=@();Threats=@($active,$safe,$both,$more,$noneFlag,$unidentified)
+    Detections=$recordSet;Events=@($timeline|Sort-Object RecordId -Descending)}
+$activity=Invoke-ResponseFixture $activityFixture
+$asRead=& $module { param($Path) (Read-DefenderReport $Path).ResponseHistory } $activity.JsonReport
+$byThreat=@{}
+foreach ($item in $asRead.Activity) { $byThreat.Add($item.ThreatId,$item) }
+Confirm-Response ($byThreat.Count -eq 5 -and $asRead.Summary.ActiveReported -eq 3) 'preserve unidentified summary without inventing a link'
+$hot=$byThreat[$large]
+Confirm-Response ($hot.Flag -ceq 'Active' -and $hot.Summaries -eq 1 -and $hot.ActiveFlags -eq 1 -and $hot.ExecutionFlags -eq 1) 'active summary linked by full ID'
+Confirm-Response ($hot.Cases -eq 4 -and $hot.Blocked -eq 3 -and $hot.Corroborated -eq 1 -and $hot.Conflicts -eq 1) 'one case per detection and one blocked count per unique service row'
+Confirm-Response ($hot.DetectionEvents -eq 5 -and $hot.ActionEvents -eq 2 -and $hot.NoActionEvents -eq 2 -and
+    $hot.DetectedWithoutAction -eq 1) 'multiple service rows cannot create a single detected status'
+Confirm-Response ($hot.FirstDetectionUtc -ceq '2026-01-01T00:00:00.0010000Z' -and
+    $hot.LastDetectionUtc -ceq '2026-01-01T00:00:08.0000000Z' -and $hot.LastUnansweredUtc -ceq '2026-01-01T00:00:04.0000000Z') 'all 1116 events, including repetitions, in exact UTC order'
+Confirm-Response ($byThreat[$second].Cases -eq 1 -and $byThreat[$second].Flag -ceq 'Inactive' -and $byThreat[$second].DetectedWithoutAction -eq 1) 'separate adjoining identifiers and conflicting evidence'
+Confirm-Response ($byThreat['3'].Flag -ceq 'Mixed' -and $byThreat['3'].InactiveFlags -eq 1 -and $byThreat['3'].ActiveFlags -eq 1 -and $byThreat['3'].Cases -eq 0) 'contradictory threat summaries stay visible'
+Confirm-Response ($byThreat['4'].Flag -ceq 'Unknown' -and $byThreat['4'].UnknownFlags -eq 1) 'unknown active flag'
+Confirm-Response ($byThreat['8'].Flag -ceq 'No summary' -and $byThreat['8'].DetectedWithoutAction -eq 1 -and $null -eq $byThreat['8'].LastUnansweredUtc) 'service without history has no invented event clock'
+Confirm-Response ($asRead.Cases.Count -eq 8 -and $asRead.Summary.Detections -eq 9) 'missing and conflicting IDs retained in source views'
+$checkOriginal=& $module { param($Path) (Read-DefenderReport $Path).ResponseHistory } $result.JsonReport
+Confirm-Response ($checkOriginal.Activity[0].ClockConflicts -eq 1) 'distinguish time conflict from missing action'
+Copy-Item -LiteralPath $activity.HtmlReport -Destination (Join-Path $OutputRoot 'response-activity.html') -Force
+$inputBody=[IO.File]::ReadAllText($activity.JsonReport)
+$legacyPath=Join-Path $dir 'legacy.json'
+$legacyPattern='(?s),\s*"Activity":\s*\[\s*(?:\{[^{}]*\}\s*,?\s*)*\]'
+$prior=[regex]::Replace($inputBody,$legacyPattern,'')
+Confirm-Response (-not $prior.Contains('"Activity"')) 'construct older input'
+[IO.File]::WriteAllText($legacyPath,$prior)
+$recreated=& $module { param($Path) (Read-DefenderReport $Path).ResponseHistory } $legacyPath
+Confirm-Response ($recreated.Activity.Count -eq 5 -and $recreated.Activity[0].DetectedWithoutAction -eq 1) 'rebuild older reports'
 $text=[IO.File]::ReadAllText($result.JsonReport)
 function Refuse-Response([string]$Body,[string]$Case) {
     if ($text -ceq $Body) { throw "Response test failed to change $Case" }
@@ -219,6 +282,10 @@ Refuse-Response $past 'all evidence after capture'
 Refuse-Response $text.Replace('"Corroborated":1','"Corroborated":2') 'derived totals'
 Refuse-Response $text.Replace('"DelayMs":"1250.0000"','"DelayMs":"1250.0001"') 'submillisecond discrepancy'
 Refuse-Response $text.Replace('"Assessment":"Conflicting results"','"Assessment":"Corroborated"') 'unsupported corroboration'
+Refuse-Response $inputBody.Replace('"DetectedWithoutAction":1','"DetectedWithoutAction":0') 'changed response count'
+Refuse-Response $inputBody.Replace('"Flag":"Active"','"Flag":"Inactive"') 'hidden active status'
+Refuse-Response $inputBody.Replace('"LastUnansweredUtc":"2026','"LastUnansweredUtc":"2024') 'backdated missing action'
+Refuse-Response $inputBody.Replace('"Activity":','"Activity":[],"Activity":') 'repeated response summary'
 Refuse-Response $text.Replace('"Active":false','"Active":true') 'threat status'
 Refuse-Response $text.Replace('"Record":"9007199254740996"','"Record":"9007199254740995"') 'duplicate record'
 Refuse-Response $text.Replace('"StatusId":103','"StatusId":256') 'out of range provider ID'
@@ -242,7 +309,7 @@ $archive=[IO.Compression.ZipFile]::OpenRead($book.FullName)
 try {
     $reader=[IO.StreamReader]::new($archive.GetEntry('xl/workbook.xml').Open())
     try {$names=$reader.ReadToEnd()} finally { $reader.Dispose() }
-    foreach ($name in 'ResponseSources','ResponseCounts','ResponseCases','ResponseRecords','ResponseEvents','ThreatSummaries') {
+    foreach ($name in 'ResponseSources','ResponseCounts','ResponseCases','ResponseRecords','ResponseEvents','ThreatSummaries','ThreatActivity') {
         Confirm-Response ($names.Contains('name="'+$name+'"')) "sheet $name"
     }
 } finally { $archive.Dispose() }

@@ -111,6 +111,8 @@ function Write-DefenderWorkbookData {
         ScanRanking=@('InputIndex','Dimension','Rank','Key','Count','Ticks','MaxTicks','Ordinal')
         ResponseSources=@('StartedUtc','FinishedUtc','Limit','Detections','Threats','Events','SkippedEvents','SkippedDetections','SkippedThreats')
         ResponseCounts=@('Detections','Threats','Events','MissingRecordIds','MissingEventIds','Blocked','ActiveReported','ExecutionReported','SuccessWithError','FollowUp','EventErrors','Cases','Repeated','Paired','Corroborated','Review','DetectionErrors','ClockConflicts')
+        ThreatActivity=@('ThreatId','Flag','Summaries','ActiveFlags','InactiveFlags','UnknownFlags','ExecutionFlags','Cases','Blocked','Corroborated',
+            'Conflicts','NoActionEvents','DetectedWithoutAction','DetectionEvents','ActionEvents','ClockConflicts','FirstDetectionUtc','LastDetectionUtc','LastUnansweredUtc')
         ResponseCases=@('DetectionId','ThreatId','Assessment','Link','Records','Detections','Responses','EventErrors','DetectionRecord','ActionRecord','DetectedUtc','ActionUtc','DelayMs','DetectionErrors','ClockConflict')
         ResponseRecords=@('DetectionId','ThreatId','DetectedUtc','ChangedUtc','RemediationUtc','ExecutionId','StatusId','ActionId','SourceId','Success','ErrorCode','Additional')
         ResponseEvents=@('Record','Timestamp','Id','DetectionId','ThreatId','ActionId','ErrorCode','Label')
@@ -315,6 +317,7 @@ function Write-DefenderWorkbookData {
         ScanRanking='ScanBatch.Rankings'
         ResponseSources='ResponseHistory.Coverage'
         ResponseCounts='ResponseHistory.Summary'
+        ThreatActivity='ResponseHistory.Activity'
         ResponseCases='ResponseHistory.Cases'
         ResponseRecords='ResponseHistory.Detections'
         ResponseEvents='ResponseHistory.Events'
