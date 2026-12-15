@@ -521,6 +521,37 @@ function Resolve-PrivateEvidenceFile([string]$Path) {
     Resolve-LocalEvidencePath -Path $Path -OutputFile
 }
 
+# Expand the trusted script template once. Don't repeatedly copy the already
+# assembled modules or interpret output from one component as another marker.
+function Join-DefenderDashboardScript([string]$Template) {
+    $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+        $null=$expected.Add($part.ToUpperInvariant())
+    }
+    $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')
+    $analysis=[IO.Path]::Combine($PSScriptRoot,'../analysis')
+    for ($i=1;$i -lt $chunks.Length;$i+=2) {
+        $name=$chunks[$i]
+        if (!$expected.Remove($name)) {throw 'Unexpected or duplicate dashboard component.'}
+        $js=[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,$name.ToLowerInvariant()+'.js'))
+        if ($name -eq 'FIREWALLRULES') {
+            $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'FirewallRules.json'))
+            $js=$js.Replace('/*@@FIREWALL_RULE_FIELDS@@*/[]',$fields.Trim())
+        } elseif ($name -eq 'BUILD') {
+            $markers=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'BuildPatterns.json'))
+            $js=$js.Replace('/*@@BUILD_RULES@@*/{}',$markers.Trim())
+        } elseif ($name -eq 'CONFIGURATION') {
+            $rules=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'Configuration.json'))
+            $records=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'EvidenceSets.json'))
+            $js=$js.Replace('/*@@CONFIGURATION_RULES@@*/[]',$rules.Trim()).Replace('/*@@RECORD_RULES@@*/[]',$records.Trim())
+        }
+        $chunks[$i]=$js
+    }
+    $code=[string]::Concat($chunks)
+    if ($expected.Count -or $code.Contains('/*@@')) {throw 'Missing or invalid dashboard component.'}
+    $code.Replace(([string][char]13+[char]10),[string][char]10)
+}
+
 function Write-DefenderDashboard {
     [CmdletBinding()]
     param(
@@ -560,19 +591,7 @@ function Write-DefenderDashboard {
     $json = $json.Replace('<','\u003c').Replace('>','\u003e').Replace('&','\u0026')
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
-    $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
-        $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
-        $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
-    }
-    $fields=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/FirewallRules.json'))
-    $code=$code.Replace('/*@@FIREWALL_RULE_FIELDS@@*/[]',$fields.Trim().Replace("`r`n","`n"))
-    $markers=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/BuildPatterns.json'))
-    $code=$code.Replace('/*@@BUILD_RULES@@*/{}',$markers.Trim().Replace("`r`n","`n"))
-    $rules=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/Configuration.json'))
-    $code=$code.Replace('/*@@CONFIGURATION_RULES@@*/[]',$rules.Trim().Replace("`r`n","`n"))
-    $records=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../analysis/EvidenceSets.json'))
-    $code=$code.Replace('/*@@RECORD_RULES@@*/[]',$records.Trim().Replace("`r`n","`n"))
+    $code = Join-DefenderDashboardScript ([IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'dashboard.js')))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $hash = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($code))) }
     finally { $sha.Dispose() }
@@ -583,19 +602,23 @@ function Write-DefenderDashboard {
         "<h2>$hostName &middot; $date</h2>"
         '<table><thead><tr><th>Category</th><th>Item</th><th>Duration (ms)</th><th>Count</th></tr></thead><tbody>'
         foreach ($row in $view['PerformanceImpactTable']) {
+            $map=$row -is [Collections.IDictionary]
+            $fields=$null
+            if (!$map -and $null -ne $row) { $fields=$row.PSObject.Properties }
             $cells = foreach ($key in 'Category','Item','DurationMs','Count') {
-                '<td>' + [Net.WebUtility]::HtmlEncode([string](Get-Prop $row $key)) + '</td>'
+                $item=if ($map) { $row[$key] } elseif ($null -ne $fields -and $fields[$key]) { $fields[$key].Value }
+                '<td>' + [Net.WebUtility]::HtmlEncode([string]$item) + '</td>'
             }
             '<tr>' + ($cells -join '') + '</tr>'
         }
         '</tbody></table>'
     }
-    $html = $template.Replace('@@HASH@@',$hash).Replace('@@STYLE@@',$style).Replace('@@APP@@',$code)
-    # Insert both untrusted fragments in one pass so markers inside data stay literal.
-    $html = [regex]::Replace($html, '@@(FALLBACK|DATA)@@', [Text.RegularExpressions.MatchEvaluator]{
+    # Resolve all slots in the original template only. Data and scripts may
+    # contain marker text or dollar signs and must remain literal.
+    $fragments=@{HASH=$hash;STYLE=$style;APP=$code;FALLBACK=($fallback -join [char]10);DATA=$json}
+    $html = [regex]::Replace($template, '@@(HASH|STYLE|APP|FALLBACK|DATA)@@', [Text.RegularExpressions.MatchEvaluator]{
         param($match)
-        if ($match.Groups[1].Value -eq 'DATA') { return $json }
-        return $fallback -join "`n"
+        return $fragments[$match.Groups[1].Value]
     })
 
     if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $destination }

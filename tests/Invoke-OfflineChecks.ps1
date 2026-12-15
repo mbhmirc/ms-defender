@@ -15,6 +15,7 @@ try {
     .\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
     if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
     .\tests\Test-WorkloadIsolation.ps1
+    .\tests\Test-DashboardAssembly.ps1
     .\tests\Test-Insights.ps1
     .\tests\Test-Measurement.ps1
     .\tests\Test-ProtectionVersions.ps1
