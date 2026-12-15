@@ -10,8 +10,13 @@ namespace DefenderEvidence
     public sealed class ExclusionLocation
     {
         public int EntryIndex;
-        public string Type,Kind,SourceFile,SourceHash,Store;
+        public string Type,Kind,SourceFile,SourceHash,Store,EntryLabel;
         public int? Line,SettingIndex,ItemIndex,PolicyIndex,ChangeIndex;
+    }
+
+    public sealed class PolicyList
+    {
+        public int SettingIndex,PolicyIndex,Items,Matched,Unmatched,Unreadable;
     }
 
     public static class ExclusionTrail
@@ -35,7 +40,7 @@ namespace DefenderEvidence
             Check(fields==size,"field count");
         }
         static readonly string[] Types={"Paths","Processes","Extensions","IpAddresses","ASR only"};
-        static string Category(PSObject setting)
+        internal static string Category(PSObject setting)
         {
             string key=Optional(setting,"Key") as string,name=Text(setting,"Setting");
             foreach (var label in new string[]{Optional(setting,"CSP") as string,name}) {
@@ -54,7 +59,7 @@ namespace DefenderEvidence
         }
         sealed class Scope
         {
-            internal string Type,File,Hash;
+            internal string Type,File,Hash,Label;
             internal int Remaining,Slots;
             internal HashSet<int> Entries=new HashSet<int>();
         }
@@ -68,7 +73,8 @@ namespace DefenderEvidence
                 string type=Category(item);
                 if (type==null) continue;
                 if (Optional(item,"ScopeInvalid")!=null) {partial.Add(type);continue;}
-                var s=new Scope{Type=type,File=Text(item,"File"),Hash=Text(item,"SourceHash")};
+                var s=new Scope{Type=type,File=Text(item,"File"),Hash=Text(item,"SourceHash"),Label=Text(item,"Source")};
+                Check(!String.IsNullOrWhiteSpace(s.Label),"list label");
                 scopes.Add(i+1,s);
                 string display=Text(item,"Value");
                 if (display=="Unavailable") {partial.Add(type);continue;}
@@ -81,6 +87,60 @@ namespace DefenderEvidence
             }
             complete.ExceptWith(partial);
             return scopes;
+        }
+        sealed class Observation
+        {
+            readonly List<string> labels=new List<string>(),lists=new List<string>(),
+                stores=new List<string>(),history=new List<string>(),files=new List<string>();
+            static void Add(List<string> values,string value)
+            {
+                if (String.IsNullOrEmpty(value)) return;
+                foreach (string known in values) if (String.Equals(known,value,StringComparison.OrdinalIgnoreCase)) return;
+                values.Add(value);
+            }
+            internal void Record(ExclusionLocation r,Scope list)
+            {
+                if (r.Kind=="Policy overlap") return;
+                Add(files,r.Kind=="MPLog mention"?"MPLog":r.SourceFile);
+                if (r.Kind=="Effective list") {
+                    Add(lists,list.Label);
+                    Add(labels,r.EntryLabel);
+                } else if (r.Kind=="Registry value") Add(stores,r.Store);
+                else if (r.Kind=="MPLog mention") Add(history,r.Kind);
+                else Add(history,(r.Kind=="5007 new"?"5007 New":"5007 Old")+" value ("+r.Store+")");
+            }
+            internal void Validate(object row,bool complete)
+            {
+                string state=lists.Count>0?"Listed":complete?"Not observed":"Unknown";
+                string assessment=labels.Count>1?"Multiple entry labels":labels.Count>0?"Entry label":
+                    stores.Count>1?"Multiple stores":stores.Count>0?"Registry evidence":lists.Count>0?"List only":"Historical only";
+                var sources=new List<string>(labels);
+                sources.AddRange(stores);
+                string list=String.Join(", ",lists.ToArray());
+                Check(files.Count>0 && Text(row,"Effective")==state && Text(row,"Assessment")==assessment &&
+                    Text(row,"ListConfiguredBy")==list && Text(row,"EntryConfiguredBy")==String.Join(", ",labels.ToArray()) &&
+                    Text(row,"RegistryStores")==String.Join(", ",stores.ToArray()) &&
+                    Text(row,"Locations")==String.Join(", ",files.ToArray()) &&
+                    Text(row,"HistoricalEvidence")==String.Join(", ",history.ToArray()) &&
+                    Text(row,"Sources")== (sources.Count>0?String.Join(", ",sources.ToArray()):list.Length>0?"List - "+list:"Unknown"),"entry summary");
+            }
+        }
+        static Dictionary<string,long> MemberBytes(PSObject cab,PSObject report)
+        {
+            var bytes=new Dictionary<string,long>(StringComparer.Ordinal);
+            foreach (var table in new object[]{Optional(cab,"Manifest"),Optional(report,"SupportBundle")}) {
+                if (table==null) continue;
+                foreach (var raw in (object[])SavedLog.Value(table as PSObject,"Files")) {
+                    string name=Text(raw,"File");
+                    object size=SavedLog.Value(raw as PSObject,"Bytes");
+                    long existing;
+                    Check(size is int || size is long,"member size");
+                    long length=Convert.ToInt64(size);
+                    Check(length>=0 && (!bytes.TryGetValue(name,out existing) || existing==length),"member length");
+                    bytes[name]=length;
+                }
+            }
+            return bytes;
         }
         static void CheckLine(ExclusionLocation r,object[] changes,HashSet<int> seen)
         {
@@ -114,33 +174,43 @@ namespace DefenderEvidence
             var cab=SavedLog.Value(report,"CABIntelligence") as PSObject;
             object limited=SavedLog.Value(data,"Limited");
             var entries=SavedLog.Value(cab,"ExclusionEvidence") as object[];
-            Shape(data,8);
+            Shape(data,9);
             Check(Text(data,"Format")=="ExclusionTrail/1" && limited is bool && entries!=null &&
                 entries.Length==Count(data,"EntryCount"),"header");
             var rows=SavedLog.Rows<ExclusionLocation>(data,"Rows",20000);
             int items=Count(data,"PolicyItems"),unmatched=Count(data,"PolicyUnmatched"),unreadable=Count(data,"PolicyUnreadable");
             Check(Count(data,"Observations")==rows.Length && items<=100000 && unmatched<=items && unreadable<=items,"counts");
-            if ((bool)limited) {Check(rows.Length==0 && items==0,"withheld details");return;}
+            var lists=SavedLog.Rows<PolicyList>(data,"Lists",12000);
+            if ((bool)limited) {Check(rows.Length==0 && items==0 && lists.Length==0,"withheld details");return;}
             Check((rows.Length>0 || items>0) && (Optional(cab,"Manifest") is PSObject ||
                 Optional(report,"SupportBundle") is PSObject),"inventory");
-            foreach (object record in (object[])SavedLog.Value(data,"Rows")) Shape(record as PSObject,11);
+            foreach (object record in (object[])SavedLog.Value(data,"Rows")) Shape(record as PSObject,12);
+            foreach (object record in (object[])SavedLog.Value(data,"Lists")) Shape(record as PSObject,6);
             var changes=SavedLog.Value(cab,"ChangeHistory") as object[];
             Check(changes!=null && changes.Length<=1000,"history");
             var origins=Optional(cab,"SettingOrigins") as PSObject;
-            var policies=new HashSet<string>();
-            if (origins!=null) {
-                foreach (object record in (object[])SavedLog.Value(origins,"Policies")) {
-                    if (Text(record,"Kind")=="Array") policies.Add(Count(record as PSObject,"SettingIndex")+"/"+Count(record as PSObject,"Position"));
-                }
-            }
             var sources=new Dictionary<string,LogSource>(StringComparer.Ordinal);
+            var bytes=MemberBytes(cab,report);
             var complete=new HashSet<string>();
             var scopes=Lists(cab,complete);
-            var visited=new HashSet<string>(StringComparer.Ordinal);
+            var policies=new Dictionary<string,PolicyList>();
+            long total=0,hidden=0,missing=0;
+            if (origins!=null) {
+                foreach (object record in (object[])SavedLog.Value(origins,"Policies")) {
+                    int s=Count(record as PSObject,"SettingIndex"),p=Count(record as PSObject,"Position");
+                    if (Text(record,"Kind")!="Array" || !scopes.ContainsKey(s)) continue;
+                    Check(policies.Count<lists.Length,"missing policy");
+                    var list=lists[policies.Count];
+                    Check(list.SettingIndex==s && list.PolicyIndex==p &&
+                        (long)list.Matched+list.Unmatched+list.Unreadable==list.Items,"policy slots");
+                    policies.Add(s+"/"+p,list);
+                    total+=list.Items;hidden+=list.Unreadable;missing+=list.Unmatched;
+                }
+            }
+            Check(policies.Count==lists.Length && total==items && missing==unmatched && hidden==unreadable,"list totals");
+            var positions=new Dictionary<string,int>();
             var history=new HashSet<int>();
-            var covered=new bool[entries.Length];
-            var listed=new bool[entries.Length];
-            int matches=0;
+            var evidence=new Observation[entries.Length];
             foreach (var r in rows) {
                 int i=r.EntryIndex-1;
                 Check(i>=0 && i<entries.Length && r.Type==Text(entries[i],"Type") && Array.IndexOf(Types,r.Type)>=0 &&
@@ -149,33 +219,45 @@ namespace DefenderEvidence
                 Check(SavedLog.Matches(r.SourceHash,"[a-fA-F0-9]{64}") && r.SourceFile!=null &&
                     (!sources.TryGetValue(r.SourceFile,out prior) || prior.Sha256==r.SourceHash),"member digest");
                 sources[r.SourceFile]=new LogSource{File=r.SourceFile,Sha256=r.SourceHash};
+                Scope scope=null;
+                string slot;
+                int position;
                 if (r.Kind=="Effective list" || r.Kind=="Policy overlap") {
-                    Scope scope=null;
                     Check(r.Line==null && r.Store==null && r.ChangeIndex==null && r.ItemIndex>0 && r.SettingIndex>0 &&
                         scopes.TryGetValue(r.SettingIndex.Value,out scope) && scope.Type==r.Type && scope.File==r.SourceFile &&
                         scope.Hash==r.SourceHash && SavedLog.Matches(r.SourceFile,@"(?:[^\\/\x00-\x1f]+/)*MPSupportEffectiveConfig\.json"),"list source");
                     string key=r.SettingIndex+"/"+r.PolicyIndex;
-                    Check(visited.Add("I/"+key+"/"+r.ItemIndex),"repeated item");
+                    slot="I/"+key;
+                    position=r.ItemIndex.Value;
                     if (r.Kind=="Policy overlap") {
-                        Check(r.PolicyIndex>0 && policies.Contains(key) && r.ItemIndex<=items &&
-                            scope.Entries.Contains(r.EntryIndex),"policy link");
-                        matches++;
+                        PolicyList list=null;
+                        Check(r.PolicyIndex>0 && policies.TryGetValue(key,out list) && r.ItemIndex<=list.Items &&
+                            scope.Entries.Contains(r.EntryIndex) && list.Matched-- > 0,"policy link");
                     } else {
                         Check(!r.PolicyIndex.HasValue && r.ItemIndex<=scope.Slots && --scope.Remaining>=0,"effective position");
                         scope.Entries.Add(r.EntryIndex);
-                        listed[i]=true;
                     }
                 } else {
-                    Check(visited.Add("L/"+r.SourceFile+"/"+r.Line),"repeated line");
+                    slot="L/"+r.SourceFile;
+                    position=r.Line.GetValueOrDefault();
+                    Check(position<=bytes[r.SourceFile],"line beyond file");
                     CheckLine(r,changes,history);
                 }
-                covered[i]=true;
+                int previous;
+                Check((!positions.TryGetValue(slot,out previous) || previous<position) && position>0,"source order");
+                positions[slot]=position;
+                Check(r.EntryLabel==null || (r.Kind=="Effective list" && !String.IsNullOrWhiteSpace(r.EntryLabel)),"entry label");
+                if (evidence[i]==null) evidence[i]=new Observation();
+                evidence[i].Record(r,scope);
             }
-            Check(items==matches+unmatched+unreadable,"policy totals");
+            foreach (var list in lists) Check(list.Matched==0,"missing policy items");
             foreach (var scope in scopes.Values) Check(scope.Remaining==0,"missing effective entry");
+            for (int i=0;i<changes.Length;i++)
+                if (SavedLog.Matches(Text(changes[i],"Setting"),@"Exclusions\\(?:Paths|Processes|Extensions|IpAddresses)"))
+                    Check(history.Contains(i+1),"missing history observation");
             for (int i=0;i<entries.Length;i++) {
-                string state=listed[i]?"Listed":complete.Contains(Text(entries[i],"Type"))?"Not observed":"Unknown";
-                Check(covered[i] && Text(entries[i],"Effective")==state,"list status");
+                Check(evidence[i]!=null,"missing entry observations");
+                evidence[i].Validate(entries[i],complete.Contains(Text(entries[i],"Type")));
             }
             SavedLog.Bind(new List<LogSource>(sources.Values).ToArray(),report);
         }

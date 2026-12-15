@@ -3311,6 +3311,34 @@ def insights(page, root):
         expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files(root / "exclusion-trail.json")
     expect(page.locator("#run option")).to_have_count(2)
+    for mode in ("list","owner","stores","history","extra","index","line","absent","incomplete","more","label","deleted","number"):
+        clone=json.loads(initial)
+        cab=clone["CABIntelligence"]
+        note=cab["ExclusionTrail"]
+        links=note["Rows"]
+        item=cab["ExclusionEvidence"][links[0]["EntryIndex"]-1]
+        if mode=="list":note["Lists"][0]["Items"]=10
+        if mode=="owner":item["ListConfiguredBy"]="Origin_MDM"
+        if mode=="stores":item["RegistryStores"]=""
+        if mode=="history":item["HistoricalEvidence"]=""
+        if mode=="extra":note["Lists"][0]["extra"]=1
+        if mode=="index":next(r for r in links if r["Kind"]=="Policy overlap")["ItemIndex"]=10
+        if mode=="line":next(r for r in links if r["Kind"]=="Registry value")["Line"]=2147483647
+        if mode=="absent":note["Lists"].pop()
+        if mode=="incomplete":note["Lists"][0]["Unreadable"]=1
+        if mode=="more":note["Lists"][0]["PolicyIndex"]=3
+        if mode=="label":links[0]["EntryLabel"]="Origin_MDM"
+        if mode=="deleted":
+            note["Rows"]=[r for r in links if r["Kind"]!="5007 new"]
+            note["Observations"]-=1
+        payload=json.dumps(clone)
+        if mode=="number":payload=payload.replace('"Matched": 2,','"Matched": 2.0,',1)
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":payload.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid exclusion trail")
+        expect(page.locator("#run option")).to_have_count(2)
+    for count,variant in enumerate(("single","empty","limited"),3):
+        page.locator("#files").set_input_files(root / ("exclusion-"+variant+".json"))
+        expect(page.locator("#run option")).to_have_count(count)
     page.goto((root / "origins.html").as_uri())
     page.get_by_role("button",name="Setting origins",exact=True).click()
     expect(page.locator("h1")).to_have_text("Setting origins")

@@ -95,8 +95,42 @@ Check-Trail ($matched.Count -eq 11) 'repeated setting and policy rows do not for
 Check-Trail ((($matched|Where-Object Kind -eq 'Registry value').Line -join ',') -eq '2,5,6') 'all registry line positions including repeats'
 Check-Trail ((($matched|Where-Object Kind -eq 'MPLog mention').Line -join ',') -eq '1,5') 'original MPLog lines including blanks'
 Check-Trail ((($trail.Rows|Where-Object Kind -like '5007 *').Line -join ',') -eq '3,4,10') 'only recognised change fields'
+$single=[IO.Directory]::CreateDirectory((Join-Path $dir 'single')).FullName
+[IO.File]::WriteAllLines((Join-Path $single 'MPRegistry.txt'),[string[]]@(
+    'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\pAtHs',
+    ' D:\Another REG_DWORD 0'))
+[IO.File]::WriteAllLines((Join-Path $single 'MPOperationalEvents.txt'),[string[]]@(
+    'Event ID: 5007',
+    'Old Value: HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\PROCESSES\D:\Past.exe = 0'))
+$partial=Import-MsDefenderSupportBundle -Path $single -OutputPath (Join-Path $dir 'standalone')
+$standalone=Open-Trail ([IO.File]::ReadAllText($partial.JsonReport))
+Check-Trail (($standalone.CABIntelligence.ExclusionEvidence.Type -join ',') -ceq 'Paths,Processes') 'case-independent categories from stores and events'
+Copy-Item -LiteralPath $partial.JsonReport -Destination (Join-Path $OutputRoot 'exclusion-single.json') -Force
+Check-Trail (($trail.Lists.Items -join ',') -eq '3,3,2,1,1' -and ($trail.Lists.Matched -join ',') -eq '2,2,1,1,0') 'exact policy list boundaries'
+Check-Trail (($trail.Lists.Unreadable -join ',') -eq '0,1,0,0,0' -and ($trail.Lists.Unmatched -join ',') -eq '1,0,1,0,1') 'account for every withheld item without its contents'
 foreach ($edit in @(
+    {($o.Rows|Where-Object Kind -eq 'Policy overlap')[0].ItemIndex=10}
+    {($o.Rows|Where-Object Kind -eq 'Policy overlap')[1].ItemIndex=1}
+    {$o.Lists[0].Items=10}
+    {$o.Lists[0].Matched=3}
+    {$o.Lists[2].PolicyIndex=2}
+    {$o.Lists[3].Unreadable=1}
+    {$o.Lists[3].Unmatched=1}
+    {$o.Lists[4].SettingIndex=6}
+    {$o.Lists[1].Items=2;$o.Lists[1].Unreadable=0}
+    {$o.Lists[1] | Add-Member NoteProperty private 'omitted'}
+    {($o.Rows|Where-Object Kind -eq 'Registry value')[0].Line=2147483647}
     {$o.Rows[0].SourceHash='0'*64}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[0].EntryIndex-1].ListConfiguredBy='Origin_MDM'}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[0].EntryIndex-1].RegistryStores=''}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[0].EntryIndex-1].HistoricalEvidence=''}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[0].EntryIndex-1].Assessment='Historical only'}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[0].EntryIndex-1].Locations='MPSupportEffectiveConfig.json'}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[0].EntryIndex-1].Sources='Origin_MDM'}
+    {$clone.CABIntelligence.ExclusionEvidence[$o.Rows[1].EntryIndex-1].EntryConfiguredBy='Origin_MDM'}
+    {$o.Rows[1].EntryLabel='Origin_MDM'}
+    {$o.Rows=@($o.Rows|Where-Object Kind -ne '5007 new');$o.Observations--}
+    {($o.Rows|Where-Object Kind -eq 'Policy overlap')[0].EntryLabel='Origin_MDM'}
     {$o.Rows[0].SourceFile='other'}
     {$o.Rows[0].EntryIndex=0}
     {$o.Rows[0].Type='Extensions'}
@@ -130,6 +164,28 @@ foreach ($edit in @(
     try { $null=Open-Trail ($clone|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*exclusion trail*' -or $_.Exception.Message -like '*setting origin*' }
     Check-Trail $caught ('reject mismatched source '+$edit.ToString())
 }
+$other=[IO.Directory]::CreateDirectory((Join-Path $dir 'other')).FullName
+$config=Join-Path $other 'MPSupportEffectiveConfig.json'
+[IO.File]::WriteAllText($config,'{"settings":[{},{"settingName":"ExcludedPaths","val":["D:\\Sample"]}]}')
+$unlabelled=Import-MsDefenderSupportBundle -Path $other -OutputPath (Join-Path $dir 'unlabelled')
+$plain=Open-Trail ([IO.File]::ReadAllText($unlabelled.JsonReport))
+Check-Trail ($plain.CABIntelligence.SettingOrigins.Rows[0].Record -eq 2) 'reference the original record when no label exists'
+[IO.File]::WriteAllText($config,'{"settings":[{"settingName":"ExcludedExtensions","val":[],"pol":[{"val":"12345"},{"val":12346},{"val":["private-omitted"]}]},{"settingName":"Number","val":"1\n","org":"Origin_X"}]}')
+$omitted=Import-MsDefenderSupportBundle -Path $other -OutputPath (Join-Path $dir 'omitted')
+$omittedText=[IO.File]::ReadAllText($omitted.JsonReport)
+$clean=(Open-Trail $omittedText).CABIntelligence
+Check-Trail ($clean.Settings[1].Projection -eq 'Detail only' -and $clean.Settings[1].Value -eq 'Value omitted') 'whole value matching for numbers'
+Check-Trail ($clean.ExclusionTrail.PolicyUnmatched -eq 1 -and $clean.ExclusionTrail.Observations -eq 0 -and
+    ($clean.SettingOrigins.Policies.Kind -join ',') -ceq 'Unsupported,Unsupported,Array' -and
+    $omittedText -notmatch 'private-omitted|"Value"\s*:\s*"?1234[56]') 'policy-only and malformed values are withheld'
+$null=Export-MsDefenderWorkbook -ReportPath $omitted.JsonReport -OutputPath (Join-Path $dir 'empty.xlsx')
+Copy-Item -LiteralPath $omitted.JsonReport -Destination (Join-Path $OutputRoot 'exclusion-empty.json') -Force
+$large='{"settings":[{"settingName":"ExcludedExtensions","val":[],"pol":[{"val":['+('"example",' * 100000)+'"extra"]}]}]}'
+[IO.File]::WriteAllText($config,$large)
+$oversize=Import-MsDefenderSupportBundle -Path $other -OutputPath (Join-Path $dir 'oversize')
+$withheld=(Open-Trail ([IO.File]::ReadAllText($oversize.JsonReport))).CABIntelligence.ExclusionTrail
+Check-Trail ($withheld.Limited -and !$withheld.Rows.Count -and !$withheld.Lists.Count -and !$withheld.PolicyItems) 'no partial totals after reaching the detail limit'
+Copy-Item -LiteralPath $oversize.JsonReport -Destination (Join-Path $OutputRoot 'exclusion-limited.json') -Force
 $null=Export-MsDefenderWorkbook -ReportPath $out.JsonReport -OutputPath (Join-Path $dir 'exclusion-trail.xlsx')
 Copy-Item -LiteralPath (Join-Path $dir 'exclusion-trail.xlsx') -Destination $OutputRoot -Force
 Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot 'exclusion-trail.html') -Force

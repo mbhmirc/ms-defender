@@ -177,6 +177,10 @@ namespace DefenderEvidence
                     var item=new OriginPolicy{SettingIndex=i+1,Position=++row.PolicyCount,Origin=Origin(entry),
                         ProcessField=Read(entry,"proc",out value)};
                     item.Kind=entry is PSObject?Scalar(Get(entry,"val"),out item.Value):"Unsupported";
+                    // A malformed list must never be shown as an unrelated scalar.
+                    if (item.Kind!="Array" && item.Kind!=Unavailable && ExclusionTrail.Category(setting as PSObject)!=null) {
+                        item.Kind="Unsupported";item.Value=null;
+                    }
                     item.Comparison=Comparison(setting,item);
                     if (item.Comparison!=NotComparable) row.Compared++;
                     if (item.Comparison=="Different") row.Different++;

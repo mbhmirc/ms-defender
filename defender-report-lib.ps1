@@ -75,6 +75,12 @@ function Format-ExtensionDisplay([string]$Extension) {
     return ".$normalized"
 }
 
+function Get-ExclusionCategory([string]$Label) {
+    foreach ($canonical in 'Paths','Processes','Extensions','IpAddresses') {
+        if ($canonical -eq $Label) { return $canonical }
+    }
+}
+
 function Get-DefenderCabExclusions {
     # MpRegistry.txt can contain bracketed .reg headers and reg query output.
     # A new key always ends the preceding section, even without a blank line.
@@ -97,7 +103,7 @@ function Get-DefenderCabExclusions {
         if ($entry -match '^(?:\[|HKLM[:\\]|HKEY_LOCAL_MACHINE\\)') {
             $section = $null
             if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?<policy>Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(?<section>Paths|Processes|Extensions|IpAddresses)\]?$') {
-                $section = $Matches['section']
+                $section = Get-ExclusionCategory $Matches['section']
                 $store = if ($Matches['policy']) { 'Policy registry' } else { 'Local registry' }
                 if (-not $sections.ContainsKey($section)) {
                     $sections[$section]=[pscustomobject]@{Status='Reported';Stores=$null}

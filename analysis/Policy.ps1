@@ -4,15 +4,15 @@ function Get-ExclusionType([string]$Name,[string]$Key,[string]$Csp) {
     $labels=@($Csp,$Name)
     foreach ($label in $labels) {
         switch -Regex ($label) {
-            '^(ExcludedPaths|ExclusionPath)$' { return 'Paths' }
-            '^(ExcludedProcesses|ExclusionProcess)$' { return 'Processes' }
-            '^(ExcludedExtensions|ExclusionExtension)$' { return 'Extensions' }
-            '^(ExcludedIpAddresses|ExclusionIpAddress)$' { return 'IpAddresses' }
-            '^AttackSurfaceReductionOnlyExclusions$' { return 'ASR only' }
+            '^(ExcludedPaths|ExclusionPath)\z' { return 'Paths' }
+            '^(ExcludedProcesses|ExclusionProcess)\z' { return 'Processes' }
+            '^(ExcludedExtensions|ExclusionExtension)\z' { return 'Extensions' }
+            '^(ExcludedIpAddresses|ExclusionIpAddress)\z' { return 'IpAddresses' }
+            '^AttackSurfaceReductionOnlyExclusions\z' { return 'ASR only' }
         }
     }
-    if ($Key -match '(^|\\)Exclusions$' -and $Name -in 'Paths','Processes','Extensions','IpAddresses') {
-        foreach ($canonical in 'Paths','Processes','Extensions','IpAddresses') { if ($canonical -eq $Name) { return $canonical } }
+    if ($Key -match '(^|\\)Exclusions\z' -and $Name -in 'Paths','Processes','Extensions','IpAddresses') {
+        return Get-ExclusionCategory $Name
     }
 }
 
@@ -20,6 +20,7 @@ function New-ExclusionTrail {
     [pscustomobject]@{
         Format='ExclusionTrail/1';Limited=$false;EntryCount=0;Observations=0
         PolicyItems=0;PolicyUnmatched=0;PolicyUnreadable=0
+        Lists=[Collections.Generic.List[object]]::new()
         Rows=[Collections.Generic.List[object]]::new()
     }
 }
@@ -28,10 +29,11 @@ function New-ExclusionTrail {
 function Limit-ExclusionTrail($Trail) {
     $Trail.Limited=$true
     $Trail.Rows.Clear()
+    $Trail.Lists.Clear()
     $Trail.Observations=$Trail.PolicyItems=$Trail.PolicyUnmatched=$Trail.PolicyUnreadable=0
 }
 
-function Add-ExclusionLocation($Trail,$Type,$Value,$Kind,$File,$Hash,$Line,$Store,$SettingIndex,$ItemIndex,$PolicyIndex,$ChangeIndex) {
+function Add-ExclusionLocation($Trail,$Type,$Value,$Kind,$File,$Hash,$Line,$Store,$SettingIndex,$ItemIndex,$PolicyIndex,$ChangeIndex,$EntryLabel) {
     if (!$Trail -or $Trail.Limited) { return }
     if ($Trail.Rows.Count -ge 20000) { Limit-ExclusionTrail $Trail;return }
     if ($Type -eq 'Extensions') { $Value=Format-ExtensionDisplay $Value }
@@ -41,7 +43,7 @@ function Add-ExclusionLocation($Trail,$Type,$Value,$Kind,$File,$Hash,$Line,$Stor
     $Trail.Rows.Add([pscustomobject]@{
         EntryIndex="$Type|$($Value.Trim())";Type=$Type;Kind=$Kind
         SourceFile=$File;SourceHash=$Hash;Line=$Line;Store=$Store
-        SettingIndex=$SettingIndex;ItemIndex=$ItemIndex;PolicyIndex=$PolicyIndex;ChangeIndex=$ChangeIndex
+        SettingIndex=$SettingIndex;ItemIndex=$ItemIndex;PolicyIndex=$PolicyIndex;ChangeIndex=$ChangeIndex;EntryLabel=$EntryLabel
     })
 }
 
@@ -72,16 +74,22 @@ function Add-ExclusionPolicies($Trail,$Config,$Type,$Members,$Setting,$File,$Has
         if ($null -eq $policy) { continue }
         $list=$policy.PSObject.Properties['val']
         if (!$list -or $list.Name -cne 'val' -or $list.Value -isnot [array]) { continue }
+        if ($Trail.Limited) { return }
+        if ($Trail.Lists.Count -ge 12000 -or $list.Value.Length -gt (100000-$Trail.PolicyItems)) { Limit-ExclusionTrail $Trail;return }
+        $counts=[pscustomobject]@{
+            SettingIndex=$Setting;PolicyIndex=$position;Items=$list.Value.Length;Matched=0;Unmatched=0;Unreadable=0
+        }
+        $Trail.Lists.Add($counts)
         $itemIndex=0
         foreach ($item in $list.Value) {
             if ($Trail.Limited) { return }
-            if ($Trail.PolicyItems -ge 100000) { Limit-ExclusionTrail $Trail;return }
             $itemIndex++
             $Trail.PolicyItems++
             $v=Read-ExclusionItem $item $Type
-            if (!$v) { $Trail.PolicyUnreadable++;continue }
+            if (!$v) { $counts.Unreadable++;$Trail.PolicyUnreadable++;continue }
             # Count an unrepresented slot without copying its contents.
-            if (!$Members.Contains($v)) { $Trail.PolicyUnmatched++;continue }
+            if (!$Members.Contains($v)) { $counts.Unmatched++;$Trail.PolicyUnmatched++;continue }
+            $counts.Matched++
             Add-ExclusionLocation $Trail $Type $v 'Policy overlap' $File $Hash $null $null $Setting $itemIndex $position
         }
     }
@@ -141,6 +149,7 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
         $display=$null
         $scalar=$false
         if ($type) {
+            if ($wrapped) { $hasOrigins=$true }
             $valid=0
             $unresolved=0
             $members=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -150,11 +159,12 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
                     if (!$v) { $unresolved++;continue }
                     $entrySource=$null
                     $label=$item.PSObject.Properties['configuredBy']
-                    if ($label -and $label.Value -is [string]) { $entrySource=$label.Value }
+                    if ($label -and $label.Value -is [string] -and $label.Value.Trim() -and
+                            $label.Value.Length -le 256 -and $label.Value -notmatch '[\r\n\x00]') { $entrySource=$label.Value }
                     $valid++
                     [void]$members.Add($v)
                     $evidence.Add([pscustomobject]@{Type=$type;Value=$v;ListSource=$source;EntrySource=$entrySource;Setting=$name;File=$SourceFile})
-                    Add-ExclusionLocation $Trail $type $v 'Effective list' $SourceFile $SourceHash $null $null ($rows.Count+1) ($valid+$unresolved)
+                    Add-ExclusionLocation $Trail $type $v 'Effective list' $SourceFile $SourceHash $null $null ($rows.Count+1) ($valid+$unresolved) -EntryLabel $entrySource
                 }
                 $display="$valid readable, $unresolved unsupported"
                 if (!$unresolved) { $lists.Add($type) }
@@ -169,7 +179,7 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
             $display="$($value.Count) items"
         } elseif ($value -is [bool] -or $value -is [int] -or $value -is [long] -or $value -is [decimal] -or
             ($value -is [double] -and -not [double]::IsInfinity($value) -and -not [double]::IsNaN($value)) -or
-            ($value -is [string] -and $value -match '^(true|false|-?[0-9]{1,14}|0x[0-9A-Fa-f]{1,16})$')) {
+            ($value -is [string] -and $value -match '^(true|false|-?[0-9]{1,14}|0x[0-9A-Fa-f]{1,16})\z')) {
             # DateTime is also a ValueType. A JSON timestamp must not bypass
             # the evidence allowlist on editions which convert ISO strings.
             if ($value -isnot [string] -and $value -isnot [bool] -and [math]::Abs([double]$value) -gt 9007199254740991.0) {
@@ -258,16 +268,16 @@ function Get-SupportPolicyEvidence {
             Add-Observation $item.Type $item.Value Entries $item.EntrySource $item.File
         }
     }
+    $mentions=Get-Prop $Highlights ExclusionMentions
+    foreach ($k in 'Paths','Processes','Extensions') {
+        foreach ($item in (Get-Prop $mentions $k)) { Add-Observation $k $item History 'MPLog mention' 'MPLog' }
+    }
     foreach ($reg in ($CabFiles | Where-Object Name -eq 'MPRegistry.txt')) {
         $items=Get-DefenderCabExclusions (Read-NormalizedTextFile $reg.FullName)
         foreach ($item in $items.Evidence) {
             Add-Observation $item.Type $item.Value Stores $item.Source $reg.SourceMember
             Add-ExclusionLocation $Trail $item.Type $item.Value 'Registry value' $reg.SourceMember $reg.MemberHash $item.Line $item.Source
         }
-    }
-    $mentions=Get-Prop $Highlights ExclusionMentions
-    foreach ($k in 'Paths','Processes','Extensions') {
-        foreach ($item in (Get-Prop $mentions $k)) { Add-Observation $k $item History 'MPLog mention' 'MPLog' }
     }
     foreach ($log in ($CabFiles | Where-Object Name -eq 'MPOperationalEvents.txt')) {
         $stamp=$null
@@ -297,14 +307,15 @@ function Get-SupportPolicyEvidence {
                     continue
                 }
                 if (-not $active -or $line -notmatch '^(Old|New) Value:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)$') { continue }
-                $side=$Matches[1]
+                $side=if ($Matches[1] -eq 'Old') {'Old'} else {'New'}
                 $source=if ($Matches[2]) { 'Policy registry' } else { 'Local registry' }
                 $name=($Matches[3] -split '\s+=\s+',2)[0]
                 if ($name -match '^Exclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)$') {
-                    Add-Observation $Matches[1] $Matches[2] History "5007 $side value ($source)" $log.SourceMember
+                    $category=Get-ExclusionCategory $Matches[1]
+                    Add-Observation $category $Matches[2] History "5007 $side value ($source)" $log.SourceMember
                     $changeIndex=if ($changes.Count -lt 1000) { $changes.Count+1 }
-                    Add-ExclusionLocation $Trail $Matches[1] $Matches[2] ('5007 '+$side.ToLowerInvariant()) $log.SourceMember $log.MemberHash $lineNo $source -ChangeIndex $changeIndex
-                    $name='Exclusions\'+$Matches[1]
+                    Add-ExclusionLocation $Trail $category $Matches[2] ('5007 '+$side.ToLowerInvariant()) $log.SourceMember $log.MemberHash $lineNo $source -ChangeIndex $changeIndex
+                    $name='Exclusions\'+$category
                 }
                 if ($changes.Count -lt 1000) {
                     $changes.Add([pscustomobject]@{Timestamp=$stamp;Setting=$name;Source=$source;Field=$side;File=$log.SourceMember})
@@ -341,6 +352,7 @@ function Get-SupportPolicyEvidence {
                 $ref.Type=$sorted[$ref.EntryIndex-1].Type
             }
             $Trail.Rows=$Trail.Rows.ToArray()
+            $Trail.Lists=$Trail.Lists.ToArray()
         }
     }
     [pscustomobject]@{

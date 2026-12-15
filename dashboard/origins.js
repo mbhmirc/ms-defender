@@ -90,7 +90,7 @@
       let compared=0,different=0;
       for(let j=1;j<=row.PolicyCount;j++) {
         const p=h.Policies[pi++];
-        if(p?.SettingIndex!==i+1||p.Position!==j||!policy(p)||compare(s,p)!==p.Comparison)return false;
+        if(p?.SettingIndex!==i+1||p.Position!==j||!policy(p)||p.Value!==null&&exclusionType(s)||compare(s,p)!==p.Comparison)return false;
         if(p.Comparison!=='Not comparable')compared++;
         if(p.Comparison==='Different')different++;
       }

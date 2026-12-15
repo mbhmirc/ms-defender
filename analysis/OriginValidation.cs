@@ -142,6 +142,7 @@ namespace DefenderEvidence
                 for (int j=1;j<=row.PolicyCount;j++) {
                     var p=policies[pi++];
                     Check(p.SettingIndex==i && p.Position==j && PolicyShape(p) &&
+                        (p.Value==null || ExclusionTrail.Category(setting as PSObject)==null) &&
                         p.Comparison==Comparison(setting,p),"policy value");
                     if (p.Comparison!=NotComparable) compared++;
                     if (p.Comparison=="Different") different++;
