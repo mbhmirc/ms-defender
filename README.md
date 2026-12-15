@@ -14,7 +14,7 @@ This is a Defender performance advisor, not an exclusion wizard.
 - **Exclusions are a last resort.**  Investigate avoidable file churn and workload configuration first.  For developer build folders, Microsoft's preferred option is a [Dev Drive](https://learn.microsoft.com/en-us/windows/dev-drive/) protected by [Microsoft Defender Antivirus performance mode](https://learn.microsoft.com/en-us/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode), which defers scans until after file operations complete.  Consider that before any exclusion.
 - **Narrow first.**  When the evidence supports a change, the report shows the narrowest suggestion first and lists broader fallbacks in order:
   1. Tier 1: contextual file pattern.  Files of one extension in one folder, on-access scans only, for one exact process path.
-  2. Tier 2: contextual folder.  The same folder and process, without the extension limit.
+  2. Tier 2: contextual folder.  The same folder, including its subfolders, and process, without the extension limit.
   3. Tier 3: file pattern.  Files of one extension in one folder, for all scan types.
   4. Tier 4: exact process.  This applies to every file the process opens.
 
