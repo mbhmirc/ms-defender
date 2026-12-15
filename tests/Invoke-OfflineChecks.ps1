@@ -7,14 +7,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
-    # Skip git metadata, other worktrees and generated results.
+    # Skip git metadata, other worktrees, generated results and linked folders.
     $folders = New-Object System.Collections.Generic.Queue[string]
     $folders.Enqueue($root)
     while ($folders.Count) {
       foreach ($item in Get-ChildItem -LiteralPath $folders.Dequeue()) {
         $relative = $item.FullName.Substring($root.Length).TrimStart('\','/').Replace('/','\')
         if ($item.PSIsContainer) {
-          if ($item.Name -ne '.git' -and $relative -notin '.claude\worktrees','tests\results') { $folders.Enqueue($item.FullName) }
+          if ($item.Name -ne '.git' -and $relative -notin '.claude\worktrees','tests\results' -and
+              -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $folders.Enqueue($item.FullName) }
           continue
         }
         if ($item.Extension -notin '.ps1','.psm1','.psd1') { continue }

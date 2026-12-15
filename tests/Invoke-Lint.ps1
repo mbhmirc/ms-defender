@@ -12,7 +12,7 @@ if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
 try {
     Import-Module PSScriptAnalyzer
     $settings=Join-Path $root 'PSScriptAnalyzerSettings.psd1'
-    # Skip git metadata, other worktrees and generated results.
+    # Skip git metadata, other worktrees, generated results and linked folders.
     $files=New-Object System.Collections.Generic.List[string]
     $folders=New-Object System.Collections.Generic.Queue[string]
     $folders.Enqueue($root)
@@ -20,7 +20,8 @@ try {
         foreach ($item in Get-ChildItem -LiteralPath $folders.Dequeue()) {
             $relative=$item.FullName.Substring($root.Length).TrimStart('\','/').Replace('/','\')
             if ($item.PSIsContainer) {
-                if ($item.Name -ne '.git' -and $relative -notin '.claude\worktrees','tests\results') {$folders.Enqueue($item.FullName)}
+                if ($item.Name -ne '.git' -and $relative -notin '.claude\worktrees','tests\results' -and
+                    -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {$folders.Enqueue($item.FullName)}
             }
             elseif ($item.Extension -in '.ps1','.psm1','.psd1') {$files.Add($item.FullName)}
         }

@@ -41,6 +41,13 @@ try {
     foreach ($skipped in '.claude\worktrees\other\Broken.ps1','tests\results\offline_1\Broken.ps1','.git\hooks\Broken.ps1','tests\.git\Broken.psm1') {
         Write-Text $skipped 'function Broken {'
     }
+    # Linked folders are not followed, so a link to a broken tree or a loop is skipped.
+    if ($env:OS -eq 'Windows_NT') {
+        $outside=[IO.Directory]::CreateDirectory("$sandbox-link").FullName
+        [IO.File]::WriteAllText((Join-Path $outside 'Broken.ps1'),'function Broken {')
+        $null=New-Item -ItemType Junction -Path (Join-Path $sandbox 'linked') -Value $outside
+        $null=New-Item -ItemType Junction -Path (Join-Path $sandbox 'tests\loop') -Value $sandbox
+    }
     function Invoke-Gate([string]$Style) {
         if (Test-Path -LiteralPath $log) {Remove-Item -LiteralPath $log}
         # Windows PowerShell turns redirected child stderr into errors under Stop.
@@ -70,5 +77,9 @@ try {
         Remove-Item -LiteralPath (Join-Path $sandbox 'analysis\Bad.ps1')
     }
 }
-finally { Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue }
+finally {
+    # Remove links first so removing the sandbox never follows them.
+    foreach ($link in (Join-Path $sandbox 'linked'),(Join-Path $sandbox 'tests\loop')) {if ([IO.Directory]::Exists($link)) {[IO.Directory]::Delete($link)}}
+    Remove-Item -LiteralPath $sandbox,"$sandbox-link" -Recurse -Force -ErrorAction SilentlyContinue
+}
 Write-Host "[PASS] $checks offline gate checks."
