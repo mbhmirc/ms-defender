@@ -6,6 +6,141 @@ Find which processes, files and extensions account for Defender scan time during
 
 ![Offline dashboard showing a fictional five-minute build with ranked processes, time by extension and attribution coverage](docs/dashboard.png)
 
+## Design intent
+
+This is a Defender performance advisor, not an exclusion wizard.
+
+- **Run it during the real slow workload** on the affected machine, such as a build, backup, restore, packaging, indexing or archive job.  Capture evidence before anyone adds an exclusion.  The synthetic workload (`-ValidateLoad`) is for testing the tool, not for troubleshooting.
+- **Exclusions are a last resort.**  Investigate avoidable file churn and workload configuration first.  For developer build folders, Microsoft's preferred option is a [Dev Drive](https://learn.microsoft.com/en-us/windows/dev-drive/) protected by [Microsoft Defender Antivirus performance mode](https://learn.microsoft.com/en-us/defender-endpoint/microsoft-defender-endpoint-antivirus-performance-mode), which defers scans until after file operations complete.  Consider that before any exclusion.
+- **Narrow first.**  When the evidence supports a change, the report shows the narrowest suggestion first and lists broader fallbacks in order:
+  1. Tier 1: contextual file pattern.  Files of one extension in one folder, on-access scans only, for one exact process path.
+  2. Tier 2: contextual folder.  The same folder and process, without the extension limit.
+  3. Tier 3: file pattern.  Files of one extension in one folder, for all scan types.
+  4. Tier 4: exact process.  This applies to every file the process opens.
+
+  Broad folder exclusions stay manual.  The advisor does not generate global extension exclusions.  It withholds suggestions for Windows system binaries, script hosts, the Windows and Temp folders and executable or script extensions.
+- **Synthetic evidence is shown but never promoted.**  Results from the validation workload appear for review and are withheld from live suggestions.
+- **Nothing is applied automatically.**  Suggestions are commands for a person to review with the security team.  The standard audit never changes Defender configuration.  Only the lab option `-ValidateExclusions` does, by adding and then removing a temporary test exclusion.
+
+The tool supports Microsoft Defender Antivirus performance tuning.  It does not replace attack surface reduction rules, controlled folder access, indicators or other Defender for Endpoint controls.
+
+## Requirements and first run
+
+- Windows 10, Windows 11 or Windows Server with Microsoft Defender Antivirus active.  A live capture needs the `New-MpPerformanceRecording` and `Get-MpPerformanceReport` cmdlets.
+- Windows PowerShell 5.1 or PowerShell 7.  Keep the repository folders together and run commands from the repository root.
+- **Live capture requires elevation.**  Start PowerShell with **Run as administrator** before running `defender.ps1`.  The demo, dashboard export and most saved-evidence imports run without administrator rights.
+- **Execution policy.**  Windows PowerShell 5.1 on Windows client editions blocks scripts by default.  Allow scripts for the current session only, without changing the machine or user policy:
+
+  ```powershell
+  Set-ExecutionPolicy -Scope Process Bypass
+  ```
+
+  Alternatively, start each script with `powershell -NoProfile -ExecutionPolicy Bypass -File .\defender.ps1` and add its parameters.
+- **Downloaded ZIP.**  If you used GitHub's **Download ZIP** instead of `git clone`, Windows marks the extracted files as downloaded from the internet, and PowerShell can refuse to run them.  Unblock the files once from the repository root before running anything:
+
+  ```powershell
+  Get-ChildItem -Recurse | Unblock-File
+  ```
+
+## Capture a real workload
+
+Use an elevated PowerShell session on a Windows machine with Microsoft Defender Antivirus, `New-MpPerformanceRecording` and `Get-MpPerformanceReport` available.  Keep the `dashboard` folder, module and supporting scripts in their original locations.  Run from the repository root and write the reports to an access-controlled directory outside the checkout.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
+.\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath $out
+```
+
+The script creates the report directory if needed.  Without `-ReportPath`, it writes into the script directory, which is the checkout.  Before recording, the audit reviews exclusion visibility and Defender settings and collects support diagnostics, which can take some time.  Start or repeat the affected workload when the console shows **3 - Capturing Performance Recording**.
+
+The audit includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation in `%TEMP%`, and its path is printed at the end.  Use `-NoOpenReport` for unattended runs.
+
+For an overnight recording, the single-run wrapper can prompt for elevation immediately and wait until the next occurrence of the specified local time.
+
+```powershell
+.\defender-single-run.ps1 -StartAtTime '23:30' -RecordingSeconds 300 -TopN 30 -OutputRoot C:\DefenderReports\Night
+```
+
+Use `-StartAt` for one specific future local date and time.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
+
+> [!IMPORTANT]
+> The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically.  Reserve these tests for an approved lab.  If cleanup cannot be verified or a test is interrupted, review the temporary exclusion on the machine.  Hidden exclusions can make discovery inconclusive.
+
+Use the [Windows validation guide](docs/windows-validation.md) to verify generated file scans, test real EVTX imports or opt into an EICAR alert without changing Defender settings.  The **Generated workload** table links ranked scans to files created by that run.  In detailed endpoint and support reports, filter **Defender detections and responses** by detection ID to follow a recorded action.
+
+## Try it without administrator rights
+
+Download the demo and open the HTML file locally in a modern browser.  The three fictional builds have numbered aliases.  This preview includes Overview, Impact explorer, Treemap, Resources, Compare runs and Fleet.  Select **Compare runs**, choose two recordings and switch between processes, files and extensions.  The report works offline without a server, CDN or installed dashboard software.
+
+To explore the full fictional dataset with scan contexts and endpoint settings, keep the repository together and run this from its root in Windows PowerShell 5.1 or PowerShell 7 on Windows.
+
+```powershell
+$page = .\examples\New-SampleDashboard.ps1
+Invoke-Item -LiteralPath $page.FullName
+```
+
+The generator writes three JSON reports and a dashboard to `tests\results\demo`.  It uses fictional data and makes no Defender calls.
+
+## Reopen or compare saved reports
+
+Open a full dashboard and use **Open JSON** or drop full `DefenderPerf_*.json` audit files onto the page.  Imported files stay in the current tab.  Reloading restores the embedded reports.  For a persistent multi-run dashboard, use the module in a regular PowerShell session.  Replace `before.json` and `after.json` with your saved audit files.
+
+```powershell
+Import-Module .\MSDefender\MSDefender.psd1
+$out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\reports')).FullName
+$reports = (Join-Path $out 'before.json'), (Join-Path $out 'after.json')
+Export-MsDefenderDashboard -ReportPath $reports -OutputPath (Join-Path $out 'review.html')
+Export-MsDefenderDashboard -ReportPath $reports -OutputPath (Join-Path $out 'review-redacted.html') -Redact
+```
+
+Supply full audit JSON files in chronological order.  The last file opens first.  The exporter protects existing files unless `-Force` is specified.  AI exports, comparison summaries and raw ETL files are separate formats.
+
+For a machine-readable comparison and the interactive view together, run the following command.
+
+```powershell
+.\defender-compare.ps1 -BaselineReport $reports[0] -CurrentReport $reports[1] -OutputPath (Join-Path $out 'comparison') -NoOpenReport
+```
+
+The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
+
+### How to interpret the results
+
+| View | What to check |
+| --- | --- |
+| Overview | Switch between scan time and count.  Select a process or extension to investigate the rows behind it. |
+| Impact explorer | Compare [category ranks, relative costs and duration distributions](docs/field-guide.md#read-ranked-costs). Search across tables and export all filtered scans as CSV. |
+| Build costs | [Trace folder and process costs](docs/field-guide.md#trace-build-costs) to their original rankings, review recorded list evidence and inspect unassigned time. |
+| Treemap | Explore scan time or counts by process, file, extension or folder.  Select a tile for its supporting records. |
+| Resources | Compare CPU, memory and I/O in the recording window.  Select a point to inspect process groups and nearby scans. |
+| Fleet | Compare CPU shares, workload groups, process rankings and coverage. Review host outliers, failed inputs and configuration differences. |
+| Endpoint | Review available settings, ASR policies, event samples, proxy and firewall evidence. |
+| [Preference history](docs/field-guide.md#preference-history) | Compare private snapshots and inspect selected local configuration and Windows Update records with their coverage. |
+| [Firewall rules](docs/field-guide.md#windows-firewall-rule-inventory) | Inspect rule conditions and compare the active and persistent stores by rule ID. |
+| [Firewall logs](docs/field-guide.md#windows-firewall-traffic) | Filter local or saved traffic by both ends of a connection, examine logging gaps and export the selected rows. |
+| Command logs | [Inspect command history](docs/field-guide.md#review-recorded-commands), errors, timing and local source records. |
+| Intelligence updates | [Trace an update](docs/field-guide.md#trace-a-security-intelligence-update) through inventory, package discovery, patching and validation. |
+| Support bundle | Review source evidence, coverage and Client Analyzer findings. |
+| Remediation review | [Compare two days](docs/field-guide.md#compare-saved-assessment-periods), distinguish device follow-up from missing evidence, inspect support dates, check saved hunting coverage and export the complete worklist locally. |
+| Exposure | Compare full inventories, review affected devices per update, and [cross-check records against saved KEV, EPSS and NVD data](docs/field-guide.md#compare-an-inventory-with-saved-advisory-files). |
+| Scan activity | Inspect the returned scans and their context.  The duration filter and the top-N limit can omit scans. |
+| Compare runs | Look for higher scan frequency or a higher mean duration per scan.  Check warnings about workload, host, filter and recording length. |
+| Exclusions | Keep discovered settings, review candidates and withheld evidence separate.  A failed discovery method can hide existing policy. |
+| Diagnostics | Review support CAB freshness, configuration, protection state, scan skips and other available evidence. |
+
+**Scan time can overlap.**  Process, extension, file and scan lists describe different views of the same activity.  Never add the views together.  The displayed process sum covers only returned rows.  It cannot establish CPU consumption, user wait time or expected savings.
+
+**Compare like workloads.**  A process with 12,000 ms of reported scans over two minutes and 30,000 ms over five minutes has the same rate of 6,000 ms per minute.  Rate normalisation corrects for window length only.  Use equivalent inputs, cache state, top-N limits and filters, then measure the actual workload independently.  An item missing from a ranked list may simply have fallen below the cut-off.
+
+**Check attribution.**  Coverage is the share of reported extension scan time that could be assigned to folders.  Low or unavailable coverage weakens conclusions about a particular folder.  A high impact label only flags time for investigation.  The default medium and high thresholds are 1,000 ms and 5,000 ms.
+
+**Review scope before changing policy.**  Investigate avoidable file churn and workload configuration first.  The advisor prioritises narrow file patterns and contextual scope where supported.  A process fallback can apply to many files.  Review ownership, write permissions, risk and rollback with the security team.  Synthetic evidence is withheld from live recommendations.  The advisor does not generate global extension exclusions.  See [Microsoft's performance analyser guidance](https://learn.microsoft.com/en-us/defender-endpoint/performance-analyzer-reference).
+
+### Protect the reports
+
+Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes local files for review.  Review them before sharing.
+
+`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
+
 ## Investigate a saved recording
 
 Use the original audit JSON and its ETL from the same recording. The example creates a new local directory, keeps the original rankings and adds a deeper replay. It requires the Windows Defender performance cmdlets. Replace the two input paths with your files.
@@ -32,19 +167,6 @@ Use [standalone replay](docs/field-guide.md#replay-and-verify-a-recording) for a
 [Import a saved Microsoft raw JSON or DefenderLens 1.0 export](docs/field-guide.md#check-a-saved-performance-export) to inspect its rankings and sampling limits. [Compare the saved configurations](docs/field-guide.md#read-the-comparison-and-workbook) to check which observations the reports share.
 
 Treat the JSON, HTML, workbook and source files as private. Keep them outside version control and synced folders. The [Windows validation guide](docs/windows-validation.md) explains how to verify the evidence manifest and replay an existing EICAR pair without generating another alert.
-
-## Try it without administrator rights
-
-Download the demo and open the HTML file locally in a modern browser.  The three fictional builds have numbered aliases.  This preview includes Overview, Impact explorer, Treemap, Resources, Compare runs and Fleet.  Select **Compare runs**, choose two recordings and switch between processes, files and extensions.  The report works offline without a server, CDN or installed dashboard software.
-
-To explore the full fictional dataset with scan contexts and endpoint settings, keep the repository together and run this from its root in Windows PowerShell 5.1 or PowerShell 7 on Windows.
-
-```powershell
-$page = .\examples\New-SampleDashboard.ps1
-Invoke-Item -LiteralPath $page.FullName
-```
-
-The generator writes three JSON reports and a dashboard to `tests\results\demo`.  It uses fictional data and makes no Defender calls.
 
 ## Inspect a support CAB or Client Analyzer ZIP
 
@@ -127,88 +249,6 @@ Invoke-Item -LiteralPath $run.CombinedHtml
 
 Add `-IncludeProcesses` only if you want to keep process names locally. `Import-MsDefenderWorkstation` also reads [seven existing CSV layouts](docs/peer-review.md#workstation-pressure-and-counter-alignment) from memory and foreground response to pool tags and event exports. Keep those files and their reports private.
 
-## Capture a real workload
-
-Use an elevated PowerShell session on a Windows machine with Microsoft Defender Antivirus, `New-MpPerformanceRecording` and `Get-MpPerformanceReport` available.  Keep the `dashboard` folder, module and supporting scripts in their original locations.  Run from the repository root and use an access-controlled output directory.
-
-```powershell
-.\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath C:\DefenderReports
-```
-
-Start the affected workload when recording starts.  The audit includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit reviews exclusion visibility and Defender settings, collects support diagnostics, records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation.  Use `-NoOpenReport` for unattended runs.
-
-For an overnight recording, the single-run wrapper can prompt for elevation immediately and wait until the next occurrence of the specified local time.
-
-```powershell
-.\defender-single-run.ps1 -StartAtTime '23:30' -RecordingSeconds 300 -TopN 30 -OutputRoot C:\DefenderReports\Night
-```
-
-Use `-StartAt` for one specific future local date and time.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
-
-> [!IMPORTANT]
-> The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically.  Reserve these tests for an approved lab.  If cleanup cannot be verified or a test is interrupted, review the temporary exclusion on the machine.  Hidden exclusions can make discovery inconclusive.
-
-Use the [Windows validation guide](docs/windows-validation.md) to verify generated file scans, test real EVTX imports or opt into an EICAR alert without changing Defender settings.  The **Generated workload** table links ranked scans to files created by that run.  In detailed endpoint and support reports, filter **Defender detections and responses** by detection ID to follow a recorded action.
-
-## Reopen or compare saved reports
-
-Open a full dashboard and use **Open JSON** or drop full `DefenderPerf_*.json` audit files onto the page.  Imported files stay in the current tab.  Reloading restores the embedded reports.  For a persistent multi-run dashboard, use the module in a regular PowerShell session.
-
-```powershell
-Import-Module .\MSDefender\MSDefender.psd1
-$reports = '.\before.json', '.\after.json'
-Export-MsDefenderDashboard -ReportPath $reports -OutputPath .\review.html
-Export-MsDefenderDashboard -ReportPath $reports -OutputPath .\review-redacted.html -Redact
-```
-
-Supply full audit JSON files in chronological order.  The last file opens first.  The exporter protects existing files unless `-Force` is specified.  AI exports, comparison summaries and raw ETL files are separate formats.
-
-For a machine-readable comparison and the interactive view together, run the following command.
-
-```powershell
-.\defender-compare.ps1 -BaselineReport .\before.json -CurrentReport .\after.json -OutputPath .\comparison -NoOpenReport
-```
-
-The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
-
-### How to interpret the results
-
-| View | What to check |
-| --- | --- |
-| Overview | Switch between scan time and count.  Select a process or extension to investigate the rows behind it. |
-| Impact explorer | Compare [category ranks, relative costs and duration distributions](docs/field-guide.md#read-ranked-costs). Search across tables and export all filtered scans as CSV. |
-| Build costs | [Trace folder and process costs](docs/field-guide.md#trace-build-costs) to their original rankings, review recorded list evidence and inspect unassigned time. |
-| Treemap | Explore scan time or counts by process, file, extension or folder.  Select a tile for its supporting records. |
-| Resources | Compare CPU, memory and I/O in the recording window.  Select a point to inspect process groups and nearby scans. |
-| Fleet | Compare CPU shares, workload groups, process rankings and coverage. Review host outliers, failed inputs and configuration differences. |
-| Endpoint | Review available settings, ASR policies, event samples, proxy and firewall evidence. |
-| [Preference history](docs/field-guide.md#preference-history) | Compare private snapshots and inspect selected local configuration and Windows Update records with their coverage. |
-| [Firewall rules](docs/field-guide.md#windows-firewall-rule-inventory) | Inspect rule conditions and compare the active and persistent stores by rule ID. |
-| [Firewall logs](docs/field-guide.md#windows-firewall-traffic) | Filter local or saved traffic by both ends of a connection, examine logging gaps and export the selected rows. |
-| Command logs | [Inspect command history](docs/field-guide.md#review-recorded-commands), errors, timing and local source records. |
-| Intelligence updates | [Trace an update](docs/field-guide.md#trace-a-security-intelligence-update) through inventory, package discovery, patching and validation. |
-| Support bundle | Review source evidence, coverage and Client Analyzer findings. |
-| Remediation review | [Compare two days](docs/field-guide.md#compare-saved-assessment-periods), distinguish device follow-up from missing evidence, inspect support dates, check saved hunting coverage and export the complete worklist locally. |
-| Exposure | Compare full inventories, review affected devices per update, and [cross-check records against saved KEV, EPSS and NVD data](docs/field-guide.md#compare-an-inventory-with-saved-advisory-files). |
-| Scan activity | Inspect the returned scans and their context.  The duration filter and the top-N limit can omit scans. |
-| Compare runs | Look for higher scan frequency or a higher mean duration per scan.  Check warnings about workload, host, filter and recording length. |
-| Exclusions | Keep discovered settings, review candidates and withheld evidence separate.  A failed discovery method can hide existing policy. |
-| Diagnostics | Review support CAB freshness, configuration, protection state, scan skips and other available evidence. |
-
-**Scan time can overlap.**  Process, extension, file and scan lists describe different views of the same activity.  Never add the views together.  The displayed process sum covers only returned rows.  It cannot establish CPU consumption, user wait time or expected savings.
-
-**Compare like workloads.**  A process with 12,000 ms of reported scans over two minutes and 30,000 ms over five minutes has the same rate of 6,000 ms per minute.  Rate normalisation corrects for window length only.  Use equivalent inputs, cache state, top-N limits and filters, then measure the actual workload independently.  An item missing from a ranked list may simply have fallen below the cut-off.
-
-**Check attribution.**  Coverage is the share of reported extension scan time that could be assigned to folders.  Low or unavailable coverage weakens conclusions about a particular folder.  A high impact label only flags time for investigation.  The default medium and high thresholds are 1,000 ms and 5,000 ms.
-
-**Review scope before changing policy.**  Investigate avoidable file churn and workload configuration first.  The advisor prioritises narrow file patterns and contextual scope where supported.  A process fallback can apply to many files.  Review ownership, write permissions, risk and rollback with the security team.  Synthetic evidence is withheld from live recommendations.  The advisor does not generate global extension exclusions.  See [Microsoft's performance analyser guidance](https://learn.microsoft.com/en-us/defender-endpoint/performance-analyzer-reference).
-
-### Protect the reports
-
-Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes local files for review.  Review them before sharing.
-
-`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
-
 ## Parameter reference
 
 The [MSDefender module](MSDefender) also exposes commands for capture, comparison, analysis of extracted support files, workload generation and testing.  Run `Get-Command -Module MSDefender` after import for the complete list.  When passing serialised raw durations to `Get-MsDefenderRecommendationResult`, use `-RawTicks` for 100 ns ticks if type information was lost.  Previously exported duration fields in milliseconds should stay in milliseconds.
@@ -224,8 +264,9 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-SampleIntervalSeconds` | `int` | `2` | Resource sampling interval, 1 to 60 seconds. |
 | `-NoResourceSampling` | `switch` | off | Skip the sampling job.  Candidates requiring CPU evidence are withheld. |
+| `-IncludeProcesses` | `switch` | off | Save all sampled process names and grouped counters.  Requires resource sampling. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
-| `-ReportPath` | `string` | script directory | Directory where JSON, HTML, transcript, and related outputs are written. |
+| `-ReportPath` | `string` | script directory | Directory where JSON, HTML, transcript, and related outputs are written.  Use a private directory outside the checkout. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for a one-off scheduled start. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next occurrence, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Forces the run to bind itself to one fresh `MpSupportFiles.cab` snapshot and stop if only stale CAB data is available. |
@@ -344,3 +385,5 @@ Extract and inventory a Defender support CAB in a temporary directory.  Access t
 ## Maintenance
 
 [Engineering review and tests](docs/engineering-review.md) · [Reusable review briefs](subagents/README.md) · [MIT licence](LICENSE)
+
+See the [changelog](CHANGELOG.md) for release history and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
