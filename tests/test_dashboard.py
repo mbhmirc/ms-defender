@@ -1486,6 +1486,27 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(review_case).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid")
         page.reload()
+    for value, label in [(4, "overstated group"), (2, "overstated signal")]:
+        review_case = page.evaluate("JSON.parse(document.querySelector('#report-data').textContent).Reports[0]")
+        first_group = review_case["Remediation"]["Actions"][0]
+        first_group["Findings"] = value
+        if value == 2:
+            first_group.update(Priorities=2, ExploitReported=2)
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(review_case).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    def scope_export():
+        with page.expect_download() as downloaded_counts:
+            page.get_by_role("button", name="Export counts", exact=True).click()
+        with downloaded_counts.value.path().open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.DictReader(stream))[0]
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Compare scope").click()
+    summary = scope_export()
+    assert summary["At baseline"] == "4" and summary["At review"] == "5" and summary["Coverage"] == "Complete counts"
+    page.get_by_label("Scope by group", exact=True).select_option("Blue")
+    limited = scope_export()
+    assert limited["Coverage"] == "Retained findings only" and limited["Devices only at review"] == "Unknown"
+    expect(page.locator(".review-cohort")).to_contain_text("Retained findings only")
     page.locator("#files").set_input_files(str(root / "remediation.json"))
     expect(queue.locator("tbody tr")).to_have_count(5)
     expect(page.locator("#message")).to_be_hidden()
@@ -1496,6 +1517,12 @@ def insights(page, root):
     page.get_by_role("group", name="Remediation views").get_by_role("button", name="Compare scope").click()
     scope = page.get_by_role("table", name="Scoped findings", exact=True)
     expect(scope.locator("tbody tr")).to_have_count(5)
+    scope_ids = page.get_by_label("Scope by device", exact=True)
+    for identity, field in [("DeviceId", "No follow-up"), ("DeviceName", "Continuing")]:
+        scope_ids.select_option(json.dumps([identity, "c"], separators=(",", ":")))
+        chosen = scope_export()
+        assert identity in chosen["Scope by device"] and chosen[field] == "1"
+    page.get_by_role("button", name="Reset scope").click()
     page.get_by_label("Scope by group", exact=True).select_option(["Blue","Red"])
     expect(scope.locator("tbody tr")).to_have_count(2)
     expect(page.locator(".review-cohort")).to_contain_text("1 later activity")

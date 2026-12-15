@@ -118,11 +118,12 @@
           tri(a.Available)&&label(a.Update,2048)&&label(a.UpdateId)&&label(a.Vendor)&&label(a.Software)&&label(a.Version));
         actions.set(a.Action,{record:a,rows:[],assets:new Set(),ids:new Set()});
       });
-      const relation=(shown,total,omitted)=>test(omitted?shown<=total:shown===total);
+      const relation=(shown,total,omitted)=>test(shown<=total&&total-shown<=Number(omitted));
       const n=(rows,fn)=>rows.reduce((total,x)=>total+(fn(x)?1:0),0);
       r.Findings.forEach((f,i)=>{
         const a=software(f),key=JSON.stringify([reviewApp(f),f.CVE]),source=r.Inputs[f.Input-1];
-        check(f,'Input Row AgeDays DaysSinceSeen Records Action');
+        check(f,'Input Row DaysSinceSeen Records Action');
+        test(count(f.AgeDays,3652059));
         test(!findings.has(key)&&string(f.CVE,33)&&/^CVE-\d{4}-\d{4,24}$/.test(f.CVE)&&
           ['Critical','High','Medium','Low','Unknown'].includes(f.Severity)&&reviewStates.includes(f.State)&&
           flag(f.AtBaseline)&&flag(f.AtComparison)&&flag(f.Conflict)&&flag(f.Priority)&&tri(f.Known)&&tri(f.Available)&&
@@ -168,10 +169,14 @@
           ['Known',f=>f.Known===true],['ExploitReported',f=>f.ExploitReported===true],['Carried',f=>f.DaysSinceSeen>0],
           ['Ended',f=>f.Support==='Ended'],['Priorities',f=>f.Priority]]) relation(n(rows,predicate),totals[field],partial);
       }
-      checkScope(active,s,active.length<s.Comparison);
-      relation(n(active,f=>f.Last>r.AsOf),s.Spanning,active.length<s.Comparison);
+      checkScope(active,s,s.Comparison-active.length);
+      relation(n(active,f=>f.Last>r.AsOf),s.Spanning,s.Comparison-active.length);
+      const members=r.Actions.reduce((total,x)=>total+x.Findings,0)+s.OmittedActions;
+      const outside=active.filter(f=>f.Action>r.Actions.length);
+      const repeated=outside.length-new Set(outside.map(f=>f.Action)).size;
+      test(members+repeated+n(active,f=>f.Conflict)<=s.Comparison&&(s.OmittedActions||members+s.Conflicts>=s.Comparison));
       for(const g of actions.values()){
-        const a=g.record,partial=g.rows.length<a.Findings;
+        const a=g.record,partial=a.Findings-g.rows.length;
         test(a.Findings-g.rows.length<=s.Comparison-active.length);
         relation(g.rows.length,a.Findings,partial);relation(g.assets.size,a.Devices,partial);relation(g.ids.size,a.Cves,partial);
         checkScope(g.rows,a,partial);
@@ -179,8 +184,8 @@
         test(partial?(maximum===null||(a.MaxEpss!==null&&maximum<=a.MaxEpss)):maximum===a.MaxEpss);
       }
       for(const a of devices.values()) {
-        relation(a.now,a.record.Comparison,s.Omitted);relation(a.before,a.record.Baseline,s.Omitted);
-        relation(a.carried,a.record.Carried,s.Omitted);
+        relation(a.now,a.record.Comparison,s.Comparison-active.length);relation(a.before,a.record.Baseline,s.Omitted);
+        relation(a.carried,a.record.Carried,s.Comparison-active.length);
         relation(a.installed,a.record.Installed,s.OmittedInstallations);relation(a.ended,a.record.Ended,s.OmittedInstallations);
       }
       for(const [field,fn] of [['BaselineDevices',d=>d.Baseline],['ComparisonDevices',d=>d.Comparison],
@@ -273,7 +278,7 @@
       el('div','graphs review-summary',reviewChart(r),flow));
     if(limited) main.append(notice('Totals use all records. '+fmt(s.Omitted)+' findings omitted from detail, along with '+
       fmt(s.OmittedActions)+' update groups, '+fmt(s.OmittedDevices)+' devices and '+fmt(s.OmittedInstallations)+
-      ' software rows. Filters and browser CSV use the retained rows. Use -FullCsv on import for the complete worklist.'));
+      ' software rows. Filters apply to retained rows. Use -FullCsv on import for the complete worklist.'));
     if(s.Conflicts+s.DeviceConflicts+s.InventoryConflicts)
       main.append(notice('Conflicting evidence affects '+fmt(s.Conflicts)+' findings, '+fmt(s.DeviceConflicts)+' devices and '+
         fmt(s.InventoryConflicts)+' software records. Disputed labels are withheld.'));
@@ -369,7 +374,7 @@
       }
       const strings=values=>[...new Set(values.filter(Boolean))].sort(collator.compare).map(t=>[t,t]);
       const devices=new Map();
-      for(const row of r.Findings) devices.set(reviewKey(row),row.Device===row.DeviceId?row.Device:row.Device+' · '+row.DeviceId);
+      for(const row of r.Findings) devices.set(reviewKey(row),row.Device+' · '+row.Identity+' '+row.DeviceId);
       facet('device',[...devices].sort((a,b)=>collator.compare(a[1],b[1])),d=>[reviewKey(d)]);
       facet('group',strings(r.Findings.map(f=>f.Group)),d=>[d.Group]);
       facet('platform',strings(r.Findings.map(f=>f.Platform)),d=>[d.Platform]);
@@ -402,15 +407,24 @@
           counts.set(f.State,counts.get(f.State)+1);
         }
         const unique=(a,b)=>[...a].filter(k=>!b.has(k)).length;
-        summaryRow={Baseline:r.Baseline,Comparison:r.AsOf,'At baseline':current.filter(f=>f.AtBaseline).length,
-          'At review':current.filter(f=>f.AtComparison).length,'Devices only at baseline':unique(before,now),
-          'Devices only at review':unique(now,before),...Object.fromEntries(counts),'Omitted findings':s.Omitted};
+        const filtered=rules.some(rule=>rule.keys.size);
+        const partial=filtered&&s.Omitted>0;
+        const names=['NewlyObserved','Continuing','Reappeared','LaterActivity','NoFollowUp'];
+        if(!filtered)reviewStates.forEach((state,i)=>counts.set(state,s[names[i]]));
+        summaryRow={Baseline:r.Baseline,Comparison:r.AsOf,
+          Coverage:partial?'Retained findings only':'Complete counts',
+          'At baseline':filtered?current.filter(f=>f.AtBaseline).length:s.Baseline,
+          'At review':filtered?current.filter(f=>f.AtComparison).length:s.Comparison,
+          'Devices only at baseline':partial?'Unknown':filtered?unique(before,now):s.BaselineOnlyDevices,
+          'Devices only at review':partial?'Unknown':filtered?unique(now,before):s.ComparisonOnlyDevices,
+          ...Object.fromEntries(counts),'Omitted findings':s.Omitted};
         selectors.forEach(({input})=>{summaryRow[input.getAttribute('aria-label')]=[...input.selectedOptions].map(o=>o.text).join(' | ');});
         const badges=[...counts].map(([label,num])=>tag(fmt(num)+' '+label.toLowerCase(),tone(label)));
         summary.replaceChildren(
+          ...(partial?[notice('Retained findings only. Missing rows can change the scope and device counts.')]:[]),
           el('div','review-totals',
             ...['At baseline','At review','Devices only at baseline','Devices only at review'].map(name=>
-              el('div','',el('strong','',fmt(summaryRow[name])),el('span','',name)))),
+              el('div','',el('strong','',summaryRow[name]==='Unknown'?'Unknown':fmt(summaryRow[name])),el('span','',name)))),
           el('div','review-badges',...badges));
         draw();
       }

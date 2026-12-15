@@ -19,6 +19,7 @@ $out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\r
 | An already extracted directory | `Import-MsDefenderSupportBundle -Path .\Expanded -OutputPath $out` |
 | An existing trace or directory of traces on Windows | `Import-MsDefenderRecording -Path .\build.etl -SourceHost Build01 -RecordingSeconds 300 -OutputPath $out` |
 | Saved JSON reports | `Invoke-MsDefenderFleet -ReportPath .\before.json,.\after.json -OutputPath $out` |
+| Assessment history, devices and installed software | [Compare saved assessment periods](#compare-saved-assessment-periods) |
 | Defender vulnerability export shards from one snapshot | `Import-MsDefenderExposure -Path .\devices.csv,.\machines.jsonl.gz -OutputPath $out` |
 | An Excel workbook of saved performance reports | `Export-MsDefenderWorkbook -ReportPath .\before.json,.\after.json -OutputPath .\review.xlsx` |
 
@@ -595,6 +596,44 @@ Get-MsDefenderResourceSample -IncludeProcesses
 ```
 
 On Windows the detailed reader matches instances by process ID, start counter and name across two snapshots of `Win32_PerfRawData_PerfProc_Process`. It keeps these identifiers in memory only. The process and idle counters share a clock. Read and write byte rates use the performance timer. The sampler's CPU is shown separately and remains part of the host total. Clock or identity conflicts withhold the affected evidence. The first reading needs a pair of snapshots. For an existing pair, use `ConvertFrom-MsDefenderWindowsSample` with `-Before`, `-After` and `-Cores`. Supply full instances including the reserved total and idle labels. See Microsoft's [counter calculations](https://learn.microsoft.com/en-us/windows/win32/wmisdk/timer-algorithm-counter-types) and [instance naming limitations](https://learn.microsoft.com/en-us/windows/win32/perfctrs/collecting-performance-data).
+
+### Compare saved assessment periods
+
+Use this review when the assessment rows include first and last observations. The importer only reads local files. Keep reports, exports, printed copies and workbooks private. On Windows choose an output directory outside the checkout and OneDrive.
+
+```powershell
+$review = @{
+    Path = '.\current.json.gz', '.\prior-rows.jsonl.gz'
+    Baseline = '2026-01-31'
+    AsOf = '2026-03-31'
+    MachinePath = '.\machines.json.gz'
+    SoftwarePath = '.\software.csv.gz'
+    KevPath = '.\known_exploited_vulnerabilities.json'
+    EpssPath = '.\epss_scores.csv.gz'
+    InactivityDays = 30
+    DetailLimit = 10000
+    FullCsv = $true
+    OutputPath = $out
+}
+$saved = Import-MsDefenderRemediation @review
+Export-MsDefenderWorkbook -ReportPath $saved.JsonReport -OutputPath (Join-Path $out 'review.xlsx')
+```
+
+`Path`, `Baseline`, `AsOf` and `OutputPath` are required. Dates must be 1 to 3,660 days apart. Each [assessment](https://learn.microsoft.com/en-us/defender-endpoint/api/get-assessment-software-vulnerabilities) row needs a device ID or name, CVE ID, software name, `FirstSeenTimestamp` and `LastSeenTimestamp`. Include vendor and version for accurate joins. Use full UTF-8 exports in CSV, JSON arrays, JSON objects, complete OData value collections, JSONL or NDJSON. The reader also accepts newline-separated objects with a .json extension. Gzip files must be single members with valid checksums. A delta, page with a continuation link, count mismatch or reversed date pair stops the review.
+
+**Read the comparison**
+
+- A finding groups the same device, CVE, vendor, product and version. Device ID takes precedence. A name-only row cannot match a device ID, even with the same spelling. Vendor, product and version labels must match exactly after trimming. The reader merges overlapping intervals before counting a finding on a given day. It retains distinct episodes for the reappearance check.
+- Explicit offsets are normalized to UTC. Clocks without a zone retain their reported calendar day. The chart reconstructs intervals between observed dates. A day inside an interval need not have an independent reading. First and last date counts include overlapping source rows.
+- If a [machine](https://learn.microsoft.com/en-us/defender-endpoint/api/machine) reported later than a finding, the interval closes on its last observed day. Otherwise the projection carries it forward through `InactivityDays` additional days (0–365). Machine readings after `AsOf` are ignored. Both endpoints use information available through the review day. A finding first seen before the cutoff can have a last date beyond it. These spanning rows are counted separately.
+- **Continuing** means present at both endpoints. A gap in between is possible. **Reappeared** requires an earlier interval that ended before the baseline. **Later activity** requires a device reading after the latest observation of the finding. **No follow-up** means the window expired without that evidence. Neither absence class confirms a patch. An empty inventory does not establish a healthy device.
+- **Compare scope** selects devices, groups, platforms, tags and severities. Several choices in a list are alternatives. A row must match each nonempty list. Age, signal and ended-support controls narrow the active queue separately. **Export counts** includes the selected scope. The chart and unfiltered scope counts always use the complete import. If finding rows are omitted, filtered counts use retained rows and device exclusivity is unknown.
+- Priority uses high or critical severity, a supplied exploit signal, a dated known-exploitation record by the review day, or ended support. The [software inventory](https://learn.microsoft.com/en-us/defender-endpoint/api/get-assessment-software-inventory) can supply an end date or status without a finding. Review dates are distinct from the original collection time of undated metadata. An EPSS reference without a usable date or from a later day supplies no scores. Severity and recommended action conflicts on the same latest date suppress the disputed recommendation.
+- Choose a CVE to inspect the selected source and row. The displayed first date can come from an earlier row. In Excel join `FindingQueue` to `ReviewInputs` on both `Input` (report number) and `SourceInput` (source number). Compare SHA-256 values with trusted originals. The consistency checks cannot establish authenticity.
+
+**Larger reviews**
+
+The reader streams up to 256 assessment, software and machine files combined, 512 MiB decoded per file, 2 GiB and two million rows combined, with up to 100,000 distinct update groups. Normalized rows and groupings still use memory. The default detail allowance is 10,000 rows per table and a shared conservative text budget of 24 MiB. Adjust `-DetailLimit` (0–50,000) and `-DetailMiB` (1–48). Totals and daily counts include every accepted row even when detail is limited. The dashboard, its filters and the workbook use retained rows. Large printed tables show a marked preview. Use `-FullCsv` to save the complete ranked union of both endpoints alongside the report. `FindingsCsv` and `FindingsDigest` give the file and SHA-256. Values that could start formulas are prefixed with an apostrophe in CSV.
 
 ### Compare an inventory with saved advisory files
 

@@ -147,7 +147,7 @@ namespace DefenderEvidence
         }
 
         static bool Match(int detail,int total,int omitted)
-        { return omitted==0?detail==total:detail<=total; }
+        { return detail<=total && total-detail<=omitted; }
 
         static bool Fits(int length,int limit,int total,int omitted,bool capped)
         { return length+omitted==total && length<=limit && (capped || length==Math.Min(limit,total)); }
@@ -377,6 +377,21 @@ namespace DefenderEvidence
                 Match(expected.Critical,s.Critical,fewer) && Match(expected.High,s.High,fewer) &&
                 Match(expected.Ended,s.Ended,fewer) && Match(expected.ExploitReported,s.ExploitReported,fewer) &&
                 Match(expected.Priorities,s.Priorities,fewer) && Match(expected.Carried,s.Carried,fewer));
+            long members=s.OmittedActions;
+            int missingGroups=0;
+            var omittedIds=new HashSet<int>();
+            foreach (var a in r.Actions) members+=a.Findings;
+            int activeConflicts=0;
+            foreach (var f in r.Findings)
+            {
+                if (!f.AtComparison) continue;
+                if (f.Conflict) activeConflicts++;
+                else if (f.Action>linked.Length && !omittedIds.Add(f.Action)) missingGroups++;
+            }
+            // Every omitted group accounts for at least one member. Each
+            // additional visible link to the same group raises that minimum.
+            RequireReview(members+missingGroups+activeConflicts<=s.Comparison &&
+                (s.OmittedActions>0 || members+s.Conflicts>=s.Comparison));
             for (int i=0;i<linked.Length;i++) CheckAction(linked[i],r.Actions[i],fewer);
             foreach (var entry in devices)
             {

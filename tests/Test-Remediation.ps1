@@ -281,4 +281,11 @@ try {
 } finally { $zip.Dispose() }
 $softwareOnly=Import-MsDefenderRemediation @q -Path $empty -SoftwarePath $blank
 Copy-Item -LiteralPath $softwareOnly.HtmlReport -Destination (Join-Path $OutputRoot 'remediation-inventory.html') -Force
+$tooMany=$short|ConvertFrom-Json
+$tooMany.Remediation.Actions[0].Findings=4
+Refuse-Report (ConvertTo-Json -InputObject $tooMany -Depth 20 -Compress) 'group count exceeds available findings'
+$tooMany.Remediation.Actions[0].Findings=2
+$tooMany.Remediation.Actions[0].Priorities=2
+$tooMany.Remediation.Actions[0].ExploitReported=2
+Refuse-Report (ConvertTo-Json -InputObject $tooMany -Depth 20 -Compress) 'signal count exceeds missing findings'
 Write-Host "[PASS] $checks remediation history and device coverage checks."
