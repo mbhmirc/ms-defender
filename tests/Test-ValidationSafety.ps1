@@ -292,7 +292,8 @@ try {
     $r=Invoke-CabCase @{Candidates=$true;Owners=@{Support=$user};Writes=,@($support,1)}
     Check-Safety ($null -eq $r.Snapshot.Path -and $r.Snapshot.Error -like "*$user*") 'the rejected owner is recorded with the snapshot'
     $diag=@(& { param($cabCode,$support,$user)
-        function Get-Acl { [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { [pscustomobject]@{Value=$user} }.GetNewClosure() -PassThru }
+        # Keep the owner on the object. A closure loses it once the module is loaded in this session.
+        function Get-Acl { [pscustomobject]@{Owner=$user} | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { [pscustomobject]@{Value=$this.Owner} } -PassThru }
         function Get-Date { [datetime]'2026-01-01T12:00:00' }
         function Start-Sleep { }
         . ([scriptblock]::Create($cabCode))
