@@ -26,9 +26,19 @@ function Read-DefenderEventFields {
 }
 
 function ConvertFrom-DefenderDetection {
-    param($Event,[string]$ExpectedPath)
+    param($Event,[string]$ExpectedPath,[switch]$ResponseReview)
     if ($Event.ProviderName -ne 'Microsoft-Windows-Windows Defender' -or
         $Event.Id -notin 1116,1117,1118,1119) { return }
+    if ($ResponseReview) {
+        # The response view needs the same provider filter but never paths,
+        # localized action names or arbitrary event text.
+        $data=Read-DefenderEventFields $Event @('DetectionID','ThreatID','ThreatName','ActionID','ErrorCode')
+        return [pscustomobject]@{
+            Id=[int]$Event.Id;Record=$Event.RecordId;TimeCreated=$Event.TimeCreated
+            DetectionId=$data['DetectionID'];ThreatId=$data['ThreatID'];ThreatName=$data['ThreatName']
+            ActionId=$data['ActionID'];ErrorCode=$data['ErrorCode']
+        }
+    }
     $data=Read-DefenderEventFields $Event @('DetectionID','ThreatName','ActionName','ActionID','ErrorCode','Path')
     if ($ExpectedPath) {
         $fileMatch=$false
@@ -63,7 +73,7 @@ function ConvertFrom-DefenderDetection {
 # Query the newest threat events separately. A busy channel's general sample
 # can otherwise miss every detection. Missing channels are reported by callers.
 function Read-DefenderDetections {
-    param([string]$FilePath,[ValidateRange(1,500)][int]$Limit=100,[long]$AfterRecord=0,[string]$ExpectedPath)
+    param([string]$FilePath,[ValidateRange(1,10001)][int]$Limit=100,[long]$AfterRecord=0,[string]$ExpectedPath,[switch]$ResponseReview)
     $name='Microsoft-Windows-Windows Defender/Operational'
     $kind=[Diagnostics.Eventing.Reader.PathType]::LogName
     if ($FilePath) {
@@ -78,7 +88,7 @@ function Read-DefenderDetections {
         for ($i=0;$i -lt $Limit;$i++) {
             $event=$log.ReadEvent()
             if (-not $event) { break }
-            try { ConvertFrom-DefenderDetection -Event $event -ExpectedPath $ExpectedPath }
+            try { ConvertFrom-DefenderDetection -Event $event -ExpectedPath $ExpectedPath -ResponseReview:$ResponseReview }
             finally { $event.Dispose() }
         }
     } finally { $log.Dispose() }

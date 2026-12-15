@@ -74,6 +74,7 @@ try {
     .\tests\Test-Workbook.ps1
     .\tests\Test-ExposureReview.ps1
     .\tests\Test-Remediation.ps1
+    .\tests\Test-Response.ps1
     .\tests\Test-Nvd.ps1
     .\tests\Test-ResourceActivity.ps1
     .\tests\Test-EvidenceScope.ps1

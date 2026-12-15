@@ -37,6 +37,7 @@
         'Join-MsDefenderTrace'
         'Import-MsDefenderExposure'
         'Import-MsDefenderRemediation'
+        'Get-MsDefenderResponseReview'
         'Get-MsDefenderBuildProfile'
         'Get-MsDefenderVersionReference'
         'Compare-MsDefenderVersion'

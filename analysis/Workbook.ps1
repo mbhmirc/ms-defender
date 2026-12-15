@@ -82,6 +82,12 @@ function Write-DefenderWorkbookData {
         SuppressedCandidates=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','SuppressedBecause')
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
+        ResponseSources=@('StartedUtc','FinishedUtc','Limit','Detections','Threats','Events')
+        ResponseCounts=@('Detections','Threats','Events','MissingRecordIds','MissingEventIds','Blocked','ActiveReported','ExecutionReported','SuccessWithError','FollowUp','EventErrors','Cases','Repeated','Paired','Corroborated','Review')
+        ResponseCases=@('DetectionId','ThreatId','Assessment','Link','Records','Detections','Responses','EventErrors','DetectionRecord','ActionRecord','DetectedUtc','ActionUtc','DelayMs')
+        ResponseRecords=@('DetectionId','ThreatId','DetectedUtc','ChangedUtc','RemediationUtc','ExecutionId','StatusId','ActionId','SourceId','Success','ErrorCode','Additional')
+        ResponseEvents=@('Record','Timestamp','Id','DetectionId','ThreatId','ActionId','ErrorCode','Label')
+        ThreatSummaries=@('ThreatId','Label','SeverityId','Active','ExecutionReported')
         ReviewScope=@('Baseline','AsOf','InactivityDays','DetailLimit','DetailMiB','Scores')
         ReviewCounts=@('AssessmentRows','MachineRows','SoftwareRows','FutureRows','FutureMachines','FutureSoftware','SpanningRows','Devices','NameOnlyDevices','Machines','MachinesWithoutAssessments','UnmatchedDevices','DeviceConflicts','Installations','EndedInstallations','InventoryConflicts','DistinctFindings','Tracked','OutsideEndpoints','Omitted','OmittedDevices','OmittedInstallations','OmittedActions','SizeLimited','Baseline','Comparison','BaselineDevices','ComparisonDevices','BaselineOnlyDevices','ComparisonOnlyDevices','NewlyObserved','Continuing','Reappeared','LaterActivity','NoFollowUp','BaselineObservations','ComparisonObservations','Carried','Spanning','Known','ExploitReported','Ended','Critical','High','Conflicts','Actions','Priorities','DecodedBytes')
         FindingQueue=@('State','AtBaseline','AtComparison','DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','CVE','Vendor','Software','Version','Severity','First','Last','LatestObservation','Evidence','AgeDays','DaysSinceSeen','Priority','Known','KnownDate','ExploitReported','Epss','Support','SupportStatus','SupportEnd','Update','UpdateId','Available','Action','Conflict','SourceInput','Row','Records')
@@ -252,6 +258,12 @@ function Write-DefenderWorkbookData {
         CpuWindows='ResourceActivity.Windows'
         WorkloadGroups='ResourceActivity.Groups'
         ASR='Endpoint.ASR'
+        ResponseSources='ResponseHistory.Coverage'
+        ResponseCounts='ResponseHistory.Summary'
+        ResponseCases='ResponseHistory.Cases'
+        ResponseRecords='ResponseHistory.Detections'
+        ResponseEvents='ResponseHistory.Events'
+        ThreatSummaries='ResponseHistory.Threats'
         ReviewScope='Remediation'
         ReviewCounts='Remediation.Summary'
         FindingQueue='Remediation.Findings'
