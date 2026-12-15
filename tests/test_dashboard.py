@@ -3296,8 +3296,35 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":content.encode()})
         expect(page.locator("#message")).to_contain_text("Invalid setting origins")
         expect(page.locator("#run option")).to_have_count(0)
+    for mode in ("limited","scoped","numeric","count","null","extra","trace","row","root","range"):
+        variant={"limited":"origins-limited","scoped":"origins-scoped","numeric":"origins-number"}.get(mode,"origins")
+        sample=json.loads((root/(variant+".json")).read_text(encoding="utf-8-sig"))
+        cab=sample["CABIntelligence"]
+        note=cab["SettingOrigins"]
+        if mode=="limited":cab["Settings"][0]["SourceHash"]="f"*64
+        if mode=="scoped":cab["Settings"][0]["Projection"]="Scalar"
+        if mode=="extra":note["Policies"][0]["proc"]="untrusted additional value"
+        if mode=="row":note["Rows"][0]["more"]=1
+        if mode=="trace":note["Trace"][0]["more"]=1
+        if mode=="root":note["more"]=1
+        if mode=="range":cab["Settings"][0]["Value"]=9007199254740992
+        if mode=="null":
+            cab["Manifest"]=None
+            sample.pop("SupportBundle")
+            sample["ReportMetadata"]["Kind"]="Audit"
+        payload=json.dumps(sample)
+        if mode=="count":payload=payload.replace('"SettingIndex": 1,','"SettingIndex": 1.0,',1)
+        if mode=="numeric":
+            payload=re.sub(r'("Value": )1(?:\.0)?,',r'\g<1>1.000000000000000001,',payload,count=1)
+            assert "1.000000000000000001" in payload
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":payload.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid setting origins")
+        expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files(root / "origins.json")
     expect(page.locator("#run option")).to_have_count(2)
+    for i,variant in enumerate(("origins-number","origins-limited","origins-scoped"),3):
+        page.locator("#files").set_input_files(root / (variant+".json"))
+        expect(page.locator("#run option")).to_have_count(i)
     page.goto((root / "registry-single.html").as_uri())
     registry=page.get_by_role("table",name="Registry values",exact=True)
     expect(registry).to_be_visible()

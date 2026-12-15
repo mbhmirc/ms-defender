@@ -81,7 +81,9 @@ namespace DefenderEvidence
             text=null;
             if (value==null) return Unavailable;
             if (value is bool) {text=(bool)value?"true":"false";return "Boolean";}
-            if (value is int || value is long || (value is double && Math.Abs((double)value)<=Safe &&
+            if (value is int || value is long || (value is decimal && (decimal)value>= -Safe &&
+                (decimal)value<=Safe && Decimal.Truncate((decimal)value)==(decimal)value) ||
+                (value is double && Math.Abs((double)value)<=Safe &&
                 Math.Truncate((double)value)==(double)value)) {
                 long n=Convert.ToInt64(value,Inv);
                 if (n>Safe || n< -Safe) return "Unsupported";

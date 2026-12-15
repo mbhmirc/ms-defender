@@ -31,9 +31,18 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
         else { foreach ($p in $Config.PSObject.Properties) { [pscustomobject]@{settingName=$p.Name;val=$p.Value} } }
     foreach ($cfg in $items) {
         $inputCount++
-        $name=Get-Prop $cfg 'settingName'
-        $key=Get-Prop $cfg 'key'
-        $csp=Get-Prop $cfg 'mdmName'
+        if ($null -eq $cfg) { $unsupported++;continue }
+        # Direct property reads keep singleton arrays distinct from strings.
+        $props=$cfg.PSObject.Properties
+        $name=$null
+        $key=$null
+        $csp=$null
+        if ($props['settingName']) { $name=$cfg.settingName }
+        if ($props['key']) { $key=$cfg.key }
+        if ($props['mdmName']) { $csp=$cfg.mdmName }
+        $invalidScope=[bool](($props['key'] -and $key -isnot [string]) -or
+            ($props['mdmName'] -and $csp -isnot [string]) -or
+            ($props['settingName'] -and $name -isnot [string]))
         if ($key -isnot [string]) { $key=$null }
         if ($csp -isnot [string]) { $csp=$null }
         if ($name -isnot [string] -or -not $name) { $name=$csp }
@@ -41,7 +50,6 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
         if ($name -isnot [string] -or -not $name.Trim()) { $unsupported++;continue }
         if ($wrapped) {
             if (!$hasOrigins) {
-                $props=$cfg.PSObject.Properties
                 $hasOrigins=[bool]($props['org'] -or $props['pol'] -or $props['tr'] -or $props['impactedBy'] -or $props['mdmFlipValue'])
             }
             if ($inputCount -le 4096) {
@@ -49,9 +57,10 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
                 $records.Add($inputCount)
             }
         }
-        $source=Get-Prop $cfg 'configuredBy'
+        $source=$null
+        if ($props['configuredBy']) { $source=$cfg.configuredBy }
         if ($source -isnot [string] -or [string]::IsNullOrWhiteSpace($source)) { $source='Unknown';$unknown++ }
-        $type=Get-ExclusionType $name $key $csp
+        $type=if (!$invalidScope) { Get-ExclusionType $name $key $csp }
         $value=$null
         if ($cfg.PSObject.Properties['val']) { $value=$cfg.val }
         $display=$null
@@ -83,8 +92,12 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
             ($value -is [string] -and $value -match '^(true|false|-?[0-9]{1,14}|0x[0-9A-Fa-f]{1,16})$')) {
             # DateTime is also a ValueType. A JSON timestamp must not bypass
             # the evidence allowlist on editions which convert ISO strings.
-            $display=$value
-            $scalar=$true
+            if ($value -isnot [string] -and $value -isnot [bool] -and [math]::Abs([double]$value) -gt 9007199254740991.0) {
+                $display='Value omitted'
+            } else {
+                $display=$value
+                $scalar=$true
+            }
         } elseif ($null -ne $value) {
             # Avoid duplicating arbitrary free text, URLs, identifiers or tokens.
             $display='Value omitted'
@@ -92,29 +105,35 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
         # A scalar summary has no key or CSP scope. Keep every observed row
         # and project a single value only if all reports of that name agree.
         if (-not $groups.ContainsKey($name)) {
-            $groups[$name]=@{Scopes=@{};Conflict=$false;Items=[Collections.Generic.List[object]]::new()}
+            $groups[$name]=@{Scopes=@{};Conflict=$false;Invalid=$false;Items=[Collections.Generic.List[object]]::new()}
         }
         $group=$groups[$name]
         $scope=([string]$key).Length.ToString()+'#'+$key+'#'+$csp
-        $signature=if ($scalar) { $value.GetType().Name+'#'+[string]$value } else {'-'}
+        if ($invalidScope) { $group.Invalid=$true }
+        $signature=if (!$scalar) { '-' }
+            elseif ($value -is [string] -or $value -is [bool]) { $value.GetType().Name+'#'+[string]$value }
+            else { 'Number#'+([double]$value).ToString('R',[cultureinfo]::InvariantCulture) }
         if ($group.Scopes.ContainsKey($scope) -and $group.Scopes[$scope] -cne $signature) { $group.Conflict=$true }
         $group.Scopes[$scope]=$signature
         if ($scalar) { $values[$name]=$value }
         $record=[pscustomobject]@{Setting=$name;Key=$key;CSP=$csp;Source=$source;Value=$display;File=$SourceFile;SourceHash=$SourceHash
             Projection=if ($scalar) {'Scalar'} else {'Detail only'}}
+        if ($invalidScope) { $record|Add-Member NoteProperty ScopeInvalid $true }
         $group.Items.Add($record)
         $rows.Add($record)
     }
     $conflicts=0
     $multiple=0
+    $invalid=0
     foreach ($name in $groups.Keys) {
         $group=$groups[$name]
         if ($group.Scopes.Count -gt 1) { $multiple++ }
         if ($group.Conflict) { $conflicts++ }
-        if ($group.Conflict -or $group.Scopes.Count -gt 1) {
+        if ($group.Invalid) { $invalid++ }
+        if ($group.Invalid -or $group.Conflict -or $group.Scopes.Count -gt 1) {
             $values.Remove($name)
             foreach ($record in $group.Items) {
-                $record.Projection=if ($group.Conflict) {'Conflict'} else {'Multiple scopes'}
+                $record.Projection=if ($group.Invalid) { 'Invalid scope' } elseif ($group.Conflict) { 'Conflict' } else { 'Multiple scopes' }
             }
         }
     }
@@ -128,7 +147,7 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
         Origins=$origins
         Settings=$rows.ToArray();Values=$values;Evidence=$evidence.ToArray();Lists=$lists.ToArray()
         Summary=[pscustomobject]@{
-            Count=$rows.Count;WithoutSource=$unknown;Unsupported=$unsupported;Conflicts=$conflicts;MultipleScopes=$multiple
+            Count=$rows.Count;WithoutSource=$unknown;Unsupported=$unsupported;Conflicts=$conflicts;MultipleScopes=$multiple;InvalidScopes=$invalid
             Sources=@($rows | Group-Object Source | ForEach-Object { [pscustomobject]@{Name=$_.Name;Count=$_.Count} })
         }
     }

@@ -28,6 +28,70 @@ namespace DefenderEvidence
                 default:return false;
             }
         }
+        static void Shape(PSObject item,int length)
+        {
+            int fields=0;
+            if (item!=null) foreach (var p in item.Properties) {
+                Check(p is PSNoteProperty,"field type");
+                fields++;
+            }
+            Check(fields==length,"field count");
+        }
+        static void CheckRows<T>(PSObject root,string field)
+        {
+            int count=typeof(T).GetFields().Length;
+            foreach (object value in (object[])SavedLog.Value(root,field)) Shape(value as PSObject,count);
+        }
+
+        sealed class Scopes
+        {
+            internal bool Invalid,Conflict;
+            internal readonly System.Collections.Generic.Dictionary<string,object> Values=
+                new System.Collections.Generic.Dictionary<string,object>(StringComparer.OrdinalIgnoreCase);
+        }
+        static object ProjectionValue(object value)
+        {
+            if (value is bool) return value;
+            if (value is string) return Match((string)value,Literal)?value:null;
+            if (value is long || value is int || value is double || value is decimal) {
+                double d=Convert.ToDouble(value,Inv);
+                Check(!Double.IsNaN(d) && Math.Abs(d)<=Safe,"safe scalar");
+                return d;
+            }
+            Check(value==null,"projected value type");
+            return null;
+        }
+        static void CheckSettings(object[] settings,string file,string sha)
+        {
+            var names=new System.Collections.Generic.Dictionary<string,Scopes>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in settings)
+            {
+                var setting=item as PSObject;
+                string name=SavedLog.Value(setting,"Setting") as string;
+                Check(!String.IsNullOrWhiteSpace(name) && SavedLog.Value(setting,"Source") is string &&
+                    (SavedLog.Value(setting,"File") as string)==file && (SavedLog.Value(setting,"SourceHash") as string)==sha,
+                    "linked evidence");
+                object key=SavedLog.Value(setting,"Key"),csp=SavedLog.Value(setting,"CSP");
+                Check((key==null || key is string) && (csp==null || csp is string),"scope");
+                Scopes group;
+                if (!names.TryGetValue(name,out group)) names.Add(name,group=new Scopes());
+                if (setting.Properties["ScopeInvalid"]!=null) {
+                    Check(Object.Equals(SavedLog.Value(setting,"ScopeInvalid"),true),"invalid scope marker");
+                    group.Invalid=true;
+                }
+                string id=((string)key??"").Length.ToString(Inv)+"#"+(string)key+"#"+(string)csp;
+                object old,signature=ProjectionValue(SavedLog.Value(setting,"Value"));
+                if (group.Values.TryGetValue(id,out old) && !Object.Equals(signature,old)) group.Conflict=true;
+                group.Values[id]=signature;
+            }
+            foreach (var s in settings)
+            {
+                var group=names[(string)Get(s,"Setting")];
+                string state=group.Invalid?"Invalid scope":group.Conflict?"Conflict":group.Values.Count>1?"Multiple scopes":
+                    ProjectionValue(Get(s,"Value"))==null?"Detail only":"Scalar";
+                Check((Get(s,"Projection") as string)==state,"projection");
+            }
+        }
         public static void ValidateReport(PSObject data,PSObject report)
         {
             var cab=SavedLog.Value(report,"CABIntelligence") as PSObject;
@@ -41,11 +105,16 @@ namespace DefenderEvidence
             Check(settings.Length>0 && input>=settings.Length && file!=null && file.Length<=1024 &&
                 SavedLog.Matches(file,@"(?:[^\\/\x00-\x1f]+/)*MPSupportEffectiveConfig\.json") &&
                 Match(sha,@"[a-fA-F0-9]{64}"),"source");
-            Check(cab.Properties["Manifest"]!=null || report.Properties["SupportBundle"]!=null,"source inventory");
+            Check(Get(cab,"Manifest") is PSObject || Get(report,"SupportBundle") is PSObject,"source inventory");
+            CheckSettings(settings,file,sha);
+            Shape(data,8);
             SavedLog.Bind(new LogSource[]{new LogSource{File=file,Sha256=sha}},report);
             var rows=SavedLog.Rows<OriginSetting>(data,"Rows",MaxSettings);
             var policies=SavedLog.Rows<OriginPolicy>(data,"Policies",MaxPolicies);
             var trace=SavedLog.Rows<OriginToken>(data,"Trace",MaxTrace);
+            CheckRows<OriginSetting>(data,"Rows");
+            CheckRows<OriginPolicy>(data,"Policies");
+            CheckRows<OriginToken>(data,"Trace");
             if ((bool)limited) {
                 Check(rows.Length==0 && policies.Length==0 && trace.Length==0,"withheld details");
                 return;
@@ -59,8 +128,6 @@ namespace DefenderEvidence
                     row.Record>record && row.Record<=input,"row position");
                 record=row.Record;
                 object setting=settings[i-1];
-                Check((Get(setting,"File") as string)==file && (Get(setting,"SourceHash") as string)==sha &&
-                    Get(setting,"Setting") is string && Get(setting,"Source") is string,"linked evidence");
                 Check((row.Origin==null || Label(row.Origin,false)==row.Origin) &&
                     row.OriginMatch==CompareLabels(setting,row.Origin),"source label");
                 Check(row.MdmFlip=="True" || row.MdmFlip=="False" || row.MdmFlip=="Absent" ||

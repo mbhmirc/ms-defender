@@ -60,6 +60,11 @@ namespace DefenderEvidence
     // of a measurement, capture mode or observation was silently discarded.
     public static class BenchmarkJson
     {
+        public static void CheckSettingNumbers(string source,bool report)
+        {
+            if (String.IsNullOrEmpty(source)) throw new InvalidDataException("Missing settings.");
+            new FeedDocument(new StringReader(source)).CheckBenchmarkKeys(source.Length,true,report);
+        }
         public static void CheckKeys(string source)
         {
             if (String.IsNullOrEmpty(source)) throw new InvalidDataException("Missing benchmark.");
@@ -150,6 +155,19 @@ namespace DefenderEvidence
                 return units;
             }
         }
+        // A platform parser can underflow to zero or round a decimal token
+        // to an integer. Verify any integer used in setting comparisons
+        // against the original base-ten spelling before JSON conversion.
+        internal void CheckSettingNumber()
+        {
+            double value;
+            if (!Double.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out value) ||
+                Double.IsInfinity(value) || Double.IsNaN(value))
+                throw new InvalidDataException("Invalid configuration number.");
+            if (Math.Abs(value)<=9007199254740991L && value==Math.Truncate(value) &&
+                SignedUnits(0,9007199254740991L)!=(long)value)
+                throw new InvalidDataException("Rounded configuration value.");
+        }
         public long SignedUnits(int places,long limit)
         {
             return token.Length>0 && token[0]=='-'?
@@ -226,7 +244,18 @@ namespace DefenderEvidence
         readonly char[] block;
         int offset,end,nodes,chars;
         int maxNodes=65536,maxText=4194304;
-        internal void CheckBenchmarkKeys(int length)
+        enum Guard { None,Input,Report,Cab,Settings,Counters }
+        static Guard Child(Guard mode,string field)
+        {
+            switch(mode)
+            {
+                case Guard.Report:return field=="CABIntelligence"?Guard.Cab:Guard.None;
+                case Guard.Cab:return field=="SettingOrigins"?Guard.Counters:field=="Settings"?Guard.Settings:Guard.None;
+                case Guard.Settings:return field=="Value"?Guard.Input:Guard.None;
+                default:return mode;
+            }
+        }
+        internal void CheckBenchmarkKeys(int length,bool settings=false,bool report=false)
         {
             // Validate one object and discard each child after inspection.
             // Count against the source itself so long sample arrays need no
@@ -234,7 +263,7 @@ namespace DefenderEvidence
             maxNodes=maxText=length;
             Space();
             if (Peek()!='{') throw Invalid();
-            ReadValue(0,false);
+            ReadValue(0,false,!settings?Guard.None:report?Guard.Report:Guard.Input);
             Space();
             if (Peek()!=-1) throw Invalid();
         }
@@ -420,7 +449,7 @@ namespace DefenderEvidence
         {
             foreach (char c in word) if (Next()!=c) throw Invalid();
         }
-        object ReadValue(int depth,bool retain=true)
+        object ReadValue(int depth,bool retain=true,Guard mode=Guard.None)
         {
             if (++nodes>maxNodes || depth>48)
                 throw new InvalidDataException("Record exceeds the structure budget.");
@@ -433,7 +462,7 @@ namespace DefenderEvidence
                 {
                     string key=Field();
                     if (fields.ContainsKey(key)) throw new InvalidDataException("Repeated JSON key.");
-                    object child=ReadValue(depth+1,retain);
+                    object child=ReadValue(depth+1,retain,Child(mode,key));
                     fields.Add(key,retain?child:null);
                 } while (More('}'));
                 return fields;
@@ -445,7 +474,7 @@ namespace DefenderEvidence
                 if (Take(']')) return list;
                 do
                 {
-                    object item=ReadValue(depth+1,retain);
+                    object item=ReadValue(depth+1,retain,mode);
                     if (retain) list.Add(item);
                 } while (More(']'));
                 return list;
@@ -460,7 +489,11 @@ namespace DefenderEvidence
                 case 'n':Literal("null"); return null;
                 case 't':Literal("true"); return true;
                 case 'f':Literal("false"); return false;
-                default:return Number();
+                default:
+                    var number=Number();
+                    if (mode==Guard.Input) number.CheckSettingNumber();
+                    if (mode==Guard.Counters) number.Unsigned(Int32.MaxValue);
+                    return number;
             }
         }
 

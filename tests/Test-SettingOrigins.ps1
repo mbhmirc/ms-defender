@@ -90,6 +90,10 @@ $null=Export-MsDefenderWorkbook -ReportPath $out.JsonReport -OutputPath $book
 Check-Origin (Test-Path -LiteralPath $book -PathType Leaf) 'private workbook'
 foreach ($edit in @(
     {$o.Rows[0].SettingIndex=2}
+    {$o|Add-Member NoteProperty Additional 'private'}
+    {$o.Policies[0]|Add-Member NoteProperty proc 'private'}
+    {$o.Trace[0]|Add-Member NoteProperty extra 'private'}
+    {$o.Rows[0]|Add-Member NoteProperty proc 'private'}
     {$o.Rows[4].Record=$o.Rows[3].Record}
     {$o.InputCount=5}
     {$o.Rows[1].OriginMatch='Same'}
@@ -146,11 +150,63 @@ foreach ($invalid in @(
     Check-Origin (!$snapshot.PSObject.Properties['SettingOrigins'] -and !$snapshot.PSObject.Properties['Settings'] -and
         'EffectiveConfig.ParseFailed' -in $snapshot.Findings.FindingId) 'no projection from ambiguous JSON'
 }
+foreach ($field in @(
+    '"key":11'
+    '"key":null'
+    '"key":["private-key"]'
+    '"mdmName":["private-policy"]'
+    '"key":{"name":"private-nested"}'
+    '"mdmName":false'
+)) {
+    $record='{"settings":[{"settingName":"DisableRealtimeMonitoring","val":1,"org":"Origin_X",'+$field+'},{"settingName":"DisableRealtimeMonitoring","val":1}]}'
+    [IO.File]::WriteAllText($config,$record)
+    $snapshot=Get-MsDefenderCabIntelligence -ExtractedDirectory $src
+    Check-Origin ($null -eq $snapshot.EffectiveConfig.RealTimeProtectionEnabled -and
+        $snapshot.SettingsSummary.InvalidScopes -eq 1 -and $snapshot.Settings[1].Projection -eq 'Invalid scope' -and
+        $snapshot.Settings[0].Projection -eq 'Invalid scope' -and ($snapshot|ConvertTo-Json -Depth 40) -notmatch 'private-') 'invalid scope never collapses to a global scalar'
+}
+$nullInventory=$plain.PSObject.Copy()
+$nullInventory.CABIntelligence.Manifest=$null
+$caught=$false
+try { $null=Read-OriginReport ($nullInventory|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*setting origin*' }
+Check-Origin $caught 'source must be an actual inventory'
+$integral='{"settings":[{"settingName":"Example","val":1.0,"org":"Origin_X","pol":[{"val":1},{"val":1e0},{"val":0.0}]}]}'
+[IO.File]::WriteAllText($config,$integral)
+$intReport=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'numeric')
+$intData=Read-OriginReport ([IO.File]::ReadAllText($intReport.JsonReport))
+Check-Origin (($intData.CABIntelligence.SettingOrigins.Policies.Comparison -join ',') -ceq 'Same,Same,Different') 'exact integer values independent of number spelling'
+foreach ($token in '1e-400','-1e-500','1.00000000000000000000001','2.0000000000000001','9.999999999999999999e-1'){
+    [IO.File]::WriteAllText($config,$integral.Replace('1e0',$token))
+    $unsafe=Get-MsDefenderCabIntelligence -ExtractedDirectory $src -WarningAction SilentlyContinue
+    Check-Origin (!$unsafe.PSObject.Properties['SettingOrigins'] -and !$unsafe.PSObject.Properties['Settings']) 'raw decimal cannot masquerade as an integer'
+}
+foreach ($token in @(
+    $text -replace '("SettingIndex":\s*)1,','${1}1.0,'
+    $text -replace '("Value":\s*)1,','${1}1.0000000000000000001,'
+)) {
+    $caught=$false
+    try { $null=Read-OriginReport $token } catch { $caught=$_.Exception.Message -like '*setting origin*' }
+    Check-Origin ($text -cne $token -and $caught) 'reject coerced numbers on reopening'
+}
+$invalidScope=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($multi.JsonReport))
+$invalidScope.CABIntelligence.Settings[0].Projection='Scalar'
+$caught=$false
+try { $null=Read-OriginReport ($invalidScope|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*setting origin*' }
+Check-Origin $caught 'inconsistent sibling scope'
 $max=24000
 $record='{"settings":[{"settingName":"Example","val":1,"tr":['+(('"Origin_Sample",' * $max)+'"Origin_Sample"')+']}]}'
 [IO.File]::WriteAllText($config,$record)
 $cap=Get-MsDefenderCabIntelligence -ExtractedDirectory $src
 Check-Origin ($cap.SettingOrigins.Limited -and $cap.Settings.Count -eq 1 -and !$cap.SettingOrigins.Rows.Count -and !$cap.SettingOrigins.Trace.Count) 'no partial trace labels above the row budget'
+$limited=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'limited')
+$limitedData=Read-OriginReport ([IO.File]::ReadAllText($limited.JsonReport))
+$limitedData.CABIntelligence.Settings[0].SourceHash='0'*64
+$caught=$false
+try { $null=Read-OriginReport ($limitedData|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*setting origin*' }
+Check-Origin $caught 'source binding remains mandatory at the limit'
+Copy-Item -LiteralPath $limited.JsonReport -Destination (Join-Path $OutputRoot 'origins-limited.json') -Force
+Copy-Item -LiteralPath $multi.JsonReport -Destination (Join-Path $OutputRoot 'origins-scoped.json') -Force
+Copy-Item -LiteralPath $intReport.JsonReport -Destination (Join-Path $OutputRoot 'origins-number.json') -Force
 Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot 'origins.html') -Force
 Copy-Item -LiteralPath $out.JsonReport -Destination (Join-Path $OutputRoot 'origins.json') -Force
 Copy-Item -LiteralPath $book -Destination (Join-Path $OutputRoot 'origins.xlsx') -Force

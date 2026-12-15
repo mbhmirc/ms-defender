@@ -1214,7 +1214,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             $configText=Read-NormalizedTextFile $effConfigFile.FullName
             . (Join-Path $PSScriptRoot 'analysis/JsonReader.ps1')
             Initialize-DefenderJsonReader
-            [DefenderEvidence.BenchmarkJson]::CheckKeys($configText)
+            [DefenderEvidence.BenchmarkJson]::CheckSettingNumbers($configText,$false)
             $config=ConvertFrom-Json -InputObject $configText -ErrorAction Stop
             $projection = ConvertFrom-SupportSettings $config $effConfigFile.SourceMember $effConfigFile.MemberHash
             $effConfig = $projection.Values

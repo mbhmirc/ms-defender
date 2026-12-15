@@ -1,3 +1,39 @@
+  function settingNumber(key,token,parents) {
+    if(parents[1]!=='cabintelligence')return true;
+    if(parents[2]==='settingorigins')return /^\d+$/.test(token);
+    if(parents[2]!=='settings'||key!=='value')return true;
+    const value=Number(token);
+    if(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)return false;
+    if(!Number.isInteger(value))return true;
+    const [digits,exp]=token.replace(/^-/,'').toLowerCase().split('e'),parts=digits.split('.');
+    const power=Number(exp||0);
+    if(!Number.isInteger(power)||Math.abs(power)>1000)return false;
+    const significant=parts.join('').replace(/^0+/,'');
+    if(!significant)return true;
+    const places=power-(parts[1]?.length||0);
+    return places>=0||significant.length> -places&&/^0+$/.test(significant.slice(places));
+  }
+  function validSettingScopes(h,settings,literal) {
+    const groups=new Map();
+    const signature=v=>typeof v==='number'||typeof v==='boolean'||literal(v)?v:null;
+    const word=s=>typeof s==='string'||s===null;
+    for(const s of settings) {
+      if(s?.File!==h.File||s.SourceHash!==h.Sha256||typeof s.Setting!=='string'||!s.Setting.trim()||typeof s.Source!=='string'||
+        !word(s.Key)||!word(s.CSP)||Object.hasOwn(s,'ScopeInvalid')&&s.ScopeInvalid!==true||
+        !(word(s.Value)||typeof s.Value==='boolean'||Number.isFinite(s.Value)&&Math.abs(s.Value)<=Number.MAX_SAFE_INTEGER))return false;
+      const name=s.Setting.toLowerCase(),scope=JSON.stringify([(s.Key||'').toLowerCase(),(s.CSP||'').toLowerCase()]);
+      if(!groups.has(name))groups.set(name,{values:new Map()});
+      const g=groups.get(name),v=signature(s.Value);
+      if(g.values.has(scope)&&g.values.get(scope)!==v)g.conflict=true;
+      if(s.ScopeInvalid)g.invalid=true;
+      g.values.set(scope,v);
+    }
+    return settings.every(s=>{
+      const g=groups.get(s.Setting.toLowerCase());
+      return s.Projection===(g.invalid?'Invalid scope':g.conflict?'Conflict':g.values.size>1?'Multiple scopes':
+        signature(s.Value)===null?'Detail only':'Scalar');
+    });
+  }
   function validSettingOrigins(report) {
     const cab=report.CABIntelligence,h=cab?.SettingOrigins,settings=cab?.Settings;
     const valid=(v,re)=>typeof v==='string'&&v.length<=128&&re.test(v)&&!/[\r\n\u2028\u2029]/.test(v);
@@ -12,11 +48,11 @@
       !Array.isArray(h.Trace)||h.Trace.length>24000||typeof h.File!=='string'||h.File.length>1024||
       !/^(?:[^\\/\x00-\x1f]+\/)*MPSupportEffectiveConfig\.json$/i.test(h.File)||/[\r\n\u2028\u2029]/.test(h.File)||
       !valid(h.Sha256,/^[a-f0-9]{64}$/i)||(!cab.Manifest&&!report.SupportBundle)||!validSourceMembers([h],report))return false;
+    if(Object.keys(h).length!==8||!validSettingScopes(h,settings,literal))return false;
     if(h.Limited)return !h.Rows.length&&!h.Policies.length&&!h.Trace.length;
     if(h.InputCount>4096||h.Rows.length!==settings.length)return false;
     const names=new Map();
     for(const [i,s] of settings.entries()) {
-      if(s?.File!==h.File||s.SourceHash!==h.Sha256||typeof s.Setting!=='string'||typeof s.Source!=='string')return false;
       for(const field of [s.Setting,s.CSP]) {
         if(!identifier(field))continue;
         const key=field.toLowerCase();
@@ -29,7 +65,7 @@
       return kind===p.Kind?(String(s.Value)===p.Value?'Same':'Different'):'Not comparable';
     };
     const policy=p=>{
-      if(!origin(p.Origin)||typeof p.ProcessField!=='boolean')return false;
+      if(Object.keys(p).length!==7||!origin(p.Origin)||typeof p.ProcessField!=='boolean')return false;
       if(p.Kind==='Integer')return valid(p.Value,/^(?:0|-?[1-9][0-9]{0,15})$/)&&Number.isSafeInteger(Number(p.Value));
       if(p.Kind==='Literal')return literal(p.Value);
       if(p.Kind==='Boolean')return ['true','false'].includes(p.Value);
@@ -38,7 +74,7 @@
     let record=0,pi=0,ti=0;
     for(const [i,row] of h.Rows.entries()) {
       const s=settings[i];
-      if(row?.SettingIndex!==i+1||!position(row.Record)||row.Record<=record||row.Record>h.InputCount||!origin(row.Origin)||
+      if(row?.SettingIndex!==i+1||Object.keys(row).length!==14||!position(row.Record)||row.Record<=record||row.Record>h.InputCount||!origin(row.Origin)||
         !['True','False','Absent','Invalid'].includes(row.MdmFlip)||!list(row.PoliciesState,row.PolicyCount)||
         !list(row.TraceState,row.TraceCount)||row.PolicyCount>h.Policies.length-pi||row.TraceCount>h.Trace.length-ti)return false;
       record=row.Record;
@@ -61,7 +97,7 @@
       if(row.Compared!==compared||row.Different!==different)return false;
       for(let j=1;j<=row.TraceCount;j++) {
         const t=h.Trace[ti++];
-        if(t?.SettingIndex!==i+1||t.Position!==j||
+        if(t?.SettingIndex!==i+1||Object.keys(t).length!==3||t.Position!==j||
           !(t.Token==='Withheld'||valid(t.Token,/^(?:Origin|Flag|Info)_[A-Za-z0-9_]{1,80}$/)))return false;
       }
     }

@@ -205,6 +205,10 @@ function Add-CabFindings {
                 Add-Observation 'EffectiveConfig.ParseFailed' 'Warning' 'Configuration' 'The effective settings file could not be read.' 'Invalid settings' 'Check the file format and collect a fresh support package.'
                 continue
             }
+            $invalidScopes=Get-Prop $Intel['SettingsSummary'] InvalidScopes
+            if ($invalidScopes) {
+                Add-Observation 'EffectiveConfig.InvalidScopes' 'Warning' 'Configuration' 'Invalid policy scopes were withheld from the protection summary.' "Affected settings $invalidScopes" 'Check the source setting names, keys and policy fields.' -Count $invalidScopes
+            }
             $disputed=Get-Prop $Intel['SettingsSummary'] Conflicts
             if ($disputed) {
                 Add-Observation 'EffectiveConfig.Conflicts' 'Warning' 'Configuration' 'Conflicting settings were withheld from the protection summary.' "Unresolved settings $disputed" 'Review the affected values and their reported sources in Effective settings.' -Count $disputed

@@ -262,7 +262,7 @@ function ConvertFrom-DefenderReportJson {
         Initialize-DefenderDiagnosticLog
         Initialize-DefenderJsonReader
         try {
-            [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+            [DefenderEvidence.BenchmarkJson]::CheckSettingNumbers($Text,$true)
             if ($originCab.PSObject.Properties['SettingOrigins'].Name -cne 'SettingOrigins') {throw 'Unexpected field name.'}
             [DefenderEvidence.SettingOrigins]::ValidateReport($originCab.SettingOrigins,$report)
         } catch { throw "Invalid setting origins. $($_.Exception.Message)" }

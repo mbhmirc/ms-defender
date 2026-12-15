@@ -2,12 +2,17 @@
   // including escaped aliases, before treating a dropped file as evidence.
   function uniquePreferenceKeys(source,review=false,large=false,numberToken=null) {
     if(source.length>(review||large?67108864:8388608))return false;
-    const stack=[];
+    const stack=[],parents=[];
     let field='';
     for(const m of source.matchAll(/[{}[\]]|"(?:[^"\\]|\\.)*"|-?[0-9][0-9eE+.\-]*/g)) {
       const t=m[0];
-      if(t==='{'||t==='[')stack.push(t==='{'?new Set():null);
-      else if(t==='}'||t===']')stack.pop();
+      if(t==='{'||t==='['){
+        if(numberToken)parents.push(field);
+        stack.push(t==='{'?new Set():null);
+      }else if(t==='}'||t===']'){
+        stack.pop();
+        if(numberToken)parents.pop();
+      }
       else if(t.startsWith('"')){
         let i=m.index+t.length;
         while(i<source.length&&/\s/.test(source[i]))i++;
@@ -16,7 +21,7 @@
           if(!keys||keys.has(key))return false;
           keys.add(key);field=key;
         }
-      } else if(numberToken&&!numberToken(field,t))return false;
+      } else if(numberToken&&!numberToken(field,t,parents))return false;
       else if(!review&&!/^\d+$/.test(t))return false;
       if(stack.length>48)return false;
     }

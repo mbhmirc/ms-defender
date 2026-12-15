@@ -1031,7 +1031,7 @@
           if(nativeTraceLink(report)&&!report.LoadReplay)throw Error('Invalid native profile keys.');
           throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
         }
-        if(report.CABIntelligence?.SettingOrigins&&!uniquePreferenceKeys(source,true))throw Error('Invalid setting origins keys.');
+        if(report.CABIntelligence?.SettingOrigins&&!uniquePreferenceKeys(source,true,false,settingNumber))throw Error('Invalid setting origins keys.');
         if(report.StationTiming&&!uniquePreferenceKeys(source,true,false,stationToken))throw Error('Invalid workstation history keys.');
         if(report.Workstation&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid workstation keys or numbers.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');
