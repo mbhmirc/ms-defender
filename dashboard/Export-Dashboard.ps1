@@ -167,6 +167,12 @@ function ConvertFrom-DefenderReportJson {
             foreach ($key in 'Summary','Findings','Days','Actions','Devices','Inventory') {
                 $report.Remediation.$key=$saved.$key
             }
+            # Pre-DateKind PowerShell 7 can shorten the validated seven
+            # fractional digits when serializing a UTC reference timestamp.
+            $reference=$report.Remediation.Reference
+            if ($reference.KevReleased -is [datetime]) {
+                $reference.KevReleased=$reference.KevReleased.ToUniversalTime().ToString('o',[cultureinfo]::InvariantCulture)
+            }
         } catch { throw "Invalid remediation review. $($_.Exception.Message)" }
     }
     if ($fields['PreferenceHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Preferences') {

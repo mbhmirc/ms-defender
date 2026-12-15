@@ -89,6 +89,11 @@ Check-Period (-not ($r.Findings|Where-Object DeviceId -eq f).Activity) 'future e
 Check-Period (($r.Devices|Where-Object DeviceId -eq h).Comparison -eq 0) 'coverage includes device without findings'
 Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot 'remediation.html') -Force
 Copy-Item -LiteralPath $out.JsonReport -Destination (Join-Path $OutputRoot 'remediation.json') -Force
+$reopenedReview=Join-Path $dir 'reopened-review.html'
+$null=Export-MsDefenderDashboard -ReportPath $out.JsonReport -OutputPath $reopenedReview
+$release='2024-04-29T12:00:00.0000000Z'
+Check-Period ($body.Contains($release) -and [IO.File]::ReadAllText($reopenedReview).Contains($release)) 'preserve release precision after re-opening'
+Copy-Item -LiteralPath $reopenedReview -Destination (Join-Path $OutputRoot 'remediation-reopened.html') -Force
 $brief=Import-MsDefenderRemediation @p -DetailLimit 2 -FullCsv
 $preview=([IO.File]::ReadAllText($brief.JsonReport)|ConvertFrom-Json).Remediation
 Check-Period ($preview.Findings.Count -eq 2 -and $preview.Summary.Omitted -eq 5) 'bounded review'
