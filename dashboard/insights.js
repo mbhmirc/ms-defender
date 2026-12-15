@@ -46,6 +46,7 @@
     if(key==='updates') return !!r.CABIntelligence?.SignatureHistory && !m.Redacted;
     if(key==='operational') return !!r.SupportBundle?.OperationalLog && !m.Redacted;
     if(key==='registry') return !!r.SupportBundle?.Registry && !m.Redacted;
+    if(key==='origins') return !!r.CABIntelligence?.SettingOrigins && !m.Redacted;
     if(key==='service') return !!r.SupportBundle?.ServiceLogs && !m.Redacted;
     if(key==='commands') return !!r.CABIntelligence?.CommandHistory && !m.Redacted;
     if(key==='support') return !!r.SupportBundle&&!m.Redacted;
@@ -561,6 +562,11 @@
       fmt(cab.DetectionLogs.Markers)+' markers · '+fmt(arr(cab.DetectionLogs.Digests).length)+' unique digests',button('Review events',()=>go('events'),'','next'))));
     if(!s.Activity&&cab.OperationalHistory) main.append(panel(head('CAB operational log',
       fmt(cab.OperationalHistory.Headers)+' event headers · '+fmt(cab.OperationalHistory.Selected)+' selected records',button('Review events',()=>go('events'),'','next'))));
+    if(cab.SettingOrigins) {
+      const o=cab.SettingOrigins;
+      const desc=o.Limited?'Nested details withheld at the import limit':fmt(o.Rows.length)+' settings · '+fmt(o.Policies.length)+' policy entries · '+fmt(o.Trace.length)+' trace labels';
+      main.append(panel(head('Effective configuration',desc,button('Review setting sources',()=>go('origins'),'','origins'))));
+    }
     if(arr(cab.MPLogHighlights?.ImpactRecords).length) main.append(panel(head('Protection log estimates',
       fmt(cab.MPLogHighlights.ImpactRecords.length)+' retained process observations',button('Review estimates',()=>go('diagnostics'),'','activity'))));
     if(r.SourceInfo?.Member&&r.ScanProfile) {

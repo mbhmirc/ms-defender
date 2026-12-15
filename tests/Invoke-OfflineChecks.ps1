@@ -33,6 +33,7 @@ try {
     .\tests\Test-ArchiveInspection.ps1
     .\tests\Test-ArchiveJournals.ps1
     .\tests\Test-CabFindings.ps1
+    .\tests\Test-SettingOrigins.ps1
     .\tests\Test-DashboardReplace.ps1
     .\tests\Test-ScanProfile.ps1
     .\tests\Test-RankEvidence.ps1

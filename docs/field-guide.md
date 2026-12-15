@@ -275,6 +275,18 @@ Use **Recorded connectivity tests** and **Proxy method results** to inspect save
 
 For unknown binary members the report gives a SHA-256 digest and a tentative header classification.  It cannot decode proprietary binary records.  Additional CAB members include system build and architecture, update references, USN journal sizing, Windows proxy fields, onboarding state, registry values, mitigations and WFP filters.  For damaged diagerr.xml, diagwrn.xml or wfpstate.xml the **XML text only** fallback counts literal markers.  It never treats them as validated XML records or enforcement actions.  The reader uses a short list of recognised patterns.  A text file with no matching indicators is labelled **Line count only**.  A count of lines containing “error” can include messages such as “no error”.  Check the structured results and source before acting.  The file names, paths, detailed support findings, Defender logs and policy entries are sensitive even when file summaries omit content.
 
+### Trace a setting to its source record
+
+Open **Setting origins** from the evidence menu when a saved `MPSupportEffectiveConfig.json` contains source details. Select the setting name to see its key, policy field, position in the original array, member name and SHA-256. A setting row identifies the corresponding data row in the **Settings** worksheet for that input. The source position still counts unreadable records that were skipped.
+
+- **Reported setting sources** compares the literal `org` and `configuredBy` labels. An unavailable or withheld label cannot establish agreement. Filter by reference state to see `impactedBy` names that resolve to exactly one setting or policy field. Self references and names shared across scopes have separate states. Open a linked setting to inspect its own record.
+- **Recorded policy values** keeps each `pol` entry in its original position, including repeated origins. Select **Policy result → Different** to review differences. A comparison uses only the setting value in that same record. Supported pairs are safe integers, booleans or short numeric and boolean strings of the same type. A zero and a false boolean are different types. The reader shows the `mdmFlipValue` marker as recorded and never inverts values. Scoped or conflicting records stay out of the global protection summary.
+- **Configuration trace** preserves the order of `tr` entries. The reader displays short `Origin_`, `Flag_` and `Info_` identifiers. Other tokens are withheld. The workbook adds **SettingOrigins**, **PolicyValues** and **SettingTrace**. Each uses the one-based setting row to link to **Settings**.
+
+An observed `proc` field is marked present without copying its contents. Free text and arrays in policy values are withheld. This view cannot identify who assigned a policy, prove which source won or transfer an origin label to individual list members. Compare current management records with [Microsoft's guidance on settings precedence](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-settings). Use the [exclusion evidence](#what-can-be-established-about-an-exclusion) for individual entries.
+
+If the source exceeds 4,096 setting records, 12,000 policy entries or 24,000 trace labels, the nested view reports the limit and withholds its rows. Ambiguous JSON with repeated keys cannot provide effective settings. Earlier reports without nested fields can still be opened.
+
 ### What can be established about an exclusion?
 
 | Observation | Interpretation |

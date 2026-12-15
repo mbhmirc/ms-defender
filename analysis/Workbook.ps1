@@ -219,6 +219,9 @@ function Write-DefenderWorkbookData {
         LoadReplay=@('Examined','Coverage','MatchedCount','DistinctFiles','HelperScans','TotalMs','InventorySha256')
         ReplayMatches=@('Rank','OffsetMs','File','Process','Helper','Type','DurationMs')
         Settings=@('Setting','Value','Source','CSP','Key','File','SourceHash','Projection')
+        SettingOrigins=@('SettingIndex','Record','Origin','OriginMatch','Impact','ImpactState','ImpactIndex','MdmFlip','PoliciesState','PolicyCount','Compared','Different','TraceState','TraceCount')
+        PolicyValues=@('SettingIndex','Position','Origin','Kind','Value','Comparison','ProcessField')
+        SettingTrace=@('SettingIndex','Position','Token')
         ExclusionOrigins=@('Type','Value','Effective','Assessment','ListConfiguredBy','EntryConfiguredBy','RegistryStores','HistoricalEvidence','Locations')
         ChangeHistory=@('Timestamp','Setting','Field','Source','File')
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
@@ -424,6 +427,9 @@ function Write-DefenderWorkbookData {
         HelperEvidence='LoadEvidence.Helper'
         ReplayMatches='LoadReplay.Matches'
         Settings='CABIntelligence.Settings'
+        SettingOrigins='CABIntelligence.SettingOrigins.Rows'
+        PolicyValues='CABIntelligence.SettingOrigins.Policies'
+        SettingTrace='CABIntelligence.SettingOrigins.Trace'
         ExclusionOrigins='CABIntelligence.ExclusionEvidence'
         ChangeHistory='CABIntelligence.ChangeHistory'
         AnalyzerFiles='SupportBundle.Files'

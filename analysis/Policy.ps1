@@ -22,16 +22,33 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
     $groups=@{}
     $unsupported=0
     $unknown=0
+    $original=[Collections.Generic.List[object]]::new()
+    $records=[Collections.Generic.List[int]]::new()
+    $inputCount=0
+    $hasOrigins=$false
     $wrapped=$Config.PSObject.Properties['settings']
     $items=if ($wrapped) { $Config.settings }
         else { foreach ($p in $Config.PSObject.Properties) { [pscustomobject]@{settingName=$p.Name;val=$p.Value} } }
     foreach ($cfg in $items) {
+        $inputCount++
         $name=Get-Prop $cfg 'settingName'
         $key=Get-Prop $cfg 'key'
         $csp=Get-Prop $cfg 'mdmName'
+        if ($key -isnot [string]) { $key=$null }
+        if ($csp -isnot [string]) { $csp=$null }
         if ($name -isnot [string] -or -not $name) { $name=$csp }
         if (-not $name -and $key -is [string]) { $name=$key }
         if ($name -isnot [string] -or -not $name.Trim()) { $unsupported++;continue }
+        if ($wrapped) {
+            if (!$hasOrigins) {
+                $props=$cfg.PSObject.Properties
+                $hasOrigins=[bool]($props['org'] -or $props['pol'] -or $props['tr'] -or $props['impactedBy'] -or $props['mdmFlipValue'])
+            }
+            if ($inputCount -le 4096) {
+                $original.Add($cfg)
+                $records.Add($inputCount)
+            }
+        }
         $source=Get-Prop $cfg 'configuredBy'
         if ($source -isnot [string] -or [string]::IsNullOrWhiteSpace($source)) { $source='Unknown';$unknown++ }
         $type=Get-ExclusionType $name $key $csp
@@ -101,7 +118,14 @@ function ConvertFrom-SupportSettings($Config,[string]$SourceFile='MPSupportEffec
             }
         }
     }
+    $origins=$null
+    if ($hasOrigins -and $SourceHash) {
+        Initialize-DefenderDiagnosticLog
+        $origins=[DefenderEvidence.SettingOrigins]::Build(
+            $original.ToArray(),$records.ToArray(),$rows.ToArray(),$inputCount,$SourceFile,$SourceHash)
+    }
     [pscustomobject]@{
+        Origins=$origins
         Settings=$rows.ToArray();Values=$values;Evidence=$evidence.ToArray();Lists=$lists.ToArray()
         Summary=[pscustomobject]@{
             Count=$rows.Count;WithoutSource=$unknown;Unsupported=$unsupported;Conflicts=$conflicts;MultipleScopes=$multiple

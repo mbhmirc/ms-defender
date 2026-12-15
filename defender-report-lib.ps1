@@ -1209,13 +1209,20 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     $effConfigFile = $cabFiles | Where-Object Name -eq 'MPSupportEffectiveConfig.json' | Select-Object -First 1
     if ($effConfigFile) {
         try {
-            $config = ConvertFrom-Json -InputObject (Read-NormalizedTextFile $effConfigFile.FullName) -ErrorAction Stop
+            # Reject repeated keys before PowerShell can silently select a
+            # different effective value or discard a nested origin field.
+            $configText=Read-NormalizedTextFile $effConfigFile.FullName
+            . (Join-Path $PSScriptRoot 'analysis/JsonReader.ps1')
+            Initialize-DefenderJsonReader
+            [DefenderEvidence.BenchmarkJson]::CheckKeys($configText)
+            $config=ConvertFrom-Json -InputObject $configText -ErrorAction Stop
             $projection = ConvertFrom-SupportSettings $config $effConfigFile.SourceMember $effConfigFile.MemberHash
             $effConfig = $projection.Values
             $settingsEvidence = $projection.Evidence
             $effectiveLists = $projection.Lists
             $cabIntel['Settings'] = $projection.Settings
             $cabIntel['SettingsSummary'] = $projection.Summary
+            if ($projection.Origins) { $cabIntel['SettingOrigins']=$projection.Origins }
             $disableRealtimeMonitoring = Get-Prop $effConfig 'DisableRealtimeMonitoring'
             $disableBehaviorMonitoring = Get-Prop $effConfig 'DisableBehaviorMonitoring'
             $disableIOAVProtection = Get-Prop $effConfig 'DisableIOAVProtection'

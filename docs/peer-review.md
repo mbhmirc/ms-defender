@@ -510,6 +510,14 @@ The [Client Analyzer package](https://learn.microsoft.com/en-us/defender-endpoin
 
 The tests use realistic synthetic input where deployed services are unavailable.  MDE policy assignments, effective ownership, remote cleanup and scale require a separate representative environment.  No real-world speedup is inferred from the example build timings.
 
+### Nested setting sources on the same input
+
+On a Windows 11 PC, the saved settings member from a Defender support cabinet contained 508 setting records. The independent reader compared the raw JSON with the dashboard input from Windows PowerShell 5.1 and PowerShell 7.4, 7.6 and 7.7. Each import retained 185 entries in `pol` across 176 settings. Of 94 comparable values, 90 agreed with their own setting record and four differed. Five of the 94 belonged to names with multiple scopes. The reader made no global projection for those names. The other 91 entries were text or arrays outside the comparison rules.
+
+Of 32 `impactedBy` fields, 28 linked to another setting, one was a self reference and three were unresolved. The reader kept 944 trace positions with 938 recognised labels and six withheld values. Per shell, checks covered 11,239 nested fields, 2,032 source fields, 17,738 CSV values, 12 detail views, five viewport widths and 21,783 workbook cells. These are repeated reads of the same evidence. The snapshot did not include an effective exclusion list. Individual entry labels and competing stores were tested separately with synthetic data.
+
+On 15 December 2026 both links on [Microsoft’s Windows Client Analyzer page](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) returned the same package digest recorded above. The published and preview URLs therefore supplied one distinct package. All four PowerShell versions verified the 20 aliased parameters and 42 spellings without launching a collector.
+
 ## Reproduce
 
 Run `tests/Invoke-OfflineChecks.ps1` on Windows.  Install the Playwright version listed in the [workflow](../.github/workflows/ci.yml) and run `python tests/test_dashboard.py --fixtures tests/results/ci`.  The default browser channel is Chrome.  The tests accept an absolute browser executable path with `--channel`.  Use an isolated output directory.  The original documents for the 0.2 baseline remain in the [engineering review](engineering-review.md).

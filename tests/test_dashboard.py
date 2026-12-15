@@ -3245,6 +3245,59 @@ def insights(page, root):
             records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    page.goto((root / "origins.html").as_uri())
+    page.get_by_role("button",name="Setting origins",exact=True).click()
+    expect(page.locator("h1")).to_have_text("Setting origins")
+    origin_table=page.get_by_role("table",name="Reported setting sources",exact=True)
+    policy_table=page.get_by_role("table",name="Recorded policy values",exact=True)
+    trace_table=page.get_by_role("table",name="Configuration trace",exact=True)
+    expect(origin_table.locator("tbody tr")).to_have_count(11)
+    expect(policy_table.locator("tbody tr")).to_have_count(12)
+    expect(trace_table.locator("tbody tr")).to_have_count(11)
+    origin_dialog=page.locator("#detail")
+    origin_table.get_by_role("button",name="ExampleMode",exact=True).click()
+    expect(origin_dialog).to_contain_text("Self reference")
+    expect(origin_dialog).to_contain_text("Origin_MDM")
+    expect(origin_dialog).to_contain_text("Flag_FromConfig")
+    expect(origin_dialog).not_to_contain_text("private-")
+    page.keyboard.press("Escape")
+    page.get_by_label("Reference state",exact=True).select_option("Linked")
+    expect(origin_table.locator("tbody tr")).to_have_count(2)
+    origin_table.get_by_role("button",name="LateSetting",exact=True).click()
+    origin_dialog.get_by_role("button",name="Open referenced setting",exact=True).click()
+    expect(origin_dialog.get_by_role("heading",level=2)).to_contain_text("ExampleMode")
+    page.keyboard.press("Escape")
+    page.get_by_label("Policy result",exact=True).select_option("Different")
+    expect(policy_table.locator("tbody tr")).to_have_count(2)
+    expect(policy_table).to_contain_text("TextNumeric")
+    expect(policy_table).not_to_contain_text("LateSetting")
+    page.get_by_label("Trace label type",exact=True).select_option("Withheld")
+    expect(trace_table.locator("tbody tr")).to_have_count(3)
+    expect(page.locator("main")).not_to_contain_text("private-")
+    initial=(root / "origins.json").read_text(encoding="utf-8-sig")
+    for section,index,key,bad in [
+        ("Rows",0,"ImpactState","Linked"),("Rows",0,"OriginMatch","Different"),
+        ("Rows",1,"ImpactIndex",2),("Rows",4,"Record",4),("Rows",0,"Different",2),("Rows",0,"Compared",3),
+        ("Rows",0,"PolicyCount",0),("Rows",0,"MdmFlip",True),("Rows",0,"TraceState","Invalid"),
+        ("Policies",1,"Comparison","Same"),("Policies",2,"Value","0"),("Policies",1,"ProcessField",0),
+        ("Policies",1,"Value","1"),("Policies",1,"Position",1),("Policies",1,"Kind","Boolean"),
+        ("Policies",3,"SettingIndex",1),("Policies",4,"Origin","untrusted"),("Policies",4,"Value","0"),
+        ("Trace",1,"Token","invalid"),("Trace",1,"SettingIndex",2),("Trace",2,"Position",1),
+        ("root",0,"File","other.json"),("root",0,"Sha256","a"*64),("root",0,"Limited",True),
+        ("settings",0,"Value",0),("settings",0,"SourceHash","b"*64),("duplicate",0,"Different",9)
+    ]:
+        clone=json.loads(initial)
+        origins=clone["CABIntelligence"]["SettingOrigins"]
+        if section=="root":origins[key]=bad
+        elif section=="settings":clone["CABIntelligence"]["Settings"][index][key]=bad
+        elif section!="duplicate":origins[section][index][key]=bad
+        content=json.dumps(clone)
+        if section=="duplicate":content=content.replace('"Different":','"Different": 9, "Different":',1)
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":content.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid setting origins")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(root / "origins.json")
+    expect(page.locator("#run option")).to_have_count(2)
     page.goto((root / "registry-single.html").as_uri())
     registry=page.get_by_role("table",name="Registry values",exact=True)
     expect(registry).to_be_visible()

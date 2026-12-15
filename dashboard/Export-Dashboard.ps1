@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','LoadEvidence','LoadReplay','SupportBundle','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','LoadEvidence','LoadReplay','SupportBundle','CABIntelligence','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -254,6 +254,18 @@ function ConvertFrom-DefenderReportJson {
         Initialize-DefenderDiagnosticLog
         try { [DefenderEvidence.OperationalLog]::ValidateReport($operational,$report) }
         catch { throw "Invalid operational log. $($_.Exception.Message)" }
+    }
+    $originCab=Get-Prop $report CABIntelligence
+    if ($originCab -and $originCab.PSObject.Properties['SettingOrigins']) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderDiagnosticLog
+        Initialize-DefenderJsonReader
+        try {
+            [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+            if ($originCab.PSObject.Properties['SettingOrigins'].Name -cne 'SettingOrigins') {throw 'Unexpected field name.'}
+            [DefenderEvidence.SettingOrigins]::ValidateReport($originCab.SettingOrigins,$report)
+        } catch { throw "Invalid setting origins. $($_.Exception.Message)" }
     }
     $registry=Get-Prop (Get-Prop $report SupportBundle) Registry
     if ($null -ne $registry) {
@@ -637,7 +649,7 @@ function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
 # assembled modules or interpret output from one component as another marker.
 function Join-DefenderDashboardScript([string]$Template) {
     $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $null=$expected.Add($part.ToUpperInvariant())
     }
     $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')
