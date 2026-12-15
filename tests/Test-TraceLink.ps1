@@ -121,4 +121,26 @@ Reject-Link 'three' -Legacy
 $audit.TopScanContexts=@($replay.TopScanContexts[1],$replay.TopScanContexts[0],$replay.TopScanContexts[2],$replay.TopScanContexts[3])
 Save-Inputs
 Reject-Link 'rank' -Legacy
+# The origin is 0.9 ms past its displayed millisecond. The third start
+# floors to 10 ms after the displayed origin, while still in the trace.
+$edgeTrace=[pscustomobject]@{
+    Overview=[pscustomobject]@{StartTime=$start+9000;EndTime=$start+109000}
+    TopScans=@(foreach($i in 0,1,2) {
+        [pscustomobject]@{Path="D:\Demo\$i.bin";ProcessPath='C:\Tools\fixture.exe';ScanType='RealTimeScan'
+            StartTime=$start+9000+@(0,3000,93000)[$i];Duration=2001;SkipReason='Not skipped';ProcessId=17}
+    })
+}
+$replay=& $module { param($r) ConvertFrom-DefenderTrace $r 'Laboratory' 2 4 0 'saved.etl' 50000 } $edgeTrace
+$replay.SourceInfo | Add-Member NoteProperty Format 'ETL'
+$replay.SourceInfo | Add-Member NoteProperty Sha256 ('a'*64)
+$audit.TopScanContexts=@($replay.TopScanContexts)
+Save-Inputs
+$legacy=Join-MsDefenderTrace -AuditPath $a -ReplayPath $b -OutputPath $dir -MatchLegacyScans
+Confirm-Link ([IO.File]::Exists($legacy.JsonReport)) 'match in the last fractional millisecond'
+$replay.ScanProfile.Rows[2].OffsetMs=10
+Save-Inputs
+Reject-Link 'three' -Legacy
+$replay.ScanProfile.Rows[2].OffsetMs=9
+Save-Inputs
+Reject-Link 'three' -Legacy
 Write-Host "[PASS] $checks trace linkage, clock alignment and incompatible input checks."

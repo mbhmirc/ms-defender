@@ -196,7 +196,8 @@ namespace DefenderEvidence
                     ReplayText(ctx,"ScanType",false)==q.Type && ReplayText(ctx,"SkipReason",false)==q.Skip &&
                     (time==q.DurationMs || (rounded && time==Math.Round(time,2) && Math.Abs(RequestTicks(time)-RequestTicks(q.DurationMs))<=50)));
                 long start=RankedStart(p,q);
-                if (!String.IsNullOrEmpty(q.Target) && time>0 && start>=p.StartUnixMs && start-p.StartUnixMs<p.SpanMs) starts.Add(start);
+                if (!String.IsNullOrEmpty(q.Target) && q.Target!="<unresolved scan target>" &&
+                    time>0 && q.OffsetMs>=0 && q.OffsetMs<p.SpanMs) starts.Add(start);
             }
             Check(starts.Count>=3);
         }

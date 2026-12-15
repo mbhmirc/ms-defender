@@ -120,7 +120,7 @@
         insist((c.ProcessPath===null||str(c.ProcessPath))&&(c.ProcessPath?c.ProcessPath===q.Process:!q.Process||c.ProcessImage===q.Process));
         insist(c.DurationMs===q.DurationMs||(m.RankedDurationDecimals==null&&ticks(c.DurationMs)%100===0&&
           Math.abs(ticks(c.DurationMs)-ticks(q.DurationMs))<=50));
-        if(q.Target&&c.DurationMs>0&&at>=p.StartUnixMs&&at-p.StartUnixMs<p.SpanMs)distinct.add(at);
+        if(q.Target&&q.Target!=='<unresolved scan target>'&&c.DurationMs>0&&q.OffsetMs>=0&&q.OffsetMs<p.SpanMs)distinct.add(at);
       }
       insist(distinct.size>=3);
       return;

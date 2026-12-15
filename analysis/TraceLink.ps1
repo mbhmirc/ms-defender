@@ -78,9 +78,18 @@ function Join-MsDefenderTrace {
                     [math]::Abs([long][math]::Round(10000.0*$l.DurationMs)-[long][math]::Round(10000.0*$r.DurationMs)) -le 50) { continue }
                 if ($l.$key -cne $r.$key) { throw "Ranked scan mismatch at rank $($i+1)." }
             }
-            if ($l.TargetPath -and (Get-ReportNumber $l.StartUnixMs) -gt 0 -and
-                (Get-ReportNumber $l.DurationMs) -gt 0 -and $l.StartUnixMs -ge $traceStart -and
-                $l.StartUnixMs -lt $traceStart+$p.SpanMs) { [void]$starts.Add([long]$l.StartUnixMs) }
+            # A request in the final partial millisecond can have a floored
+            # start equal to the displayed end. Use its precise offset for
+            # membership and the coarser clock for distinct legacy starts.
+            if ($i -ge $p.Rows.Count) {continue}
+            $offset=Get-ReportNumber (Get-Prop $p.Rows[$i] OffsetMs)
+            if ($null -eq $offset -or $offset -lt 0 -or $offset -ge $p.SpanMs -or $offset -gt 864000000) {continue}
+            $relativeTicks=[long][math]::Round($offset*10000.0)
+            $at=$traceStart+[long][math]::Floor(($relativeTicks+$remainder)/10000.0)
+            if ($l.TargetPath -and $l.TargetPath -cne '<unresolved scan target>' -and
+                (Get-ReportNumber $l.StartUnixMs) -eq $at -and (Get-ReportNumber $l.DurationMs) -gt 0) {
+                [void]$starts.Add($at)
+            }
         }
         if ($starts.Count -lt 3) { throw 'At least three distinct timed file scans are required.' }
         $matches=$old.Count

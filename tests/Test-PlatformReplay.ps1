@@ -199,6 +199,22 @@ $sample.TopScanContexts[2].DurationMs=0.2
 $legacy=Join-MsDefenderTrace -AuditPath $pastAudit -ReplayPath $past.JsonReport -OutputPath $dir -MatchLegacyScans
 $admitted=& $module { param($file) Read-DefenderReport $file } $legacy.JsonReport
 Confirm-Summary ($admitted.TraceLink.Method -ceq 'Ranked scan match' -and $admitted.TraceLink.MatchedRanks -eq 3) 'round-tripped legacy match'
+# A request can begin before the end of a fractional trace and still
+# round down to the next whole millisecond relative to the floored origin.
+$lateFile=$undetermined.Replace('000002999','000093001').Replace('000005000','000095002')
+$edgeText=[regex]::Replace($document.Replace($undetermined,$lateFile),'133828416[0-9]{9}',{
+    param($value) ([long]$value.Value+8999L).ToString([cultureinfo]::InvariantCulture)
+})
+$edgeReplay=Open-Example $edgeText 0 4
+$edge=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($edgeReplay.JsonReport))
+Confirm-Summary ($edge.ScanProfile.StartRemainderTicks -eq 9000 -and $edge.ScanProfile.Rows[2].OffsetMs -eq 9.3 -and
+    $edge.TopScanContexts[2].StartUnixMs-$edge.ScanProfile.StartUnixMs -eq 10) 'fractional end fixture'
+$sample.TopScanContexts=@($edge.TopScanContexts[0..2])
+$edgeAudit=Join-Path $dir 'last-partial-ms.json'
+[IO.File]::WriteAllText($edgeAudit,(ConvertTo-Json -InputObject $sample -Depth 20))
+$edgeJoined=Join-MsDefenderTrace -AuditPath $edgeAudit -ReplayPath $edgeReplay.JsonReport -OutputPath $dir -MatchLegacyScans
+$ending=& $module { param($file) Read-DefenderReport $file } $edgeJoined.JsonReport
+Confirm-Summary ($ending.TraceLink.MatchedRanks -eq 3) 'last partial millisecond on both readers'
 $noSkip=Open-Example ($document.Replace('SkipReason:"Not skipped",',''))
 $unstated=& $module {param($file) Read-DefenderReport $file} $noSkip.JsonReport
 Confirm-Summary ($unstated.TopScanContexts[0].ScanState -ceq 'Unspecified' -and $unstated.ScanProfile.Rows[0].State -ceq 'Unknown') 'retain implicit skip state in the context'
@@ -315,6 +331,7 @@ Confirm-Summary ([IO.Directory]::GetFiles($combined,'*.json').Length -eq 1 -and 
 $fleet=Invoke-MsDefenderFleet -ReportPath $r.JsonReport,$joined.JsonReport -OutputPath (Join-Path $dir 'local-fleet') -IncludeWorkbook
 Confirm-Summary ($fleet.Received -eq 2 -and !$fleet.Failed -and [IO.File]::Exists($fleet.Manifest) -and [IO.File]::Exists($fleet.HtmlReport) -and [IO.File]::Exists($fleet.Workbook)) 'local fleet produces all files'
 $null=[IO.Directory]::CreateDirectory($OutputRoot)
+Copy-Item -LiteralPath $edgeJoined.JsonReport -Destination (Join-Path $OutputRoot 'platform-last-tick.json') -Force
 Copy-Item -LiteralPath $legacy.JsonReport -Destination (Join-Path $OutputRoot 'platform-legacy.json') -Force
 Copy-Item -LiteralPath $fraction.JsonReport -Destination (Join-Path $OutputRoot 'platform-carry.json') -Force
 Copy-Item -LiteralPath $noSkip.JsonReport -Destination (Join-Path $OutputRoot 'platform-unspecified.json') -Force
