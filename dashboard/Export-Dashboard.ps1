@@ -81,7 +81,16 @@ function ConvertFrom-DefenderReportJson {
             [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($report)
         } catch { throw 'Invalid workload replay. Check the file, process, rank, time window and scan counts.' }
     }
-    if (Test-PlatformReplayFields $report) {
+    $platformFields=Test-PlatformReplayFields $report
+    if (!$platformFields -and !$fields['LoadReplay'] -and $fields['TraceLink'] -and (Get-Prop $report.TraceLink Method) -eq 'Recording SHA-256') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try {
+            [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+            [DefenderEvidence.ScanBreakdown]::ValidateNativeLink($report)
+        } catch { throw 'Invalid native profile or recording clocks.' }
+    }
+    if ($platformFields) {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
         try {

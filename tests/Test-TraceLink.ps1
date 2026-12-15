@@ -76,10 +76,26 @@ try { Test-MsDefenderTrace -AuditPath $a -ReplayPath $b -ReportPath $result.Json
 catch { $denied=$_.Exception.Message -like '*Trace verification*' }
 Confirm-Link $denied 'require the original inventory when checking generated scans'
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'linked.html') -Force
+Copy-Item -LiteralPath $result.JsonReport -Destination (Join-Path $OutputRoot 'linked.json') -Force
 $shared=Join-Path $dir 'shared.html'
 Confirm-Link ([IO.File]::ReadAllText($result.JsonReport) -match 'fixture-private-test\.exe') 'linked evidence contains the private process marker'
 Export-MsDefenderDashboard -ReportPath $result.JsonReport -OutputPath $shared -Redact | Out-Null
 Confirm-Link ([IO.File]::ReadAllText($shared) -notmatch "$hash|inaccessible|Laboratory|0\.bin|fixture-private-test\.exe") 'redaction removes linkage'
+$replay.ScanProfile.Measured=0
+$replay.ScanProfile.Skipped=4
+Save-Inputs
+Reject-Link 'native profile'
+$replay.ScanProfile.Measured=4
+$replay.ScanProfile.Skipped=0
+$replay.ScanProfile.P95Ms=1
+Save-Inputs
+Reject-Link 'native profile'
+$replay.ScanProfile.P95Ms=500
+$replay.ScanProfile.PSObject.Properties.Remove('StartRemainderTicks')
+Save-Inputs
+$compatible=Join-MsDefenderTrace -AuditPath $a -ReplayPath $b -OutputPath $dir
+Confirm-Link (Test-MsDefenderTrace -AuditPath $a -ReplayPath $b -ReportPath $compatible.JsonReport).Verified 'whole millisecond legacy trace origin'
+$replay.ScanProfile | Add-Member NoteProperty StartRemainderTicks 0L
 $replay.SourceInfo.Sha256='b'*64
 Save-Inputs
 Reject-Link 'digest' -Legacy

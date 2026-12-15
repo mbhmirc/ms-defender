@@ -1055,6 +1055,8 @@ def insights(page, root):
     expect(summary).to_contain_text("3 measured")
     workload_doc=(root / "verified-workload.json").read_text(encoding="utf-8-sig")
     for section, index, field, value in (
+        ("ReportMetadata",None,"SyntheticWorkloadMode","Mixed"),("ReportMetadata",None,"CustomScanRequested",True),
+        ("ReportMetadata",None,"AttributionStatus","Inconclusive"),("LoadEvidence",None,"CustomScan",True),
         ("LoadReplay",1,"Rank",1),("LoadReplay",2,"Rank",6),("LoadReplay",1,"Helper",True),
         ("LoadReplay",0,"File","other.obj"),("LoadReplay",2,"Process","different"),
         ("LoadReplay",1,"Type","unknown"),("LoadReplay",2,"OffsetMs",199.2601),
@@ -1082,6 +1084,7 @@ def insights(page, root):
             deep["Rejected"]["OtherTarget"]+=1
         elif scenario=="hiddenRank":
             ranked.update(MatchedCount=0,Matches=[],Verdict="Inconclusive")
+            changed["ReportMetadata"]["AttributionStatus"]=ranked["Verdict"]
             ranked["Helper"]["MatchedScans"]=0
             ranked["Rejected"]["OtherTarget"]+=1
         elif scenario=="missing":
@@ -1140,8 +1143,25 @@ def insights(page, root):
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":content.encode()})
         expect(page.locator("#message")).to_contain_text("Invalid workload replay")
         expect(page.locator("#run option")).to_have_count(0)
+    missing=json.loads(workload_doc)
+    missing["ScanProfile"]["Rows"][3]["Target"]=missing["ScanProfile"]["Rows"][2]["Target"]
+    page.locator("#files").set_input_files({"name":"missing.json","mimeType":"application/json","buffer":json.dumps(missing).encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid workload replay")
+    expect(page.locator("#run option")).to_have_count(0)
+    regular=(root / "linked.json").read_text(encoding="utf-8-sig")
+    for edit in ("state", "duration", "coverage", "samples"):
+        changed=json.loads(regular)
+        if edit=="state":changed["ScanProfile"].update(Measured=0,Skipped=4)
+        if edit=="duration":changed["ScanProfile"]["P95Ms"]=1
+        if edit=="coverage":changed["ScanProfile"]["ReportedTotal"]=21
+        if edit=="samples":changed["TraceLink"]["SamplesOutside"]=5
+        page.locator("#files").set_input_files({"name":"linked.json","mimeType":"application/json","buffer":json.dumps(changed).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid native profile")
+        expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files(root / "verified-workload.json")
     expect(page.locator("#run option")).to_have_count(2)
+    page.locator("#files").set_input_files(root / "linked.json")
+    expect(page.locator("#run option")).to_have_count(3)
     page.goto((root / "station-combined.html").as_uri())
     expect(page.locator("h1")).to_have_text("Workstation")
     expect(page.locator("#run option")).to_have_count(2)

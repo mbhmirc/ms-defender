@@ -78,7 +78,7 @@ namespace DefenderEvidence
 
             static bool Floating(string number)
             {
-                return number.IndexOf('.')>=0 || number.IndexOf('e')>=0;
+                return number.IndexOf('.')>=0 || number.IndexOf('e')>=0 || number.IndexOf('E')>=0;
             }
 
             internal TraceVerification Compare(object left,object right,JsonFields parent=null)

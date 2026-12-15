@@ -157,6 +157,9 @@ function New-DefenderTraceProjection {
         Initialize-DefenderJsonReader
         try { [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($audit,$inventory) }
         catch { throw 'Invalid workload replay. Check the original audit, inventory and recording.' }
+    } elseif (!$platform -and $method -eq 'Recording SHA-256') {
+        try { [DefenderEvidence.ScanBreakdown]::ValidateNativeLink($audit) }
+        catch { throw 'Invalid native profile or recording clocks.' }
     }
     $audit
 }

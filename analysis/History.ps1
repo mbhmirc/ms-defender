@@ -35,6 +35,12 @@ function Save-DefenderReport {
     $json = Join-Path $folder.FullName "$($Prefix)_$id.json"
     $html = [IO.Path]::ChangeExtension($json,'html')
     $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact
+    if ((Get-Prop $Report TraceLink) -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
+        if (!$Compact) { $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress }
+        if ([Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
+            throw 'Investigation exceeds the 64 MiB input limit. Reduce the number of replay rows.'
+        }
+    }
     if (((Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report ScanBatch) -or
         (Test-PlatformReplaySource $Report)) -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
         throw 'Scan report exceeds the 64 MiB input limit. Reduce the number of rankings or examples.'

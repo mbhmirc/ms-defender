@@ -26,7 +26,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $ms=$epoch.ToUnixTimeMilliseconds()
     $start=$epoch.ToFileTime()+7500L
     $receipt=[pscustomobject]@{
-        Mode='NativeExe';Leaf=$leaf;Files=@($file,$second,$private);StartMs=$ms+200;EndMs=$ms+1200
+        Mode='nativeexe';Leaf=$leaf;Files=@($file,$second,$private);StartMs=$ms+200;EndMs=$ms+1200
         Children=2;Bytes=400;NativeHelper=$true;CleanupVerified=$true
     }
     function Add-TimedScan([string]$Path,[long]$Offset,[string]$Process=$helper,[string]$Skip='Not skipped') {
@@ -79,6 +79,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Confirm-Workload ((Get-LoadEvidence $receipt @($missing) $ms 3).MatchedCount -eq 0) 'no duration cannot establish a measured scan'
     $audit=[pscustomobject]@{
         ReportMetadata=@{Kind='Audit';ComputerName='Example';Demo=$true;SyntheticWorkload=$true;RecordingSha256=('A'*64)
+            SyntheticWorkloadMode='NativeExe';CustomScanRequested=$false;AttributionStatus='Generated files observed'
             RecordDuration=3;RecordingStartUnixMs=$ms;GeneratedAt='2026-03-05 00:00:00';TopN=1;MinDurationMs=0}
         TopScanContexts=$scans;PerformanceImpactTable=$replay.PerformanceImpactTable
         LoadEvidence=$proof;WorkloadInventory=$inventory;TopProcesses=$processes
@@ -131,14 +132,27 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         lostProcess={ $copy.TopScanContexts[0].PSObject.Properties.Remove('ProcessImage')
             $hit=$copy.LoadEvidence.Matches[0]; $hit.PSObject.Properties.Remove('Process')
             $hit | Add-Member NoteProperty Debug 'extra' }
+        absentSibling={ $copy.ScanProfile.Rows[3].Target=$copy.ScanProfile.Rows[2].Target }
+        absentInitial={ $copy.ScanProfile.Rows[3].Target="$folder\app\third.obj"
+            $copy.TopScanContexts[0].TargetPath=$copy.ScanProfile.Rows[3].Target
+            $copy.TopScanContexts[0].ProcessPath='D:\Tools\test.exe'
+            $copy.TopScanContexts[0].ProcessImage='test.exe'
+            $copy.LoadEvidence.Matches=@(); $copy.LoadEvidence.MatchedCount=0; $copy.LoadEvidence.Verdict='Inconclusive'
+            $copy.ReportMetadata.AttributionStatus='Inconclusive'; $copy.LoadEvidence.Helper.MatchedScans=0
+            $copy.LoadEvidence.Rejected.OtherTarget=1 }
         hidden={ $deep=$copy.LoadReplay; $deep.Matches=$deep.Matches[0,1]; $deep.MatchedCount=2; $deep.TotalMs=2.8
             $deep.HelperScans=1; $deep.Rejected.OtherTarget++ }
         hiddenRank={ $initial=$copy.LoadEvidence; $initial.Matches=@(); $initial.MatchedCount=0; $initial.Verdict='Inconclusive'
+            $copy.ReportMetadata.AttributionStatus=$initial.Verdict
             $initial.Helper.MatchedScans=0; $initial.Rejected.OtherTarget++ }
         missing={ $copy.LoadReplay.Rejected.OtherTarget--; $copy.LoadReplay.Rejected.MissingTime++ }
         reasons={ $copy.LoadReplay.Rejected.OutsideWindow--; $copy.LoadReplay.Rejected.Skipped++ }
         helperRow={ $copy.LoadEvidence.Helper.ThisRun=2; $copy.LoadEvidence.Helper.Other=0 }
         helperMethod={ $copy.LoadEvidence.Helper.Method='Unresolved' }
+        metaMode={ $copy.ReportMetadata.SyntheticWorkloadMode='Mixed' }
+        requested={ $copy.ReportMetadata.CustomScanRequested=$true }
+        attribution={ $copy.ReportMetadata.AttributionStatus='Inconclusive' }
+        rawFlag={ $copy.LoadEvidence.CustomScan=$true }
         mode={ $copy.LoadEvidence.Mode='PowerShell' }
         samples={ $copy.TraceLink.SamplesOutside=1 }
         replayLimit={ $copy.TraceLink.ReplayScanLimit=1 }
@@ -275,6 +289,10 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     try { $null=[DefenderEvidence.TraceVerification]::Check($projected.Replace(':2',':1'),$saved.Replace(':2',':1'),'{}',$rows) }
     catch { $caught=$true }
     Confirm-Workload $caught 'another replay rank cannot explain a numerical difference'
+    $caught=$false
+    try { $null=[DefenderEvidence.TraceVerification]::Check('{"Value":1.0E-06}','{"Value":1.0e-06}','{}','{}') }
+    catch { $caught=$true }
+    Confirm-Workload $caught 'numeric exponent casing without a matching source'
     # A same-folder file that was never generated is invisible to a
     # projection-only reader. At join time we have the original inventory.
     foreach ($case in 'outsideList','hiddenRank','missingMember','unknownCount') {
@@ -290,6 +308,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             $initial.Matches=@()
             $initial.MatchedCount=0
             $initial.Verdict='Inconclusive'
+            $copy.ReportMetadata.AttributionStatus=$initial.Verdict
             $initial.Rejected.OtherTarget=1
             $initial.Helper.MatchedScans=0
         }

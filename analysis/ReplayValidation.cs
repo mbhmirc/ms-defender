@@ -74,6 +74,7 @@ namespace DefenderEvidence
             {
                 string key=field.Name;
                 if (key=="Rows" || (native && (key=="RequestedLimit" || key=="ReportedTotal" || key=="ReportedSkipped"))) continue;
+                if (native && key=="StartRemainderTicks" && (p.Properties[key]==null || IO.Get(p,key)==null)) continue;
                 object value=field.GetValue(expected),actual=IO.Get(p,key);
                 if (value==null) Check(actual==null);
                 else if (value is string) Check(actual as string==(string)value);

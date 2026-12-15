@@ -178,17 +178,19 @@ namespace DefenderEvidence
             }
         }
 
-        static void CheckLoadRows(PSObject section,object[] input,object[] matches,bool deep,
-            long start,long from,long until,long span,WorkloadPaths paths)
+        static Action CheckLoadRows(PSObject section,object[] input,object[] matches,bool deep,
+            long start,long from,long until,long span,WorkloadPaths paths,HashSet<string> excluded)
         {
             int index=0,helpers=0;
             long total=0;
             string[] keys={"OtherTarget","MissingTime","OutsideWindow","Skipped","Unconfirmed"};
             int[] certain=new int[keys.Length],possible=new int[keys.Length];
+            var pending=new List<KeyValuePair<string,int>>();
             for(int i=0;i<input.Length;i++) {
                 var row=IO.Obj(input[i]);
                 string target=IO.Str(row,deep?"Target":"TargetPath",32767,true);
-                bool? member=paths.Member(LoadPath(target));
+                string name=LoadPath(target);
+                bool? member=paths.Member(name);
                 if (member==false) { certain[0]++; continue; }
                 double? offset=RecordedNumber(row,deep?"OffsetMs":"StartUnixMs");
                 bool missing=!offset.HasValue || (!deep && offset!=Math.Floor(offset.Value));
@@ -203,8 +205,8 @@ namespace DefenderEvidence
                 if (!member.HasValue) {
                     // Unknown membership cannot explain a missing eligible
                     // hit. That row must belong to another target.
-                    if (reason==0) certain[0]++;
-                    else { possible[0]++; possible[reason]++; }
+                    if (reason==0) { certain[0]++; excluded.Add(name); }
+                    else pending.Add(new KeyValuePair<string,int>(name,reason));
                     continue;
                 }
                 if (reason!=0) { certain[reason]++; continue; }
@@ -228,24 +230,32 @@ namespace DefenderEvidence
                 }
             }
             Check(index==matches.Length);
-            var rejected=IO.Obj(IO.Get(section,"Rejected"));
-            for(int i=0;i<keys.Length;i++) {
-                long n=IO.Integer(rejected,keys[i],input.Length);
-                Check(n>=certain[i] && n<=certain[i]+possible[i]);
-            }
             if (deep) {
                 Check(IO.Integer(section,"HelperScans",matches.Length)==helpers && LoadTicks(section,"TotalMs")==total);
             } else {
                 Check(IO.Str(section,"Verdict",64,false)==(matches.Length==0?"Inconclusive":"Generated files observed"));
                 Check(IO.Integer(IO.Obj(IO.Get(section,"Helper")),"MatchedScans",matches.Length)==helpers);
             }
+            // Wait for both lists. An eligible nonhit in either list rules
+            // out membership for all other observations of that path.
+            return delegate {
+                foreach(var item in pending) {
+                    if (excluded.Contains(item.Key)) certain[0]++;
+                    else { possible[0]++; possible[item.Value]++; }
+                }
+                var rejected=IO.Obj(IO.Get(section,"Rejected"));
+                for(int i=0;i<keys.Length;i++) {
+                    long n=IO.Integer(rejected,keys[i],input.Length);
+                    Check(n>=certain[i] && n<=certain[i]+possible[i]);
+                }
+            };
         }
 
         // The standard reader may lack overview counts or individual times.
         // Recompute coverage and interval totals with the same missing-value
         // rules as Get-DefenderScanProfile. The platform reader checks its
         // per-family overview, caller IDs and timestamps separately.
-        static void NativeWorkloadProfile(PSObject p,PSObject link,ReplayProfile result,object[] rows)
+        static void NativeLinkedProfile(PSObject p,PSObject link,ReplayProfile result,object[] rows)
         {
             long threshold=IO.Integer(link,"ReplayMinDurationMs",900000);
             bool limited=IO.Get(p,"RequestedLimit")!=null;
@@ -293,6 +303,30 @@ namespace DefenderEvidence
             CompareProfile(p,result,true);
         }
 
+        // A digest-linked investigation can be an ordinary audit with no
+        // generator inventory. Its native profile still has to reconcile.
+        public static void ValidateNativeLink(PSObject report)
+        {
+            var meta=IO.Obj(IO.Get(report,"ReportMetadata"));
+            var link=IO.Obj(IO.Get(report,"TraceLink"));
+            var profile=IO.Obj(IO.Get(report,"ScanProfile"));
+            Check(IO.Str(meta,"Kind",32,false)=="Investigation" && IO.Str(link,"Method",64,false)=="Recording SHA-256" &&
+                IO.Str(profile,"Clock",32,false)=="Trace start" && IO.Get(link,"MatchedRanks")==null &&
+                LoadDigest(meta,"RecordingSha256")==LoadDigest(link,"RecordingSha256") &&
+                Object.Equals(IO.Get(profile,"RequestedLimit"),IO.Get(link,"ReplayScanLimit")) &&
+                LoadTicks(profile,"SpanMs")==LoadTicks(link,"TraceSpanMs"));
+            LoadDigest(link,"AuditSha256");
+            LoadDigest(link,"ReplaySha256");
+            var result=new ReplayProfile {
+                StartUnixMs=IO.Integer(profile,"StartUnixMs",253402300799999L),
+                StartRemainderTicks=profile.Properties["StartRemainderTicks"]==null || IO.Get(profile,"StartRemainderTicks")==null?
+                    0:IO.Integer(profile,"StartRemainderTicks",9999),
+                SpanMs=IO.Real(profile,"SpanMs",false).Value,Clock="Trace start"
+            };
+            VerifyLinkClock(report,meta,link,result);
+            NativeLinkedProfile(profile,link,result,IO.ArrayOf(profile,"Rows",100000));
+        }
+
         public static void ValidateWorkloadReport(PSObject report)
         {
             ValidateWorkloadReport(report,null);
@@ -319,7 +353,14 @@ namespace DefenderEvidence
             Check(System.Text.RegularExpressions.Regex.IsMatch(folder,@"\ADEFENDERWORKLOAD_[0-9A-F]{32}\z"));
             bool helper=(bool)IO.Get(load,"NativeHelper");
             string mode=IO.Str(load,"Mode",16,false);
-            Check((mode=="Mixed" || mode==(helper?"NativeExe":"PowerShell")) && IO.Get(load,"CustomScan") is bool);
+            Check((String.Equals(mode,"Mixed",StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(mode,helper?"NativeExe":"PowerShell",StringComparison.OrdinalIgnoreCase)) && IO.Get(load,"CustomScan") is bool);
+            if (meta.Properties["SyntheticWorkloadMode"]!=null)
+                Check(String.Equals(IO.Str(meta,"SyntheticWorkloadMode",16,false),mode,StringComparison.OrdinalIgnoreCase));
+            if (meta.Properties["CustomScanRequested"]!=null)
+                Check(Object.Equals(IO.Get(meta,"CustomScanRequested"),IO.Get(load,"CustomScan")));
+            if (meta.Properties["AttributionStatus"]!=null)
+                Check(IO.Str(meta,"AttributionStatus",64,false)==IO.Str(load,"Verdict",64,false));
             IO.Integer(load,"Children",Int32.MaxValue);
             IO.Integer(load,"Bytes",9007199254740991L);
             long count=IO.Integer(load,"Files",Int32.MaxValue);
@@ -340,7 +381,7 @@ namespace DefenderEvidence
                 StartUnixMs=origin,StartRemainderTicks=fraction,SpanMs=span/10000.0,Clock="Trace start"
             };
             VerifyLinkClock(report,meta,link,result);
-            if (link.Properties["ReplaySource"]==null) NativeWorkloadProfile(profile,link,result,rows);
+            if (link.Properties["ReplaySource"]==null) NativeLinkedProfile(profile,link,result,rows);
             var initial=LoadMatches(load,ranked.Length);
             var expanded=LoadMatches(replay,rows.Length);
             using(var paths=new WorkloadPaths(folder,count,helper,inventory)) {
@@ -348,8 +389,11 @@ namespace DefenderEvidence
                 int distinct=paths.Collect(rows,expanded,true);
                 Check(IO.Integer(replay,"DistinctFiles",expanded.Length)==distinct);
                 paths.CheckHelpers(report,IO.Obj(IO.Get(load,"Helper")));
-                CheckLoadRows(load,ranked,initial,false,start,(left-start)*10000L,(right-start)*10000L,duration*10000000L,paths);
-                CheckLoadRows(replay,rows,expanded,true,origin,(left-origin)*10000L-fraction,(right-origin)*10000L-fraction,span,paths);
+                var excluded=new HashSet<string>(StringComparer.Ordinal);
+                var checkInitial=CheckLoadRows(load,ranked,initial,false,start,(left-start)*10000L,(right-start)*10000L,duration*10000000L,paths,excluded);
+                var checkExpanded=CheckLoadRows(replay,rows,expanded,true,origin,(left-origin)*10000L-fraction,(right-origin)*10000L-fraction,span,paths,excluded);
+                checkInitial();
+                checkExpanded();
             }
         }
     }

@@ -1,7 +1,8 @@
   // Match each projected hit to its original rank. The private path list
   // stays in the source audit. Rejoining it is needed to verify membership.
   function validateWorkloadReplay(report) {
-    if(!Object.hasOwn(report,'LoadReplay'))return;
+    const workload=Object.hasOwn(report,'LoadReplay');
+    if(!workload&&(report.TraceLink?.Method!=='Recording SHA-256'||Object.hasOwn(report.TraceLink,'ReplaySource')))return;
     const insist=ok=>{if(!ok)throw Error('Invalid workload replay.');};
     const int=(n,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
     const hash=s=>typeof s==='string'&&/^[A-Fa-f0-9]{64}$/.test(s);
@@ -29,27 +30,18 @@
     };
     try{
       const meta=report.ReportMetadata,link=report.TraceLink,load=report.LoadEvidence,replay=report.LoadReplay,p=report.ScanProfile;
-      insist(meta.Kind==='Investigation'&&meta.SyntheticWorkload===true&&load.CleanupVerified===true&&typeof load.NativeHelper==='boolean');
-      insist(link.Method==='Recording SHA-256'&&p.Clock==='Trace start'&&hash(link.RecordingSha256)&&hash(meta.RecordingSha256)&&
-        link.RecordingSha256.toUpperCase()===meta.RecordingSha256.toUpperCase()&&hash(link.AuditSha256)&&hash(link.ReplaySha256)&&
-        hash(load.InventorySha256)&&hash(replay.InventorySha256)&&load.InventorySha256.toUpperCase()===replay.InventorySha256.toUpperCase());
-      insist(Object.keys(replay).length===9&&field(p.Coverage)&&p.Coverage===replay.Coverage&&
-        field(load.Folder)&&/^DefenderWorkload_[A-F0-9]{32}$/i.test(load.Folder)&&int(load.Files,2147483647)&&load.Files>0);
-      const start=meta.RecordingStartUnixMs,duration=meta.RecordDuration,origin=p.StartUnixMs,f=p.StartRemainderTicks,
-        span=ticks(p.SpanMs),begin=load.StartMs,end=load.EndMs;
-      insist([start,origin,begin,end].every(x=>int(x,253402300799999)&&x>0)&&end>begin&&int(duration,86400)&&
-        duration>0&&int(f,9999)&&span>0&&ticks(link.TraceSpanMs)===span);
-      const left=Math.max(start,begin),right=Math.min(start+1000*duration,end);
-      insist(load.OverlapMs===Math.max(0,right-left)&&link.WorkloadStartMs===begin-origin-f/10000&&
-        link.WorkloadEndMs===end-origin-f/10000&&link.RequestedStartMs===start-origin-f/10000&&
-        link.RequestedEndMs===start-origin-f/10000+1000*duration&&p.SourceRows===p.Rows.length);
-      const nullable=s=>s===null||field(s);
-      const shape=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&
-        keys.every(k=>Object.hasOwn(obj,k));
-      const initial=report.TopScanContexts,rows=p.Rows;
-      insist(Array.isArray(initial)&&Array.isArray(rows)&&initial.length<=100000&&rows.length<=100000);
-      insist(Object.keys(load).length===18&&(load.Mode==='Mixed'||load.Mode===(load.NativeHelper?'NativeExe':'PowerShell'))&&
-        int(load.Children,2147483647)&&int(load.Bytes)&&typeof load.CustomScan==='boolean');
+      insist(meta.Kind==='Investigation'&&link.Method==='Recording SHA-256'&&p.Clock==='Trace start'&&hash(link.RecordingSha256)&&
+        hash(meta.RecordingSha256)&&link.RecordingSha256.toUpperCase()===meta.RecordingSha256.toUpperCase()&&
+        hash(link.AuditSha256)&&hash(link.ReplaySha256));
+      const start=meta.RecordingStartUnixMs,duration=meta.RecordDuration,origin=p.StartUnixMs,
+        f=workload?p.StartRemainderTicks:(p.StartRemainderTicks??0),span=ticks(p.SpanMs),rows=p.Rows;
+      insist([start,origin].every(x=>int(x,253402300799999)&&x>0)&&number(duration)>0&&int(f,9999)&&span>0&&
+        ticks(link.TraceSpanMs)===span&&Array.isArray(rows)&&rows.length<=100000&&p.SourceRows===rows.length&&
+        link.RequestedStartMs===start-origin-f/10000&&link.RequestedEndMs===start-origin-f/10000+1000*duration);
+      const begin=number(load?.StartMs),end=number(load?.EndMs);
+      if(begin!==null&&end!==null&&end>begin){
+        insist(link.WorkloadStartMs===begin-origin-f/10000&&link.WorkloadEndMs===end-origin-f/10000);
+      }else insist(link.WorkloadStartMs===null&&link.WorkloadEndMs===null);
       insist(link.MatchedRanks===null&&link.ReplayScanLimit===p.RequestedLimit&&link.RequestedStartMs<p.SpanMs&&link.RequestedEndMs>0);
       const samples=report.ResourceSamples??[];
       insist(Array.isArray(samples));
@@ -81,6 +73,28 @@
           TotalMs:s.total,BusyMs:s.busy,OverlapMs:s.overlap,PeakParallel:s.peak,P50Ms:s.p50,P95Ms:s.p95,P99Ms:s.p99};
         insist(Object.keys(expected).every(key=>p[key]===expected[key]));
       }
+      if(!workload)return;
+      insist(meta.SyntheticWorkload===true&&load.CleanupVerified===true&&typeof load.NativeHelper==='boolean'&&
+        hash(load.InventorySha256)&&hash(replay.InventorySha256)&&load.InventorySha256.toUpperCase()===replay.InventorySha256.toUpperCase());
+      insist(Object.keys(replay).length===9&&field(p.Coverage)&&p.Coverage===replay.Coverage&&
+        field(load.Folder)&&/^DefenderWorkload_[A-F0-9]{32}$/i.test(load.Folder)&&int(load.Files,2147483647)&&load.Files>0);
+      insist([begin,end].every(x=>int(x,253402300799999)&&x>0)&&end>begin&&int(duration,86400));
+      const left=Math.max(start,begin),right=Math.min(start+1000*duration,end);
+      insist(load.OverlapMs===Math.max(0,right-left));
+      const nullable=s=>s===null||field(s);
+      const shape=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&
+        keys.every(k=>Object.hasOwn(obj,k));
+      const initial=report.TopScanContexts;
+      insist(Array.isArray(initial)&&initial.length<=100000);
+      const mode=field(load.Mode)?load.Mode.toLowerCase():'';
+      insist(Object.keys(load).length===18&&(mode==='mixed'||mode===(load.NativeHelper?'nativeexe':'powershell'))&&
+        int(load.Children,2147483647)&&int(load.Bytes)&&typeof load.CustomScan==='boolean');
+      for(const field of ['SyntheticWorkloadMode','CustomScanRequested','AttributionStatus']){
+        insist(!Object.keys(meta).some(k=>k!==field&&k.toLowerCase()===field.toLowerCase()));
+      }
+      if(Object.hasOwn(meta,'SyntheticWorkloadMode'))insist(field(meta.SyntheticWorkloadMode)&&meta.SyntheticWorkloadMode.toLowerCase()===mode);
+      if(Object.hasOwn(meta,'CustomScanRequested'))insist(meta.CustomScanRequested===load.CustomScan);
+      if(Object.hasOwn(meta,'AttributionStatus'))insist(meta.AttributionStatus===load.Verdict);
       const marker='\\'+load.Folder.toUpperCase()+'\\',known=new Set();
       const helperLeaf='DEFENDER-WORKLOAD-HELPER.EXE';
       let root=null;
@@ -128,7 +142,9 @@
 
       // Use all eligible observations of established paths, even when just
       // one of the two projections includes a match for the file.
+      const excluded=new Set();
       function reconcile(section,source,deep){
+        const pending=[];
         const {Matches:matches,Rejected:why,Examined:n}=section;
         const rejects=['OtherTarget','MissingTime','OutsideWindow','Skipped','Unconfirmed'];
         const certain=[0,0,0,0,0],possible=[0,0,0,0,0];
@@ -150,8 +166,8 @@
           const reason=ms===null?1:ms<0||time<lo||time>=hi||time>=(deep?span:duration*10000000)?2:
             skipped?3:!measured||!(number(row.DurationMs)>=0.0001)?4:0;
           if(!member){
-            if(!reason)certain[0]++;
-            else {possible[0]++;possible[reason]++;}
+            if(!reason){certain[0]++;excluded.add(name);}
+            else pending.push({name,reason});
             continue;
           }
           if(reason){certain[reason]++;continue;}
@@ -169,13 +185,21 @@
               int(row.StartUnixMs,253402300799999)&&ticks(h.DurationMs)>0);
           }
         }
-        insist(index===matches.length&&rejects.every((k,i)=>why[k]>=certain[i]&&why[k]<=certain[i]+possible[i]));
+        insist(index===matches.length);
         if(deep)insist(helpers===section.HelperScans&&ticks(section.TotalMs)===total);
         else insist(helper.MatchedScans===helpers&&section.Verdict===(matches.length?'Generated files observed':'Inconclusive'));
+        return ()=>{
+          for(const {name,reason} of pending){
+            if(excluded.has(name))certain[0]++;
+            else {possible[0]++;possible[reason]++;}
+          }
+          insist(rejects.every((k,i)=>why[k]>=certain[i]&&why[k]<=certain[i]+possible[i]));
+        };
       }
-      reconcile(load,initial,false);
-      reconcile(replay,rows,true);
-    }catch{throw Error('Invalid workload replay. Check the file, process, rank, time window and scan counts.');}
+      const checkInitial=reconcile(load,initial,false),checkExpanded=reconcile(replay,rows,true);
+      checkInitial();
+      checkExpanded();
+    }catch{throw Error(workload?'Invalid workload replay. Check the file, process, rank, time window and scan counts.':'Invalid native profile or recording clocks.');}
   }
 
   // Rebuild every stored metric from the original rows. Numeric IDs can

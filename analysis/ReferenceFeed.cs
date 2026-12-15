@@ -110,7 +110,7 @@ namespace DefenderEvidence
                 throw new InvalidDataException("Expected a finite nonnegative number.");
             // Detect underflow and test the decimal token before binary
             // conversion can round a number just above an inclusive limit.
-            int e=token.IndexOf('e');
+            int e=token.IndexOfAny(new[] {'e','E'});
             string fraction=e<0?token:token.Substring(0,e);
             string digits=fraction.Replace(".","").TrimStart('0');
             if (digits.Length==0) return 0;
@@ -407,9 +407,9 @@ namespace DefenderEvidence
             if (Take('0')) token.Append('0');
             else Digits(token);
             if (Take('.')) { token.Append('.'); Digits(token); }
-            if (Take('E') || Take('e'))
+            if (Peek()=='E' || Peek()=='e')
             {
-                token.Append('e');
+                token.Append((char)Next());
                 if (Take('+')) token.Append('+');
                 else if (Take('-')) token.Append('-');
                 Digits(token);
