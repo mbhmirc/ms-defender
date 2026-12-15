@@ -32,6 +32,29 @@ if (-not (Test-Path -LiteralPath $reportLib)) {
 
 . (Join-Path $scriptDir 'dashboard\Export-Dashboard.ps1')
 
+# Newest ReportMetadata.SchemaVersion this comparison understands.
+$SupportedSchemaVersion = 3
+
+function Get-ReportSchemaVersion($Report, [string]$Role) {
+    $value = Get-Prop (Get-Prop $Report ReportMetadata) SchemaVersion
+    if ($null -eq $value) { return $null }
+    $number = 0
+    if ($value -isnot [ValueType] -or $value -is [bool] -or -not [int]::TryParse([string]$value, [ref]$number) -or $number -lt 1) {
+        throw "$Role report has an unrecognised ReportMetadata.SchemaVersion ($value). Compare reports written by this tool."
+    }
+    if ($number -gt $SupportedSchemaVersion) {
+        throw "$Role report uses ReportMetadata.SchemaVersion $number. This comparison supports version $SupportedSchemaVersion or earlier. Update the tool before comparing these reports."
+    }
+    return $number
+}
+
+function Get-ReportKind($Report) {
+    $kind = Get-Prop (Get-Prop $Report ReportMetadata) Kind
+    # Legacy audits omit Kind. An investigation is an audit with a linked replay.
+    if ($null -eq $kind -or [string]$kind -eq '' -or [string]$kind -eq 'Investigation') { return 'Audit' }
+    return [string]$kind
+}
+
 function Get-ComparableReportList($Report,[string]$Name) {
     $metadata=Get-Prop $Report ReportMetadata
     if ((Get-Prop $metadata Redacted) -or ($Name -ne 'TopScanContexts' -and (Get-Prop $metadata Kind) -in 'Replay','Support')) { return }
@@ -215,6 +238,8 @@ function Get-SummaryBlock($Report, [string]$Path) {
     return [ordered]@{
         Path        = (Resolve-Path -LiteralPath $Path).Path
         GeneratedAt = Get-Prop $metadata 'GeneratedAt'
+        SchemaVersion = Get-Prop $metadata 'SchemaVersion'
+        Kind        = Get-Prop $metadata 'Kind'
         Computer    = Get-Prop $metadata 'ComputerName'
         DurationSec = Get-Prop $metadata 'RecordDuration'
         StrictCAB   = Get-Prop $metadata 'StrictCAB'
@@ -226,6 +251,21 @@ function Get-SummaryBlock($Report, [string]$Path) {
 
 $baseline = Read-DefenderReport $BaselineReport
 $current = Read-DefenderReport $CurrentReport
+# Refuse before any output is written. Legacy reports have no version.
+$schemaWarnings = @(
+    foreach ($role in 'Baseline','Current') {
+        $report = if ($role -eq 'Baseline') { $baseline } else { $current }
+        if ($null -eq (Get-ReportSchemaVersion $report $role)) {
+            "$role report has no ReportMetadata.SchemaVersion (legacy format). Fields added since then are missing or may be read differently."
+        }
+    }
+)
+$baselineKind = Get-ReportKind $baseline
+$currentKind = Get-ReportKind $current
+if ($baselineKind -ne $currentKind) {
+    throw "Incompatible report kinds: baseline is $baselineKind and current is $currentKind. Compare two reports of the same kind."
+}
+foreach ($message in $schemaWarnings) { Write-Warning $message }
 
 if (-not $OutputPath) {
     $OutputPath = Split-Path -Parent (Resolve-Path -LiteralPath $CurrentReport).Path
@@ -273,7 +313,8 @@ $cabChanges = @($cabRows | Sort-Object Field)
 $configuration=Get-DefenderConfigurationReview $baseline $current
 
 $warnings = @(
-    foreach ($field in 'ComputerName','SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','RecordDuration') {
+    $schemaWarnings
+    foreach ($field in 'SchemaVersion','ComputerName','SyntheticWorkload','SyntheticWorkloadMode','TopN','MinDurationMs','RecordDuration') {
         $before = Get-Prop $baseline.ReportMetadata $field
         $after = Get-Prop $current.ReportMetadata $field
         if ($before -ne $after) { "Different $field values ($before vs $after)." }
@@ -292,6 +333,7 @@ $warnings = @(
 )
 $summary = [ordered]@{
     ComparisonWarnings       = @($warnings | Select-Object -Unique)
+    LegacySchema             = $schemaWarnings.Count -gt 0
     ComparedAt               = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
     AddedDiscoveredItems     = @($exclusionDiscovery.Paths.Added + $exclusionDiscovery.Processes.Added + $exclusionDiscovery.Extensions.Added + $exclusionDiscovery.IpAddresses.Added).Count
     RemovedDiscoveredItems   = @($exclusionDiscovery.Paths.Removed + $exclusionDiscovery.Processes.Removed + $exclusionDiscovery.Extensions.Removed + $exclusionDiscovery.IpAddresses.Removed).Count

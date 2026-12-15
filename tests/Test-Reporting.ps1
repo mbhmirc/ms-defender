@@ -111,6 +111,35 @@ Add-TestResult 'One-sided nested CAB fields detected' ('NewSection.Flag' -in $si
 $delta = Invoke-Pair $baseline $current 'partial'
 $new = $delta.ExtensionHotspotChanges | Where-Object Extension -eq '.pdb'
 Add-TestResult 'Missing top-N entry is not zero' ($new.Presence -eq 'Current only' -and $null -eq $new.DurationDeltaMs -and $null -eq $new.BaselineCount)
+Add-TestResult 'Legacy reports compare with a schema flag' ((Get-Prop $delta.Summary LegacySchema) -eq $true -and
+    @($delta.Summary.ComparisonWarnings -match 'no ReportMetadata\.SchemaVersion').Count -eq 2)
+function Save-Variant([string]$Name, $Version, [string]$Kind) {
+    $copy = Get-Content -LiteralPath $baseline -Raw | ConvertFrom-Json
+    if ($null -ne $Version) { $copy.ReportMetadata | Add-Member NoteProperty SchemaVersion $Version -Force }
+    if ($Kind) { $copy.ReportMetadata | Add-Member NoteProperty Kind $Kind -Force }
+    $path = Join-Path $dir.FullName "$Name.json"
+    $copy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path -Encoding UTF8
+    return $path
+}
+function Get-Refusal([string]$Left, [string]$Right, [string]$Name) {
+    try { Invoke-Pair $Left $Right $Name | Out-Null } catch { return $_.Exception.Message }
+    return $null
+}
+$audit3 = Save-Variant 'schema-audit' 3 'Audit'
+$versioned = Invoke-Pair $audit3 $audit3 'schema-same'
+Add-TestResult 'Same schema version compares without a legacy flag' ((Get-Prop $versioned.Summary LegacySchema) -eq $false -and
+    @($versioned.Summary.ComparisonWarnings -match 'SchemaVersion').Count -eq 0 -and (Get-Prop $versioned.Current SchemaVersion) -eq 3 -and (Get-Prop $versioned.Current Kind) -eq 'Audit')
+$mixed = Invoke-Pair $baseline $audit3 'schema-mixed'
+Add-TestResult 'Legacy baseline still compares with a current audit' ((Get-Prop $mixed.Summary LegacySchema) -eq $true -and
+    @($mixed.Summary.ComparisonWarnings -match 'Baseline report has no ReportMetadata\.SchemaVersion').Count -eq 1)
+$newer = Get-Refusal $audit3 (Save-Variant 'schema-newer' 4 'Audit') 'schema-newer'
+Add-TestResult 'Newer schema version refused' ("$newer" -match 'SchemaVersion 4' -and -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'schema-newer')))
+$unknown = Get-Refusal $audit3 (Save-Variant 'schema-text' 'three' 'Audit') 'schema-text'
+Add-TestResult 'Unrecognised schema version refused' ("$unknown" -match 'unrecognised ReportMetadata\.SchemaVersion')
+$kind = Get-Refusal $audit3 (Save-Variant 'schema-support' 3 'Support') 'schema-kind'
+Add-TestResult 'Audit and Support reports refused' ("$kind" -match 'Incompatible report kinds' -and -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'schema-kind')))
+$replay = Get-Refusal (Save-Variant 'schema-replay' 3 'Replay') $audit3 'schema-replay'
+Add-TestResult 'Replay and Audit reports refused' ("$replay" -match 'Incompatible report kinds')
 $hostile = '</script><img src=x onerror=alert(1)>@@DATA@@'
 $data = [ordered]@{
     ReportMetadata=@{ ComputerName='PRIVATE-HOST'; GeneratedAt='2026-04-04 10:00:00'; RecordDuration=60; RealTimeProtection=$null }
