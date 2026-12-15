@@ -28,8 +28,11 @@ function Read-ScanBatchSource($Work,$Top) {
 }
 
 function Save-ScanBatchCsv($Report,[string]$Path,[switch]$Rounded) {
-    $destination=Resolve-PrivateEvidenceFile $Path
-    $temp=Resolve-PrivateEvidenceFile ($destination+'.'+[guid]::NewGuid().ToString('N')+'.part')
+    # Reuse the loaded local path guard and block the checkout at each
+    # file boundary, even if a different caller bypassed the outer guard.
+    $guard=@{OutputFile=$true;Blocked=@($script:RepositoryRoot,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)}
+    $destination=Resolve-LocalEvidencePath -Path $Path @guard
+    $temp=Resolve-LocalEvidencePath -Path ($destination+'.'+[guid]::NewGuid().ToString('N')+'.part') @guard
     $stream=[IO.File]::Open($temp,'CreateNew','Write','None')
     try {
         try {
@@ -40,7 +43,7 @@ function Save-ScanBatchCsv($Report,[string]$Path,[switch]$Rounded) {
             } finally { $writer.Dispose() }
         } finally { $stream.Dispose() }
         $digest=(Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash
-        $null=Resolve-PrivateEvidenceFile $destination
+        $null=Resolve-LocalEvidencePath -Path $destination @guard
         [IO.File]::Move($temp,$destination)
         $digest
     } catch {

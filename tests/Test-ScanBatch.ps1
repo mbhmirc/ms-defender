@@ -163,6 +163,29 @@ foreach ($stride in 1,2,3,4) {
 }
 Reject-Batch {Export-MsDefenderScanBatch -Path $files -MaxReaders 5 -OutputPath $dir} 'MaxReaders'
 $text=[IO.File]::ReadAllText($result.JsonReport)
+if ($env:OS -eq 'Windows_NT') {
+    # Exercise the inner write guard with a private stand-in for the checkout.
+    $blockedFolder=[IO.Directory]::CreateDirectory((Join-Path $dir 'simulated-checkout')).FullName
+    $blockedFile=Join-Path $blockedFolder 'test.csv'
+    Reject-Batch {
+        & $module {
+            param($Folder,$Csv,$Report)
+            $prior=$script:RepositoryRoot
+            try {
+                $script:RepositoryRoot=$Folder
+                Save-ScanBatchCsv $Report $Csv
+            } finally { $script:RepositoryRoot=$prior }
+        } $blockedFolder $blockedFile ([DefenderEvidence.ScanBatchReport]::Validate($text))
+    } 'blocked'
+    Confirm-Batch (@(Get-ChildItem -LiteralPath $blockedFolder -File -Force).Count -eq 0) 'no staged CSV in blocked folder'
+}
+$firstHash=(Get-FileHash -LiteralPath $result.SummaryCsv).Hash
+$exists=$false
+try {
+    & $module { param($Csv,$Report) Save-ScanBatchCsv $Report $Csv } $result.SummaryCsv ([DefenderEvidence.ScanBatchReport]::Validate($text))
+} catch {$exists=$true}
+Confirm-Batch ($exists -and (Get-FileHash -LiteralPath $result.SummaryCsv).Hash -ceq $firstHash -and
+    @(Get-ChildItem -LiteralPath $dir -File -Filter '*.part' -Force).Count -eq 0) 'no overwrite or leftover temporary file'
 $r=($text|ConvertFrom-Json).ScanBatch
 Confirm-Batch ($r.Recordings.Count -eq 4 -and $r.Groups.Count -eq 18 -and $r.Rankings.Count -eq 24) 'all input outcomes'
 Confirm-Batch ($r.Top -eq 2 -and -not $r.LocalDrives) 'capture settings'
