@@ -305,16 +305,21 @@
     if(!details)return 0;
     require(metric(s.ObserverCpu,100)&&Array.isArray(s.Groups)&&Array.isArray(s.Top)&&s.Top.length<=5&&
       Array.isArray(s.Processes)&&s.Processes.length>0&&s.Processes.length<=count);
-    const groups=new Map(),families=new Map();
+    const groups=new Map(),families=new Map(),parts=new Map(),identities=new Map();
     const id=row=>{
       require(typeof row.Name==='string'&&row.Name.length<=4096&&row.Name.trim()&&!/[\p{Cc}\p{Cs}]/u.test(row.Name));
-      return row.Group+'|'+row.Name.toUpperCase();
+      // OrdinalIgnoreCase never expands a character into multiple letters.
+      const name=/^[\x00-\x7f]*$/.test(row.Name)?row.Name.toUpperCase():Array.from(row.Name,c=>{
+        const upper=c.toUpperCase();
+        return c==='\u0131'||Array.from(upper).length!==1?c:upper;
+      }).join('');
+      return row.Group+'|'+name;
     };
     let total=0;
     for(const g of s.Groups) {
       require(['Defender','FSLogix','Citrix','Office','Browsers','Windows','Other'].includes(g.Group)&&!groups.has(g.Group)&&
         uint(g.Count)&&g.Count&&g.Count<=count&&measures(g,true));
-      groups.set(g.Group,g.Count);
+      groups.set(g.Group,g.Count);parts.set(g.Group,[]);
       total+=g.Count;
     }
     require(total===count);
@@ -322,13 +327,31 @@
       const key=id(row);
       require(measures(row,true)&&uint(row.Count)&&row.Count&&groups.get(row.Group)>=row.Count&&!families.has(key));
       groups.set(row.Group,groups.get(row.Group)-row.Count);
-      families.set(key,row.Count);
+      families.set(key,row.Count);parts.get(row.Group).push(row);identities.set(key,row);
     }
     for(const remaining of groups.values())require(!remaining);
+    const keys=['Cpu','MiB','PrivateMiB','IoMiBs'];
+    for(const g of s.Groups) {
+      const members=parts.get(g.Group);
+      for(const field of keys){
+        if(g[field]===null)continue;
+        let sum=0;
+        for(const row of members){require(row[field]!==null);sum+=row[field];}
+        const tolerance=members.length===1?0:(members.length+1)*.0005+Math.max(1,sum)*1e-12;
+        require(Number.isFinite(sum)&&Math.abs(sum-g[field])<=tolerance);
+      }
+    }
     for(const row of s.Top) {
       const key=id(row);
       require(measures(row,false)&&row.Cpu!==null&&families.get(key)>0);
       families.set(key,families.get(key)-1);
+      const family=identities.get(key);
+      for(const field of ['Cpu','MiB','IoMiBs']){
+        if(family[field]===null)continue;
+        const epsilon=(field==='Cpu'?.0055:.0005)+Math.max(family[field],1)*1e-12;
+        require(row[field]!==null&&row[field]-family[field]<=epsilon&&
+          (family.Count!==1||family[field]-row[field]<=epsilon));
+      }
     }
     return s.Processes.length;
   }

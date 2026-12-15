@@ -77,6 +77,34 @@ namespace DefenderEvidence
             if (!Object.Equals(a,b)) throw Bad("Unexpected summary value.");
         }
 
+        // Family and group counters round independently to three decimal
+        // places. Each additional family can account for half a unit.
+        static void CompareCounters(JsonFields whole,List<JsonFields> parts)
+        {
+            foreach (string key in new[]{"Cpu","MiB","PrivateMiB","IoMiBs"}) {
+                var value=CounterValue(whole,key);
+                if (value==null) continue;
+                double sum=0;
+                foreach (var row in parts) {
+                    var item=CounterValue(row,key);
+                    if (item==null) throw Bad("Group has a missing family counter.");
+                    sum+=item.Value;
+                }
+                double tolerance=parts.Count==1?0:(parts.Count+1)*0.0005+Math.Max(1,sum)*1e-12;
+                if (Double.IsInfinity(sum) || Math.Abs(sum-value.Value)>tolerance) throw Bad("Process group total differs.");
+            }
+        }
+
+        static void TopCounter(JsonFields family,JsonFields item,string key)
+        {
+            var limit=CounterValue(family,key);
+            if (limit==null) return;
+            var value=CounterValue(item,key);
+            double epsilon=(key=="Cpu"?0.0055:0.0005)+Math.Max(limit.Value,1)*1e-12;
+            if (value==null || value-limit>epsilon || UInt(family,"Count")==1 && limit-value>epsilon)
+                throw Bad("Top process differs from its family.");
+        }
+
         static void CheckFamilies(JsonFields sample,bool details,ref int total)
         {
             Required(sample,"HostCpu","HostRam","DefenderCpu","DefenderPrivateMiB","DefenderMiB","EngineCpu","DefenderIoMiBs",
@@ -101,6 +129,8 @@ namespace DefenderEvidence
             if (rows.Count==0 || total>100000 || rows.Count>count) throw Bad("Unexpected family count.");
             var families=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
             var groups=new Dictionary<string,int>(StringComparer.Ordinal);
+            var members=new Dictionary<string,List<JsonFields>>(StringComparer.Ordinal);
+            var identities=new Dictionary<string,JsonFields>(StringComparer.OrdinalIgnoreCase);
             int instances=0;
             foreach (JsonFields item in sample.Array("Groups")) {
                 Metrics(item,true);
@@ -110,6 +140,7 @@ namespace DefenderEvidence
                 if (size<1 || size>count || Array.IndexOf(new[]{"Defender","FSLogix","Citrix","Office","Browsers","Windows","Other"},group)<0)
                     throw Bad("Unknown process group.");
                 groups.Add(group,size);
+                members.Add(group,new List<JsonFields>());
                 instances+=size;
             }
             if (instances!=count) throw Bad("Group instance count differs.");
@@ -120,9 +151,13 @@ namespace DefenderEvidence
                 string group=item.Text("Group");
                 if (size<1 || size>groups[group]) throw Bad("Invalid process family count.");
                 groups[group]-=size;
-                families.Add(FamilyKey(item),size);
+                members[group].Add(item);
+                string identity=FamilyKey(item);
+                families.Add(identity,size);
+                identities.Add(identity,item);
             }
             foreach (int left in groups.Values) if (left!=0) throw Bad("Missing family members.");
+            foreach (JsonFields group in sample.Array("Groups")) CompareCounters(group,members[group.Text("Group")]);
             var top=sample.Array("Top");
             if (top.Count>5) throw Bad("Too many top rows.");
             foreach (JsonFields item in top) {
@@ -130,6 +165,7 @@ namespace DefenderEvidence
                 Required(item,"Name");
                 string id=FamilyKey(item);
                 if (item["Cpu"]==null || !families.ContainsKey(id) || --families[id]<0) throw Bad("Unknown process.");
+                foreach (string field in new[]{"Cpu","MiB","IoMiBs"}) TopCounter(identities[id],item,field);
             }
         }
 

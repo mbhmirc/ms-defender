@@ -9,7 +9,7 @@ function New-ResourceReport {
     [pscustomobject]@{
         ReportMetadata = [pscustomobject]@{
             SchemaVersion=3; ComputerName=$ComputerName; RecordDuration=$seconds
-            GeneratedAt=[datetimeoffset]::FromUnixTimeMilliseconds($end).UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss UTC')
+            GeneratedAt=[datetimeoffset]::FromUnixTimeMilliseconds($end).UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss UTC',[cultureinfo]::InvariantCulture)
             RecordingStartUnixMs=$start; SampleIntervalSeconds=$IntervalSeconds; Kind='History'
             RefreshSeconds=$RefreshSeconds
         }

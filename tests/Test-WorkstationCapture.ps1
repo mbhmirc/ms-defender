@@ -65,6 +65,10 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
             @('MsMpEng',42,1,4000000,400,1),@('dwm',45,2,2000000,120,2),
             @('NisSrv',99,3,2000000,40,1),@('test-snapshot-name',71,4,5000000,160,1)
         )
+        if ($script:fixtureScenario -eq 'Unicode') {
+            $items[5][0]='Stra'+[char]0xDF+'e'
+            $items+=,@('Strasse',72,5,111111,100,1)
+        }
         $processes=@(foreach($row in $items) {
             $start=133545564000000000L+$row[2]
             if ($script:fixtureScenario -eq 'Restart' -and $row[1] -eq 45 -and $step -ge 2) { $start=133545600014000000L }
@@ -248,6 +252,30 @@ $missing=Read-FixtureCapture 'Gap'
 $unseen=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($missing.HistoryJson))
 Confirm-StationCapture ($unseen.ResourceSummary.DefenderCpuSamples -eq 2 -and $unseen.ResourcePressure.CoveragePct -eq 66.7 -and
     !$unseen.ResourcePressure.CoverageMet) 'the primer interval counts toward expected readings'
+foreach($which in 'Cpu','MiB','PrivateMiB','IoMiBs') {
+    $changed=ConvertFrom-Json -InputObject $original
+    $row=@($changed.ResourceSamples[0].Processes|Where-Object Group -eq 'Windows')[0]
+    $row.$which+=1
+    Reject-StationHistory (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) "single family $which"
+    $changed=ConvertFrom-Json -InputObject $original
+    $row=@($changed.ResourceSamples[0].Processes|Where-Object Group -eq 'Defender')[0]
+    $row.$which+=0.1
+    Reject-StationHistory (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) "aggregate family $which"
+}
+$changed=ConvertFrom-Json -InputObject $original
+$changed.ResourceSamples[0].Top[0].Cpu=99
+Reject-StationHistory (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) 'top instance above family'
+$culture=[Threading.Thread]::CurrentThread.CurrentCulture
+try {
+    $variant=[cultureinfo]::GetCultureInfo('th-TH').Clone()
+    $variant.DateTimeFormat.TimeSeparator='.'
+    [Threading.Thread]::CurrentThread.CurrentCulture=$variant
+    $localized=Read-FixtureCapture 'Unicode'
+} finally { [Threading.Thread]::CurrentThread.CurrentCulture=$culture }
+$international=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($localized.HistoryJson))
+Confirm-StationCapture ($international.ReportMetadata.GeneratedAt -ceq '2024-03-10 16:00:03 UTC' -and
+    $international.ResourceSamples[0].Processes.Count -eq 5) 'invariant UTC and two non-equivalent Unicode identities'
+$null=Export-MsDefenderDashboard -ReportPath $localized.HistoryJson -OutputPath (Join-Path $dir 'locale.html')
 $issue=Read-FixtureCapture 'Conflict'
 $clash=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($issue.HistoryJson))).ResourceSamples
 Confirm-StationCapture ($clash[1].CpuConflict -and $null -eq $clash[1].UnassignedCpu -and $clash[1].ProcessPairs -gt 0) 'preserve CPU disagreement without inventing a remainder'
@@ -300,6 +328,7 @@ Copy-Item -LiteralPath $full.JsonReport -Destination (Join-Path $OutputRoot 'sta
 Copy-Item -LiteralPath $full.HtmlReport -Destination (Join-Path $OutputRoot 'station-live.html') -Force
 Copy-Item -LiteralPath $burst.HistoryHtml -Destination (Join-Path $OutputRoot 'station-busy.html') -Force
 Copy-Item -LiteralPath $missing.HistoryHtml -Destination (Join-Path $OutputRoot 'station-gap.html') -Force
+Copy-Item -LiteralPath $localized.HistoryHtml -Destination (Join-Path $OutputRoot 'station-localized.html') -Force
 Copy-Item -LiteralPath $issue.HistoryHtml -Destination (Join-Path $OutputRoot 'station-conflict.html') -Force
 Copy-Item -LiteralPath $multi.HistoryHtml -Destination (Join-Path $OutputRoot 'station-siblings.html') -Force
 Copy-Item -LiteralPath $full.HistoryJson -Destination (Join-Path $OutputRoot 'station-history.json') -Force

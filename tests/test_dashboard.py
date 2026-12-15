@@ -1096,6 +1096,7 @@ def insights(page, root):
                                ("ResourceActivity.Groups.0.MiBSamples", 4), ("ResourcePressure.CoverageMet", False),
                                ("ResourcePressure.Status", "Unknown"), ("ReportMetadata.RecordDuration", 0),
                                ("ResourceSamples.0.Top.0.Name", "unknown"), ("ResourceSamples.0.ProcessPairs", 5),
+                               ("ResourceSamples.0.Top.0.Cpu", 99), ("ResourceSamples.0.Processes.0.Cpu", 99),
                                ("ResourceSamples.0.Processes.0.Count", 2), ("ResourceSamples.0.Processes.0.Cpu", 120),
                                ("StationTiming.ProcessDetails", False), ("ResourceSamples.2.AtMs", 1)):
         altered_history = json.loads(history_source)
@@ -1128,6 +1129,10 @@ def insights(page, root):
     expect(page.locator("#run option")).to_have_count(4)
     expect(aligned).not_to_contain_text("724")
     expect(page.locator("main")).to_contain_text("Open the matching workstation report")
+    page.goto((root / "station-localized.html").as_uri())
+    station_families = page.get_by_role("table", name="Process families at selected time")
+    expect(station_families).to_contain_text("Straße")
+    expect(station_families).to_contain_text("Strasse")
     page.goto((root / "station-siblings.html").as_uri())
     expect(page.get_by_role("table", name="Top active processes").locator("tbody tr")).to_have_count(4)
     page.goto((root / "station-busy.html").as_uri())
