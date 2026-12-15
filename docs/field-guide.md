@@ -361,6 +361,8 @@ $batch.SummaryCsv
 Export-MsDefenderWorkbook -ReportPath $batch.JsonReport -OutputPath (Join-Path $out 'recordings.xlsx')
 ```
 
+To select files visually, run `Export-MsDefenderScanBatch -Pick -OutputPath $out` from an interactive Windows STA session. Add recordings or drop local ETLs onto the picker. Move a recording up or down to change input order. Delete removes an item from the list only. Cancel returns without writing a report. The picker rejects a mixed selection if any file fails validation. If dragging from another application is unavailable, choose **Add recordings** or use `-Path`. No elevation is required to replay a file you can read.
+
 - **Recordings** shows elapsed spans, summed request time, busy time, simultaneous time, peak concurrency and nearest-rank P50 and P95. Each clock belongs to one recording. Busy time measures the union of active intervals. Overlap counts time covered by at least two requests. Summed time includes every overlapping request. These are elapsed times. Use the CPU meter for processor time.
 - **Rankings** groups by process basename, full executable path, original file, displayed file, parent folder or extension. Names are case-sensitive. Equal totals use first completion order. Select a recording for its SHA-256, event loss, unmatched requests and time bounds. Repeated files retain separate input numbers.
 - **Compare** matches exact retained labels. A change equals the second duration minus the first. A blank change can indicate an unobserved label or a label outside retained detail. **Coverage** separates that omitted work from requests without a label. Look for workload changes before attributing an improvement.

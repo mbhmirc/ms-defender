@@ -63,6 +63,9 @@ function Export-MsDefenderScanBatch {
     .PARAMETER Path
         One to 128 local ETLs. Use 64-bit Windows. Each input must be nonempty
         and at most 2 GiB. Input order is retained, including repeated files.
+    .PARAMETER Pick
+        Select local ETLs in an interactive Windows STA session. Files are
+        checked when added and again when the selection is submitted.
     .PARAMETER Top
         Maximum entries per dimension per source. Complete totals include the
         remainder. Native filenames and process names are case-sensitive.
@@ -79,20 +82,22 @@ function Export-MsDefenderScanBatch {
         Also write a seven-column, semicolon-delimited CSV with times rounded
         to two decimal places. Use the main summary for full precision.
     #>
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][ValidateCount(1,128)][string[]]$Path,
+    [CmdletBinding(DefaultParameterSetName='Paths')]
+    param([Parameter(Mandatory,ParameterSetName='Paths')][ValidateCount(1,128)][string[]]$Path,
+        [Parameter(Mandatory,ParameterSetName='Picker')][switch]$Pick,
         [Parameter(Mandatory)][string]$OutputPath,[ValidateRange(1,100)][int]$Top=20,
         [switch]$UseLocalVolumes,[switch]$IncludeRoundedCsv,[switch]$CsvOnly,
         [ValidateRange(1,4)][int]$MaxReaders=3)
     $ErrorActionPreference='Stop'
     $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
-    $paths=@(foreach ($p in $Path) {
-        $source=Resolve-LocalEvidencePath -Path $p -InputFile
-        if ([IO.Path]::GetExtension($source) -ine '.etl') { throw 'Expected a local ETL file.' }
-        $file=[IO.FileInfo]::new($source)
-        if (-not $file.Exists -or $file.Length -le 0 -or $file.Length -gt 2GB) {throw 'Provide a nonempty ETL of up to 2 GiB.'}
-        $source
-    })
+    if ($PSCmdlet.ParameterSetName -eq 'Picker') {
+        if (-not $Pick -or -not (Test-ScanBatchPlatform)) {throw 'Use -Pick in a 64-bit Windows desktop session.'}
+        $selected=@(Select-ScanBatchFiles -CsvOnly $CsvOnly.IsPresent)
+        if (-not $selected.Count) {return}
+        if ($selected.Count -gt 128) {throw 'Select up to 128 ETL files.'}
+        $Path=$selected
+    }
+    $paths=@(foreach ($p in $Path) { (Resolve-ScanBatchSource $p).FullName })
     if (-not (Test-ScanBatchPlatform)) {throw 'Replaying ETL requires a 64-bit Windows host.'}
     Initialize-DefenderJsonReader
     Initialize-ScanReader

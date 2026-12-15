@@ -72,7 +72,7 @@ Watch-MsDefenderEngineTime -DurationSeconds 15 -Chart
 Watch-MsDefenderScanHistory -WindowCount 3 -RecordSeconds 30 -IntervalSeconds 180 -OutputPath $out
 ```
 
-[Compare saved ETL recordings](docs/field-guide.md#compare-saved-etl-recordings) to see scan time, overlap, rank changes and coverage per file. Use `-CsvOnly` when you only need the exports.
+[Compare saved ETL recordings](docs/field-guide.md#compare-saved-etl-recordings) to see scan time, overlap, rank changes and coverage per file. Use `-CsvOnly` when you only need the exports or `-Pick` to choose recordings on the Windows desktop.
 
 ```powershell
 $traces = @((Join-Path $out 'before.etl'), (Join-Path $out 'after.etl'))
