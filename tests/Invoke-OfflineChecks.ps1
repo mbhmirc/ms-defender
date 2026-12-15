@@ -37,6 +37,7 @@ try {
     .\tests\Test-RankEvidence.ps1
     .\tests\Test-BuildProfile.ps1
     .\tests\Test-ScanStream.ps1
+    .\tests\Test-ScanBatch.ps1
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1
     .\tests\Test-WatchHistory.ps1

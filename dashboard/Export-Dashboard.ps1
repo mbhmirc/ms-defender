@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -72,6 +72,12 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['ScanBatch'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'ScanBatch') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { $report.ScanBatch=[DefenderEvidence.ScanBatchReport]::Validate($Text) }
+        catch { throw 'Invalid scan batch. Check recording totals, clock boundaries and ranking coverage.' }
     }
     if ($fields['ResponseHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Response') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
@@ -470,7 +476,7 @@ function ConvertTo-RedactedReport {
             Warmup=Get-ReportNumber (Get-Prop $measurement Warmup)
         }
     }
-    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or (Get-Prop $Report ResponseHistory) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
+    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
         throw 'Support, endpoint-only and exposure reports contain restricted data with no redacted performance view.'
     }
     return [PSCustomObject]$view
@@ -479,7 +485,7 @@ function ConvertTo-RedactedReport {
 function Test-PrivateEvidenceOutput($Reports) {
     foreach ($report in $Reports) {
         if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
-            (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory)) { return $true }
+            (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or (Get-Prop $report ScanBatch)) { return $true }
     }
     return $false
 }
@@ -514,7 +520,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view

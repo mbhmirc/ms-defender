@@ -82,6 +82,10 @@ function Write-DefenderWorkbookData {
         SuppressedCandidates=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','SuppressedBecause')
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
+        ScanBatchScope=@('Top','LocalDrives')
+        ScanRecordings=@('InputIndex','FileName','State','Sha256','Bytes','Records','Pairs','Ticks','Mapped','FirstFileTime','LastFileTime','SpanTicks','BusyTicks','OverlapTicks','Peak','P50Ticks','P95Ticks','LostEvents','LostBuffers','Starts','Stops','MissingActivity','OrphanStops','IdConflicts','InvalidTimes','DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending')
+        ScanGroupCoverage=@('InputIndex','Dimension','Keys','Missing','MissingTicks','OtherCount','OtherTicks')
+        ScanRanking=@('InputIndex','Dimension','Rank','Key','Count','Ticks','MaxTicks','Ordinal')
         ResponseSources=@('StartedUtc','FinishedUtc','Limit','Detections','Threats','Events','SkippedEvents','SkippedDetections','SkippedThreats')
         ResponseCounts=@('Detections','Threats','Events','MissingRecordIds','MissingEventIds','Blocked','ActiveReported','ExecutionReported','SuccessWithError','FollowUp','EventErrors','Cases','Repeated','Paired','Corroborated','Review','DetectionErrors','ClockConflicts')
         ResponseCases=@('DetectionId','ThreatId','Assessment','Link','Records','Detections','Responses','EventErrors','DetectionRecord','ActionRecord','DetectedUtc','ActionUtc','DelayMs','DetectionErrors','ClockConflict')
@@ -258,6 +262,10 @@ function Write-DefenderWorkbookData {
         CpuWindows='ResourceActivity.Windows'
         WorkloadGroups='ResourceActivity.Groups'
         ASR='Endpoint.ASR'
+        ScanBatchScope='ScanBatch'
+        ScanRecordings='ScanBatch.Recordings'
+        ScanGroupCoverage='ScanBatch.Groups'
+        ScanRanking='ScanBatch.Rankings'
         ResponseSources='ResponseHistory.Coverage'
         ResponseCounts='ResponseHistory.Summary'
         ResponseCases='ResponseHistory.Cases'

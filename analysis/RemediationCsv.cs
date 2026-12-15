@@ -2,7 +2,7 @@ namespace DefenderEvidence
 {
     public sealed partial class RemediationReview
     {
-        static void CsvCell(TextWriter output,string value)
+        internal static void CsvCell(TextWriter output,string value)
         {
             output.Write('"');
             if (value!=null)

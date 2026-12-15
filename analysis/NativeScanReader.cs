@@ -87,6 +87,8 @@ namespace DefenderEvidence
         const int PendingChars = 8 * 1024 * 1024, RetainedChars = 24 * 1024 * 1024;
         const long LastFileTime = 2650467743999999999L;
 
+        internal Action<string,string,long,long> Projection {get;set;}
+
         public ScanWindow(int capacity, int pendingLimit)
         {
             if (capacity < 1 || capacity > 100000 || pendingLimit < 1 || pendingLimit > 32768)
@@ -176,6 +178,7 @@ namespace DefenderEvidence
                     retainedChars -= kept.Dequeue().Chars;
                 kept.Enqueue(row);
                 retainedChars += row.Chars;
+                if (Projection!=null) Projection(row.Path,row.Process,row.StartFileTime,row.DurationTicks);
             }
         }
 
@@ -407,14 +410,20 @@ namespace DefenderEvidence
             if (disposed || consumer != UInt64.MaxValue || properties != IntPtr.Zero)
                 throw new InvalidOperationException("Use a new reader.");
         }
-        public void Replay(string source)
+        public void Replay(string source) { Replay(source,null); }
+        public void Replay(string source,Action<string,string,long,long> sink)
         {
             CheckUnused();
             if (!String.Equals(Path.GetExtension(source),".etl",StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Expected an ETL file.");
-            Open(source,false);
-            Pump();
-            if (processStatus != 0) throw new Win32Exception((int)processStatus);
+            window.Projection=sink;
+            try
+            {
+                Open(source,false);
+                Pump();
+                if (processStatus != 0) throw new Win32Exception((int)processStatus);
+            }
+            finally { window.Projection=null; }
         }
 
         public void Start(int seconds)

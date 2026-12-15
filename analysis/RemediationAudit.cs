@@ -44,7 +44,7 @@ namespace DefenderEvidence
                     {
                         var number=(JsonNumber)value;
                         if (t==typeof(int)) value=(int)number.Unsigned(field.Name=="AgeDays"?3652059:2000000);
-                        else if (t==typeof(long)) value=number.Unsigned(2147483648L);
+                        else if (t==typeof(long)) value=number.Unsigned(typeof(T)==typeof(BatchRecording)?4294967295L:2147483648L);
                         else if (t==typeof(double)) value=number.Real(1);
                         else throw Invalid();
                     }
@@ -52,8 +52,9 @@ namespace DefenderEvidence
                     if (value is string)
                     {
                         string s=(string)value;
-                        if (s.Length==0 || s.Length>(field.Name=="Update"?2048:512)) throw Invalid();
-                        foreach (char ch in s) if (Char.IsControl(ch)) throw Invalid();
+                        bool path=typeof(T)==typeof(BatchRank) && field.Name=="Key";
+                        if (s.Length==0 || s.Length>(path?32767:field.Name=="Update"?2048:512)) throw Invalid();
+                        foreach (char ch in s) if (Char.IsControl(ch) && !(path && (ch=='\r'||ch=='\n'||ch=='\t'))) throw Invalid();
                     }
                     field.SetValue(item,value);
                 }
