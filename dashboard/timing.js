@@ -242,7 +242,12 @@
       ])),hint('Digests describe the input and reader at import. Compare them with local originals to verify a supplied report.'));
     }
     function identities() {
-      const shown=rows.map((r,i)=>({...r,Ordinal:i+1}));
+      // Keep the original one-based replay rank through filtering, sorting,
+      // inspection and CSV export. The audit has an independent ranking.
+      const shown=[];
+      source.forEach((row,i)=>{
+        if(!generated||ranks.has(i+1))shown.push({...row,Ordinal:i+1});
+      });
       function inspect(row){
         detail('Request '+row.Ordinal,group('Process identity',descriptions([
           ['Process',row.Process],['PID',row.Pid],['PID source',row.PidSource],['Reported caller',row.CallerIdToken],

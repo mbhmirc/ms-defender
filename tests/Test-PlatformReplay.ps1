@@ -170,6 +170,36 @@ $j=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($joined.JsonReport))
 Confirm-Summary ($j.SourceInfo.Name -ceq 'original-audit' -and $j.TraceLink.ReplaySource.Reader -ceq 'Platform' -and
     $j.TraceLink.ReplaySource.ReaderSha256 -ceq ('A'*64) -and $j.TraceLink.ReplaySource.Sha256 -ceq $sourceHash -and
     $j.TraceLink.ReplayTopN -eq 4 -and $j.ReportMetadata.ReplayDuplicateStartWarnings -eq 5) 'retain original and replay sources'
+# The sole generated match is the second request. Neither filtering nor
+# export may renumber it as the first request in the recording.
+$generatedLeaf='DefenderWorkload_'+('2'*32)
+$generatedPath="D:\Demo\$generatedLeaf\app\two.obj"
+$generatedDocument=$document.Replace('C:\\src\\test.txt',$generatedPath.Replace('\','\\'))
+$generatedReplay=Open-Example $generatedDocument 0 4
+$generatedSource=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($generatedReplay.JsonReport))
+$generatedAudit=Join-Path $dir 'workload-audit.json'
+& $module {
+    param($Leaf,$Target,$Replay,$Digest,$Output)
+    $from=[long]$Replay.ScanProfile.StartUnixMs
+    $receipt=[pscustomobject]@{Mode='PowerShell';Leaf=$Leaf;Files=@($Target);StartMs=$from;EndMs=$from+4
+        Children=1;Bytes=4;NativeHelper=$false;CleanupVerified=$true}
+    $list=New-DefenderWorkloadInventory $receipt
+    $ranked=@($Replay.TopScanContexts[1])
+    $proof=Get-LoadEvidence $receipt $ranked $from 1 -Inventory $list
+    $auditInput=[ordered]@{
+        ReportMetadata=[ordered]@{SchemaVersion=3;Kind='Audit';ComputerName='Fixture';TopN=1;MinDurationMs=0;SyntheticWorkload=$true
+            RecordingSha256=$Digest;RecordingStartUnixMs=$from;RecordDuration=1;GeneratedAt='2025-01-31 13:15:16'}
+        TopScanContexts=$ranked;PerformanceImpactTable=$Replay.PerformanceImpactTable;ResourceSamples=@()
+        LoadEvidence=$proof;WorkloadInventory=$list
+    }
+    [IO.File]::WriteAllText($Output,(ConvertTo-Json -InputObject $auditInput -Depth 14))
+} $generatedLeaf $generatedPath $generatedSource $sourceHash $generatedAudit
+$generatedLink=Join-MsDefenderTrace -AuditPath $generatedAudit -ReplayPath $generatedReplay.JsonReport -OutputPath $dir
+$paired=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($generatedLink.JsonReport))
+Confirm-Summary ($paired.LoadReplay.MatchedCount -eq 1 -and $paired.LoadReplay.Matches[0].Rank -eq 2 -and
+    $paired.LoadEvidence.Matches[0].Rank -eq 1) 'independent audit and replay ordinals'
+Copy-Item -LiteralPath $generatedLink.JsonReport -Destination (Join-Path $OutputRoot 'platform-generated.json') -Force
+Copy-Item -LiteralPath $generatedLink.HtmlReport -Destination (Join-Path $OutputRoot 'platform-generated.html') -Force
 $joinedBook=[IO.Path]::ChangeExtension($joined.JsonReport,'.xlsx')
 $null=Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath $joinedBook
 $book=[IO.Compression.ZipFile]::OpenRead($joinedBook)
