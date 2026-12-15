@@ -44,6 +44,7 @@
         'Measure-MsDefenderBuildTimings'
         'Import-MsDefenderBuildTimings'
         'Import-MsDefenderWorkstation'
+        'Measure-MsDefenderWorkstation'
         'Measure-MsDefenderDeveloperBaseline'
         'Get-MsDefenderBuildProfile'
         'Get-MsDefenderVersionReference'

@@ -155,6 +155,13 @@ namespace DefenderEvidence
                 "- - - - -")
         };
 
+        public static string Header(string format)
+        {
+            Layout layout=Array.Find(Layouts,l=>l.Name==format);
+            if (layout==null) throw Bad("Unknown format.");
+            return String.Join(",",layout.Columns,0,layout.Width);
+        }
+
         // Parsed as wall-clock labels, never converted through the reader's zone.
         static void Clock(string label)
         {

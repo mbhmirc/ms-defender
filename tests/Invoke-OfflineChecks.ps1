@@ -49,6 +49,7 @@ try {
     .\tests\Test-PlatformReplay.ps1
     .\tests\Test-ReplayCommand.ps1
     .\tests\Test-Workstation.ps1
+    .\tests\Test-WorkstationCapture.ps1
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1
     .\tests\Test-WatchHistory.ps1

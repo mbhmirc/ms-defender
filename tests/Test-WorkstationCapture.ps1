@@ -1,0 +1,148 @@
+#Requires -Version 5.1
+# Fabricated raw perf frames only. No live query, UI interaction or event log.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if (!$OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+$dir=Join-Path ([IO.Path]::GetTempPath()) ('memory-'+[guid]::NewGuid().ToString('N'))
+$repo=Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $repo 'MSDefender/MSDefender.psd1') -Force
+$module=Get-Module MSDefender
+$checks=0
+function Confirm-StationCapture([bool]$Pass,[string]$Label) {
+    if (!$Pass) {throw "Workstation capture failed for $Label"}
+    $script:checks++
+}
+Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefenderWorkstation')) 'capture command'
+& $module {
+    $script:fixtureCalls=0
+    $script:fixtureScenario='Complete'
+    function script:Read-StationHost([switch]$Pagefiles) {
+        [pscustomobject]@{
+            Cores=4;Boot=[datetime]::FromFileTimeUtc(133545564000000000L);Build='26100.42'
+            PhysicalKiB=8*1024*1024;Pagefiles=if($Pagefiles){'C=2048'}else{'na'}
+        }
+    }
+    function script:Wait-StationInterval($Clock,$Period) {}
+    function script:Read-StationFrame {
+        $step=$script:fixtureCalls++
+        $tick=133545600000000000L+($step*10000000L)
+        $timer=5000000000L+($step*5000000L)
+        if ($script:fixtureScenario -eq 'ClockDrift') { $tick+=15000L*$step }
+        # Memory and process providers disagree by a full timezone offset.
+        # Only the performance timer from each object defines sample alignment.
+        $read=[pscustomobject]@{
+            Timestamp_PerfTime=[uint64]($timer-625000);Frequency_PerfTime=[uint64]5000000
+            Timestamp_Sys100NS=[uint64]($tick+36000000000L-1250000L)
+            PoolNonpagedBytes=[uint64]((210+$step)*1MB);PoolPagedBytes=760MB;PoolPagedResidentBytes=456MB
+            StandbyCacheCoreBytes=64MB;StandbyCacheNormalPriorityBytes=500MB;StandbyCacheReserveBytes=120MB
+            FreeAndZeroPageListBytes=40MB;AvailableMBytes=724;CommittedBytes=9GB;CommitLimit=10GB
+            ModifiedPageListBytes=60MB;SystemCacheResidentBytes=300MB;SystemDriverResidentBytes=9MB;SystemCodeResidentBytes=5MB
+            PagesInputPersec=[uint32](600+$step*12);PagesOutputPersec=[uint32](900+$step*4)
+        }
+        if ($script:fixtureScenario -eq 'CounterReset' -and $step -eq 1) {
+            $read.PagesOutputPersec=[uint32]22
+            $read.PoolPagedResidentBytes=$null
+        }
+        if ($script:fixtureScenario -eq 'Stale' -and $step -eq 1) { $read.Timestamp_PerfTime-=5000000L }
+        if ($script:fixtureScenario -eq 'Skew') { $read.Timestamp_PerfTime-=600000000L }
+        $items=@(
+            @('_Total',0,0,40000000,4000,0),@('Idle',0,0,20000000,0,0),
+            @('MsMpEng',42,1,4000000,400,1),@('dwm',45,2,2000000,120,2),
+            @('NisSrv',99,3,2000000,40,1),@('test-snapshot-name',71,4,5000000,160,1)
+        )
+        $processes=@(foreach($row in $items) {
+            $start=133545564000000000L+$row[2]
+            if ($script:fixtureScenario -eq 'Restart' -and $row[1] -eq 45 -and $step -ge 2) { $start=133545600014000000L }
+            [pscustomobject]@{
+                Name=$row[0];IDProcess=[uint32]$row[1];ElapsedTime=[uint64]$start
+                Timestamp_Sys100NS=[uint64]$tick;Timestamp_PerfTime=[uint64]$timer;Frequency_PerfTime=[uint64]5000000
+                PercentProcessorTime=[uint64](9007199254740993L+($step*$row[3]))
+                WorkingSet=[uint64]($row[4]*1MB);WorkingSetPrivate=[uint64]($row[4]*512KB)
+                PrivateBytes=[uint64](($row[4]+10)*1MB)
+                ThreadCount=[uint32]30;HandleCount=[uint32]90
+                IOReadBytesPersec=[uint64](99007199254740993L+$step*1MB*$row[5])
+                IOWriteBytesPersec=[uint64](99007199254741993L+$step*1MB*$row[5])
+            }
+        })
+        [pscustomobject]@{Memory=$read;Processes=$processes}
+    }
+}
+function Read-FixtureCapture([string]$Scenario) {
+    & $module { param($value) $script:fixtureCalls=0;$script:fixtureScenario=$value } $Scenario
+    Measure-MsDefenderWorkstation -OutputPath $dir -Samples 3 -IntervalSeconds 1 -IncludeDesktop -IncludePagefiles -IncludeProcesses -IncludeWorkbook:($Scenario -eq 'Complete')
+}
+if ($env:OS -eq 'Windows_NT') {
+    $prior=$env:OneDrive
+    try {
+        $env:OneDrive=$dir
+        foreach($unsafe in $dir,$repo) {
+            $why=$false
+            try {Measure-MsDefenderWorkstation -OutputPath $unsafe -Samples 2 |Out-Null} catch {$why=$_.Exception.Message -like '*blocked*'}
+            Confirm-StationCapture ($why -and (& $module {$script:fixtureCalls}) -eq 0) 'output checked before any sample'
+        }
+    } finally { $env:OneDrive=$prior }
+}
+$basic=Measure-MsDefenderWorkstation -OutputPath $dir -Samples 2 -IntervalSeconds 1
+Confirm-StationCapture ($basic.Sources.Count -eq 1 -and $basic.Samples -eq 2 -and (& $module {$script:fixtureCalls}) -eq 3) 'one primer plus two samples'
+$baseJson=[IO.File]::ReadAllText($basic.JsonReport)
+$baseHistory=[IO.File]::ReadAllText($basic.HistoryJson)
+Confirm-StationCapture (!$baseHistory.Contains('test-snapshot-name') -and !$baseJson.Contains('test-snapshot-name') -and
+    !$baseHistory.Contains('"Processes":') -and !$baseJson.Contains('C=2048')) 'opt-in process and drive detail'
+$full=Read-FixtureCapture 'Complete'
+foreach ($file in @($full.Sources)+@($full.JsonReport,$full.HtmlReport,$full.HistoryJson,$full.HistoryHtml,$full.TimingJson)) {
+    Confirm-StationCapture ([IO.File]::Exists($file) -and $file.StartsWith($dir)) 'private outputs'
+}
+$station=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($full.JsonReport))).Workstation
+$resource=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($full.HistoryJson))
+$timing=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($full.TimingJson))
+Confirm-StationCapture ($station.Sources.Count -eq 2 -and $station.Readings.Count -eq 6 -and $station.LogicalProcessors -eq 4) 'memory and desktop files'
+Confirm-StationCapture ($resource.ReportMetadata.PrivateOutput -and $resource.ResourceSamples.Count -eq 3 -and
+    $resource.ResourceSamples[0].DefenderCpu -eq 15 -and $resource.ResourceSamples[0].HostCpu -eq 50 -and
+    $resource.ResourceSamples[0].Processes.Count -eq 4) 'matched Windows process families'
+Confirm-StationCapture ($station.Sources[0].Sha256 -ceq (Get-FileHash -LiteralPath $full.Sources[0]).Hash -and
+    $station.Sources[1].Sha256 -ceq (Get-FileHash -LiteralPath $full.Sources[1]).Hash) 'hashes match saved inputs'
+$first=$station.Readings[0]
+Confirm-StationCapture ($first.Values[4] -ceq '211' -and $first.Values[11] -ceq '724' -and
+    $first.Values[23] -ceq '12' -and $first.Values[24] -ceq '4' -and $first.Values[25] -ceq 'C=2048' -and
+    $first.Values[26] -ceq '90' -and $first.Values[27] -ceq '1024' -and $first.Values[28] -ceq '0' -and
+    $first.Review -ceq 'Low available memory, High commit') 'MiB, page rates, gauges and flags'
+Confirm-StationCapture ($first.Values[0] -ceq [datetime]::FromFileTimeUtc(133545600008750000L).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture) -and
+    $first.Values[2] -ceq [datetime]::FromFileTimeUtc(133545564000000000L).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture)) 'memory clock tied to the performance timer'
+Confirm-StationCapture ($timing.Frames.Count -eq 3 -and $timing.Frames[0].MemoryLeadMs -eq 125 -and
+    $timing.Frames[0].MemoryClockOffsetMs -eq 3600000 -and $timing.Frames[0].MemoryElapsedMs -eq 1000 -and
+    $timing.Frames[0].ProcessAtMs -eq $resource.ResourceSamples[0].AtMs) 'retain provider clock offset'
+Confirm-StationCapture ($timing.Frames[0].ProcessPerformanceMs -eq 1000 -and
+    $timing.Frames[0].ProcessClockDriftMs -eq 0 -and $timing.Frames[0].MemoryLeadBeforeMs -eq 125 -and
+    $timing.Frames[0].MemoryAtMs -eq $timing.Frames[0].ProcessAtMs-125 -and
+    $timing.WorkstationSha256 -ceq (Get-FileHash -LiteralPath $full.JsonReport).Hash -and
+    $timing.HistorySha256 -ceq (Get-FileHash -LiteralPath $full.HistoryJson).Hash) 'independent interval clocks and report identities'
+Confirm-StationCapture ([IO.File]::Exists($full.CombinedHtml) -and [IO.File]::Exists($full.Workbook) -and
+    $null -eq $basic.Workbook) 'paired review and optional workbook'
+$shifted=Read-FixtureCapture 'ClockDrift'
+$receipt=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shifted.TimingJson))
+Confirm-StationCapture ($receipt.Frames[1].ProcessPerformanceMs -eq 1000 -and $receipt.Frames[1].ProcessClockDriftMs -eq 1.5 -and
+    $receipt.Frames[1].ProcessElapsedMs -eq 1001.5 -and $receipt.Frames[1].MemoryElapsedMs -eq 1000) 'wall and performance elapsed kept separate'
+$desktop=$station.Readings[3].Values
+Confirm-StationCapture ($desktop[1] -ceq '45' -and $desktop[4] -ceq '20' -and $desktop[12] -ceq '130' -and
+    $desktop[15] -ceq '90' -and $desktop[16] -ceq '30' -and !$desktop[5] -and !$desktop[19]) 'desktop counters only, no estimated UI observations'
+$edge=Read-FixtureCapture 'CounterReset'
+$r=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($edge.JsonReport))).Workstation.Readings[0]
+Confirm-StationCapture ($r.Values[24] -ceq 'na' -and $r.Values[6] -ceq 'na' -and $r.Values[23] -ceq '12') 'a reset removes one rate only'
+$changed=Read-FixtureCapture 'Restart'
+$after=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($changed.JsonReport))).Workstation
+Confirm-StationCapture ($after.Sources[1].Segments -eq 2 -and $after.Readings[4].Values[4] -ceq 'na') 'do not reuse a desktop PID across restarts'
+foreach ($case in 'Stale','Skew') {
+    $refused=$false
+    try { Read-FixtureCapture $case|Out-Null } catch { $refused=$_.Exception.Message -like '*clock*' }
+    Confirm-StationCapture $refused "invalid $case timers"
+}
+$null=[IO.Directory]::CreateDirectory($OutputRoot)
+Copy-Item -LiteralPath $full.CombinedHtml -Destination (Join-Path $OutputRoot 'station-combined.html') -Force
+Copy-Item -LiteralPath $full.JsonReport -Destination (Join-Path $OutputRoot 'station-live.json') -Force
+Copy-Item -LiteralPath $full.HtmlReport -Destination (Join-Path $OutputRoot 'station-live.html') -Force
+Copy-Item -LiteralPath $full.HistoryHtml -Destination (Join-Path $OutputRoot 'station-history.html') -Force
+Remove-Module MSDefender
+Import-Module (Join-Path $repo 'MSDefender/MSDefender.psd1') -Force
+Write-Host "[PASS] $checks workstation capture checks."
