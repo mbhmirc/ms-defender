@@ -1,25 +1,3 @@
-# On PowerShell 7 before -DateKind, ConvertFrom-Json interprets even
-# network names as dates. Recover their literal strings from the original
-# JSON only when such a conversion occurred.
-function Restore-DevicePolicyText([string]$Text,[string]$Section,$Policy) {
-    $document=$null
-    try {
-        foreach ($part in 'Sources','Groups','Descriptors','Rules','Entries','Conditions') {
-            $rows=$Policy.$part
-            for ($i=0;$i -lt $rows.Count;$i++) {
-                foreach ($field in $rows[$i].PSObject.Properties) {
-                    if ($field.Value -isnot [datetime]) {continue}
-                    if (-not $document) {
-                        $document=[System.Text.Json.JsonDocument]::Parse($Text)
-                        $node=$document.RootElement.GetProperty($Section).GetProperty('DeviceControlPolicy')
-                    }
-                    $field.Value=$node.GetProperty($part)[$i].GetProperty($field.Name).GetString()
-                }
-            }
-        }
-    } finally { if ($document) { $document.Dispose() } }
-}
-
 # Saved policy graphs must preserve row relationships, order, masks and
 # source bindings before an interactive projection can rely on them.
 function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {

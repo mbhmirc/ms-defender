@@ -20,6 +20,31 @@ function Read-Sheet([string]$Name) {
     if (-not $index) {throw "Missing worksheet $Name"}
     (Read-WorkbookXml "xl/worksheets/sheet$index.xml").worksheet
 }
+# Preserve record text even when the JSON reader recognizes an ISO date.
+$times=@('2026-03-05T12:00:00.1','2026-03-05T12:00:00.300Z','2026-03-05T12:00:00+05:30','2026-03-05T12:00:00.0000000-03:30')
+$textProbe=[ordered]@{
+    ReportMetadata=@{ComputerName='test';GeneratedAt=$times[2];Kind='Diagnostics';Demo=$true}
+    PerformanceImpactTable=@()
+    CABIntelligence=@{ScanSkips=@{Groups=@(@{FirstRecorded=$times[0];LastRecorded=$times[1]})}}
+    Probe=@{Name=$times[3];Input=@($null,$times,100,'not a date');Enabled=$true}
+}
+$probe=Join-Path $dir.FullName 'clock.json'
+[IO.File]::WriteAllText($probe,($textProbe|ConvertTo-Json -Depth 10))
+$reopened=& (Get-Module MSDefender) {param($Path) Read-DefenderReport $Path} $probe
+Confirm-Book ($reopened.ReportMetadata.GeneratedAt -is [string] -and $reopened.ReportMetadata.GeneratedAt -ceq $times[2] -and
+    $reopened.Probe.Name -is [string] -and $reopened.Probe.Name -ceq $times[3]) 'preserve offsets and original strings'
+Confirm-Book ($null -eq $reopened.Probe.Input[0] -and ($reopened.Probe.Input[1] -join ',') -ceq ($times -join ',') -and
+    $reopened.Probe.Input[2] -eq 100 -and $reopened.Probe.Input[3] -ceq 'not a date' -and $reopened.Probe.Enabled -is [bool]) 'preserve nested values'
+$clockBook=Export-MsDefenderWorkbook -ReportPath $probe -OutputPath (Join-Path $dir.FullName 'clocks.xlsx')
+$archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($clockBook.FullName),[IO.Compression.ZipArchiveMode]::Read)
+try {
+    $names=@((Read-WorkbookXml 'xl/workbook.xml').workbook.sheets.sheet.name)
+    $clockRow=(Read-Sheet SkipGroups).sheetData.row[1]
+    $cells=@($clockRow.c|ForEach-Object {$_.InnerText})
+    foreach ($literal in $times[0,1,2]) {
+        Confirm-Book ($cells -ccontains $literal) 'timestamp stays literal in the workbook'
+    }
+} finally { $archive.Dispose() }
 $stamp='2026-03-05T12:00:00.1234567Z'
 $report=[ordered]@{
     ReportMetadata=@{ComputerName='private-host';GeneratedAt=$stamp;Kind='Diagnostics';Demo=$true;RealTimeProtection=$false}

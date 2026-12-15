@@ -45,6 +45,12 @@ function ConvertFrom-DefenderReportJson {
     $options=@{}
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind='String' }
     $report = ConvertFrom-Json -InputObject $text -ErrorAction Stop @options
+    if ($PSVersionTable.PSVersion.Major -ge 7 -and -not $options.ContainsKey('DateKind')) {
+        if (-not ('DefenderEvidence.LiteralReportText' -as [type])) {
+            Add-Type -Path (Join-Path $PSScriptRoot 'LiteralReportText.cs') -ErrorAction Stop
+        }
+        [DefenderEvidence.LiteralReportText]::Restore($report,$Text)
+    }
     Assert-DefenderVersionHeader $report
     $fields = $report.PSObject.Properties
     if (-not $fields['ReportMetadata'] -or -not $report.ReportMetadata -or $fields['HandoffVersion'] -or
@@ -100,9 +106,6 @@ function ConvertFrom-DefenderReportJson {
             . (Join-Path $PSScriptRoot '../analysis/DeviceControl.ps1')
             . (Join-Path $PSScriptRoot '../analysis/DevicePolicyValidation.ps1')
             try {
-                if (-not $options.ContainsKey('DateKind') -and $PSVersionTable.PSVersion.Major -ge 7) {
-                    Restore-DevicePolicyText $text $section $device
-                }
                 Assert-DevicePolicyEvidence $device $report ($section -eq 'CABIntelligence')
             }
             catch { throw "Invalid device policy. $($_.Exception.Message)" }
