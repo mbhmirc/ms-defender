@@ -348,7 +348,32 @@ Open the printed `index.html` path while the command runs. Select an interval or
 - Unless `-NoCounters` is set, the live reader also samples system resources and reports the change in kernel and user time for the whole engine process. The CPU clock has its own measured interval. It includes activity outside the files in the stream. CPU markers represent sampled peaks within the corresponding start-time bins. Empty bins have no inferred CPU value.
 - Redacted HTML and workbook exports replace names with aliases, use relative offsets and drop process, request and activity IDs, file hashes and absolute timestamps. The private originals stay in the output directory. Review the aliases and timings before sharing.
 
-### Explore native rankings
+### Measure developer operations
+
+`Measure-MsDefenderDeveloperBaseline` runs a fixed, opt-in Windows workload. Allow enough time for two protection reads and for 50 short command processes. Use a private local folder outside the repository and cloud sync.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\developer'
+$first = Measure-MsDefenderDeveloperBaseline -OutputPath $out
+$next = Measure-MsDefenderDeveloperBaseline -OutputPath $out
+Export-MsDefenderWorkbook -ReportPath $first.JsonReport,$next.JsonReport -OutputPath (Join-Path $out 'developer.xlsx')
+```
+
+Open the first HTML locally and load the next JSON. **Compare runs** checks the recorded computer, processor inventory, runtime, volume, pacing, counter frequency, initial assembly state and protection readings. It withholds differences for overlapping runs, mismatches or missing evidence. The two status reads can miss intermediate changes. The faster share compares all pairs of current and reference timings and counts a tie as half. Background work, caching and run order affect the result.
+
+Each cycle includes three file timings, five framework bindings and one process measurement. The test runs all file cycles first, then each assembly in turn, then all command cycles. A failure stops the report.
+
+- **Files** use a new temporary directory and a different 10 KiB payload per cycle. The first interval includes create, write and close. The next intervals measure read and close, then deletion. Byte verification happens outside those intervals. Cleanup removes only the benchmark's files and its empty directory.
+- **Assemblies** use framework display names, check each resolved identity and record whether it was already loaded. A first observation can already be cached. The pooled assembly row has five independent first observations, so it leaves first and repeat metrics empty.
+- **Command startup** uses the Windows system command processor once per cycle with a fixed echo and AutoRun disabled for that invocation. The measurement ends at exit. The test checks the exit code and output and bounds the wait and cleanup.
+
+Use `-Iterations 3` through `100` and from zero to ten initial `-Warmup` cycles. The default has no warm-up. Warm-up observations stay in **Samples** and are excluded from **Timings**. The default pauses 10 ms after each file cycle and assembly query, and 50 ms after each process. Use `-NoPacing` for a separate, unpaced experiment.
+
+Select an operation to chart its cycles. CSVs use whole nanoseconds rounded from performance-counter ticks. The reported frequency determines actual resolution. Quantiles and median absolute deviation use the nearest rank on raw counters. Means use the raw tick sum. The two wall-clock readings must enclose the monotonic duration within a 32 ms tolerance. A reversal or shorter interval is flagged separately. All timings measure the full call. They cannot establish antivirus overhead.
+
+The private report contains the computer name, CPU details and protection observations. It keeps the drive letter without the workload directory. No exclusion, service or policy change is required.
+
+## Explore native rankings
 
 Use `Import-MsDefenderScanBreakdown` to investigate one saved trace. It reads a local file and writes private JSON and standalone HTML outside the repository and OneDrive. It starts no trace or scan. The default ETL reader uses [Get-MpPerformanceReport](https://learn.microsoft.com/en-us/powershell/module/defenderperformance/get-mpperformancereport) on Windows.
 

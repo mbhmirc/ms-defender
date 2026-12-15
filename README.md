@@ -85,6 +85,12 @@ Export-MsDefenderScanBatch -Path $traces -OutputPath $out -IncludeRoundedCsv
 Import-MsDefenderScanBreakdown -Path $traces[0] -OutputPath $out -TopN 25 -Nested 10 -ScansPerGroup 10
 ```
 
+[Measure a Windows developer baseline](docs/field-guide.md#measure-developer-operations) with verified file, assembly and command operations. Keep its device and protection observations private.
+
+```powershell
+$run = Measure-MsDefenderDeveloperBaseline -OutputPath $out -Iterations 50
+```
+
 For longer-running counter history, use the local journal.
 
 ```powershell
