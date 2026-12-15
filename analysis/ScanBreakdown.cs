@@ -68,6 +68,7 @@ namespace DefenderEvidence
                     switch (name)
                     {
                         case "Provider":result.Provider=ReadProvider();break;
+                        case "TrialLink":result.TrialLink=ReadSavedTrials();break;
                         case "Scope":
                             result.Scope=ReviewFields<BreakdownScope>.Restore(ReadValue(2) as JsonFields,true);
                             break;
@@ -82,7 +83,7 @@ namespace DefenderEvidence
                         default: throw Invalid();
                     }
                 } while (More('}'));
-                if (seen.Count!=(seen.Contains("Provider")?7:6)) throw Invalid();
+                if (seen.Count!=6+(seen.Contains("Provider")?1:0)+(seen.Contains("TrialLink")?1:0)) throw Invalid();
             } while (More('}'));
             Space();
             if (Peek()!=-1 || result.Scope==null || !ReviewMeta(Header.Map("ReportMetadata"),"ScanBreakdown")) throw Invalid();
@@ -274,7 +275,7 @@ namespace DefenderEvidence
             Check(scope.Format=="Platform" && warnings!=null && warnings.Length==4);
             return Analyze(scope,documents,warnings,version,hash);
         }
-        static ScanBreakdown Analyze(BreakdownScope scope,string[] documents,int[] warnings,string version,string hash)
+        static ScanBreakdown Analyze(BreakdownScope scope,string[] documents,int[] warnings,string version,string hash,TrialEvidence trials=null)
         {
             bool platform=warnings!=null,etl=scope.Format=="ETL" || platform;
             Check(documents.Length==(etl?4:1));
@@ -314,7 +315,9 @@ namespace DefenderEvidence
             view.Scans=tree.scans.ToArray();
             view.Notes=tree.notes.ToArray();
             if (platform) view.Provider=tree.provider.Finish(version,hash);
+            view.TrialLink=trials;
             view.Validate();
+            view.ValidateTrials(false);
             return view;
         }
 
@@ -323,6 +326,7 @@ namespace DefenderEvidence
             Check(json!=null && json.Length<=67108864);
             var result=new FeedDocument(new StringReader(json)).SavedBreakdown();
             result.Validate();
+            result.ValidateTrials(true);
             return result;
         }
     }

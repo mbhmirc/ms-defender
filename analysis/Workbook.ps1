@@ -92,6 +92,12 @@ function Write-DefenderWorkbookData {
         DeveloperAssemblies=@('Name','Identity')
         DeveloperSummary=@('Operation','Count','FirstNs','RepeatP50Ns','MinNs','MeanNs','P50Ns','P95Ns','P99Ns','MaxNs','MadNs')
         DeveloperSamples=@('Ordinal','Operation','Cycle','Warmup','OffsetQpc','ElapsedQpc','ElapsedNs','AlreadyLoaded','ExitCode')
+        TrialSource=@('SchemaVersion','ComputerName','Frequency','FileName','Bytes','Sha256','Listed','KnownFamilies','ReportedCount','CountCheck')
+        TrialSeries=@('Id','Label','Target','Folder','Sha256')
+        TrialRuns=@('Ordinal','SeriesId','Cycle','Warmup','StartFileTime','EndFileTime','ElapsedQpc','ExitCode')
+        TrialWindows=@('Ordinal','Coverage','WallTicks','CounterTicks','CoveredTicks','AllRequests','Related','Measured','Skipped','Unknown','TargetHits','CallerHits','FolderHits','MeasuredSumTicks','MeasuredBusyTicks','TargetBusyTicks','CallerBusyTicks','FolderBusyTicks','SkippedBusyTicks','UnknownBusyTicks')
+        TrialLinks=@('Ordinal','ScanId','Target','Caller','Folder','OverlapTicks')
+        TrialSummary=@('SeriesId','Count','Warmups','Covered','FirstTicks','RepeatMedianTicks','MedianTicks','P95Ticks','MeasuredWindows','MeasuredBusyTicks','SkippedWindows','RequestLinks')
         BreakdownScope=@('Format','FileName','Sha256','Sections','Bytes','TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs')
         BreakdownQueries=@('Name','DuplicateStartWarnings')
         BreakdownOverview=@('StartFileTime','EndFileTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount','RealTimeTicks','OnDemandTicks','FileTicks','ProcessTicks','MaxScanTicks','MedianScanTicks')
@@ -289,6 +295,12 @@ function Write-DefenderWorkbookData {
         DeveloperAssemblies='DeveloperBaseline.Assemblies'
         DeveloperSummary='DeveloperBaseline.Summary'
         DeveloperSamples='DeveloperBaseline.Samples'
+        TrialSource='ScanBreakdown.TrialLink.Source'
+        TrialSeries='ScanBreakdown.TrialLink.Series'
+        TrialRuns='ScanBreakdown.TrialLink.Trials'
+        TrialWindows='ScanBreakdown.TrialLink.Windows'
+        TrialLinks='ScanBreakdown.TrialLink.Links'
+        TrialSummary='ScanBreakdown.TrialLink.Summary'
         BreakdownScope='ScanBreakdown.Scope'
         BreakdownQueries='ScanBreakdown.Queries'
         BreakdownOverview='ScanBreakdown.Overview'

@@ -44,18 +44,19 @@ namespace DefenderEvidence
         {
             var s=Scope;
             bool etl=s.Format=="ETL" || s.Format=="Platform";
-            Check(etl || s.Format=="Raw");
+            bool timed=s.Format=="TrialETL",file=etl||timed;
+            Check(file || s.Format=="Raw" || s.Format=="TrialRaw");
             Check(!String.IsNullOrEmpty(s.FileName) && s.FileName.Length<=512 &&
-                s.FileName.EndsWith(etl?".etl":".json",StringComparison.OrdinalIgnoreCase));
+                s.FileName.EndsWith(file?".etl":".json",StringComparison.OrdinalIgnoreCase));
             foreach(char ch in s.FileName) Check(!Char.IsControl(ch) && ch!='/' && ch!='\\' && ch!=':');
             Check(s.Sha256!=null && s.Sha256.Length==64);
             foreach(char ch in s.Sha256) Check((ch>='0' && ch<='9') || (ch>='A' && ch<='F'));
-            Check(s.Bytes>=1 && s.Bytes<=(etl?2147483648L:33554432L));
+            Check(s.Bytes>=1 && s.Bytes<=(file?2147483648L:33554432L));
             Check(Queries.Length==(etl?4:1));
             for(int i=0;i<Queries.Length;i++)
             {
                 Check(Queries[i].Name==(etl?Kinds[i]:"Raw"));
-                Check(!etl || Queries[i].DuplicateStartWarnings.HasValue);
+                Check(!file || Queries[i].DuplicateStartWarnings.HasValue);
             }
             int supplied=Coverage(s.Sections);
             Check(supplied!=0 || Overview!=null);
@@ -64,6 +65,11 @@ namespace DefenderEvidence
                 Check(supplied==Full && Overview!=null);
                 Bounded(s.TopN,1,100); Bounded(s.Nested,1,25); Bounded(s.ScansPerGroup,1,25);
                 Bounded(s.PathDepth,1,8); Bounded(s.MinDurationMs,0,900000);
+            }
+            else if (timed)
+            {
+                Bounded(s.TopN,1,50000);
+                Check(s.Nested==null && s.ScansPerGroup==null && s.PathDepth==null && s.MinDurationMs==0);
             }
             else Check(s.TopN==null && s.Nested==null && s.ScansPerGroup==null && s.PathDepth==null && s.MinDurationMs==null);
         }
