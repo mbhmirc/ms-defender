@@ -122,8 +122,13 @@
     fill.style.width= Math.min(100,Math.max(0,ratio*100))+'%';
     return el('span','track',fill);
   }
+  // Older reports from fi-FI or da-DK hosts wrote '.' as the time separator.
+  function hostClock(raw) {
+    const s=text(raw).replace(/^(\d{4}-\d\d-\d\d) (\d\d)[.:](\d\d)[.:](\d\d)/,'$1T$2:$3:$4');
+    return Date.parse(s.replace(' ','T')+'Z');
+  }
   function dateLabel(raw) {
-    const m=/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?/.exec(text(raw));
+    const m=/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d)[:.](\d\d)(?:[:.](\d\d))?/.exec(text(raw));
     if (!m) return text(raw);
     const date=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
     return date.toLocaleDateString('en-GB',{day:'numeric', month:'short',year:'numeric',timeZone:'UTC'})+` · ${m[4]}:${m[5]}:${m[6]||'00'}`;
@@ -578,7 +583,7 @@
   function activity(report,opts) {
     const scans=arr(report.TopScanContexts);
     // Calendar arithmetic without converting the endpoint's wall time to browser time.
-    const dated=scans.filter(measuredContext).map(r=>[r,Date.parse(text(r.StartTimeLocal).replace(' ','T')+'Z')]).filter(([,t])=>Number.isFinite(t));
+    const dated=scans.filter(measuredContext).map(r=>[r,hostClock(r.StartTimeLocal)]).filter(([,t])=>Number.isFinite(t));
     if(dated.length>1) {
       const volumes=new Map();
       const by=r=>text(r.ProcessPath||r.ProcessImage||'Unattributed');
