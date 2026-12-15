@@ -1,8 +1,13 @@
   // Match each projected hit to its original rank. The private path list
   // stays in the source audit. Rejoining it is needed to verify membership.
+  function nativeTraceLink(report) {
+    return Object.hasOwn(report,'TraceLink')&&
+      (report.TraceLink?.Method!=='Ranked scan match'||report.ReportMetadata?.RecordingSha256!=null)&&
+      !Object.hasOwn(report.TraceLink??{},'ReplaySource');
+  }
   function validateWorkloadReplay(report) {
     const workload=Object.hasOwn(report,'LoadReplay');
-    if(!workload&&(report.TraceLink?.Method!=='Recording SHA-256'||Object.hasOwn(report.TraceLink,'ReplaySource')))return;
+    if(!workload&&!nativeTraceLink(report))return;
     const insist=ok=>{if(!ok)throw Error('Invalid workload replay.');};
     const int=(n,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
     const hash=s=>typeof s==='string'&&/^[A-Fa-f0-9]{64}$/.test(s);

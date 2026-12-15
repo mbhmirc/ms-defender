@@ -1149,13 +1149,20 @@ def insights(page, root):
     expect(page.locator("#message")).to_contain_text("Invalid workload replay")
     expect(page.locator("#run option")).to_have_count(0)
     regular=(root / "linked.json").read_text(encoding="utf-8-sig")
-    for edit in ("state", "duration", "coverage", "samples"):
+    for edit in ("state", "duration", "coverage", "samples", "method", "legacy", "unknown", "duplicate"):
         changed=json.loads(regular)
         if edit=="state":changed["ScanProfile"].update(Measured=0,Skipped=4)
         if edit=="duration":changed["ScanProfile"]["P95Ms"]=1
         if edit=="coverage":changed["ScanProfile"]["ReportedTotal"]=21
         if edit=="samples":changed["TraceLink"]["SamplesOutside"]=5
-        page.locator("#files").set_input_files({"name":"linked.json","mimeType":"application/json","buffer":json.dumps(changed).encode()})
+        if edit=="method":changed["TraceLink"]["Method"]="recording sha-256"
+        if edit=="legacy":changed["TraceLink"]["Method"]="Ranked scan match"
+        if edit=="unknown":changed["TraceLink"]["Method"]="Some method"
+        payload=json.dumps(changed)
+        if edit=="duplicate":
+            payload=payload.replace('"P95Ms":','"P95Ms": 1, "P95Ms":',1)
+            assert payload!=json.dumps(changed)
+        page.locator("#files").set_input_files({"name":"linked.json","mimeType":"application/json","buffer":payload.encode()})
         expect(page.locator("#message")).to_contain_text("Invalid native profile")
         expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files(root / "verified-workload.json")

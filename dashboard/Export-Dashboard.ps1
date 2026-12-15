@@ -37,9 +37,7 @@ function Test-PlatformReplayFields($Report) {
     $false
 }
 
-function ConvertFrom-DefenderReportJson {
-    param([string]$Text,[string]$Path)
-    if (-not $text -or $text.TrimStart()[0] -ne '{') { throw "Expected a report object in $Path" }
+function ConvertFrom-DefenderLiteralJson([string]$Text) {
     # Preserve timestamp spelling and precision on PowerShell editions that
     # otherwise turn incoming ISO strings into local DateTime values.
     $options=@{}
@@ -51,6 +49,13 @@ function ConvertFrom-DefenderReportJson {
         }
         [DefenderEvidence.LiteralReportText]::Restore($report,$Text)
     }
+    return ,$report
+}
+
+function ConvertFrom-DefenderReportJson {
+    param([string]$Text,[string]$Path)
+    if (-not $text -or $text.TrimStart()[0] -ne '{') { throw "Expected a report object in $Path" }
+    $report=ConvertFrom-DefenderLiteralJson $Text
     Assert-DefenderVersionHeader $report
     $fields = $report.PSObject.Properties
     if (-not $fields['ReportMetadata'] -or -not $report.ReportMetadata -or $fields['HandoffVersion'] -or
@@ -82,7 +87,9 @@ function ConvertFrom-DefenderReportJson {
         } catch { throw 'Invalid workload replay. Check the file, process, rank, time window and scan counts.' }
     }
     $platformFields=Test-PlatformReplayFields $report
-    if (!$platformFields -and !$fields['LoadReplay'] -and $fields['TraceLink'] -and (Get-Prop $report.TraceLink Method) -eq 'Recording SHA-256') {
+    if (!$platformFields -and !$fields['LoadReplay'] -and $fields['TraceLink'] -and
+        ((Get-Prop $report.TraceLink Method) -cne 'Ranked scan match' -or
+            $null -ne (Get-Prop $report.ReportMetadata RecordingSha256))) {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
         try {

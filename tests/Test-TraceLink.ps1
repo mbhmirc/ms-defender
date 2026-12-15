@@ -77,6 +77,20 @@ catch { $denied=$_.Exception.Message -like '*Trace verification*' }
 Confirm-Link $denied 'require the original inventory when checking generated scans'
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'linked.html') -Force
 Copy-Item -LiteralPath $result.JsonReport -Destination (Join-Path $OutputRoot 'linked.json') -Force
+$native=[IO.File]::ReadAllText($result.JsonReport)
+$changedLink=Join-Path $dir 'changed.json'
+foreach ($altered in @(
+    $native.Replace('"Recording SHA-256"','"Some method"')
+    $native.Replace('"Recording SHA-256"','"recording sha-256"')
+    $native.Replace('"Recording SHA-256"','"Ranked scan match"')
+    $native.Replace('"P95Ms":','"P95Ms":1,"P95Ms":')
+)) {
+    [IO.File]::WriteAllText($changedLink,$altered)
+    $caught=$false
+    try { Export-MsDefenderDashboard -ReportPath $changedLink -OutputPath (Join-Path $dir 'changed.html') | Out-Null }
+    catch { $caught=$_.Exception.Message -like '*native profile*' }
+    Confirm-Link ($native -cne $altered -and $caught) 'reject relabeled digest links or duplicate profile fields'
+}
 $shared=Join-Path $dir 'shared.html'
 Confirm-Link ([IO.File]::ReadAllText($result.JsonReport) -match 'fixture-private-test\.exe') 'linked evidence contains the private process marker'
 Export-MsDefenderDashboard -ReportPath $result.JsonReport -OutputPath $shared -Redact | Out-Null

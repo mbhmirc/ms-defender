@@ -144,9 +144,11 @@ Use a private working folder on Windows. The standalone command loads the record
 
 ```powershell
 $store = Join-Path $env:LOCALAPPDATA 'Defender2\evidence'
+$out = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\reports')).FullName
 $etl = Join-Path $store 'build.etl'
 $audit = Join-Path $store 'audit.json'
 $deep = .\defender-replay.ps1 -Path $etl -OutputPath $out -TopN 100 -Nested 10 -ScanLimit 50000 -PlatformReader
+Import-Module .\MSDefender\MSDefender.psd1 -Force
 $linked = Join-MsDefenderTrace -AuditPath $audit -ReplayPath $deep.JsonReport -OutputPath $out
 $verify = @{
     ReportPath = $linked.JsonReport

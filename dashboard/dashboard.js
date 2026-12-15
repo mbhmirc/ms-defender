@@ -1023,7 +1023,8 @@
         const source=(await f.text()).replace(/^\uFEFF/,''),report=validate(JSON.parse(source));
         if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
            !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
-        if((platformReplay(report)||Object.hasOwn(report,'LoadReplay'))&&!uniquePreferenceKeys(source,true)){
+        if((platformReplay(report)||Object.hasOwn(report,'LoadReplay')||nativeTraceLink(report))&&!uniquePreferenceKeys(source,true)){
+          if(nativeTraceLink(report)&&!report.LoadReplay)throw Error('Invalid native profile keys.');
           throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
         }
         if(report.StationTiming&&!uniquePreferenceKeys(source,true,false,stationToken))throw Error('Invalid workstation history keys.');
