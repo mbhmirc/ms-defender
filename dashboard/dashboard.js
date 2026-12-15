@@ -637,6 +637,14 @@
     }
     return source;
   }
+  function reviewCandidatesBlank(report) {
+    const held=arr(report.WithheldEvidence).length,status=report.ResourcePressure?report.ResourcePressure.Status:null;
+    const items=held===1?'1 item was':fmt(held)+' items were';
+    if(status==='Unknown') return 'Review candidates were not evaluated because the Defender CPU gate could not be evaluated.'+
+      (held?' '+items+' withheld; see Insufficient performance evidence.':'')+' This is not a finding that no change is warranted.';
+    if(held) return 'No candidate met the review thresholds. '+items+' held back; see Insufficient performance evidence.';
+    return 'No exclusion change recommended from this sample.';
+  }
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
@@ -657,7 +665,7 @@
     }
     const candidateGrid=(name,data,held)=>grid(name,data,[
       openCol('Candidate','Value',c=>showCandidate(c,held),'path'),col('Type','Type'),impactCol(),col(held?'Withheld because':'Reason',c=>held?c.SuppressedBecause||c.Reason:c.Reason)
-    ],{blank:held?'No validation candidates recorded.':'No exclusion change recommended from this sample.'});
+    ],{blank:held?'No validation candidates recorded.':reviewCandidatesBlank(report)});
     main.append(candidateGrid('Review candidates',validation?[]:pending,false),
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
       grid('Discovered exclusions',found,[col('Category','category'),col('Value','value'),col('Reported source','source')],{filters:[['Categories',r=>r.category]],sub:'An unconfirmed source can indicate a historical mention or incomplete list.',blank:'No entries visible to this report.'}));

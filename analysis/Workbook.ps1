@@ -283,7 +283,8 @@ function Write-DefenderWorkbookData {
             'Metric','BeforeCount','AfterCount','BeforeMs','AfterMs','BeforeMean','AfterMean','Delta','ChangePct','BeforeMedian','AfterMedian',
             'BeforeP95','AfterP95','BeforePeak','AfterPeak','MinCpuImprovementPoints','MinCpuImprovementPct','MaxRamIncreasePoints','Reasons',
             'BaselineCapture','CurrentCapture','TimingReasons')
-        ResourcePressure=@('Status','CoveragePct','CoverageMet','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
+        ResourcePressure=@('Status','CoveragePct','CoverageMet','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs',
+            'Cores','MeanThresholdCores','PeakThresholdCores','DefenderCpuMeanCores','DefenderCpuPeakCores')
     }
     if ($Profile) {
         $sheets.FleetCapacity=@('Latest','Assigned','State','Attention','ShareWarningPct','Cores','DurationMs','Readings','Pairs','CoveragePct',

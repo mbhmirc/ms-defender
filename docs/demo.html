@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4krN0qjDv/n1AyoC2/uK54PQiVzM2owVvb6N5iwKr3Y='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SSx9IiydnnwjgZyn3QcXkU31o0MEAKwYwpdQv/6glDc='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Defender · Performance advisor</title>
 <style>:root {
@@ -8274,6 +8274,20 @@ details p,details li {margin:9px 0}
     ],{sort:2,sub:'Means use only readings where a group and its counter were present. Process groups are based on names.'}));
   }
 
+  function cpuGateNote(pressure) {
+    const ge='\u2265',dot=' \u00b7 ',cores=v=>fmt(v,3)+(v===1?' core':' cores');
+    const coverage=pressure.CoverageMet===false&&pressure.CoveragePct===70?'just under 70%':percent(pressure.CoveragePct);
+    const mean=number(pressure.MeanThreshold)??15,peak=number(pressure.PeakThreshold)??30;
+    const count=number(pressure.Cores),meanCores=number(pressure.MeanThresholdCores),peakCores=number(pressure.PeakThresholdCores);
+    let note='CPU evidence'+dot+text(pressure.Status)+dot+coverage+' sample coverage. Review requires 3 readings, 70% coverage and ';
+    if(count==null||count<1||meanCores==null||peakCores==null) return note+'mean '+ge+mean+'% or peak '+ge+peak+'%.';
+    note+='a Defender mean of '+ge+mean+'% or '+ge+cores(meanCores)+', or a peak of '+ge+peak+'% or '+ge+cores(peakCores)+
+      ' on '+fmt(count)+' logical processors. The core rule keeps a few busy cores on a large host from being hidden by the machine-wide percentage.';
+    const used=[['mean',number(pressure.DefenderCpuMeanCores)],['peak',number(pressure.DefenderCpuPeakCores)]].filter(x=>x[1]!=null);
+    if(used.length) note+=' Measured '+used.map(x=>x[0]+' '+cores(x[1])).join(', ')+'.';
+    return note;
+  }
+
   function resources(r,opts={}) {
     if((r.StationTiming||r.ReportMetadata.Kind==='WorkstationHistory')&&!validStationTiming(r)){
       main.append(notice('Invalid workstation history. Check sample order and counter intervals.','bad'));
@@ -8321,8 +8335,7 @@ details p,details li {margin:9px 0}
       body(hint('Host CPU uses time outside the idle process. Processes are matched by name, ID and start time. A gap means that a pair was missing or unusable. Private memory excludes shared pages. CPU outside the observed processes stays unassigned.'))));
     if(mac)main.append(panel(head('macOS counter sources','Host CPU and physical memory come from the final top frame.'),
       body(hint('Defender CPU uses accumulated process time over the measured interval. Working set is the sum of resident sizes, which can include shared pages. Process gaps include other applications. A blank reading means the counter could not be verified.'))));
-    if(pressure) main.append(notice('CPU evidence · '+text(pressure.Status)+' · '+
-      (pressure.CoverageMet===false&&pressure.CoveragePct===70?'just under 70%':percent(pressure.CoveragePct))+' sample coverage. Review requires 3 readings, 70% coverage and mean ≥15% or peak ≥30%.','info'));
+    if(pressure) main.append(notice(cpuGateNote(pressure),'info'));
     resourceEvidence(r,stamp,all.length);
     const scans=arr(r.TopScanContexts).filter(p=>measuredContext(p)&&number(p.StartUnixMs)!=null);
     const holder=el('div','chart-zone'),legend=el('div','run-times'),cursor=el('input','scrub'),value=el('div','readings');
@@ -13196,6 +13209,14 @@ details p,details li {margin:9px 0}
     }
     return source;
   }
+  function reviewCandidatesBlank(report) {
+    const held=arr(report.WithheldEvidence).length,status=report.ResourcePressure?report.ResourcePressure.Status:null;
+    const items=held===1?'1 item was':fmt(held)+' items were';
+    if(status==='Unknown') return 'Review candidates were not evaluated because the Defender CPU gate could not be evaluated.'+
+      (held?' '+items+' withheld; see Insufficient performance evidence.':'')+' This is not a finding that no change is warranted.';
+    if(held) return 'No candidate met the review thresholds. '+items+' held back; see Insufficient performance evidence.';
+    return 'No exclusion change recommended from this sample.';
+  }
   function exclusions(report) {
     const d=report.ExclusionDiscovery||{}, guidance=report.ExclusionGuidance||{};
     const pending=arr(report.ExclusionSuggestions);
@@ -13216,7 +13237,7 @@ details p,details li {margin:9px 0}
     }
     const candidateGrid=(name,data,held)=>grid(name,data,[
       openCol('Candidate','Value',c=>showCandidate(c,held),'path'),col('Type','Type'),impactCol(),col(held?'Withheld because':'Reason',c=>held?c.SuppressedBecause||c.Reason:c.Reason)
-    ],{blank:held?'No validation candidates recorded.':'No exclusion change recommended from this sample.'});
+    ],{blank:held?'No validation candidates recorded.':reviewCandidatesBlank(report)});
     main.append(candidateGrid('Review candidates',validation?[]:pending,false),
       candidateGrid('Validation only',validation?[...suppressed,...pending]:suppressed,true),
       grid('Discovered exclusions',found,[col('Category','category'),col('Value','value'),col('Reported source','source')],{filters:[['Categories',r=>r.category]],sub:'An unconfirmed source can indicate a historical mention or incomplete list.',blank:'No entries visible to this report.'}));

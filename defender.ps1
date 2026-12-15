@@ -38,7 +38,9 @@
 .PARAMETER IncludeProcesses
     Save all sampled process names and grouped counters. The default retains only the leading active instances.
 .PARAMETER NoResourceSampling
-    Disable concurrent performance counter collection.
+    Disable concurrent performance counter collection. Without Defender CPU readings
+    the CPU gate cannot be evaluated, so every exclusion candidate is withheld and
+    listed in Step 7 with the reason.
 .PARAMETER IncludeDiagnostics
     Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
@@ -1122,6 +1124,7 @@ Write-Info "Preparing Defender performance recording..."
 Write-Host ""
 
 $sampler=$null
+$samplerFailed=$false
 $resourceSamples=@()
 $traceStartMs=0
 $workloadJob=$null
@@ -1133,7 +1136,10 @@ $recordingError = $null
 try {
     if (-not $NoResourceSampling) {
         try { $sampler = Start-DefenderSampler -IntervalSeconds $SampleIntervalSeconds -Detail -IncludeProcesses:$IncludeProcesses }
-        catch { Write-Warn 'Resource counters unavailable. Continuing with scan evidence only.' }
+        catch {
+            $samplerFailed=$true
+            Write-Warn 'Resource counters unavailable. Exclusion candidates will be withheld because the CPU gate needs Defender CPU readings.'
+        }
     }
     if ($ValidateLoad) {
         $workloadScript = Join-Path (Split-Path $MyInvocation.MyCommand.Path -Parent) 'defender-workload.ps1'
@@ -1254,7 +1260,8 @@ $aiPromptFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-pro
 
 $resourceReview = Get-DefenderResourceReview -Samples $resourceSamples -IntervalSeconds $SampleIntervalSeconds -IncludeGroups
 $resourceSummary = $resourceReview.Summary
-$pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds
+$logicalProcessors = Get-DefenderLogicalProcessorCount
+$pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds -Cores $logicalProcessors
 Write-Info "Defender CPU evidence: $($pressure.Status). Samples: $($resourceSummary.DefenderCpuSamples)."
 $endpoint = Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$IncludeDiagnostics
 $jsonData = [ordered]@{
@@ -1266,7 +1273,7 @@ $jsonData = [ordered]@{
     ReportMetadata     = [ordered]@{
         SchemaVersion      = 3
         RecordingStartUnixMs = $traceStartMs
-        LogicalProcessors  = [Environment]::ProcessorCount
+        LogicalProcessors  = $logicalProcessors
         SampleIntervalSeconds = $SampleIntervalSeconds
         ProcessBreakdown   = [bool]$IncludeProcesses
         Kind               = 'Audit'
@@ -1411,11 +1418,21 @@ if ($contextualExclusionsSupported) {
     Write-Info "Contextual exclusions are supported. Review narrowly scoped candidates first."
 }
 
+# Report the CPU gate and any held candidates before the verdict.
+$script:gateBlocking = Test-DefenderGateBlocking -Screen $screen -Pressure $pressure
+foreach ($note in @(Get-DefenderGateMessages -Screen $screen -Pressure $pressure -Summary $resourceSummary `
+        -SamplingDisabled:$NoResourceSampling -SamplerFailed:$samplerFailed)) {
+    if ($note.Level -eq 'Warn') { Write-Warn $note.Text } else { Write-Info $note.Text }
+}
+
 # Display suggestions
 if ($script:suggestions.Count -eq 0) {
     if ($script:suppressedSuggestions.Count -gt 0) {
         Write-Info "No live exclusion recommendations were promoted from this run."
         Write-Info "Validation-only exclusion candidates were captured for review below."
+    }
+    elseif ($script:gateBlocking) {
+        Write-Warn "No exclusion candidate was promoted from this sample. See the CPU gate notes above."
     }
     else {
         Write-OK "No exclusion change recommended from this sample."
@@ -1799,6 +1816,9 @@ elseif ($script:suggestions.Count -gt 0) {
 }
 elseif ($script:suppressedSuggestions.Count -gt 0) {
     Write-Info "No live exclusions were promoted, but validation-only candidates were captured for review."
+}
+elseif ($script:gateBlocking) {
+    Write-Warn "No exclusion change was promoted. Candidates were held or the CPU gate could not be evaluated -- see Step 7."
 }
 else {
     Write-OK  "No exclusion change recommended. Verify that the workload was captured."
