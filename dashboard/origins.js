@@ -1,6 +1,6 @@
   function settingNumber(key,token,parents) {
     if(parents[1]!=='cabintelligence')return true;
-    if(parents[2]==='settingorigins'||parents[2]==='exclusiontrail')return /^\d+$/.test(token);
+    if(['settingorigins','exclusiontrail','changesources','changehistory','policysummary'].includes(parents[2]))return /^\d+$/.test(token);
     if(parents[2]!=='settings'||key!=='value')return true;
     const value=Number(token);
     if(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)return false;

@@ -43,7 +43,7 @@
         !count(h.PolicyUnmatched)||!count(h.PolicyUnreadable)||h.PolicyUnmatched+h.PolicyUnreadable>h.PolicyItems)return false;
     if(h.Limited)return !h.Observations&&!h.PolicyItems&&!h.Lists.length;
     if(!h.Observations&&!h.PolicyItems||!cab.Manifest&&!report.SupportBundle||
-        !Array.isArray(history)||history.length>1000)return false;
+        !Array.isArray(history)||history.length>20000)return false;
     const files=new Map(),scopes=new Map(),complete=new Set(),partial=new Set();
     const seen=new Map(),changed=new Set(),covered=new Map(),policies=new Map(),bytes=new Map();
     for(const [i,s] of arr(cab.Settings).entries()) {
@@ -112,13 +112,13 @@
         } else if(r.Kind==='MPLog mention'){
           if(r.Store!==null||r.ChangeIndex!==null||r.Type==='IpAddresses'||!/^(?:[^\\/]+\/)*MPLog(?:-.+)?\.log$/i.test(file))return false;
         } else if(['5007 old','5007 new'].includes(r.Kind)){
-          if(!store||!/^(?:[^\\/]+\/)*MPOperationalEvents\.txt$/i.test(file))return false;
+          if(!store||!/^(?:[^\\/]+\/)*MPOperationalEvents\.txt(?:\.bak)?$/i.test(file))return false;
           if(r.ChangeIndex!==null) {
             const c=history[r.ChangeIndex-1];
             if(!pos(r.ChangeIndex)||!c||changed.has(r.ChangeIndex)||c.Source!==r.Store||c.File!==file||
                 lower(c.Setting)!=='exclusions\\'+lower(r.Type)||lower(c.Field)!==r.Kind.slice(5))return false;
             changed.add(r.ChangeIndex);
-          } else if(history.length!==1000)return false;
+          } else return false;
         } else return false;
       }
       const position=r.Line??r.ItemIndex;

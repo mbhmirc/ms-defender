@@ -226,7 +226,9 @@ function Write-DefenderWorkbookData {
         ExclusionCoverage=@('Format','Limited','EntryCount','Observations','PolicyItems','PolicyUnmatched','PolicyUnreadable')
         ExclusionLists=@('SettingIndex','PolicyIndex','Items','Matched','Unmatched','Unreadable')
         ExclusionOrigins=@('Type','Value','Effective','Assessment','ListConfiguredBy','EntryConfiguredBy','RegistryStores','HistoricalEvidence','Locations')
-        ChangeHistory=@('Timestamp','Setting','Field','Source','File')
+        ChangeHistory=@('Timestamp','Setting','Field','Source','File','Copy','SourceId','Line','EventLine','EventIndex')
+        ChangeSources=@('Id','File','Copy','Sha256','Verified','Status','DuplicateOf','Limit','Lines','Attempts','LongLines','Malformed','Ignored')
+        ChangeEvents=@('SourceId','Line','Timestamp','Clock','Form','Fields')
         AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
         AnalyzerOptions=@('Option','Scenario','Coverage','Evidence','RelatedCount','Members','SourceFile')
         AnalyzerFindings=@('Severity','Category','Id','Check','CheckResult','Guidance','SourceFile','SourceHash')
@@ -438,6 +440,8 @@ function Write-DefenderWorkbookData {
         ExclusionCoverage='CABIntelligence.ExclusionTrail'
         ExclusionLists='CABIntelligence.ExclusionTrail.Lists'
         ChangeHistory='CABIntelligence.ChangeHistory'
+        ChangeSources='CABIntelligence.ChangeSources.Sources'
+        ChangeEvents='CABIntelligence.ChangeSources.Events'
         AnalyzerFiles='SupportBundle.Files'
         AnalyzerOptions='SupportBundle.Options'
         AnalyzerFindings='SupportBundle.Findings'

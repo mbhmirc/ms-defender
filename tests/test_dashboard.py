@@ -3245,6 +3245,85 @@ def insights(page, root):
             records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    page.goto((root / "change-history.html").as_uri())
+    page.get_by_role("button",name="Diagnostics",exact=True).click()
+    summary=page.get_by_role("table",name="Configuration change sources",exact=True)
+    expect(summary.locator("tbody tr")).to_have_count(3)
+    expect(summary).to_contain_text("Duplicate")
+    changes=page.get_by_role("table",name="Configuration changes",exact=True)
+    page.get_by_label("Change copy",exact=True).select_option("Backup")
+    expect(changes.locator("tbody tr")).to_have_count(8)
+    expect(changes).not_to_contain_text("private-")
+    expect(changes).to_contain_text("Withheld")
+    page.get_by_label("Recorded store",exact=True).select_option("Policy registry")
+    expect(changes.locator("tbody tr")).to_have_count(1)
+    changes.get_by_role("button",name=r"Exclusions\Paths",exact=True).click()
+    d=page.locator("#detail")
+    expect(d).to_contain_text("Policy registry")
+    expect(d).to_contain_text("MPOperationalEvents.txt.bak")
+    expect(d).to_contain_text("Offset")
+    page.keyboard.press("Escape")
+    page.get_by_label("Recorded store",exact=True).select_option("")
+    page.get_by_label("Change copy",exact=True).select_option("Current")
+    changes.get_by_role("button",name="DisableRealtimeMonitoring",exact=True).first.click()
+    expect(d).to_contain_text("Changed number")
+    expect(d).to_contain_text("Old field")
+    expect(d).to_contain_text("New field")
+    page.keyboard.press("Escape")
+    initial=(root / "change-history.json").read_text(encoding="utf-8-sig")
+    for group,key,bad in [
+        ("Sources","Id",0),("Sources","Sha256","f"*64),("Sources","Lines",12),
+        ("Sources","Attempts",506),("Sources","Copy","Backup"),("Sources","Ignored",0),
+        ("Events","Fields",3),("Events","Line",2),("Events","Clock","UTC"),
+        ("Events","Form","Legacy"),("Events","SourceId",2),("Events","extra",1),
+        ("Fields","Line",0),("Fields","Setting","OtherSetting"),("Fields","Field","New"),("Fields","File","other.txt"),
+        ("Fields","SourceId",2),("Fields","Source","Policy registry"),("Fields","extra","bad"),
+        ("Fields","EventIndex",12),("Fields","Copy","Backup"),("Fields","EventLine",2),
+        ("Summary","ChangeEvents",0),("Summary","ChangeLimited",True),("Summary","ChangeWithheld",0),
+        ("Header","Format","unknown"),("Header","extra","bad"),("Numeric","EventIndex",0),
+        ("Duplicate","EventIndex",1)
+    ]:
+        clone=json.loads(initial)
+        cab=clone["CABIntelligence"]
+        note=cab["ChangeSources"]
+        if group=="Header":note[key]=bad
+        elif group=="Summary":cab["PolicySummary"][key]=bad
+        elif group=="Fields":cab["ChangeHistory"][0][key]=bad
+        elif group not in ("Numeric","Duplicate"):note[group][0][key]=bad
+        payload=json.dumps(clone)
+        if group=="Numeric":payload=payload.replace('"EventIndex": 1,','"EventIndex": 1.0,',1)
+        if group=="Duplicate":payload=payload.replace('"EventIndex": 1,','"EventIndex": 1,"EventIndex": 1,',1)
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":payload.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid change sources")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(root / "change-history.json")
+    expect(page.locator("#run option")).to_have_count(2)
+    for mode in ("field","event","bytes","remove"):
+        sample=json.loads((root / "change-small.json").read_text(encoding="utf-8-sig"))
+        cab=sample["CABIntelligence"]
+        note=cab["ChangeSources"]
+        s=note["Sources"][0]
+        if mode=="field":
+            cab["ChangeHistory"].pop()
+            note["Events"][1]["Fields"]-=1
+            s["Ignored"]+=1
+            cab["PolicySummary"]["ChangeFieldsShown"]-=1
+        if mode=="event":
+            cab["ChangeHistory"]=cab["ChangeHistory"][:2]
+            note["Events"].pop()
+            s["Attempts"]-=1
+            s["Ignored"]+=3
+            cab["PolicySummary"]["ChangeEvents"]-=1
+            cab["PolicySummary"]["ChangeFieldsShown"]-=2
+        if mode=="bytes":
+            s["Lines"]+=8000
+            s["Ignored"]+=8000
+        if mode=="remove":del cab["ChangeSources"]
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(sample).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid change sources")
+        expect(page.locator("#run option")).to_have_count(2)
+    page.locator("#files").set_input_files(root / "change-small.json")
+    expect(page.locator("#run option")).to_have_count(3)
     page.goto((root / "exclusion-trail.html").as_uri())
     page.get_by_role("button", name="Support bundle", exact=True).click()
     trail_grid=page.get_by_role("table",name="Exclusion sources",exact=True)

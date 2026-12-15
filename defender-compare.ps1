@@ -98,7 +98,7 @@ function Add-CabChangeRows {
         foreach ($name in ($names | Sort-Object -Unique)) {
             # Compare projected settings by identity in ConfigurationReview.
             # File hashes and inventory order identify the capture itself.
-            if (-not $Prefix -and $name -in 'Settings','SettingsSummary','SettingOrigins','ExclusionTrail','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','SignatureHistory','CommandHistory','CacheReferences') { continue }
+            if (-not $Prefix -and $name -in 'Settings','SettingsSummary','SettingOrigins','ExclusionTrail','ChangeSources','Manifest','ExclusionEvidence','MitigationPolicy','DeviceControlPolicy','OperationalHistory','DetectionLogs','MpCmdRunLogs','SignatureHistory','CommandHistory','CacheReferences') { continue }
             # Avoid pipeline unrolling of empty and one-element arrays.
             $before = $null
             $after = $null

@@ -125,7 +125,7 @@ namespace DefenderEvidence
                     Text(row,"Sources")== (sources.Count>0?String.Join(", ",sources.ToArray()):list.Length>0?"List - "+list:"Unknown"),"entry summary");
             }
         }
-        static Dictionary<string,long> MemberBytes(PSObject cab,PSObject report)
+        internal static Dictionary<string,long> MemberBytes(PSObject cab,PSObject report)
         {
             var bytes=new Dictionary<string,long>(StringComparer.Ordinal);
             foreach (var table in new object[]{Optional(cab,"Manifest"),Optional(report,"SupportBundle")}) {
@@ -163,8 +163,8 @@ namespace DefenderEvidence
                         Check(Text(c,"Source")==r.Store && Text(c,"File")==r.SourceFile &&
                             String.Equals(Text(c,"Setting"),@"Exclusions\"+r.Type,StringComparison.OrdinalIgnoreCase) &&
                             String.Equals(Text(c,"Field"),r.Kind.Substring(5),StringComparison.OrdinalIgnoreCase),"history link");
-                    } else Check(changes.Length==1000,"missing history link");
-                    pattern=@"MPOperationalEvents\.txt";break;
+                    } else Check(false,"missing history link");
+                    pattern=@"MPOperationalEvents\.txt(?:\.bak)?";break;
                 default:throw new System.IO.InvalidDataException("Unknown source kind.");
             }
             Check(SavedLog.Matches(r.SourceFile,@"(?:[^\\/\x00-\x1f]+/)*"+pattern),"text member");
@@ -187,7 +187,7 @@ namespace DefenderEvidence
             foreach (object record in (object[])SavedLog.Value(data,"Rows")) Shape(record as PSObject,12);
             foreach (object record in (object[])SavedLog.Value(data,"Lists")) Shape(record as PSObject,6);
             var changes=SavedLog.Value(cab,"ChangeHistory") as object[];
-            Check(changes!=null && changes.Length<=1000,"history");
+            Check(changes!=null && changes.Length<=20000,"history");
             var origins=Optional(cab,"SettingOrigins") as PSObject;
             var sources=new Dictionary<string,LogSource>(StringComparer.Ordinal);
             var bytes=MemberBytes(cab,report);

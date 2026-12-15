@@ -1698,6 +1698,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     if ($trail.Limited -or $trail.Observations -or $trail.PolicyItems) { $cabIntel['ExclusionTrail']=$trail }
     $cabIntel['ExclusionEvidence']=$origin.Evidence
     $cabIntel['ChangeHistory']=$origin.History
+    if ($origin.Sources) { $cabIntel['ChangeSources']=$origin.Sources }
     $cabIntel['PolicySummary']=$origin.Summary
     Add-CabFindings -Intel $cabIntel -Inventory $EvidenceInventory -RedactionLevel $RedactionLevel -IncludeLogContext:$IncludeLogContext
     return [PSCustomObject]$cabIntel

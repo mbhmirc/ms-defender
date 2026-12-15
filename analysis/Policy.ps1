@@ -279,49 +279,31 @@ function Get-SupportPolicyEvidence {
             Add-ExclusionLocation $Trail $item.Type $item.Value 'Registry value' $reg.SourceMember $reg.MemberHash $item.Line $item.Source
         }
     }
-    foreach ($log in ($CabFiles | Where-Object Name -eq 'MPOperationalEvents.txt')) {
-        $stamp=$null
-        $active=$false
-        $lineNo=0
-        $date='^(\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T]\d{1,2}:\d\d:\d\d(?:\.\d{1,7})?(?: [AP]M|Z)?)'
-        $logReader=Open-DefenderText $log.FullName
-        try {
-            while ($null -ne ($raw=$logReader.ReadLine())) {
-                $lineNo++
-                $line=$raw.Replace("`0",'').Trim()
-                if ($line -match '^\*{12,}') { $stamp=$null;$active=$false;continue }
-                # A new record always ends the last one. IDs in messages or
-                # another provider's events do not identify a Defender change.
-                if ($line -match $date) {
-                    $stamp=$Matches[1];$active=$false
-                    $line=$line.Substring($stamp.Length)
-                    if ($line -match '^\tMicrosoft-Windows-Windows Defender\t[^\t]*\t[^\t]*\t[^\t]*\t5007\t') {
-                        $active=$true;$events++;continue
-                    }
-                    if ($line -match '^\t') {continue}
-                    $line=$line.TrimStart()
-                }
-                if ($line -match '^(?:Event\s*ID\s*[:=]\s*(\d+)\b|(\d+)$)') {
-                    $active=($Matches[1] -eq '5007' -or $Matches[2] -eq '5007')
-                    if ($active) { $events++ }
-                    continue
-                }
-                if (-not $active -or $line -notmatch '^(Old|New) Value:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)$') { continue }
-                $side=if ($Matches[1] -eq 'Old') {'Old'} else {'New'}
-                $source=if ($Matches[2]) { 'Policy registry' } else { 'Local registry' }
-                $name=($Matches[3] -split '\s+=\s+',2)[0]
-                if ($name -match '^Exclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)$') {
-                    $category=Get-ExclusionCategory $Matches[1]
-                    Add-Observation $category $Matches[2] History "5007 $side value ($source)" $log.SourceMember
-                    $changeIndex=if ($changes.Count -lt 1000) { $changes.Count+1 }
-                    Add-ExclusionLocation $Trail $category $Matches[2] ('5007 '+$side.ToLowerInvariant()) $log.SourceMember $log.MemberHash $lineNo $source -ChangeIndex $changeIndex
-                    $name='Exclusions\'+$category
-                }
-                if ($changes.Count -lt 1000) {
-                    $changes.Add([pscustomobject]@{Timestamp=$stamp;Setting=$name;Source=$source;Field=$side;File=$log.SourceMember})
-                }
+    $changeSources=$null
+    $logs=@($CabFiles | Where-Object Name -Match '^MPOperationalEvents\.txt(?:\.bak)?$' | Sort-Object Name,SourceMember)
+    $limited=$false
+    $withheld=0
+    if ($logs.Count) {
+        Initialize-DefenderDiagnosticLog
+        $reader=[DefenderEvidence.ChangeSources]::new()
+        foreach ($log in $logs) {
+            $entry=[pscustomobject]@{File=$log.SourceMember;Location=$log.FullName;Sha256=$log.MemberHash}
+            try { $null=Read-DefenderDiagnosticLog $reader $entry }
+            catch {
+                if (!$reader.Sources.Count -or $reader.Sources[-1].File -cne $entry.File -or $reader.Sources[-1].Status -ne 'Failed') { throw }
             }
-        } finally { $logReader.Dispose() }
+            if ($reader.Sources[-1].Status -in 'Sampled','Failed') { $limited=$true }
+        }
+        $changes=$reader.Fields
+        $events=$reader.Events.Count
+        $withheld=$reader.Withheld
+        $changeSources=[pscustomobject]@{Format='ChangeSources/1';Sources=$reader.Sources.ToArray();Events=$reader.Events.ToArray()}
+        foreach ($item in $reader.Mentions) {
+            $r=$changes[$item.ChangeIndex-1]
+            $source=$reader.Sources[$r.SourceId-1]
+            Add-Observation $item.Category $item.Entry History "5007 $($r.Field) value ($($r.Source))" $r.File
+            Add-ExclusionLocation $Trail $item.Category $item.Entry ('5007 '+$r.Field.ToLowerInvariant()) $r.File $source.Sha256 $r.Line $r.Source -ChangeIndex $item.ChangeIndex
+        }
     }
     $evidence=@(foreach ($r in $map.Values) {
         $effective=if ($r.Lists.Count) { 'Listed' } elseif ($r.Type -in $Lists) { 'Not observed' } else { 'Unknown' }
@@ -357,8 +339,9 @@ function Get-SupportPolicyEvidence {
     }
     [pscustomobject]@{
         Evidence=$sorted
-        History=$changes.ToArray()
+        History=$changes.ToArray();Sources=$changeSources
         Summary=[pscustomobject]@{ReportedEntries=$evidence.Count;ChangeEvents=$events;ChangeFieldsShown=$changes.Count
+            ChangeLimited=$limited;ChangeWithheld=$withheld
             HistoricalOnly=@($evidence | Where-Object Assessment -eq 'Historical only').Count
             MultipleStores=@($evidence | Where-Object Assessment -eq 'Multiple stores').Count}
     }

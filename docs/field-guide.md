@@ -57,6 +57,16 @@ The reader recognises tab-separated Defender headers. It keeps numeric IDs even 
 
 The index omits free text, machine names, user names and raw payloads. Treat the full report as private. It reads up to 250,000 physical lines per source, 500,000 combined, with an 8,192-character line limit and 512 lines per block including its separator. It stops accepting records at 50,000 headers or after 12 million measurement and setting-path characters. The digest covers all bytes. Look for sampled or failed sources and overlapping backup periods.
 
+### Find the source of a recorded change
+
+Open **Diagnostics** and look under **Configuration change sources**. The first table shows the current and backup exports, their read status and event counts. File digests identify exact copies. Two different files can cover the same period. Counts describe records in the exports and may include the same change more than once.
+
+Filter **Configuration changes** by copy, registry store, side or comparison. Open a setting for its file, digest, event header and physical line. Where a detailed index exists, the report matches on file digest and header line to show both sides. A blank side or a reference to a default value can appear only in the detailed index. Earlier exports with a standalone event number or a labelled event ID can provide registry observations without a detailed pair.
+
+The workbook links `ChangeHistory` to `ChangeEvents` and `ChangeSources` within each input. Positions start at one after the header. Check for withheld names, read errors, long lines and damaged boundaries. Missing evidence cannot establish that settings stayed unchanged.
+
+The registry field view has separate limits of 20,000 headers, 20,000 fields or eight million characters of retained names, file references and entry text. It uses the same source line limits as the detailed index. If either view is incomplete, inspect its own source status.
+
 ### Review a Windows Device Control request
 
 Use `Import-MsDefenderPolicy -Format DeviceControl -Path .\rules.xml -GroupPath .\groups.xml -OutputPath $private` for two files from one export. Omit `-GroupPath` for a log with the full XML. The reader accepts raw, once-encoded and twice-encoded group and rule blocks. Different snapshots need separate reports. Keep the report private because policies can include identity and network information.

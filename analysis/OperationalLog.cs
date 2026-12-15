@@ -29,6 +29,7 @@ namespace DefenderEvidence
         static readonly CultureInfo Culture=CultureInfo.InvariantCulture;
         static readonly Regex stamp=Pattern(@"^([0-9]{1,4})([-/])([0-9]{1,2})\2([0-9]{1,4}) ([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]{1,7})?( AM| PM|Z|[+-][0-9]{2}:[0-9]{2})?$");
         static readonly Regex possibleDate=Pattern(@"^[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}(?:[ T\t]|$)");
+        static readonly Regex legacyHeader=Pattern(@"\A(?:Event\s*ID|[0-9]{1,5}\z)");
         static readonly Regex execution=Pattern(@"^\(pid:[ ]*([0-9]{1,10})[ ]*-[ ]*tid:[ ]*([0-9]{1,10})\)$");
         static readonly Regex id=Pattern(@"^[0-9]{1,5}$");
         static readonly string[] levels={"Information","Warning","Error","Critical","Verbose","Other"};
@@ -45,7 +46,7 @@ namespace DefenderEvidence
         }
         // Keep local clocks local. A slash-separated date can have two
         // interpretations even when another line uses an unambiguous date.
-        static string ReadClock(string text)
+        internal static string ReadClock(string text)
         {
             if (String.IsNullOrEmpty(text)) return null;
             var m=stamp.Match(text);
@@ -99,19 +100,19 @@ namespace DefenderEvidence
             current=null;change=null;
         }
         protected override void End() {Close(Line,source.Status=="Parsed"?"File end":"Read limit");}
-        bool Open(string text)
+        internal static OperationalEntry Header(string text,int sourceId,int line)
         {
             string[] parts=text.Split('\t');
             if (parts.Length<7 || parts.Length>8 || !String.Equals(parts[1],Provider,StringComparison.OrdinalIgnoreCase) ||
-                !id.IsMatch(parts[5]) || Int(parts[5])>65535 || parts[6].Length==0) return false;
+                !id.IsMatch(parts[5]) || Int(parts[5])>65535 || parts[6].Length==0) return null;
             string time=parts[0].ToUpperInvariant().Replace('T',' ');
             string clock=ReadClock(time);
-            if (clock==null) return false;
+            if (clock==null) return null;
             string level="Other";
             foreach (string known in levels)
                 if (String.Equals(parts[2],known,StringComparison.OrdinalIgnoreCase)) level=known;
             if (String.Equals(parts[2],"Info",StringComparison.OrdinalIgnoreCase)) level="Information";
-            current=new OperationalEntry { Line=Line,SourceId=source.Id,Id=Int(parts[5]),Stamp=time,Clock=clock,Level=level,
+            var current=new OperationalEntry { Line=line,SourceId=sourceId,Id=Int(parts[5]),Stamp=time,Clock=clock,Level=level,
                 Execution=parts.Length==8?"Malformed":"Absent" };
             if (parts.Length==8)
             {
@@ -121,6 +122,18 @@ namespace DefenderEvidence
                     UInt32.TryParse(m.Groups[2].Value,NumberStyles.None,Culture,out t))
                 { current.Pid=p;current.Tid=t;current.Execution="Recorded"; }
             }
+            return current;
+        }
+        internal static bool LooksLikeHeader(string text)
+        {
+            return text.StartsWith(Provider+"\t",StringComparison.OrdinalIgnoreCase) || String.Equals(text,Provider,StringComparison.OrdinalIgnoreCase) ||
+                possibleDate.IsMatch(text) || legacyHeader.IsMatch(text) || text.IndexOf("\t"+Provider,StringComparison.OrdinalIgnoreCase)>=0 ||
+                (text.IndexOf('\t')>=0 && text.Split('\t').Length>=6);
+        }
+        bool Open(string text)
+        {
+            current=Header(text,source.Id,Line);
+            if (current==null) return false;
             if (current.Id==5007) change=new RecordedChange { SourceId=source.Id,Line=Line };
             return true;
         }
@@ -133,9 +146,7 @@ namespace DefenderEvidence
                 else Close(Line,text.Length>=12 && text.Trim('*').Length==0?"Separator":"Broken separator");
                 return;
             }
-            if (text.StartsWith(Provider+"\t",StringComparison.OrdinalIgnoreCase) || String.Equals(text,Provider,StringComparison.OrdinalIgnoreCase) ||
-                possibleDate.IsMatch(text) || text.IndexOf("\t"+Provider,StringComparison.OrdinalIgnoreCase)>=0 ||
-                (text.IndexOf('\t')>=0 && text.Split('\t').Length>=6))
+            if (LooksLikeHeader(text))
             {
                 Close(Line-1,"Next header");
                 if (IsFull)

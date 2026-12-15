@@ -2,7 +2,7 @@
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
     $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
-        'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs',
+        'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs','ChangeSources.cs','ChangeValidation.cs',
         'ArchiveJournal.cs','JournalValidation.cs','FirewallLog.cs','FirewallValidation.cs','FirewallPreview.cs','FirewallRules.cs',
         'PreferenceField.cs','Preferences.cs','PreferenceEvent.cs','PreferenceWindows.cs') {
         [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))

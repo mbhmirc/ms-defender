@@ -368,6 +368,16 @@ A second comparison used marked UTF-16LE copies with the leading separator and i
 
 All 3,718 old and new sides of the 1,859 configuration events matched the source text and reference fields. The new reader compared 1,420 numeric and ten version changes at matching keys. It also distinguishes different keys, omitted payloads and blank sides. These are historical observations. The competing output includes raw descriptions, identities and paths deliberately omitted here. The browser checks covered 37,329 rows per shell including filters and JSON reload. An independent reader verified 305,781 workbook cells. Synthetic coverage is in `tests/Test-OperationalLog.ps1`.
 
+### Configuration history and exclusion sources
+
+The shorter registry field view previously stopped after the first 1,000 observations in the current export. The same files yielded 1,151 registry fields in the current copy and 2,297 in the backup. All 3,448 matched the source member, event and field line in the detailed index. Eleven setting names were withheld. The 3,718 sides in the full index include blanks and other forms without a registry field. The reader keeps ambiguous dates and distinguishes the two copies. Across Windows PowerShell 5.1 and PowerShell 7.4, 7.6 and 7.7, an independent reader checked 34,480 field values and 7,436 header values per shell. The browser checked 83,386 CSV values per shell. The workbook check covered 359,369 cells per shell.
+
+The same files provided no visible exclusion entries. A separate generated archive supplied 124 entries, 910 observations and 15 policy arrays across paths, processes, extensions, addresses and ASR-only exceptions. Of 288 policy items, 258 matched an effective member in the same record, 15 were unlisted and 15 unreadable. Each shell matched all 10,920 observation fields and 90 policy counts and positions. The offline checks covered 32,852 browser CSV values and 18,433 workbook cells per shell. This establishes behavior on generated lists. It cannot establish the controlling policy on a managed endpoint.
+
+`tests/Test-ChangeHistory.ps1` and `tests/Test-ExclusionTrail.ps1` cover damaged headers, duplicate backups, incomplete scopes, unsupported items and altered source links. [The field guide](field-guide.md#find-the-source-of-a-recorded-change) explains how to follow the links.
+
+### Timing the two event readers
+
 A seven-round local trial alternated the two readers on the same marked copies in PowerShell 7. Both wrote their own expanded JSON. The first call took 1,680 ms locally and 15,971 ms in Toolbox. The next six medians were 429 and 13,164 ms respectively. The local reader was faster in each round on this PC. Its restricted output used 6.95 MB against 13.07 MB for Toolbox. These times exclude archive extraction, the legacy summary and dashboard generation.
 
 ## Registry exports on the same input

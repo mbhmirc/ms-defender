@@ -13,7 +13,7 @@ namespace DefenderEvidence
         static readonly string[] labels={@"Defender\",@"Policies\",@"Default\"};
         // Dotted strings on arbitrary fields can be network addresses.
         static readonly System.Text.RegularExpressions.Regex versionField=Pattern(@"^(?:Defender|Default|Policies)\\(?:EngineVersion|PlatformVersion|ProductVersion|Features\\SenseVersion|Signature Updates\\(?:MpAiModelsVersion|AVSignatureVersion|ASSignatureVersion|NISSignatureVersion))$");
-        static bool ValidPath(string path)
+        internal static bool ValidPath(string path)
         {
             if (String.IsNullOrEmpty(path) || path.Length>256) return false;
             foreach (string prefix in labels)
