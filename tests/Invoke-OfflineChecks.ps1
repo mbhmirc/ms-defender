@@ -102,6 +102,7 @@ try {
     .\tests\Test-RecommendationSafety.ps1
     .\tests\Test-CabExclusions.ps1
     .\tests\Test-ValidationScoring.ps1
+    .\tests\Test-Elevation.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }

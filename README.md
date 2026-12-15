@@ -239,7 +239,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 
 ### [`defender-single-run.ps1`](defender-single-run.ps1)
 
-Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.
+Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.  After a UAC prompt the original window waits for the elevated run and exits with its exit code, or with 1223 if the prompt is cancelled.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
@@ -315,7 +315,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 
 ### [`defender-validation-loop.ps1`](defender-validation-loop.ps1)
 
-**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.
+**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.  Like the single-run wrapper, the original window exits with the elevated loop's exit code, or 1223 if UAC is cancelled.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |

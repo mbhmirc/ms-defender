@@ -49,48 +49,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $selfPath = $MyInvocation.MyCommand.Path
 $defenderScript = Join-Path $scriptDir 'defender.ps1'
 
-function Write-Stage {
-    param(
-        [string]$Stage,
-        [string]$Message,
-        [ConsoleColor]$Color = [ConsoleColor]::Cyan
-    )
-
-    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-    Write-Host "[$timestamp] " -NoNewline -ForegroundColor DarkGray
-    Write-Host "[$Stage] " -NoNewline -ForegroundColor $Color
-    Write-Host $Message
-}
-
-function Test-IsAdministrator {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Get-PowerShellHostExecutable {
-    $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue
-    if ($currentProcess -and $currentProcess.Path) {
-        return $currentProcess.Path
-    }
-
-    $candidate = Join-Path $PSHOME 'powershell.exe'
-    if (Test-Path -LiteralPath $candidate) {
-        return $candidate
-    }
-
-    return 'powershell.exe'
-}
-
-function Get-SafeElevationWorkingDirectory {
-    $systemDirectory = Join-Path $env:SystemRoot 'System32'
-    if (Test-Path -LiteralPath $systemDirectory -PathType Container) {
-        return $systemDirectory
-    }
-
-    return (Get-Location).Path
-}
-
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 
 function Get-LatestFilePath {
@@ -137,7 +96,7 @@ if (-not (Test-IsAdministrator)) {
         '-ExecutionPolicy'
         'Bypass'
         '-File'
-        ('"{0}"' -f $selfPath)
+        $selfPath
         '-RecordingSeconds'
         $RecordingSeconds
         '-TopN'
@@ -147,13 +106,13 @@ if (-not (Test-IsAdministrator)) {
         '-MinDurationMs'
         $MinDurationMs
         '-OutputRoot'
-        ('"{0}"' -f $OutputRoot)
+        $OutputRoot
     )
 
     if ($scheduleRequest) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
         $argList += '-StartAt'
-        $argList += ('"{0}"' -f $scheduleRequest.StartAt.ToString('o'))
+        $argList += $scheduleRequest.StartAt.ToString('o')
     }
 
     if ($ScanGeneratedFiles) { $argList += '-ScanGeneratedFiles' }
@@ -178,14 +137,10 @@ if (-not (Test-IsAdministrator)) {
         $argList += '-NoOpenReport'
     }
 
-    try {
-        Start-Process -FilePath $hostExecutable -Verb RunAs -WorkingDirectory $workingDirectory -ArgumentList $argList | Out-Null
-        Write-Stage -Stage 'ELEVATE' -Message 'Elevated run started in a new PowerShell window.' -Color Green
-        return
-    }
-    catch {
-        throw "Elevation was cancelled or failed: $_"
-    }
+    $argumentLine = Join-CommandLineArguments -Arguments $argList
+    $elevatedExitCode = Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $workingDirectory }
+    Write-Stage -Stage 'ELEVATE' -Message ("Elevated run finished with exit code {0}." -f $elevatedExitCode) -Color $(if ($elevatedExitCode -eq 0) { 'Green' } else { 'Yellow' })
+    exit $elevatedExitCode
 }
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
