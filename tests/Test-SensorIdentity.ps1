@@ -161,6 +161,52 @@ Check-Sensor ($raw -notmatch 'private-' -and (Outcome $repeat 'Organisation' 'Cu
     (Outcome $repeat 'Directory' 'Analyzer' 'Tenant mapping') -eq 'Match' -and
     (Outcome $repeat 'Directory' 'Analyzer' 'SCP') -eq 'Incomplete') 'repeated, disagreeing and malformed XML elements'
 Copy-Item -LiteralPath $cases.JsonReport -Destination (Join-Path $OutputRoot 'sensor-repeat.json') -Force
+$mirror=Save-Sensor 'mirror' @{$current=$ok;$policy=$ok}
+$fake=Open-Sensor ([IO.File]::ReadAllText($mirror.JsonReport))
+$z=$fake.SupportBundle.SensorIdentity
+($z.Readings|Where-Object {$_.Field -eq 'Organisation' -and $_.Side -eq 'Onboarding policy'}).Group=2
+($z.Checks|Where-Object Field -eq 'Organisation').Outcome='Mismatch'
+$fake.SupportBundle.OnboardingOrgMatches=$false
+$raw=$fake|ConvertTo-Json -Depth 40 -Compress
+$caught=$false
+try { $null=Open-Sensor $raw } catch { $caught=$_.Exception.Message -like '*sensor identity*' }
+Check-Sensor $caught 'identical bytes cannot disagree about the same field'
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'sensor-mirror-edited.json'),$raw)
+foreach ($mode in 'Size','Clock','Date','Reverse') {
+    $copy=Open-Sensor $text
+    $row=$copy.SupportBundle.Files|Where-Object File -eq "SystemInfoLogs/$current"
+    $other=$copy.CABIntelligence.Manifest.Files|Where-Object File -eq $row.File
+    switch ($mode) {
+        Size { $row.Bytes=4194305;$other.Bytes=$row.Bytes }
+        Clock { $row.ModifiedUtc='2001-02-13T04:05:06.0000000Z' }
+        Date { $row.ModifiedUtc='2001-02-31T04:05:06.0000000Z';$other.ModifiedUtc=$row.ModifiedUtc }
+        Reverse {
+            $third=$other.PSObject.Copy()
+            $third.File='other/'+$current
+            $copy.CABIntelligence.Manifest.Files+=$third
+        }
+    }
+    $caught=$false
+    try { $null=Open-Sensor ($copy|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$true }
+    Check-Sensor $caught ('inconsistent source '+$mode)
+}
+foreach ($stub in 'Withheld','REDACTED','not-applicable','not-configured','NOT_ASSIGNED') {
+    $placeholder='{"orgId":"'+$stub+'"}'
+    $entry=Save-Sensor ('hidden-'+$checks.Count) @{$current=$placeholder;$policy=$placeholder}
+    $unknown=(Open-Sensor ([IO.File]::ReadAllText($entry.JsonReport))).SupportBundle
+    Check-Sensor ($null -eq $unknown.OnboardingOrgMatches -and (Outcome $unknown.SensorIdentity 'Organisation' 'Current' 'Onboarding policy') -ceq 'Incomplete') 'two placeholders cannot establish a match'
+}
+$alertXml='<MDEResults><EDRCompInfo><OrgId>private-first</OrgId></EDRCompInfo><events>'+('<event/>'*5001)+'</events></MDEResults>'
+$entry=Save-Sensor 'many-alerts' @{$current=$ok;$analyzer=$alertXml}
+$full=(Open-Sensor ([IO.File]::ReadAllText($entry.JsonReport))).SupportBundle
+Check-Sensor ($full.Findings.Count -eq 5000 -and $full.Components.Count -eq 1 -and
+    (Outcome $full.SensorIdentity 'Organisation' 'Current' 'Analyzer') -ceq 'Match') 'finding limit separate from component coverage'
+Copy-Item -LiteralPath $entry.JsonReport -Destination (Join-Path $OutputRoot 'sensor-limited-findings.json') -Force
+$manyXml='<MDEResults><EDRCompInfo><OrgId>private-first</OrgId>'+('<Service>Running</Service>'*4999)+'<OrgId>private-other</OrgId></EDRCompInfo></MDEResults>'
+$entry=Save-Sensor 'many-components' @{$current=$ok;$analyzer=$manyXml}
+$full=(Open-Sensor ([IO.File]::ReadAllText($entry.JsonReport))).SupportBundle
+Check-Sensor ($full.Components.Count -eq 5000 -and (Outcome $full.SensorIdentity 'Organisation' 'Current' 'Analyzer') -ceq 'Incomplete') 'unread later components prevent certainty'
+Copy-Item -LiteralPath $entry.JsonReport -Destination (Join-Path $OutputRoot 'sensor-limited-components.json') -Force
 Copy-Item -LiteralPath $example.JsonReport -Destination (Join-Path $OutputRoot 'sensor-identity.json') -Force
 Copy-Item -LiteralPath $example.HtmlReport -Destination (Join-Path $OutputRoot 'sensor-identity.html') -Force
 Write-Host "[PASS] $($checks.Count) saved sensor identity and comparison checks."

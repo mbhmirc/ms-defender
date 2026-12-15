@@ -91,7 +91,9 @@ namespace DefenderEvidence
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         static readonly HashSet<string> missing=new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "none","unknown","null","notset","notfound","absent","empty","yes","no","true","false","error","missing",
-            "na","unavailable","disabled","enabled","onboarded","notonboarded","notavailable","unconfigured"
+            "na","unavailable","disabled","enabled","onboarded","notonboarded","notavailable","unconfigured",
+            "withheld","redacted","notapplicable","notassigned","notconfigured","notprovided","notreported",
+            "notregistered","omitted","unspecified","obfuscated","placeholder","nodata","hidden","undefined"
         };
         static string Normalize(string input)
         {
@@ -145,11 +147,11 @@ namespace DefenderEvidence
             return group;
         }
 
-        static bool Readable(string state)
+        internal static bool Readable(string state)
         {
             return state=="Analysed" || state=="CAB parser" || state=="Unknown schema";
         }
-        public void Finish(string status)
+        public void Finish(string status,bool componentLimit)
         {
             current.Status=status;
             files.Add(current);
@@ -157,7 +159,7 @@ namespace DefenderEvidence
                 Sample sample;
                 if (!samples.TryGetValue(rule,out sample)) continue;
                 var row=new SensorReading {SourceId=current.Id,Field=rule.Field,Side=rule.Side,State="Unavailable"};
-                if (Readable(status)) {
+                if (Readable(status) || (status=="Truncated" && !componentLimit)) {
                     row.Occurrences=sample.Count;
                     row.Observation=sample.First;
                     row.State=sample.Conflict?"Conflict":sample.Invalid?"Invalid":sample.Count==0?"Missing":"Reported";

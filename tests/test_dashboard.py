@@ -3275,6 +3275,20 @@ def insights(page, root):
     page.keyboard.press("Escape")
     page.locator("#files").set_input_files(root/"sensor-identity.json")
     expect(page.locator("#run option")).to_have_count(2)
+    page.locator("#files").set_input_files(root/"sensor-mirror-edited.json")
+    expect(page.locator("#message:visible")).to_contain_text("Invalid sensor identity")
+    for mode in ("size","clock","date","reverse"):
+        sample=json.loads(source)
+        member=next(x for x in sample["SupportBundle"]["Files"] if x["File"].endswith("RegOnboardedInfoCurrent.Json"))
+        index=sample["CABIntelligence"]["Manifest"]["Files"]
+        second=next(x for x in index if x["File"]==member["File"])
+        if mode=="size": member["Bytes"]=second["Bytes"]=4194305
+        if mode=="clock": member["ModifiedUtc"]="2001-02-13T04:05:06.0000000Z"
+        if mode=="date": member["ModifiedUtc"]=second["ModifiedUtc"]="2001-02-31T04:05:06.0000000Z"
+        if mode=="reverse": index.append(dict(second,File="other/RegOnboardedInfoCurrent.Json"))
+        page.locator("#files").set_input_files({"name":"inventory.json","mimeType":"application/json","buffer":json.dumps(sample).encode()})
+        expect(page.locator("#message:visible"),mode).to_contain_text("Invalid")
+        expect(page.locator("#run option")).to_have_count(2)
     for issue in ("format","extra","delete","member","status","parser","hash","source-order","short","count",
                   "role","marker","group","unreported","observation","occurrences","field","side","new",
                   "outcome","remove","right","file-total","summary","mapping","registration","number","duplicate"):
@@ -3322,6 +3336,10 @@ def insights(page, root):
     expect(sensor).to_contain_text("Conflict")
     expect(sensor).to_contain_text("Incomplete")
     expect(groups).to_contain_text("Invalid")
+    for count,variant in enumerate(("limited-findings","limited-components"),7):
+        page.locator("#files").set_input_files(root/("sensor-"+variant+".json"))
+        expect(page.locator("#run option"),variant).to_have_count(count)
+        expect(sensor).to_contain_text("Match" if variant=="limited-findings" else "Incomplete")
     page.goto((root / "analyzer-components.html").as_uri())
     components=page.get_by_role("table",name="Component health",exact=True)
     expect(components).to_be_visible()
@@ -3390,6 +3408,9 @@ def insights(page, root):
     expect(components).to_contain_text("High")
     expect(components).to_contain_text("Medium")
     expect(components).not_to_contain_text("private-")
+    page.locator("#files").set_input_files(root/"analyzer-legacy.json")
+    expect(page.get_by_label("Active report").locator("option")).to_have_count(4)
+    expect(components).to_contain_text("1.2.3")
     page.goto((root / "change-history.html").as_uri())
     page.get_by_role("button",name="Diagnostics",exact=True).click()
     summary=page.get_by_role("table",name="Configuration change sources",exact=True)

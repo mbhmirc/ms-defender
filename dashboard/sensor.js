@@ -36,13 +36,14 @@
   }
 
   function validSensorIdentity(report) {
-    const bundle=report.SupportBundle,data=bundle.SensorIdentity,inventory=analyzerInventory(report);
+    const bundle=report.SupportBundle,data=bundle.SensorIdentity,inventory=analyzerInventory(report,true);
     const shape=(obj,n)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===n;
     const count=x=>Number.isSafeInteger(x)&&x>=0;
     if(!shape(data,4)||data.Format!=='SensorIdentity/1'||!inventory||
         !Array.isArray(data.Sources)||!data.Sources.length||data.Sources.length>4096||
         !Array.isArray(data.Readings)||data.Readings.length>12288||!Array.isArray(data.Checks)||data.Checks.length>15||
-        !Array.isArray(bundle.Components)||bundle.Components.length&&bundle.ComponentSchema!=='AnalyzerComponents/1')return false;
+        !Array.isArray(bundle.Findings)||!Array.isArray(bundle.Components)||bundle.Components.length&&
+        !['AnalyzerComponents/1','AnalyzerComponents/2'].includes(bundle.ComponentSchema))return false;
     const rules=sensorFields.Readings,seen=new Map(),components=new Map();
     for(const row of bundle.Components)if(row.Withheld){
       const key=[row.SourceFile,row.Section,row.Field].join('/');
@@ -50,7 +51,7 @@
       components.get(key).push(row.Observation);
     }
     let n=0,j=0,mapping,org=false,tenant=false;
-    const copies=[];
+    const copies=[],same=new Map();
     for(const [name,member] of inventory.members){
       const leaf=lower(name.split('/').at(-1));
       const kind=sensorFields.Members.find(x=>x.Parser===member.Parser&&x.Files.some(f=>lower(f)===leaf));
@@ -66,11 +67,25 @@
         if(src.Sha256)copies.push(src);
         if(src.Status==='CAB parser')mapping=src;
       }else if(!['Empty','Unreadable or malformed','Analysed',src.Role==='Analyzer'?'Truncated':'Unknown schema'].includes(src.Status))return false;
+      let readable=['Analysed','CAB parser','Unknown schema'].includes(src.Status);
+      const limited=Object.hasOwn(member,'ComponentLimited');
+      if(src.Status==='Truncated'&&src.Role==='Analyzer'){
+        if(!limited){
+          if(bundle.ComponentSchema!=='AnalyzerComponents/1')return false;
+        }else{
+          if(typeof member.ComponentLimited!=='boolean'||(member.ComponentLimited?bundle.Components:bundle.Findings).length!==5000)return false;
+          readable=!member.ComponentLimited;
+        }
+      }else if(limited)return false;
       for(const rule of rules){
         if(rule.Role!==kind.Role)continue;
         const row=data.Readings[j++];
         if(!shape(row,7)||row.SourceId!==n||row.Field!==rule.Field||row.Side!==rule.Side||!count(row.Occurrences))return false;
-        if(['Analysed','CAB parser','Unknown schema'].includes(src.Status)){
+        if(readable){
+          const digest=[src.Sha256.toUpperCase(),member.Parser,rule.Section,rule.Key].join('/');
+          const first=same.get(digest);
+          if(first&&(first.State!==row.State||first.Group!==row.Group||first.Occurrences!==row.Occurrences))return false;
+          same.set(digest,row);
           if(rule.Section){
             const positions=components.get([name,rule.Section,rule.Key].join('/'))||[];
             if(row.Occurrences!==positions.length||row.Observation!==(positions[0]??null))return false;

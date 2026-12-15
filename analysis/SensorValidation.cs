@@ -44,7 +44,10 @@ namespace DefenderEvidence
         {
             var index=new Dictionary<string,List<int>>(StringComparer.Ordinal);
             var rows=SavedLog.Rows<AnalyzerComponent>(bundle,"Components",5000);
-            if (rows.Length!=0) Check(SavedLog.Value(bundle,"ComponentSchema") as string=="AnalyzerComponents/1","component format");
+            if (rows.Length!=0) {
+                string version=SavedLog.Value(bundle,"ComponentSchema") as string;
+                Check(version=="AnalyzerComponents/1" || version=="AnalyzerComponents/2","component format");
+            }
             foreach (var row in rows) {
                 if (!row.Withheld) continue;
                 string key=row.SourceFile+"/"+row.Section+"/"+row.Field;
@@ -56,10 +59,10 @@ namespace DefenderEvidence
         }
 
         static void CheckSamples(SensorSource src,Rule rule,SensorReading row,Dictionary<string,List<int>> index,
-            Dictionary<string,int> seen)
+            Dictionary<string,int> seen,bool readable)
         {
             Check(row.SourceId==src.Id && row.Field==rule.Field && row.Side==rule.Side,"field identity");
-            if (Readable(src.Status)) {
+            if (readable) {
                 if (rule.Section!=null) {
                     List<int> positions;
                     bool found=index.TryGetValue(src.File+"/"+rule.Section+"/"+rule.Key,out positions);
@@ -97,7 +100,7 @@ namespace DefenderEvidence
 
         public void ValidateReport(PSObject report)
         {
-            var inventory=new AnalyzerInventory(report);
+            var inventory=new AnalyzerInventory(report,true);
             var bundle=(PSObject)SavedLog.Value(report,"SupportBundle");
             var data=SavedLog.Value(bundle,"SensorIdentity") as PSObject;
             Shape(data,4);
@@ -107,6 +110,10 @@ namespace DefenderEvidence
             var checks=Rows<SensorCheck>(data,"Checks",15);
             var seen=new Dictionary<string,int>();
             var components=ComponentIndex(bundle);
+            var same=new Dictionary<string,SensorReading>(StringComparer.OrdinalIgnoreCase);
+            bool original=bundle.Properties["ComponentSchema"]!=null && SavedLog.Value(bundle,"ComponentSchema") as string=="AnalyzerComponents/1";
+            int componentCount=((object[])SavedLog.Value(bundle,"Components")).Length;
+            int findingCount=((object[])SavedLog.Value(bundle,"Findings")).Length;
             var mappings=new List<SensorSource>();
             SensorSource mapping=null;
             bool org=false,tenant=false;
@@ -124,10 +131,28 @@ namespace DefenderEvidence
                     if (src.Status=="CAB parser") mapping=src;
                 } else Check(src.Status=="Empty" || src.Status=="Unreadable or malformed" || src.Status=="Analysed" ||
                     src.Status==(role=="Analyzer"?"Truncated":"Unknown schema"),"file status");
+                bool readable=Readable(src.Status);
+                if (src.Status=="Truncated" && role=="Analyzer") {
+                    if (item.Properties["ComponentLimited"]==null) Check(original,"coverage");
+                    else {
+                        object marker=SavedLog.Value(item,"ComponentLimited");
+                        Check(marker is bool && ((bool)marker?componentCount:findingCount)==5000,"component limit");
+                        readable=!(bool)marker;
+                    }
+                } else Check(item.Properties["ComponentLimited"]==null,"unexpected component limit");
                 foreach (var rule in rules) {
                     if (rule.Role!=role) continue;
                     var row=values[j++];
-                    CheckSamples(src,rule,row,components,seen);
+                    CheckSamples(src,rule,row,components,seen,readable);
+                    if (readable) {
+                        // Compare only like fields read from identical content.
+                        // A component's ordinal belongs to its own file position.
+                        string key=src.Sha256+"/"+parser+"/"+rule.Section+"/"+rule.Key;
+                        SensorReading first;
+                        if (same.TryGetValue(key,out first))
+                            Check(first.State==row.State && first.Group==row.Group && first.Occurrences==row.Occurrences,"identical content");
+                        else same.Add(key,row);
+                    }
                     if (src==mapping) {
                         if (rule.Field=="Organisation") org=row.Group.HasValue;
                         if (rule.Field=="Directory") tenant=row.Group.HasValue;

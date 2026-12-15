@@ -4,6 +4,7 @@ namespace DefenderEvidence
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Management.Automation;
 
     internal sealed class AnalyzerInventory
@@ -26,12 +27,21 @@ namespace DefenderEvidence
             return index;
         }
 
-        internal AnalyzerInventory(PSObject report)
+        internal AnalyzerInventory(PSObject report,bool sensor=false)
         {
             Members=Index(SavedLog.Value(report,"SupportBundle") as PSObject);
             var cab=SavedLog.Value(report,"CABIntelligence") as PSObject;
             SavedLog.Require(cab!=null,"archive");
-            if (cab.Properties["Manifest"]!=null) manifest=Index(SavedLog.Value(cab,"Manifest") as PSObject);
+            if (cab.Properties["Manifest"]!=null) {
+                manifest=Index(SavedLog.Value(cab,"Manifest") as PSObject);
+                SavedLog.Require(Members.Count==manifest.Count,"archive membership");
+                foreach (var pair in manifest) {
+                    var item=Members[pair.Key];
+                    string parser=SavedLog.Value(pair.Value,"Parser") as string;
+                    if (parser=="Client Analyzer" || parser=="Device registration" || (sensor && (parser=="Onboarding" || parser=="MDE")))
+                        SavedLog.Require(SavedLog.Value(item,"Parser") as string==(parser=="MDE"?"Defender state":parser),"archive reader");
+                }
+            }
         }
         static long Size(PSObject item)
         {
@@ -44,6 +54,13 @@ namespace DefenderEvidence
             var item=Members[file];
             string state=SavedLog.Value(item,"Status") as string;
             long bytes=Size(item);
+            string modified=SavedLog.Value(item,"ModifiedUtc") as string;
+            DateTime stamp;
+            SavedLog.Require(DateTime.TryParseExact(modified,"yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                CultureInfo.InvariantCulture,DateTimeStyles.None,out stamp),"member time");
+            if (parser=="Device registration") SavedLog.Require(bytes<=16777216,"registration size");
+            if (parser=="Onboarding" || parser=="Defender state")
+                SavedLog.Require(!SensorIdentity.Readable(state) || bytes<=4194304,"document size");
             SavedLog.Require(state!=null && SavedLog.Value(item,"Parser") as string==parser &&
                 Object.Equals(SavedLog.Value(item,"Sha256"),hash) &&
                 (state=="Empty" ? bytes==0 && hash==null : bytes>0 && SavedLog.Matches(hash,"[a-f0-9]{64}")),"member evidence");
@@ -53,7 +70,8 @@ namespace DefenderEvidence
                 string expected=state=="Analysed" || state=="CAB parser"?"Parsed":
                     state=="Conflicting snapshots"?"Conflict":state=="Unreadable or malformed"?"Failed":state;
                 string kind=parser=="Defender state"?"MDE":parser;
-                SavedLog.Require(Size(other)==bytes && Object.Equals(SavedLog.Value(other,"Sha256"),hash) &&
+                SavedLog.Require(Size(other)==bytes && SavedLog.Value(other,"ModifiedUtc") as string==modified &&
+                    Object.Equals(SavedLog.Value(other,"Sha256"),hash) &&
                     SavedLog.Value(other,"Parser") as string==kind && SavedLog.Value(other,"ParserStatus") as string==expected,
                     "archive member evidence");
             }

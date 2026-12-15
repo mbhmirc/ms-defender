@@ -1,5 +1,5 @@
   const analyzerComponentFields=/*@@ANALYZER_FIELDS@@*/{};
-  function analyzerInventory(report){
+  function analyzerInventory(report,sensor=false){
     const files=report.SupportBundle?.Files,cab=report.CABIntelligence;
     const index=rows=>{
       if(!Array.isArray(rows)||rows.length>4096)return null;
@@ -14,18 +14,32 @@
     if(!cab||Array.isArray(cab)||typeof cab!=='object')return null;
     const members=index(files),second=Object.hasOwn(cab,'Manifest'),manifest=second&&index(cab.Manifest?.Files);
     if(!members||second&&!manifest)return null;
+    if(second) {
+      if(manifest.size!==members.size)return null;
+      for(const [name,file] of manifest) {
+        if(!members.has(name)||(['Client Analyzer','Device registration'].includes(file.Parser)||
+           sensor&&['Onboarding','MDE'].includes(file.Parser))&&
+           members.get(name).Parser!==(file.Parser==='MDE'?'Defender state':file.Parser))return null;
+      }
+    }
     const verify=(name,hash,parser)=>{
       const member=members.get(name);
       if(!member||member.Parser!==parser||member.Sha256!==hash||typeof member.Status!=='string'||
          !Number.isSafeInteger(member.Bytes))return null;
-      const state=member.Status;
+      const state=member.Status,time=member.ModifiedUtc;
+      if(typeof time!=='string'||time.length!==28||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/.test(time)||
+         time.startsWith('0000')||!Number.isFinite(Date.parse(time))||
+         new Date(time).toISOString().slice(0,23)!==time.slice(0,23))return null;
+      if(parser==='Device registration'&&member.Bytes>16777216||
+         ['Onboarding','Defender state'].includes(parser)&&['Analysed','Unknown schema','CAB parser'].includes(state)&&
+         member.Bytes>4194304)return null;
       if(state==='Empty'?member.Bytes!==0||hash!==null:member.Bytes<=0||typeof hash!=='string'||
          hash.length!==64||!/^[a-f0-9]{64}$/i.test(hash))return null;
       if(second) {
         const alt=manifest.get(name),status=state==='Analysed'||state==='CAB parser'?'Parsed':
           state==='Conflicting snapshots'?'Conflict':state==='Unreadable or malformed'?'Failed':state;
         if(!alt||alt.Parser!==(parser==='Defender state'?'MDE':parser)||alt.Sha256!==hash||
-            alt.Bytes!==member.Bytes||alt.ParserStatus!==status)return null;
+            alt.Bytes!==member.Bytes||alt.ModifiedUtc!==time||alt.ParserStatus!==status)return null;
       }
       return state;
     };
@@ -38,7 +52,7 @@
   function validAnalyzerComponents(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const bundle=report.SupportBundle,rows=bundle.Components;
-    if(bundle.ComponentSchema!=='AnalyzerComponents/1'||!Array.isArray(rows)||!rows.length||rows.length>5000||
+    if(!['AnalyzerComponents/1','AnalyzerComponents/2'].includes(bundle.ComponentSchema)||!Array.isArray(rows)||!rows.length||rows.length>5000||
       !Array.isArray(bundle.Files)||bundle.Files.length>4096||!record(report.CABIntelligence))return false;
     const files=analyzerInventory(report),counts=new Map();
     if(!files)return false;
@@ -48,6 +62,7 @@
         counts.set(name,file.ComponentCount);
       }
     }
+    const legacy=bundle.ComponentSchema==='AnalyzerComponents/1'&&!counts.size&&!Object.hasOwn(bundle,'SensorIdentity');
     const scalar=x=>typeof x==='string'&&x.length<=256&&!/[\r\n\0]/.test(x);
     for(const [i,row] of rows.entries()){
       if(!record(row)||Object.keys(row).length!==9||row.Observation!==i+1||typeof row.Withheld!=='boolean'||
@@ -66,6 +81,7 @@
            row.Setting!==row.Field||row.Value!=='Withheld')return false;
       }else if(!visible||row.Value==='Withheld'||auth&&(row.Setting!==row.Field||
          !analyzerComponentFields.RegistrationValues.includes(row.Value)))return false;
+      if(legacy)continue;
       const remaining=counts.get(row.SourceFile);
       if(!remaining)return false;
       counts.set(row.SourceFile,remaining-1);

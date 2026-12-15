@@ -54,7 +54,7 @@ Check-Component ($text -notmatch 'private-' -and [IO.File]::ReadAllText($out.Htm
 $report=Open-Components $text
 $bundle=$report.SupportBundle
 $components=$bundle.Components
-Check-Component ($bundle.ComponentSchema -ceq 'AnalyzerComponents/1' -and $components.Count -eq 29) 'all component rows including repeated fields'
+Check-Component ($bundle.ComponentSchema -ceq 'AnalyzerComponents/2' -and $components.Count -eq 29) 'all component rows including repeated fields'
 Check-Component (@($components|Where-Object Withheld).Count -eq 24) 'known sensitive, unknown and malformed fields withheld'
 Check-Component (($components|Where-Object {$_.Field -eq 'DefenderAVProxy' -and $_.Alert -eq 'High'}).Value -ceq 'Withheld') 'preserve an explicit alert even when the value is private'
 Check-Component (@($components|Where-Object {$_.Field -eq 'DefenderState' -and !$_.Withheld}).Count -eq 2) 'preserve two distinct observations under a shared control name'
@@ -153,6 +153,25 @@ Check-Component ($a.Count -eq 8 -and $alerts -notmatch 'private-' -and $a[2].Ale
    $null -eq $a[4].Alert -and $null -eq $a[5].Alert) 'independent unambiguous alert retention'
 Check-Component (!$a[6].Withheld -and $a[6].Setting -eq 'Mode' -and !$a[6].Alert -and !$a[7].Withheld -and $a[7].Alert -ceq 'Medium') 'blank and padded alerts'
 Copy-Item -LiteralPath $check.JsonReport -Destination (Join-Path $OutputRoot 'analyzer-labels.json') -Force
+$legacy=Open-Components $text
+$legacy.SupportBundle.ComponentSchema='AnalyzerComponents/1'
+$legacy.SupportBundle.PSObject.Properties.Remove('SensorIdentity')
+foreach ($member in $legacy.SupportBundle.Files) {
+    $member.PSObject.Properties.Remove('ComponentCount')
+    $member.PSObject.Properties.Remove('SensorSourceId')
+}
+$legacyJson=$legacy|ConvertTo-Json -Depth 40 -Compress
+Check-Component ((Open-Components $legacyJson).SupportBundle.Components.Count -eq 29) 'read original version before per-member counts'
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'analyzer-legacy.json'),$legacyJson)
+foreach ($bom in $false,$true) {
+    $broken=[IO.Directory]::CreateDirectory((Join-Path $dir ('decode-'+$bom))).FullName
+    [byte[]]$bytes=[Text.Encoding]::UTF8.GetBytes("DomainJoined : YES$([char]13)$([char]10)"+('x'*4096))+[byte[]]@(255,255)
+    if ($bom) { $bytes=[byte[]]@(239,187,191)+$bytes }
+    [IO.File]::WriteAllBytes((Join-Path $broken 'dsregcmd.txt'),$bytes)
+    $saved=Import-MsDefenderSupportBundle -Path $broken -OutputPath (Join-Path $dir ('decode-result-'+$bom))
+    $damaged=(Open-Components ([IO.File]::ReadAllText($saved.JsonReport))).SupportBundle
+    Check-Component ($damaged.Components.Count -eq 0 -and $damaged.Files[0].Status -ceq 'Unreadable or malformed') 'no provisional rows from a damaged member'
+}
 Copy-Item -LiteralPath $out.JsonReport -Destination (Join-Path $OutputRoot 'analyzer-components.json') -Force
 Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot 'analyzer-components.html') -Force
 Write-Host "[PASS] $($checks.Count) Client Analyzer component privacy and source checks."

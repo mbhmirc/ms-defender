@@ -129,7 +129,8 @@ namespace DefenderEvidence
         public void ValidateReport(PSObject report)
         {
             var bundle=SavedLog.Value(report,"SupportBundle") as PSObject;
-            SavedLog.Require(SavedLog.Value(bundle,"ComponentSchema") as string=="AnalyzerComponents/1","format");
+            string version=SavedLog.Value(bundle,"ComponentSchema") as string;
+            SavedLog.Require(version=="AnalyzerComponents/1" || version=="AnalyzerComponents/2","format");
             var rows=SavedLog.Rows<AnalyzerComponent>(bundle,"Components",5000);
             var records=(object[])SavedLog.Value(bundle,"Components");
             var inventory=new AnalyzerInventory(report);
@@ -140,6 +141,9 @@ namespace DefenderEvidence
                     Convert.ToInt64(total)<=5000,"component total");
                 counts.Add(item.Key,Convert.ToInt32(total));
             }
+            // The first /1 reports predate member counts. Later /1 files
+            // already carried counts. Never treat a partial set as legacy.
+            bool legacy=version=="AnalyzerComponents/1" && counts.Count==0 && bundle.Properties["SensorIdentity"]==null;
             SavedLog.Require(rows.Length>0,"component rows");
             for (int i=0;i<rows.Length;i++)
             {
@@ -152,7 +156,7 @@ namespace DefenderEvidence
                     SavedLog.Matches(row.SourceFile,@"(?:[^\\/]+/)*"+(auth?@"dsregcmd\.txt":@"MDEClientAnalyzer(?:Result)?\.xml")),
                     "component source");
                 string state=inventory.Verify(row.SourceFile,row.SourceHash,auth?"Device registration":"Client Analyzer");
-                SavedLog.Require((state=="Analysed" || state=="Truncated") && --counts[row.SourceFile]>=0,"member count");
+                SavedLog.Require((state=="Analysed" || state=="Truncated") && (legacy || --counts[row.SourceFile]>=0),"member count");
                 var area=areas[row.Section];
                 bool recognized=area.Fields.TryGetValue(row.Field,out field);
                 SavedLog.Require(area.Name==row.Section && (recognized?field==row.Field:!auth && row.Field=="Other") &&

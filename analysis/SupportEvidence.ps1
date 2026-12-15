@@ -15,7 +15,7 @@ function ConvertTo-DefenderEventHeader($Event,[string]$Log) {
     }
 }
 
-function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Offset,$Sensor,[string]$Hash) {
+function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Offset,$Sensor,[string]$Hash,[int]$FindingLimit) {
     $settings=[Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
     $settings.XmlResolver=$null
@@ -33,6 +33,7 @@ function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Offset,$Sensor,[
     if ($root.psbase.Name -cne 'MDEResults' -or $root.psbase.NamespaceURI) { throw 'Unknown Client Analyzer format.' }
     $facts=$Components.Read($root,(5001-$Offset),$Sensor,$Offset)
     $checks=@(foreach ($node in $doc.SelectNodes('/*/*[local-name()="events"]/*[local-name()="event"]')) {
+        if ($FindingLimit-- -le 0) {break}
         $r=[ordered]@{Id=$node.GetAttribute('id')}
         foreach ($key in 'severity','category','check','checkresult','guidance') {
             $field=$node.SelectSingleNode('./*[local-name()="'+$key+'"]')
@@ -68,15 +69,18 @@ function Get-SupportBundleDetails {
     $options=[Collections.Generic.List[object]]::new()
     $components=$null
     $identity=$null
+    $limits=@{}
     foreach ($row in $Inventory) {
         $track=$false
+        $componentLimit=$false
+        $prior=$facts.Count
         if (($row.Parser -in 'Client Analyzer','Onboarding' -or ($row.Parser -eq 'Defender state' -and
                 [IO.Path]::GetFileName($row.File) -eq 'MdeAadTenantIdMapping.json')) -and !$row.Nested) {
             if (!$identity) { $identity=New-DefenderSensorIdentity }
             $track=$identity.Begin($row.File,$row.Parser,$row.Sha256)
         }
         if ($row.Status -ne 'Selected') {
-            if ($track) { $identity.Finish($row.Status) }
+            if ($track) { $identity.Finish($row.Status,$false) }
             continue
         }
         $file=$row.Location
@@ -86,7 +90,7 @@ function Get-SupportBundleDetails {
             switch ($row.Parser) {
                 'Client Analyzer' {
                     if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
-                    $data=Read-ClientAnalyzerXml $file $components $facts.Count $identity $row.Sha256
+                    $data=Read-ClientAnalyzerXml $file $components $facts.Count $identity $row.Sha256 (5001-$findings.Count)
                     foreach ($x in $data.Findings) {
                         if ($x.category -match '^(Network )?Connectivity$' -and ($x.check -or $x.checkresult)) {
                             $connectivitySources[$row.File]=$true
@@ -97,7 +101,7 @@ function Get-SupportBundleDetails {
                         $findings.Add($x)
                     }
                     foreach ($x in $data.Components) {
-                        if ($facts.Count -ge 5000) { $row.Status='Truncated';break }
+                        if ($facts.Count -ge 5000) { $row.Status='Truncated';$componentLimit=$true;break }
                         $x.SourceFile=$row.File
                         $x.SourceHash=$row.Sha256
                         $x.Observation=$facts.Count+1
@@ -107,8 +111,9 @@ function Get-SupportBundleDetails {
                 'Device registration' {
                     if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
                     $stream=Open-DefenderAnalyzerMember $file $row.Sha256
-                    try { $logReader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true) }
-                    catch { $stream.Dispose();throw }
+                    # Decode the entire bounded file before trusting any prefix.
+                    try { $logReader=[IO.StringReader]::new((Read-DefenderBoundedText $stream 16MB)) }
+                    finally { $stream.Dispose() }
                     try {
                         while ($null -ne ($line=$logReader.ReadLine())) {
                             $x=$components.Registration($line)
@@ -289,6 +294,7 @@ function Get-SupportBundleDetails {
             }
         } catch {
             $row.Status='Unreadable or malformed'
+            if ($facts.Count -gt $prior) { $facts.RemoveRange($prior,($facts.Count-$prior)) }
             if ($row.Parser -eq 'Event log') { $limited=$true }
             # Avoid returning exception messages or paths from untrusted files.
             $errorType=$_.Exception.GetBaseException().GetType().Name
@@ -303,7 +309,12 @@ function Get-SupportBundleDetails {
                 $row.Signals="Reader stopped ($errorType)"
             }
         } finally {
-            if ($track) { $identity.Finish($row.Status) }
+            if ($track) {
+                if ($row.Parser -eq 'Client Analyzer' -and $row.Status -eq 'Truncated') {
+                    $limits[$row.File]=$componentLimit
+                }
+                $identity.Finish($row.Status,$componentLimit)
+            }
         }
     }
     # Coverage must include logs we could not open, including those omitted
@@ -386,6 +397,9 @@ function Get-SupportBundleDetails {
         foreach ($member in $result.Files) { $byFile[$member.File]=$member }
         foreach ($source in $comparison.Sources) {
             $byFile[$source.File] | Add-Member NoteProperty SensorSourceId $source.Id
+            if ($limits.ContainsKey($source.File)) {
+                $byFile[$source.File] | Add-Member NoteProperty ComponentLimited $limits[$source.File]
+            }
         }
         $result | Add-Member NoteProperty SensorIdentity $comparison
     }
@@ -395,7 +409,7 @@ function Get-SupportBundleDetails {
         foreach ($member in $result.Files) {
             if ($totals[$member.File]) { $member | Add-Member NoteProperty ComponentCount $totals[$member.File] }
         }
-        $result | Add-Member NoteProperty ComponentSchema 'AnalyzerComponents/1'
+        $result | Add-Member NoteProperty ComponentSchema 'AnalyzerComponents/2'
     }
     $result
 }
