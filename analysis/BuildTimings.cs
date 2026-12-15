@@ -140,6 +140,7 @@ namespace DefenderEvidence
                 if (cp>0xFFFF) i++;
             }
         }
+        public static void ValidateLabel(string label) { Text(label); }
         static void Source(BuildTimingSource input,int id,HashSet<string> hashes,ref long used)
         {
             Text(input.FileName);

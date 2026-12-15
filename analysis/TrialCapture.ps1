@@ -17,14 +17,14 @@ function New-DefenderTrialLog([string]$Name,[string]$Target,[string]$Folder) {
 
 function Read-TrialSystemClock { [DefenderEvidence.TrialClock]::Read() }
 
-function Add-DefenderTrial($Log,[long]$First,[long]$Last,[long]$Ticks,[bool]$Warmup) {
+function Add-DefenderTrial($Log,[long]$First,[long]$Last,[long]$Ticks,[bool]$Warmup,[int]$SeriesId=1,[int]$Cycle=0) {
     $id=1+$Log.Trials.Count
     if ($Last -le $First -or $Ticks -le 0 -or $Last-$First -gt [timespan]::TicksPerHour -or
         $Ticks -gt $Log.Frequency*3600L -or ($id -gt 1 -and $First -lt [long]$Log.Trials[$id-2].EndFileTime)) {
         throw 'Trial clock moved backwards or exceeded one hour for this operation.'
     }
     $Log.Trials.Add([pscustomobject]@{
-        Ordinal=$id;SeriesId=1;Cycle=$id;Warmup=$Warmup;StartFileTime=[string]$First;EndFileTime=[string]$Last
+        Ordinal=$id;SeriesId=$SeriesId;Cycle=if ($Cycle) {$Cycle} else {$id};Warmup=$Warmup;StartFileTime=[string]$First;EndFileTime=[string]$Last
         ElapsedQpc=$Ticks;ExitCode=0
     })
 }

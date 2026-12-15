@@ -138,5 +138,86 @@ if (-not (Get-Command Measure-MsDefenderWorkload).Parameters.ContainsKey('TrialT
         $actions=if ($bad -eq 'StopError') {'Start,Stop,Cancel'} else {'Start,Stop'}
         Confirm-Recording (($state.History -join ',') -ceq $actions) "shutdown $bad"
     }
+    # A sequence of local script blocks can emit the same timing format.
+    # No command is ever constructed from an imported file or label.
+    function Read-BuildTimingClock { Read-TrialSystemClock }
+    $state.Mode='Plan'
+    $state.Events=[Collections.Generic.List[string]]::new()
+    $plan=[ordered]@{
+        "compile, project's tables"={ $state.Events.Add('A');'private-output' }
+        'Label only'={ $state.Events.Add('B') }
+    }
+    function Start-PlanCase($Steps,[hashtable]$Extra,[string]$Case='Normal',[string]$Expected='') {
+        $state.Events.Clear()
+        $state.Clock=0
+        $state.History.Clear()
+        $state.Mode=$Case
+        $state.Name=$state.Token=$null
+        $argsPlan=@{Step=$Steps;Repeat=3;OutputPath=$Folder}
+        foreach ($k in $Extra.Keys) {$argsPlan[$k]=$Extra[$k]}
+        $errorText=$null
+        try {$value=Measure-MsDefenderBuildTimings @argsPlan}
+        catch {
+            if (-not $Expected){throw}
+            $errorText=$_.Exception.Message
+        }
+        if ($Expected) {Confirm-Recording ($errorText -like "*$Expected*") "reject plan $Case"}
+        else { $value }
+    }
+    $global:LASTEXITCODE=25
+    $normal=Start-PlanCase $plan @{}
+    Confirm-Recording ($global:LASTEXITCODE -eq 25) 'build capture preserves exit code'
+    $global:LASTEXITCODE=0
+    Confirm-Recording (($state.Events -join '') -ceq 'ABABAB' -and !$state.History.Count -and $state.Clock -eq 12) 'ordered operation calls and measurements'
+    $asCsv=[IO.File]::ReadAllText($normal.TimingCsv)
+    Confirm-Recording ($asCsv.Contains("1, 'compile, project''s tables', ") -and $asCsv -notmatch 'private-output|Events\.Add') 'data labels only'
+    $measured=[DefenderEvidence.BuildTimings]::Restore([IO.File]::ReadAllText($normal.JsonReport))
+    Confirm-Recording ($measured.Runs.Count -eq 3 -and $measured.Runs[2].SpanNs -eq 300000 -and $measured.Runs[1].GapNs -eq 100000 -and
+        $measured.Pairs.Count -eq 4 -and $measured.Pairs[1].Ratio -ceq '1.000000000' -and
+        $measured.Steps[0].Command -ceq "compile, project's tables") 're-open generated timings'
+    Confirm-Recording ($measured.Sources[0].Sha256 -ceq (Get-FileHash -LiteralPath $normal.TimingCsv).Hash) 'retained timing source'
+    $clocked=Start-PlanCase $plan $one
+    Confirm-Recording (!$state.History.Count -and [IO.File]::Exists($clocked.TrialPath)) 'clock history without recorder'
+    $recorded=Start-PlanCase $plan $options
+    Confirm-Recording (($state.History -join ',') -ceq 'Start,Stop' -and [IO.File]::Exists($recorded.TrialRecording)) 'one trace across passes'
+    $combined=[DefenderEvidence.ScanBreakdown]::Restore([IO.File]::ReadAllText($recorded.TrialJson))
+    $linked=$combined.TrialLink
+    Confirm-Recording ($linked.Series.Count -eq 2 -and $linked.Trials.Count -eq 6 -and $linked.Summary[0].Count -eq 3 -and
+        $linked.Summary[1].Count -eq 3 -and $linked.Series[1].Folder -ceq 'D:\temp\out') 'step by step trial series'
+    $measured=[DefenderEvidence.BuildTimings]::Restore([IO.File]::ReadAllText($recorded.JsonReport))
+    for ($i=0;$i -lt 6;$i++) {
+        $pair=$measured.Steps[$i]
+        $trial=$linked.Trials[$i]
+        Confirm-Recording ($pair.RunId -eq $trial.Cycle -and $pair.Step -eq $trial.SeriesId -and
+            $pair.Command -ceq $linked.Series[$trial.SeriesId-1].Label -and
+            $pair.StartUnixNs -ceq [string](([long]$trial.StartFileTime-116444736000000000L)*100L) -and
+            $pair.EndUnixNs -ceq [string](([long]$trial.EndFileTime-116444736000000000L)*100L)) "clock identity $i"
+    }
+    $tooMany=[ordered]@{}
+    foreach ($n in 1..65) {$tooMany.Add('x'+$n,{$state.Events.Add('X')})}
+    foreach ($case in @(
+        @(@{One={}},@{},'unordered','ordered'),
+        @([ordered]@{A={$state.Events.Add('A')};B='not a script'},@{},'text','script block'),
+        @([ordered]@{A={$state.Events.Add('A')};' '={}},@{},'empty label','label'),
+        @([ordered]@{A={$state.Events.Add('A')};"bad$([char]10)line"={}},@{},'newline','label'),
+        @($tooMany,@{Repeat=64},'step count','4096'),
+        @($plan,@{RecordTrials=$true},'no target','TrialTarget'),
+        @($tooMany,$options,'series count','32')
+    )) {
+        Start-PlanCase $case[0] $case[1] $case[2] $case[3]
+        Confirm-Recording (!$state.Events.Count -and !$state.History.Count -and !$state.Clock) "preflight $($case[2])"
+    }
+    Start-PlanCase $plan $options 'Busy' 'busy'
+    Confirm-Recording (!$state.Events.Count -and ($state.History -join ',') -ceq 'Start') 'build busy protection'
+    $fault=[ordered]@{First={$state.Events.Add('A')};Second={throw 'private message'};Third={$state.Events.Add('B')}}
+    Start-PlanCase $fault $options 'WorkError' 'step 2'
+    Confirm-Recording (($state.Events -join '') -ceq 'A' -and ($state.History -join ',') -ceq 'Start,Stop') 'failed build cleanup'
+    $fault.Second={$global:LASTEXITCODE=7}
+    Start-PlanCase $fault $options 'Exit' 'exit code 7'
+    Confirm-Recording (!($global:LASTEXITCODE) -and ($state.History -join ',') -ceq 'Start,Stop') 'nonzero child cleanup'
+    Start-PlanCase $plan $options 'Backwards' 'clock'
+    Confirm-Recording (($state.Events -join '') -ceq 'A' -and ($state.History -join ',') -ceq 'Start,Stop') 'reversed clock cleanup'
+    Start-PlanCase $plan $options 'StopError' 'Recording failed'
+    Confirm-Recording (($state.History -join ',') -ceq 'Start,Stop,Cancel') 'recording cleanup'
     Write-Host "[PASS] $($state.Checks) trial capture checks."
 } $dir $PSScriptRoot
