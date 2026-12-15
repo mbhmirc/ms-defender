@@ -501,3 +501,15 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     }
     Write-Host "[PASS] $($checks.Count) file operation pairing and scope checks."
 } $dir $OutputRoot
+# A native capture report is SchemaVersion 4. Compare must accept it and check the kind first.
+$compare=Join-Path $PSScriptRoot '../defender-compare.ps1'
+$native=Join-Path $OutputRoot 'io-native.json'
+$pairOut=Join-Path $dir 'compare'
+& $compare -BaselineReport $native -CurrentReport $native -OutputPath $pairOut -NoOpenReport | Out-Null
+$pair=[IO.File]::ReadAllText((Get-ChildItem -LiteralPath $pairOut -Filter '*.json' | Select-Object -First 1).FullName) | ConvertFrom-Json
+if ($pair.Current.SchemaVersion -ne 4 -or $pair.Current.Kind -ne 'FileIo' -or $pair.Summary.LegacySchema) { throw 'File event check failed for compare of native capture reports' }
+$refusal=''
+try { & $compare -BaselineReport $native -CurrentReport (Join-Path $PSScriptRoot 'fixtures/report-compare/baseline.json') -OutputPath (Join-Path $dir 'compare-kind') -NoOpenReport | Out-Null }
+catch { $refusal=$_.Exception.Message }
+if ($refusal -notmatch 'Incompatible report kinds') { throw "File event check failed for compare kind before version ($refusal)" }
+Write-Host '[PASS] Compare accepts native capture reports and refuses an audit pairing.'
