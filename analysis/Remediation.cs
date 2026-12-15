@@ -99,7 +99,7 @@ namespace DefenderEvidence
         {
             if (support==null) return "Unknown";
             if (support.Conflict) return "Conflict";
-            string s=(support.Status??"").Replace(" ","").Replace("-","").Replace("_","").ToLowerInvariant();
+            string s=ReviewSupport.StatusKey(support.Status);
             bool ended=s=="eosversion" || s=="eossoftware" || s=="unsupported" ||
                 s=="endofsupport" || s=="endsupport" || s=="outofsupport" || s=="endoflife";
             bool upcoming=s=="upcomingeosversion" || s=="upcomingeossoftware" || s=="upcomingeos";

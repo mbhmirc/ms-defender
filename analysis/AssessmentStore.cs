@@ -60,6 +60,9 @@ namespace DefenderEvidence
         internal string Status;
         internal int End,First;
         internal bool Conflict;
+        internal static string StatusKey(string value)
+        { return (value??"").Replace(" ","").Replace("-","").Replace("_","").ToLowerInvariant(); }
+
         // Combine independent status and end-date evidence without allowing
         // blank records to erase a known value. Never mutate a shared entry.
         internal static ReviewSupport Merge(ReviewSupport a,ReviewSupport b)
@@ -68,7 +71,7 @@ namespace DefenderEvidence
             if (b==null) return a;
             if (a.Conflict || b.Conflict || (a.End!=0 && b.End!=0 && a.End!=b.End) ||
                 (a.Status!=null && b.Status!=null &&
-                !String.Equals(a.Status,b.Status,StringComparison.OrdinalIgnoreCase)))
+                StatusKey(a.Status)!=StatusKey(b.Status)))
                 return new ReviewSupport { Conflict=true };
             return new ReviewSupport {
                 End=Math.Max(a.End,b.End),

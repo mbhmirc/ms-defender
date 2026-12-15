@@ -214,4 +214,13 @@ $bounded=Import-MsDefenderRemediation @q -Path $manyRows -MachinePath $tagFile -
 $review=([IO.File]::ReadAllText($bounded.JsonReport)|ConvertFrom-Json).Remediation
 Check-Period ($review.Summary.SizeLimited -and $review.Summary.Omitted -gt 0 -and $review.Summary.Comparison -eq 128) 'bound repeated strings'
 Check-Period ((Get-Item $bounded.JsonReport).Length -lt 1MB -and @(Import-Csv $bounded.FindingsCsv).Count -eq 128) 'preserve complete CSV under text limit'
+$spelled=Save-Period 'spelled.json' '{"deviceId":"x","softwareName":"Suite","endOfSupportStatus":"eos_Software"}'
+foreach ($software in @(@($spelled,$known),@($known,$spelled))) {
+    $outcome=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath $software
+    $u=([IO.File]::ReadAllText($outcome.JsonReport)|ConvertFrom-Json).Remediation
+    Check-Period ($u.Summary.InventoryConflicts -eq 0 -and $u.Findings[0].Priority -and $u.Findings[0].Support -eq 'Ended') 'support status spelling'
+}
+$next=Save-Period 'deadline.json' '{"deviceId":"x","softwareName":"Suite","endOfSupportStatus":"Upcoming EOS Software"}'
+$uncertain=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath @($known,$next)
+Check-Period (([IO.File]::ReadAllText($uncertain.JsonReport)|ConvertFrom-Json).Remediation.Inventory[0].Support -eq 'Conflict') 'opposing support states'
 Write-Host "[PASS] $checks remediation history and device coverage checks."
