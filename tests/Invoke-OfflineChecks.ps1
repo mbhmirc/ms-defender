@@ -4,16 +4,31 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $root
 try {
-    Get-ChildItem -Recurse -File -Include *.ps1,*.psm1,*.psd1 | ForEach-Object {
-      $errors = $null
-      $null = [Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$errors)
-      if ($errors) { throw "$($_.Name) $errors" }
+    # Skip git metadata, other worktrees, generated results and linked folders.
+    $folders = New-Object System.Collections.Generic.Queue[string]
+    $folders.Enqueue($root)
+    while ($folders.Count) {
+      foreach ($item in Get-ChildItem -LiteralPath $folders.Dequeue()) {
+        $relative = $item.FullName.Substring($root.Length).TrimStart('\','/').Replace('/','\')
+        if ($item.PSIsContainer) {
+          if ($item.Name -ne '.git' -and $relative -notin '.claude\worktrees','tests\results' -and
+              -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $folders.Enqueue($item.FullName) }
+          continue
+        }
+        if ($item.Extension -notin '.ps1','.psm1','.psd1') { continue }
+        $errors = $null
+        $null = [Management.Automation.Language.Parser]::ParseFile($item.FullName,[ref]$null,[ref]$errors)
+        if ($errors) { throw ("Parse error in $relative " + (($errors | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) -join '; ')) }
+      }
     }
-    $LASTEXITCODE = 0
-    .\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
-    if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
+    # The fixture script reports failure with exit 1, which only sets the global
+    # value. A script-scope copy would hide it when the gate runs in a session.
+    $global:LASTEXITCODE = 0
+    & .\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
+    if ($global:LASTEXITCODE) { throw "Offline fixture tests failed (exit $global:LASTEXITCODE)." }
     .\tests\Test-WorkloadIsolation.ps1
     .\tests\Test-DashboardAssembly.ps1
     .\tests\Test-Insights.ps1
@@ -103,7 +118,12 @@ try {
     .\tests\Test-CabExclusions.ps1
     .\tests\Test-ValidationScoring.ps1
     .\tests\Test-Elevation.ps1
+    .\tests\Test-OfflineGate.ps1
+    .\tests\Test-FixtureCleanup.ps1
+    .\tests\Test-ModuleParity.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
+    # Tests start children that fail on purpose. Report success to a session.
+    $global:LASTEXITCODE = 0
 }
 finally { Pop-Location }

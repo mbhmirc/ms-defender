@@ -5,7 +5,7 @@ This is the ms-defender PowerShell project.  Work from the repository root.  The
 ## Validation
 
 - Check `git status -sb` and the current branch before editing.  Preserve any local work.
-- On Windows, run `.\tests\Invoke-OfflineChecks.ps1` in each available PowerShell edition.  The browser checks use `python tests/test_dashboard.py --fixtures tests/results/ci` with Chrome and the Playwright version in the CI workflow.
+- On Windows, run `pwsh -NoProfile -File .\tests\Invoke-OfflineChecks.ps1` and `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-OfflineChecks.ps1`, as CI does.  The browser checks use `python tests/test_dashboard.py --fixtures tests/results/ci` with Chrome and the Playwright version in the CI workflow.
 - For live Windows testing, follow [the validation guide](docs/windows-validation.md).  State which machine ran the tests.  Keep generator activity, timed file attribution, custom scan completion and detection response separate in the results.
 - The EICAR test is opt-in and may raise alerts.  The legacy `defender-test.ps1` and `defender-validation-loop.ps1` can change exclusions.  Neither is part of the read-only policy checks.
 - Keep real recordings, diagnostics, logs and support archives local.  Use synthetic data for committed fixtures and report only aggregate counts or test outcomes from endpoints.

@@ -30,6 +30,9 @@ if ($problem -notlike '*exit code 9*' -or $global:LASTEXITCODE -ne 12 -or $Error
 $global:LASTEXITCODE=0
 & $module {
     param($Folder,$Checkout)
+    # This block resolves preferences through the module, then the global
+    # session, not this script. Pin the Stop caller that the checks expect.
+    $ErrorActionPreference='Stop'
     $state=@{Calls=0;Clock=0;Mode='';Epoch=133820500000000001L;Checks=2}
     function Confirm-Recording([bool]$Pass,[string]$Case) {
         if (-not $Pass){throw "Trial capture failed for $Case"}
