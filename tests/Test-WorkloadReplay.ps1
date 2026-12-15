@@ -18,8 +18,9 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $folder="D:\Demo\$leaf"
     $helper="$folder\defender-workload-helper.exe"
     $other="D:\Other\$leaf\defender-workload-helper.exe"
-    $file="$folder\app\one.obj"
-    $second="$folder\app\two.obj"
+    # Full Unicode casing would fold these to one path in a browser.
+    $file="$folder\app\stra$([char]0xDF)e.obj"
+    $second="$folder\app\strasse.obj"
     $private="$folder\cache\unseen-private.json"
     $epoch=[datetimeoffset]::Parse('2026-03-05T00:00:00Z')
     $ms=$epoch.ToUnixTimeMilliseconds()
@@ -41,7 +42,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             Add-TimedScan $file 12000000
             Add-TimedScan $file 1991400
             Add-TimedScan ('\\?\'+$file) 1992600
-            Add-TimedScan "D:\Other\$leaf\app\one.obj" 7100000
+            Add-TimedScan "D:\Other\$leaf\app\strasse.obj" 7100000
         )
     }
     $inventory=New-DefenderWorkloadInventory $receipt
@@ -94,6 +95,66 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Confirm-Workload ($r.LoadEvidence.MatchedCount -eq 1 -and $r.LoadEvidence.Examined -eq 1 -and $expanded.TotalMs -eq 4.2) 'deep results never overwrite initial ranking'
     Confirm-Workload ($null -eq (Get-Prop $r WorkloadInventory) -and -not [IO.File]::ReadAllText($first.HtmlReport).Contains($inventory.PathHashes[0]) -and -not [IO.File]::ReadAllText($joined.HtmlReport).Contains($private)) 'no raw manifest pass-through'
     Copy-Item -LiteralPath $joined.HtmlReport -Destination (Join-Path $Root 'verified-workload.html') -Force
+    Copy-Item -LiteralPath $joined.JsonReport -Destination (Join-Path $Root 'verified-workload.json') -Force
+    # Export an actual inventory-linked investigation. Retain the independent
+    # audit and replay ranks, count and precise offsets in the workbook.
+    $book=Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath (Join-Path $dir 'verified.xlsx')
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive=[IO.Compression.ZipFile]::OpenRead($book.FullName)
+    function Get-TestSheet([string]$Part) {
+        $reader=[io.streamreader]::new($archive.GetEntry($Part).Open())
+        try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+    try {
+        $tabs=@((Get-TestSheet 'xl/workbook.xml').workbook.sheets.sheet.name)
+        $index=[array]::IndexOf($tabs,'LoadReplay')+1
+        $summary=(Get-TestSheet "xl/worksheets/sheet$index.xml").worksheet.sheetData.row
+        Confirm-Workload ($summary.Count -eq 2 -and $summary[0].c[2].InnerText -eq 'Examined' -and
+            $summary[1].c[2].v -eq '8') 'expanded workload sample size'
+        $index=[array]::IndexOf($tabs,'ReplayMatches')+1
+        $details=(Get-TestSheet "xl/worksheets/sheet$index.xml").worksheet.sheetData.row
+        Confirm-Workload ($details.Count -eq 4 -and $details[3].c[2].v -eq '7' -and
+            $details[3].c[3].v -eq '199.26') 'deep matches retain clock precision'
+    } finally { $archive.Dispose() }
+    $edits=[ordered]@{
+        repeated={ $copy.LoadReplay.Matches[1].Rank=1 }
+        swapped={ $copy.LoadReplay.Matches=$copy.LoadReplay.Matches[2,1,0] }
+        stale={ $copy.LoadReplay.Matches[2].Rank=6 }
+        target={ $copy.LoadReplay.Matches[0].File='other.obj' }
+        process={ $copy.LoadReplay.Matches[1].Process='different.exe' }
+        type={ $copy.LoadReplay.Matches[0].Type='Other' }
+        instant={ $copy.LoadReplay.Matches[2].OffsetMs+=0.0001 }
+        duration={ $copy.LoadReplay.Matches[0].DurationMs+=0.0001 }
+        status={ $copy.ScanProfile.Rows[0].State='Skipped' }
+        early={ $copy.ScanProfile.Rows[6].OffsetMs=199.2499; $copy.LoadReplay.Matches[2].OffsetMs=199.2499 }
+        cutoff={ $copy.ScanProfile.Rows[6].OffsetMs=1199.25; $copy.LoadReplay.Matches[2].OffsetMs=1199.25 }
+        moved={ $copy.ScanProfile.Rows[1].Target=$copy.ScanProfile.Rows[1].Target.Replace('DEMO','BAD') }
+        helper={ $copy.LoadReplay.Matches[1].Helper=$true; $copy.LoadReplay.HelperScans++ }
+        rejected={ $copy.LoadReplay.Rejected.OtherTarget++ }
+        hash={ $copy.LoadReplay.InventorySha256='B'*64 }
+        total={ $copy.LoadReplay.TotalMs+=0.0001 }
+        count={ $copy.LoadReplay.DistinctFiles++ }
+        coverage={ $copy.LoadReplay.Coverage='Partial' }
+        span={ $copy.TraceLink.WorkloadStartMs=198 }
+        anchor={ $copy.TraceLink.RecordingSha256='C'*64 }
+        inventory={ $copy.LoadEvidence.Files=1 }
+        overlap={ $copy.LoadEvidence.OverlapMs=1 }
+        ranked={ $copy.LoadEvidence.Matches[0].File='other.obj' }
+        offset={ $copy.LoadEvidence.Matches[0].OffsetMs++ }
+        cleanup={ $copy.LoadEvidence.CleanupVerified=$false }
+        counts={ $copy.LoadEvidence.Helper.MatchedScans=0 }
+        extra={ $copy.LoadReplay.Matches[0]|Add-Member NoteProperty Debug 'private' }
+    }
+    foreach ($case in $edits.Keys) {
+        $copy=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($joined.JsonReport))
+        . $edits[$case]
+        $badPath=Join-Path $dir 'changed.json'
+        [IO.File]::WriteAllText($badPath,(ConvertTo-Json -InputObject $copy -Depth 20 -Compress))
+        $stopped=$false
+        try { $null=Read-DefenderReport $badPath }
+        catch { $stopped=$_.Exception.Message -like '*Invalid workload replay*' }
+        Confirm-Workload $stopped "reject $case"
+    }
     $audit.WorkloadInventory.PathHashes[0]='C'*64
     $bad=Save-DefenderReport $audit $dir 'mismatch'
     $mismatch=$false

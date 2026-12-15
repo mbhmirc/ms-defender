@@ -1053,6 +1053,27 @@ def insights(page, root):
     expect(summary).to_contain_text("1 skipped")
     page.get_by_role("button", name="Generated files", exact=True).click()
     expect(summary).to_contain_text("3 measured")
+    workload_doc=(root / "verified-workload.json").read_text(encoding="utf-8-sig")
+    for section, index, field, value in (
+        ("LoadReplay",1,"Rank",1),("LoadReplay",2,"Rank",6),("LoadReplay",1,"Helper",True),
+        ("LoadReplay",0,"File","other.obj"),("LoadReplay",2,"Process","different"),
+        ("LoadReplay",1,"Type","unknown"),("LoadReplay",2,"OffsetMs",199.2601),
+        ("LoadReplay",1,"DurationMs",1.4001),("LoadReplay",2,"Hidden","PRIVATE"),
+        ("LoadEvidence",0,"File","wrong"),("LoadEvidence",0,"OffsetMs",10),
+        ("LoadEvidence",None,"Files",1),("LoadEvidence",None,"OverlapMs",99),
+        ("LoadEvidence",None,"CleanupVerified",False),("LoadReplay",None,"InventorySha256","B"*64),
+        ("LoadReplay",None,"TotalMs",4.2001),("LoadReplay",None,"Coverage","Partial"),
+        ("LoadReplay",None,"DistinctFiles",3),("TraceLink",None,"WorkloadStartMs",198),
+        ("TraceLink",None,"RecordingSha256","B"*64)):
+        changed=json.loads(workload_doc)
+        obj=changed[section] if index is None else changed[section]["Matches"][index]
+        obj[field]=value
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json",
+                                               "buffer":json.dumps(changed).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid workload replay")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files(root / "verified-workload.json")
+    expect(page.locator("#run option")).to_have_count(2)
     page.goto((root / "station-combined.html").as_uri())
     expect(page.locator("h1")).to_have_text("Workstation")
     expect(page.locator("#run option")).to_have_count(2)

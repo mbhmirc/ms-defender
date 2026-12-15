@@ -892,7 +892,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','BuildTimings','Workstation','StationTiming'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','LoadEvidence','LoadReplay','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','BuildTimings','Workstation','StationTiming'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -911,6 +911,7 @@
       }
     };
     check(report,'',[...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']);
+    validateWorkloadReplay(report);
     validatePlatformReplay(report);
     if(!validRankings(report.PerformanceImpactTable,report.ScanProfile)) throw Error('Invalid ranked performance data.');
     for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top','Processes']);

@@ -146,5 +146,10 @@ function Join-MsDefenderTrace {
         try { [DefenderEvidence.ScanBreakdown]::ValidateReplayReport($audit) }
         catch { throw 'Inconsistent platform replay link. Review the audit clock and original ranked requests.' }
     }
+    if ($audit.PSObject.Properties['LoadReplay']) {
+        Initialize-DefenderJsonReader
+        try { [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($audit) }
+        catch { throw 'Invalid workload replay. Check the original audit, inventory and recording.' }
+    }
     Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation' -PrivateOutput:$platform -Compact:$platform
 }

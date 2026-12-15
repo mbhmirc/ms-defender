@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','LoadEvidence','LoadReplay','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -51,11 +51,19 @@ function ConvertFrom-DefenderReportJson {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
-    if (Test-PlatformReplayFields $report) {
+    if ($fields['LoadReplay']) {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
         try {
             [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+            [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($report)
+        } catch { throw 'Invalid workload replay. Check the file, process, rank, time window and scan counts.' }
+    }
+    if (Test-PlatformReplayFields $report) {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try {
+            if (!$fields['LoadReplay']) { [DefenderEvidence.BenchmarkJson]::CheckKeys($Text) }
             [DefenderEvidence.ScanBreakdown]::ValidateReplayReport($report)
         } catch { throw 'Invalid platform replay. Check reader details, identifiers, times, coverage and the original evidence.' }
     }

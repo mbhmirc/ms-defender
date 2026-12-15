@@ -1,3 +1,93 @@
+  // Match each projected hit to its original rank. The private path list
+  // stays in the source audit. Rejoining it is needed to verify membership.
+  function validateWorkloadReplay(report) {
+    if(!Object.hasOwn(report,'LoadReplay'))return;
+    const insist=ok=>{if(!ok)throw Error('Invalid workload replay.');};
+    const int=(n,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
+    const hash=s=>typeof s==='string'&&/^[A-Fa-f0-9]{64}$/.test(s);
+    const ticks=ms=>{
+      const t=scanTicks(ms);
+      insist(int(t)&&scanMs(t)===ms);
+      return t;
+    };
+    const field=s=>typeof s==='string'&&s.length<=32767&&!/[\u0000-\u001f]/.test(s);
+    const leaf=s=>(s??'').split(/[\\/]/).at(-1);
+    const path=s=>{
+      if(!field(s))return null;
+      let v=s.replaceAll('/','\\');
+      if(v.startsWith('\\\\?\\'))v=v.slice(4);
+      if(!/^[A-Za-z]:\\/.test(v)||v.slice(2).includes(':')||v.includes('\\\\')||v.endsWith('\\')||
+         v.includes('\\.\\')||v.includes('\\..\\'))return null;
+      // Invariant path casing does not expand one character into several
+      // (for example U+00DF into "SS") or merge dotless i with ASCII I.
+      if(/\\\.{1,2}$/.test(v))return null;
+      if(/^[\x00-\x7f]+$/.test(v))return v.toUpperCase();
+      return Array.from(v,c=>{
+        const upper=c.toUpperCase();
+        return c==='\u0131'||upper.length!==c.length?c:upper;
+      }).join('');
+    };
+    try{
+      const meta=report.ReportMetadata,link=report.TraceLink,load=report.LoadEvidence,replay=report.LoadReplay,p=report.ScanProfile;
+      insist(meta.Kind==='Investigation'&&meta.SyntheticWorkload===true&&load.CleanupVerified===true&&typeof load.NativeHelper==='boolean');
+      insist(link.Method==='Recording SHA-256'&&p.Clock==='Trace start'&&hash(link.RecordingSha256)&&hash(meta.RecordingSha256)&&
+        link.RecordingSha256.toUpperCase()===meta.RecordingSha256.toUpperCase()&&hash(link.AuditSha256)&&hash(link.ReplaySha256)&&
+        hash(load.InventorySha256)&&hash(replay.InventorySha256)&&load.InventorySha256.toUpperCase()===replay.InventorySha256.toUpperCase());
+      insist(Object.keys(replay).length===9&&field(p.Coverage)&&p.Coverage===replay.Coverage&&
+        field(load.Folder)&&/^DefenderWorkload_[A-F0-9]{32}$/i.test(load.Folder)&&int(load.Files,2147483647)&&load.Files>0);
+      const start=meta.RecordingStartUnixMs,duration=meta.RecordDuration,origin=p.StartUnixMs,f=p.StartRemainderTicks,
+        span=ticks(p.SpanMs),begin=load.StartMs,end=load.EndMs;
+      insist([start,origin,begin,end].every(x=>int(x,253402300799999)&&x>0)&&end>begin&&int(duration,86400)&&
+        duration>0&&int(f,9999)&&span>0&&ticks(link.TraceSpanMs)===span);
+      const left=Math.max(start,begin),right=Math.min(start+1000*duration,end);
+      insist(load.OverlapMs===Math.max(0,right-left)&&link.WorkloadStartMs===begin-origin-f/10000&&
+        link.WorkloadEndMs===end-origin-f/10000&&link.RequestedStartMs===start-origin-f/10000&&
+        link.RequestedEndMs===start-origin-f/10000+1000*duration&&p.SourceRows===p.Rows.length);
+      const marker='\\'+load.Folder.toUpperCase()+'\\',files=new Set();
+      let root=null;
+      function reconcile(section,source,deep){
+        const {Matches:matches,Rejected:why,Examined:n}=section;
+        insist(Array.isArray(source)&&Array.isArray(matches)&&n===source.length&&n<=100000&&matches.length===section.MatchedCount);
+        const rejects=['OtherTarget','MissingTime','OutsideWindow','Skipped','Unconfirmed'];
+        insist(Object.keys(why).length===5&&rejects.every(k=>int(why[k],n))&&rejects.reduce((sum,k)=>sum+why[k],matches.length)===n);
+        const at=t=>(t-(deep?origin:start))*10000-(deep?f:0);
+        const lo=at(left),hi=at(right);
+        let last=0,helpers=0,total=0;
+        for(const h of matches){
+          insist(Object.keys(h).length===(deep?7:5)&&int(h.Rank,n)&&h.Rank>last);
+          last=h.Rank;
+          const row=source[last-1],target=deep?row.Target:row.TargetPath,name=path(target);
+          const cut=name?.indexOf(marker);
+          insist(cut>=2&&cut===name.lastIndexOf(marker));
+          const parent=name.slice(0,cut+marker.length-1);
+          root??=parent;
+          const helper=parent+'\\DEFENDER-WORKLOAD-HELPER.EXE';
+          insist(root===parent&&name!==helper&&leaf(target)===h.File);
+          const time=ticks(h.OffsetMs),length=ticks(h.DurationMs);
+          insist(time>=lo&&time<hi&&time<(deep?span:duration*10000000)&&length>0&&row.DurationMs===h.DurationMs);
+          const skip=deep?row.Skip:row.SkipReason,kind=deep?row.Type:row.ScanType;
+          insist(/^(0|None|Not skipped|NotSkipped)$/i.test(skip)&&!/^(Skipped|SkippedScan|ScanSkipped)$/i.test(kind));
+          const process=deep?row.Process:row.ProcessPath;
+          insist(process===null||field(process));
+          const same=load.NativeHelper&&path(process)===helper;
+          if(same)helpers++;
+          if(deep){
+            insist(row.State==='Measured'&&row.OffsetMs===h.OffsetMs&&h.Helper===same&&h.Type===kind&&h.Process===leaf(process));
+            total+=length;
+            files.add(name);
+          }else{
+            insist((!Object.hasOwn(row,'ScanState')||row.ScanState==='Measured')&&row.ProcessImage===h.Process&&
+              int(row.StartUnixMs,253402300799999)&&time===(row.StartUnixMs-start)*10000);
+          }
+        }
+        if(deep)insist(helpers===section.HelperScans&&files.size===section.DistinctFiles&&files.size<=load.Files&&ticks(section.TotalMs)===total);
+        else insist(section.Helper.MatchedScans===helpers&&section.Verdict===(matches.length?'Generated files observed':'Inconclusive'));
+      }
+      reconcile(load,report.TopScanContexts,false);
+      reconcile(replay,p.Rows,true);
+    }catch{throw Error('Invalid workload replay. Check the file, process, rank, time window and scan counts.');}
+  }
+
   // Rebuild every stored metric from the original rows. Numeric IDs can
   // coincide across roles. A target ID never identifies a missing caller.
   function validatePlatformReplay(report) {
