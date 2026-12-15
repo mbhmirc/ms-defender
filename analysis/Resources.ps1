@@ -144,7 +144,7 @@ function Get-MsDefenderResourceSample {
         }
         $processes = @(Get-CimInstance @params @query)
     } catch { Write-Verbose $_ }
-    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores ([Environment]::ProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
+    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores (Get-DefenderLogicalProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
 }
 
 function Start-DefenderSampler {
@@ -218,16 +218,84 @@ function Get-DefenderResourceSummary {
 }
 
 function Get-DefenderPressure {
-    param($Summary,[double]$Seconds,[double]$IntervalSeconds=2)
+    param($Summary,[double]$Seconds,[double]$IntervalSeconds=2,[int]$Cores=0,[double]$MeanCores=1,[double]$PeakCores=2)
     # The first argument selects the Math overload on Windows PowerShell.
     # Preserve fractional periods and apply the gate before display rounding.
+    # Defender CPU is a share of the whole machine. With a processor count, the gate
+    # also accepts a mean of MeanCores or a peak of PeakCores, so that a few busy
+    # cores on a many-core server are not hidden by the machine-wide percentage.
     $expected = [math]::Max(1.0,$Seconds / $IntervalSeconds)
     $ratio = [math]::Min(100.0,100.0*$Summary.DefenderCpuSamples / $expected)
     $coverage = [math]::Round($ratio,1)
+    $meanUsed = $peakUsed = $null
+    if ($Cores -gt 0) {
+        if ($null -ne $Summary.DefenderCpuMean) { $meanUsed = [double]$Summary.DefenderCpuMean * $Cores / 100.0 }
+        if ($null -ne $Summary.DefenderCpuPeak) { $peakUsed = [double]$Summary.DefenderCpuPeak * $Cores / 100.0 }
+    }
     $state = if ($Summary.DefenderCpuSamples -lt 3 -or $ratio -lt 70) { 'Unknown' }
         elseif ($Summary.DefenderCpuMean -ge 15 -or $Summary.DefenderCpuPeak -ge 30) { 'Elevated' }
+        elseif (($null -ne $meanUsed -and $meanUsed -ge $MeanCores) -or ($null -ne $peakUsed -and $peakUsed -ge $PeakCores)) { 'Elevated' }
         else { 'Below threshold' }
-    [pscustomobject]@{ Status=$state; CoveragePct=$coverage; CoverageMet=($ratio -ge 70); MeanThreshold=15; PeakThreshold=30; MinimumTargetShare=20; MinimumTargetMs=2000 }
+    $out = [ordered]@{ Status=$state; CoveragePct=$coverage; CoverageMet=($ratio -ge 70); MeanThreshold=15; PeakThreshold=30; MinimumTargetShare=20; MinimumTargetMs=2000 }
+    if ($Cores -gt 0) {
+        $out.Cores = $Cores
+        $out.MeanThresholdCores = $MeanCores
+        $out.PeakThresholdCores = $PeakCores
+        $out.DefenderCpuMeanCores = if ($null -ne $meanUsed) { [math]::Round($meanUsed,3) } else { $null }
+        $out.DefenderCpuPeakCores = if ($null -ne $peakUsed) { [math]::Round($peakUsed,3) } else { $null }
+    }
+    [pscustomobject]$out
+}
+
+function Test-DefenderGateBlocking {
+    # True when an OK verdict would hide held candidates or an unevaluated CPU gate.
+    param($Screen,$Pressure)
+    $held = @(if ($Screen) { Get-Prop $Screen Held })
+    $status = if ($Pressure) { [string](Get-Prop $Pressure Status) } else { 'Unknown' }
+    return ($held.Count -gt 0 -or $status -eq 'Unknown')
+}
+
+function Get-DefenderGateMessages {
+    # Console notes for the CPU gate. Each item has Level (Warn or Info) and Text.
+    param($Screen,$Pressure,$Summary,[switch]$SamplingDisabled,[switch]$SamplerFailed,[int]$Limit=10)
+    $held = @(if ($Screen) { @(Get-Prop $Screen Held) | Where-Object { $null -ne $_ } })
+    $status = if ($Pressure) { [string](Get-Prop $Pressure Status) } else { 'Unknown' }
+    $readings = Get-ValidCounter (Get-Prop $Summary DefenderCpuSamples)
+    if ($null -eq $readings) { $readings = 0 }
+    $out = [Collections.Generic.List[object]]::new()
+    $add = { param($Level,$Text) $out.Add([pscustomobject]@{ Level=$Level; Text=$Text }) }
+    if ($status -eq 'Unknown') {
+        $why = if ($SamplingDisabled) { 'Resource sampling was disabled with -NoResourceSampling.' }
+            elseif ($SamplerFailed) { 'The resource sampler could not start.' }
+            elseif ($readings -lt 3) { "Only $readings usable Defender CPU reading(s) were collected; at least 3 are needed." }
+            else { "Defender CPU readings covered $(Get-Prop $Pressure CoveragePct)% of the recording; at least 70% is needed." }
+        & $add 'Warn' "The Defender CPU gate could not be evaluated. $why"
+    }
+    elseif ($status -eq 'Below threshold') {
+        $mean = Get-Prop $Summary DefenderCpuMean
+        $peak = Get-Prop $Summary DefenderCpuPeak
+        $line = "Defender CPU was below the review threshold: mean $mean%, peak $peak% of the machine"
+        $cores = Get-Prop $Pressure Cores
+        if ($cores) {
+            $line += " ($(Get-Prop $Pressure DefenderCpuMeanCores) core(s) mean, $(Get-Prop $Pressure DefenderCpuPeakCores) core(s) peak on $cores logical processors)"
+            $line += ". The gate needs a mean of $(Get-Prop $Pressure MeanThreshold)% or $(Get-Prop $Pressure MeanThresholdCores) core(s), or a peak of $(Get-Prop $Pressure PeakThreshold)% or $(Get-Prop $Pressure PeakThresholdCores) core(s)."
+        }
+        else { $line += ". The gate needs a mean of $(Get-Prop $Pressure MeanThreshold)% or a peak of $(Get-Prop $Pressure PeakThreshold)%." }
+        & $add 'Info' $line
+    }
+    if ($held.Count) {
+        if ($status -eq 'Unknown') {
+            & $add 'Warn' "$($held.Count) candidate(s) were withheld for lack of CPU evidence. This is not a finding that no change is warranted."
+        }
+        else { & $add 'Warn' "$($held.Count) candidate(s) were held back from review:" }
+        foreach ($item in ($held | Select-Object -First $Limit)) {
+            & $add 'Info' "  - $(Get-Prop $item Item): $(Get-Prop $item Reason)"
+        }
+        if ($held.Count -gt $Limit) {
+            & $add 'Info' "  ... and $($held.Count - $Limit) more in WithheldEvidence in the JSON report."
+        }
+    }
+    $out.ToArray()
 }
 
 function Select-DefenderReviewCandidates {

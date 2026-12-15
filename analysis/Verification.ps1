@@ -375,7 +375,7 @@ function Measure-MsDefenderWorkload {
             RecordDuration=($end-$start).TotalSeconds; SampleIntervalSeconds=1
             TrialCapture=if ($RecordTrials) {'Scans.Light'} elseif ($log) {'Clock'} else {'Standard'}
             WorkloadId=$WorkloadId; WorkloadHash=$digest; RealTimeProtection=$initial.RealTimeProtection; SyntheticWorkload=$false
-            Platform=[Environment]::OSVersion.VersionString; LogicalProcessors=[Environment]::ProcessorCount
+            Platform=[Environment]::OSVersion.VersionString; LogicalProcessors=(Get-DefenderLogicalProcessorCount)
             PowerShellVersion=$PSVersionTable.PSVersion.ToString();RealTimeProtectionEnd=$final.RealTimeProtection
         }
         WorkloadMeasurement=$measurement

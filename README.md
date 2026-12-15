@@ -263,7 +263,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-TopN` | `int` | `25` | Number of top items to show in each impact category. Valid range: `5` to `100`. |
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-SampleIntervalSeconds` | `int` | `2` | Resource sampling interval, 1 to 60 seconds. |
-| `-NoResourceSampling` | `switch` | off | Skip the sampling job.  Candidates requiring CPU evidence are withheld. |
+| `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
 | `-IncludeProcesses` | `switch` | off | Save all sampled process names and grouped counters.  Requires resource sampling. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
 | `-ReportPath` | `string` | script directory | Directory where JSON, HTML, transcript, and related outputs are written.  Use a private directory outside the checkout. |
@@ -288,7 +288,7 @@ Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.  
 | `-TopN` | `int` | `25` | Top item count passed to `defender.ps1`. |
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-SampleIntervalSeconds` | `int` | `2` | Resource sampling interval, 1 to 60 seconds. |
-| `-NoResourceSampling` | `switch` | off | Skip the sampling job.  Candidates requiring CPU evidence are withheld. |
+| `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
 | `-OutputRoot` | `string` | timestamped folder under script directory | Root folder for the run log, summary, and reports. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |

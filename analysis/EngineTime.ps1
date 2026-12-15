@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'ProcessorCount.ps1')
 # Process times are CPU time, including work unrelated to stream requests.
 # Keep process identity and the absolute counters inside the sampling code.
 function Get-EngineClock {
@@ -12,7 +13,7 @@ function Get-EngineClock {
                 Pid=$p.Id;Created=$p.StartTime.ToUniversalTime().Ticks
                 Kernel=$p.PrivilegedProcessorTime.Ticks;User=$p.UserProcessorTime.Ticks
                 AtMs=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds();Clock=[Diagnostics.Stopwatch]::GetTimestamp()
-                Cores=[Environment]::ProcessorCount;Source='Process'
+                Cores=(Get-DefenderLogicalProcessorCount);Source='Process'
             }
             if (-not $p.HasExited) { return $point }
             return
@@ -28,7 +29,7 @@ function Get-EngineClock {
             Pid=$p.ProcessId;Created=$p.CreationDate.ToUniversalTime().Ticks
             Kernel=[long]$p.KernelModeTime;User=[long]$p.UserModeTime
             AtMs=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds();Clock=[Diagnostics.Stopwatch]::GetTimestamp()
-            Cores=[Environment]::ProcessorCount;Source='CIM'
+            Cores=(Get-DefenderLogicalProcessorCount);Source='CIM'
         }
     } catch { Write-Verbose 'Local CIM process times unavailable.' }
 }

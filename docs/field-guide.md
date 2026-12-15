@@ -357,7 +357,7 @@ Use **Support bundle → Event log index** to distinguish the archive name from 
 
 Open **Resources**.  Compare Defender, antivirus engine and host CPU over the same time interval.  Switch to working set or read/write throughput.  Select a sample to see the workload groups, busiest processes and nearby scan starts.  Only returned top scans are marked.  Use **Treemap** to switch between ranked time and counts, roll up sampled files to a folder depth of two to six and inspect the underlying rows.  Folders are aggregates of returned files.  An exact policy match does not establish wildcard or contextual coverage.
 
-CPU percentages are normalised by logical processor count.  Summed working sets may double count shared pages.  Process I/O is throughput, not physical disk latency.  Process groups are name-based estimates.  The collector adds measurement overhead and cannot assign all kernel activity to a process.  Unknown readings stay blank.  The live audit withholds existing candidates unless it has three valid readings, at least 70% sample coverage, a mean Defender CPU of at least 15% or peak of 30%, at least two seconds for the item and at least 20% of its returned category.  These are screening thresholds, not a policy approval.  A recording with no ranked rows is inconclusive.
+CPU percentages are normalised by the logical processor count across all processor groups.  Summed working sets may double count shared pages.  Process I/O is throughput, not physical disk latency.  Process groups are name-based estimates.  The collector adds measurement overhead and cannot assign all kernel activity to a process.  Unknown readings stay blank.  The live audit withholds existing candidates unless it has three valid readings, at least 70% sample coverage, a mean Defender CPU of at least 15% of the machine or one core, or a peak of at least 30% or two cores, at least two seconds for the item and at least 20% of its returned category.  These are screening thresholds, not a policy approval.  Step 7 lists held candidates with their reasons and says when the CPU gate could not be evaluated, for example with `-NoResourceSampling` or when the sampler fails.  A recording with no ranked rows is inconclusive.
 
 ```powershell
 Watch-MsDefenderPerformance -HistoryDirectory $out -IntervalSeconds 5 -RetentionDays 7 -Detail -LiveDashboard
@@ -712,7 +712,7 @@ Watch-MsDefenderEngineTime -DurationSeconds 20 -IntervalMilliseconds 500 -Chart
 $readings = Watch-MsDefenderEngineTime -DurationSeconds 20
 ```
 
-This console command needs no ETW session. It reads the local Windows engine process times and falls back to local CIM when available. `HostPercent` divides the change in kernel plus user time by elapsed monotonic time and the logical processor count visible to PowerShell. A restart, unavailable counter, processor count change or source switch produces a status and empty measurements. CPU time can exceed elapsed time when several threads run concurrently.
+This console command needs no ETW session. It reads the local Windows engine process times and falls back to local CIM when available. `HostPercent` divides the change in kernel plus user time by elapsed monotonic time and the logical processor count across all processor groups. A restart, unavailable counter, processor count change or source switch produces a status and empty measurements. CPU time can exceed elapsed time when several threads run concurrently.
 
 ### Monitor from the Windows notification area
 

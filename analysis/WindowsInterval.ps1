@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'ProcessorCount.ps1')
 function Initialize-DefenderCounterReader {
     param([ValidateSet('FleetResources','WindowsInterval','BuildCosts')][string]$Name)
     if ("DefenderEvidence.$Name" -as [type]) { return }
@@ -66,7 +67,7 @@ function Read-WindowsProcessFrame {
     Get-CimInstance -ClassName Win32_PerfRawData_PerfProc_Process -Property $fields -OperationTimeoutSec 5 -ErrorAction Stop
 }
 
-function Get-WindowsIntervalSample([hashtable]$State,[int]$Period=1,[int]$Cores=[Environment]::ProcessorCount) {
+function Get-WindowsIntervalSample([hashtable]$State,[int]$Period=1,[int]$Cores=(Get-DefenderLogicalProcessorCount)) {
     $ErrorActionPreference='Stop'
     Initialize-DefenderCounterReader WindowsInterval
     if (-not $State.ContainsKey('Rows') -or -not $State.Rows) {
