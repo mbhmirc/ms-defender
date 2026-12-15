@@ -334,7 +334,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 
 ### [`extract_cab.ps1`](extract_cab.ps1)
 
-Extract and inventory a Defender support CAB in a temporary directory.  Access to the support CAB may require elevation.  The resulting log can contain sensitive data.
+Extract and inventory a Defender support CAB in a temporary directory.  The cabinet header, member table and extracted files are checked, because `expand.exe` also exits 0 for an empty or non-cabinet file.  Access to the support CAB may require elevation.  The resulting log can contain sensitive data.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |

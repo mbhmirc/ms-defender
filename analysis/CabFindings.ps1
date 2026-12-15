@@ -348,8 +348,18 @@ function Add-CabFindings {
                         }
                     }
                     'MPRegistry' {
+                        $name=$null
                         if ($line -match '^"?(DisableLocalAdminMerge|MAPSReporting|CloudBlockLevel|PUAProtection|DisableRealtimeMonitoring|DisableBehaviorMonitoring|DisableScriptScanning|DisableIOAVProtection|HideExclusionsFromLocalAdmins)"?\s*(?:REG_DWORD\s+|=dword:)(0x[0-9a-f]{1,8}|[a-f0-9]{1,8})$') {
                             $name=$Matches[1];$value=$Matches[2]
+                        }
+                        elseif ($line -match '^(DisableLocalAdminMerge|MAPSReporting|CloudBlockLevel|PUAProtection|DisableRealtimeMonitoring|DisableBehaviorMonitoring|DisableScriptScanning|DisableIOAVProtection|HideExclusionsFromLocalAdmins)\s+\[REG_DWORD\]\s*:\s*(?:([0-9]{1,10})(?:\s*\(0x([0-9a-f]{1,8})\))?|0x([0-9a-f]{1,8}))$') {
+                            # Location-block layout, for example '1 (0x1)'. Keep the hex form.
+                            $n=if ($Matches[4]) { [Convert]::ToUInt64($Matches[4],16) } else { [UInt64]$Matches[2] }
+                            if ($n -le [UInt32]::MaxValue -and (-not $Matches[3] -or [Convert]::ToUInt64($Matches[3],16) -eq $n)) {
+                                $name=$Matches[1];$value='0x'+$n.ToString('x')
+                            }
+                        }
+                        if ($name) {
                             if ($hints.Contains($name) -and $hints[$name] -ne $value) { $hints[$name]='Conflicting values' }
                             else { $hints[$name]=$value }
                             if ($name -match '^Disable(?!Local)' -and $value -match '^(?:0x)?0*1$') {

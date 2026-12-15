@@ -9,6 +9,8 @@ param(
 Set-StrictMode -Version Latest
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $scriptDir 'analysis/CabFindings.ps1')
+. (Join-Path $scriptDir 'analysis/Bundle.ps1')
 $ownedTemp = $null
 $tempDir = Join-Path $env:TEMP "MpSupportFiles_Extract_$([guid]::NewGuid().ToString('N'))"
 $logPath = if ($LogPath) { $LogPath } else { Join-Path $scriptDir 'cab_contents.log' }
@@ -41,9 +43,11 @@ try {
     # Step 1: Extract CAB to temp dir
     Log "--- Extracting to: $tempDir ---"
     $ownedTemp = New-Item -ItemType Directory -Path $tempDir -ErrorAction Stop
-    expand.exe $cabPath -F:* $tempDir | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "expand.exe failed with exit code $LASTEXITCODE"
+    # expand.exe exits 0 for an empty or non-cabinet file. Check the member table and output.
+    $extraction = Invoke-DefenderCabExtraction $cabPath $tempDir
+    Log "Extraction status: $($extraction.Status)"
+    if ($extraction.Status -ne 'Extracted') {
+        throw "CAB extraction failed ($($extraction.Status)): $($extraction.Error)"
     }
     Log "Extraction complete."
     Log ""
