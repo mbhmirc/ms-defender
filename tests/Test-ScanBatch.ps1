@@ -21,7 +21,7 @@ function Reject-Batch([scriptblock]$Run,[string]$Token) {
 }
 & $module { Initialize-DefenderJsonReader;Initialize-ScanReader }
 $base=([datetime]::new(2025,2,1,0,0,0,[DateTimeKind]::Utc)).ToFileTimeUtc()
-function New-BatchPairs([string]$FileName,[int]$InputId,[bool]$Map=$true) {
+function New-BatchPairs([string]$FileName,[int]$InputId,[bool]$Map=$true,[int]$Size=2) {
     $volumes=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($Map) { $volumes.Add('\Device\HarddiskVolume2','D:') }
     $a=[DefenderEvidence.ScanBatchCollector]::new($volumes)
@@ -37,7 +37,7 @@ function New-BatchPairs([string]$FileName,[int]$InputId,[bool]$Map=$true) {
         InputIndex=$InputId;FileName=$FileName;Sha256=('A'*64);Bytes=64L
         Starts=7L;Stops=7L;Pairs=7;Records=22L
     }
-    $a.Complete($record,2)
+    $a.Complete($record,$Size)
 }
 $sample=New-BatchPairs 'lab.etl' 1
 $row=$sample.Recording
@@ -118,6 +118,7 @@ Confirm-Batch ($csv[0].TotalScannedSeconds -ceq '9.1000000' -and $csv[0].TopFile
 Confirm-Batch ($csv[0].TopFile -ceq 'D:\src\alpha.cs' -and $csv[0].TopNativeFile -ceq $csv[0].TopFile) 'original and display paths'
 Confirm-Batch ($csv[1].State -ceq 'Unreadable' -and -not $csv[1].MatchedEvents -and -not $csv[1].TopProcessSeconds) 'failed input has no duration'
 Confirm-Batch ($csv[3].MatchedEvents -ceq '0' -and $csv[3].TotalScannedSeconds -ceq '0.0000000' -and -not $csv[3].TopFile) 'no invented leader'
+Confirm-Batch ($csv[3].OrphanStops -ceq '1' -and $csv[3].Pending -ceq '0' -and $csv[3].Stops -ceq '1' -and -not $csv[1].Pending) 'CSV retains pairing counters'
 $round=@(Import-Csv -LiteralPath $result.RoundedCsv -Delimiter ';')
 Confirm-Batch ($round.Count -eq 4 -and $round[0].TopFileSeconds -eq '4.00' -and $round[0].TotalScannedSeconds -ceq '9.10') 'two decimal export'
 Confirm-Batch (($round[0].PSObject.Properties.Name -join ',') -ceq 'FileName,TotalScannedSeconds,MatchedEvents,TopProcess,TopProcessSeconds,TopFile,TopFileSeconds') 'seven shared columns'
@@ -144,11 +145,39 @@ Refuse-Batch $text.Replace('"Ticks":"91000000"','"Ticks":"91000001"') 'modified 
 Refuse-Batch $text.Replace('"Ticks":"91000000"','"Ticks":91000000') 'numeric rather than decimal tick string'
 Refuse-Batch $text.Replace('"MaxTicks":"40000000"','"MaxTicks":"40000001"') 'leader beyond total'
 Refuse-Batch $text.Replace('"OtherTicks":"10000000"','"OtherTicks":"0"') 'incorrect omitted time'
+Refuse-Batch $text.Replace('"Peak":2','"Peak":3') 'impossible three-way overlap'
+Refuse-Batch $text.Replace('"P95Ticks":"40000000"','"P95Ticks":"39000000"') '95th percentile below the maximum of seven'
+Refuse-Batch $text.Replace('"P50Ticks":"5000000"','"P50Ticks":"40000000"') 'inflated median'
+Refuse-Batch $text.Replace('"Starts":7','"Starts":8') 'unaccounted start'
+Refuse-Batch $text.Replace('"Stops":7','"Stops":8') 'unaccounted stop'
+Refuse-Batch $text.Replace('"AmbiguousStops":0','"AmbiguousStops":1') 'ambiguous without duplicate'
+$badChar=[DefenderEvidence.ScanBatchCollector]::new($null)
+$badChar.Observer().Invoke(('D:\folder\item'+[char]127+'.cs'),'worker.exe',$base,100L)
+Confirm-Batch ($badChar.InvalidData -and -not $badChar.LimitReached) 'invalid path is not a capacity limit'
+Reject-Batch {$badChar.Complete($rec,2)} 'distribution'
 Refuse-Batch $text.Replace('"Peak":2','"Peak":1') 'overlap at peak one'
 Refuse-Batch $text.Replace('"OverlapTicks":"25000000"','"OverlapTicks":"25000001"') 'inconsistent overlap'
 Refuse-Batch $text.Replace('"SpanTicks":"76000000"','"SpanTicks":"76000001"') 'incorrect span'
 Refuse-Batch $text.Replace('"Dimension":"Folder"','"Dimension":"File"') 'repeated grouping'
 Refuse-Batch $text.Replace('"InputIndex":1','"InputIndex":3') 'duplicate source'
+Refuse-Batch $text.Replace('"Key":"worker.exe"','"Key":"unrelated.exe"') 'partial executable lower bound'
+$keptText=$text
+$wide=New-BatchPairs 'lab.etl' 1 $false 20
+$all=[pscustomobject]@{
+    ReportMetadata=[pscustomobject]@{Kind='ScanBatch';SchemaVersion=3;ComputerName='Lab';GeneratedAt='2026-01-01 10:00:00'}
+    PerformanceImpactTable=@()
+    ScanBatch=[pscustomobject]@{
+        Top=20;LocalDrives=$false;Recordings=@($wide.Recording);Groups=$wide.Groups;Rankings=$wide.Rankings
+    }
+}
+$text=ConvertTo-Json -InputObject $all -Depth 15 -Compress
+$complete=[DefenderEvidence.ScanBatchReport]::Validate($text)
+Confirm-Batch ($complete.Groups.Count -eq 6) 'complete projections are accepted'
+Refuse-Batch $text.Replace('"Key":"worker.exe"','"Key":"unrelated.exe"') 'wrong process name'
+Refuse-Batch $text.Replace('"Key":"D:\\src"','"Key":"D:\\other"') 'wrong parent folder'
+Refuse-Batch $text.Replace('"Key":".cs"','"Key":".html"') 'wrong extension'
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'scan-batch-all.json'),$text)
+$text=$keptText
 Refuse-Batch $text.Replace('"Rank":1','"Rank":2') 'rank gaps'
 Refuse-Batch $text.Replace('"Mapped":0','"Mapped":1') 'unexpected drive mappings'
 Refuse-Batch $text.Replace('"State":"No pairs"','"State":"Unreadable"') 'false failure'

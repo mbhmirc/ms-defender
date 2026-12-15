@@ -9,6 +9,7 @@ function Read-ScanBatchSource($File,$Record,$Drives,$Top) {
     $reader=[DefenderEvidence.ScanReader]::new(1)
     try {
         $reader.Replay($File.FullName,$collector.Observer())
+        if ($collector.InvalidData) { throw 'Malformed scan data.' }
         if ($collector.LimitReached) { return }
         $snapshot=$reader.Snapshot(1)
         if ($reader.Records -lt 0 -or $snapshot.Pairs -gt 2000000) { throw 'Invalid replay counts.' }

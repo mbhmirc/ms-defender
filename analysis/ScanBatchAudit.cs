@@ -64,9 +64,9 @@ namespace DefenderEvidence
             long p50=Ticks(r.P50Ticks),p95=Ticks(r.P95Ticks);
             int peak=r.Peak??-1,n=r.Pairs;
             Check(start>0 && end<=2650467743999999999L && end-start==span && peak>=0 && peak<=n &&
-                busy<=span && overlap<=busy && busy+overlap<=total && (peak>0)==(busy>0) &&
+                busy<=span && overlap<=busy && busy+overlap+Math.Max(0,peak-2)<=total && (peak>0)==(busy>0) &&
                 (peak>1)==(overlap>0) && total<=busy+(decimal)(peak-1)*overlap &&
-                p50<=p95 && p95<=Math.Min(busy,Day));
+                p50<=p95 && p95<=Math.Min(busy,Day) && (n!=1 || (span==total && p50==p95)));
             int median=(n+1)/2,high=(n*95+99)/100;
             Check(total>=p50*(high-median)+p95*(n-high+1) &&
                 total<=p50*median+p95*(high-median)+Math.Min(busy,Day)*(n-high));
@@ -78,13 +78,104 @@ namespace DefenderEvidence
         }
         static void Counters(BatchRecording r)
         {
-            Check(r.LostEvents<=UInt32.MaxValue && r.LostBuffers<=UInt32.MaxValue &&
-                r.Starts+r.Stops+r.InvalidSchema<=r.Records && r.Starts>=r.Pairs && r.Stops>=r.Pairs &&
-                r.Starts-r.Pairs>=r.DroppedStarts+r.Pending+r.ExpiredStarts+r.DuplicateStarts+r.IdConflicts &&
-                r.Stops-r.Pairs>=r.OrphanStops+r.AmbiguousStops+r.IdConflicts &&
-                r.Starts+r.Stops-2*r.Pairs>=r.MissingActivity+r.OrphanStops+2*r.IdConflicts+r.InvalidTimes+
-                r.DuplicateStarts+r.AmbiguousStops+r.DroppedStarts+r.ExpiredStarts+r.Pending);
+            long remaining=r.Starts-r.Pairs-r.DroppedStarts-r.Pending-r.ExpiredStarts-
+                r.DuplicateStarts-r.AmbiguousStops-r.IdConflicts;
+            long missingStarts=remaining-r.InvalidTimes;
+            long missingStops=r.MissingActivity-missingStarts;
+            long badStops=r.Stops-r.Pairs-r.OrphanStops-r.AmbiguousStops-r.IdConflicts-missingStops;
+            Check(r.LostEvents<=UInt32.MaxValue && r.LostBuffers<=UInt32.MaxValue && r.Pending<=32768 &&
+                r.Starts+r.Stops+r.InvalidSchema<=r.Records && r.AmbiguousStops<=r.DuplicateStarts &&
+                missingStarts>=0 && missingStops>=0 && badStops>=0 && badStops<=r.InvalidTimes);
         }
+
+        // Derive what each retained source label fixes about its coarser
+        // group. Unknown source labels may add observations, never erase them.
+        sealed class Contribution
+        {
+            internal long Total,Max;
+            internal int Count,First;
+            internal void Add(BatchRank item)
+            {
+                Total+=Ticks(item.Ticks);
+                Max=Math.Max(Max,Ticks(item.MaxTicks));
+                Count+=item.Count;
+                First=First==0?item.Ordinal:Math.Min(First,item.Ordinal);
+            }
+        }
+        void Project(int source,int target,int[] offsets,int first)
+        {
+            var a=Groups[first+source];
+            var b=Groups[first+target];
+            var known=new Dictionary<string,Contribution>(StringComparer.Ordinal);
+            int empty=a.Missing;
+            long emptyTime=Ticks(a.MissingTicks);
+            for (int j=0;j<Math.Min(a.Keys,Top);j++)
+            {
+                var item=Rankings[offsets[source]+j];
+                string key=ScanBatchCollector.Derived(item.Key,b.Dimension);
+                if (String.IsNullOrEmpty(key))
+                {
+                    empty+=item.Count;emptyTime+=Ticks(item.Ticks);
+                    continue;
+                }
+                Contribution v;
+                if (!known.TryGetValue(key,out v)) { v=new Contribution();known.Add(key,v); }
+                v.Add(item);
+            }
+            int unseen=a.Keys-Math.Min(a.Keys,Top);
+            Check(known.Count<=b.Keys && b.Keys<=known.Count+unseen && b.Missing>=empty && Ticks(b.MissingTicks)>=emptyTime &&
+                Ticks(b.MissingTicks)-emptyTime<=(b.Missing-empty)*Day);
+            int extra=b.Missing>empty?1:0;
+            for (int j=0;j<Math.Min(b.Keys,Top);j++)
+            {
+                var item=Rankings[offsets[target]+j];
+                Contribution v;
+                if (!known.TryGetValue(item.Key,out v)) {extra++;continue;}
+                int n=item.Count-v.Count;
+                long ticks=Ticks(item.Ticks)-v.Total,max=Ticks(item.MaxTicks);
+                Check(n>=0 && ticks>=0 && v.Max<=max && item.Ordinal<=v.First && ticks<=n*max &&
+                    (v.Max==max || ticks>=max) && (n>0 || item.Ordinal==v.First));
+                if (n>0) extra++;
+                known.Remove(item.Key);
+            }
+            int omitted=b.Keys-Math.Min(b.Keys,Top),rows=0;
+            long duration=0;
+            foreach (var v in known.Values)
+            {
+                Check(omitted>0 && v.Total<=Ticks(Rankings[offsets[target]+Top-1].Ticks));
+                rows+=v.Count;
+                duration+=v.Total;
+            }
+            Check(known.Count<=omitted && extra+omitted-known.Count<=unseen && rows<=b.OtherCount &&
+                duration<=Ticks(b.OtherTicks) && Ticks(b.OtherTicks)-duration<=(b.OtherCount-rows)*Day);
+        }
+
+        // A nearest-rank value limits both the number above the threshold
+        // and the number that can reach it. Use each retained maximum and
+        // total, including the two pools of rows without selected keys.
+        sealed class Quantile
+        {
+            readonly int count,position;
+            readonly long value;
+            int above,possible;
+            internal Quantile(int n,int order,string text)
+            { count=n;position=order;value=n==0?0:Ticks(text); }
+            internal void Include(int rows,long sum,long max,bool observed)
+            {
+                if (rows==0) return;
+                Check(sum<=rows*max);
+                if (max>value)
+                {
+                    long excess=Math.Max(0L,sum-rows*value);
+                    int needed=(int)((excess+max-value-1)/(max-value));
+                    above+=Math.Max(observed?1:0,needed);
+                }
+                if (max>=value) possible+=value==0?rows:(int)Math.Min(rows,sum/value);
+            }
+            internal void Verify()
+            { Check(count==0 || (above<=count-position && possible>=count-position+1)); }
+        }
+
         // Verify all retained leaders and the disjoint counts of other and
         // unidentified rows. Omitted labels cannot be reconstructed here.
         int ValidateGroup(BatchRecording f,BatchBreakdown g,string dimension,long total,int at)
@@ -99,16 +190,24 @@ namespace DefenderEvidence
             var keys=new HashSet<string>(StringComparer.Ordinal);
             var positions=new HashSet<int>();
             long maximum=f.Pairs==0?0:Math.Min(Ticks(f.BusyTicks),Day);
+            var lower=new Quantile(f.Pairs,(f.Pairs+1)/2,f.P50Ticks);
+            var upper=new Quantile(f.Pairs,(f.Pairs*95+99)/100,f.P95Ticks);
+            lower.Include(g.Missing,empty,maximum,false);
+            lower.Include(g.OtherCount,other,maximum,false);
+            upper.Include(g.Missing,empty,maximum,false);
+            upper.Include(g.OtherCount,other,maximum,false);
             for (int i=1;i<=kept;i++)
             {
                 Check(at<Rankings.Length);
                 var row=Rankings[at++];
                 long ticks=Ticks(row.Ticks),peak=Ticks(row.MaxTicks);
                 Check(row.Dimension==dimension && row.InputIndex==f.InputIndex &&
-                    row.Key!=null && keys.Add(row.Key) && row.Rank==i && row.Count>0 &&
+                    !String.IsNullOrEmpty(row.Key) && ScanBatchCollector.ValidKey(row.Key) && keys.Add(row.Key) && row.Rank==i && row.Count>0 &&
                     row.Ordinal>0 && row.Ordinal<=f.Pairs-row.Count+1 && positions.Add(row.Ordinal) &&
                     peak<=maximum && ticks>=peak && ticks<=row.Count*peak &&
                     (ticks<previous || (ticks==previous && row.Ordinal>ordinal)));
+                lower.Include(row.Count,ticks,peak,true);
+                upper.Include(row.Count,ticks,peak,true);
                 count+=row.Count;
                 Check(count<=f.Pairs && ticks<=total-sum);
                 sum+=ticks;
@@ -116,6 +215,7 @@ namespace DefenderEvidence
                 ordinal=row.Ordinal;
             }
             Check(sum==total && count==f.Pairs && other<=(decimal)previous*otherKeys);
+            lower.Verify();upper.Verify();
             return at;
         }
 
@@ -130,6 +230,7 @@ namespace DefenderEvidence
                     f.Bytes>0 && f.Bytes<=2147483648L &&
                     System.Text.RegularExpressions.Regex.IsMatch(f.Sha256??"",@"\A[A-F0-9]{64}\z") &&
                     f.Pairs>=0 && f.Pairs<=2000000 && f.Mapped<=f.Pairs && (LocalDrives || f.Mapped==0));
+                foreach (char ch in f.FileName) Check(!Char.IsControl(ch));
                 Counters(f);
                 if (f.Pairs==0) EmptyTiming(f);
                 if (f.State=="Unreadable" || f.State=="Limit exceeded")
@@ -141,10 +242,12 @@ namespace DefenderEvidence
                 long total=Ticks(f.Ticks);
                 Check(total<=f.Pairs*Day);
                 if (f.Pairs>0) Timing(f,total);
-                int raw=0;
+                int raw=0,firstGroup=group;
+                var offsets=new int[ScanBatchCollector.Dimensions.Length];
                 foreach (string dimension in ScanBatchCollector.Dimensions)
                 {
                     Check(group<Groups.Length);
+                    offsets[group-firstGroup]=rank;
                     int start=rank;
                     rank=ValidateGroup(f,Groups[group],dimension,total,start);
                     if (dimension=="NativeFile") raw=start;
@@ -167,6 +270,9 @@ namespace DefenderEvidence
                     }
                     group++;
                 }
+                Project(1,0,offsets,firstGroup);
+                Project(3,4,offsets,firstGroup);
+                Project(3,5,offsets,firstGroup);
             }
             Check(group==Groups.Length && rank==Rankings.Length);
         }

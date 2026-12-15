@@ -51,7 +51,7 @@ namespace DefenderEvidence
         readonly List<long> starts=new List<long>(),ends=new List<long>(),durations=new List<long>();
         int keys,characters,mapped;
         long ticks;
-        bool full,closed;
+        bool full,invalid,closed;
         public ScanBatchCollector(Dictionary<string,string> map)
         {
             for (int i=0;i<groups.Length;i++) groups[i]=new Group();
@@ -84,6 +84,22 @@ namespace DefenderEvidence
         static string Number(long value) { return value.ToString(CultureInfo.InvariantCulture); }
         static int Separator(string path)
         { return Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/')); }
+        internal static bool ValidKey(string value)
+        {
+            if (value==null || value.Length>32767) return false;
+            foreach (char ch in value)
+                if (Char.IsControl(ch) && ch!='\r' && ch!='\n' && ch!='\t') return false;
+            return true;
+        }
+        internal static string Derived(string key,string target)
+        {
+            int slash=Separator(key);
+            if (target=="Process") return slash<0?key:key.Substring(slash+1);
+            if (target=="Folder")
+                return slash<0?null:key.Substring(0,(slash==0 || (slash==2 && key[1]==':'))?slash+1:slash);
+            int dot=key.LastIndexOf('.');
+            return dot<=slash || dot+1==key.Length?null:key.Substring(dot);
+        }
         string Display(string file)
         {
             if (drives.Count==0 || !file.StartsWith(@"\Device\",StringComparison.OrdinalIgnoreCase)) return file;
@@ -117,29 +133,28 @@ namespace DefenderEvidence
         // the entire projection unavailable, never a partial top list.
         void Collect(string path,string process,long stamp,long duration)
         {
-            if (full || closed) return;
+            if (full || closed || invalid) return;
             try
             {
-                if (starts.Count>=PairLimit || stamp<=0 || duration<0 || duration>TimeSpan.TicksPerDay ||
-                    stamp>2650467743999999999L-duration || path.Length>32767 || process.Length>32767) {full=true;return;}
+                if (starts.Count>=PairLimit) {full=true;return;}
+                if (stamp<=0 || duration<0 || duration>TimeSpan.TicksPerDay ||
+                    stamp>2650467743999999999L-duration || !ValidKey(path) || !ValidKey(process)) {invalid=true;return;}
                 ticks+=duration;
                 starts.Add(stamp);
                 ends.Add(stamp+duration);
                 durations.Add(duration);
-                int leaf=Separator(process);
-                Observe(groups[0],leaf<0?process:process.Substring(leaf+1),duration);
+                Observe(groups[0],Derived(process,"Process"),duration);
                 Observe(groups[1],process,duration);
                 Observe(groups[2],path,duration);
                 string display=Display(path);
                 Observe(groups[3],display,duration);
-                int slash=Separator(display),dot=display.LastIndexOf('.');
-                string parent=slash<0?null:display.Substring(0,(slash==0 || (slash==2 && display[1]==':'))?slash+1:slash);
-                Observe(groups[4],parent,duration);
-                Observe(groups[5],dot<=slash || dot+1==display.Length?null:display.Substring(dot),duration);
+                Observe(groups[4],Derived(display,"Folder"),duration);
+                Observe(groups[5],Derived(display,"Extension"),duration);
             }
-            catch { full=true; }
+            catch { invalid=true; }
         }
         public Action<string,string,long,long> Observer() { return Collect; }
+        public bool InvalidData { get {return invalid;} }
         public bool LimitReached { get {return full;} }
 
         void Measure(BatchRecording r)
@@ -171,7 +186,7 @@ namespace DefenderEvidence
         }
         public BatchSource Complete(BatchRecording record,int top)
         {
-            if (closed || full || record.Pairs!=starts.Count || top<1 || top>100)
+            if (closed || full || invalid || record.Pairs!=starts.Count || top<1 || top>100)
                 throw new InvalidDataException("A complete scan distribution is required.");
             closed=true;
             record.Mapped=mapped;
