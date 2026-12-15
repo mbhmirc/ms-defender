@@ -244,9 +244,22 @@ if ($env:OS -eq 'Windows_NT') {
         Reject-Summary {Join-MsDefenderTrace -AuditPath $audit -ReplayPath $evidence.JsonReport -OutputPath $blocked} 'blocked' 'joined output stays local'
         Reject-Summary {Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'joined dashboard stays local'
         Reject-Summary {Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'joined workbook stays local'
+        $compare=Join-Path $PSScriptRoot '../defender-compare.ps1'
+        Reject-Summary {& $compare -BaselineReport $r.JsonReport -CurrentReport $evidence.JsonReport -OutputPath $blocked -NoOpenReport} 'blocked' 'comparison JSON stays local'
+        Confirm-Summary (![IO.Directory]::Exists($blocked)) 'comparison cannot leave a partial summary'
+        Reject-Summary {Invoke-MsDefenderFleet -ReportPath $r.JsonReport,$joined.JsonReport -OutputPath $blocked -IncludeWorkbook} 'blocked' 'fleet manifest stays local'
+        Confirm-Summary (![IO.Directory]::Exists($blocked)) 'fleet cannot leave a partial manifest'
+        Reject-Summary {Invoke-MsDefenderFleet -ReportPath $r.JsonReport -OutputPath $blocked -Redact} 'blocked' 'masked fleet keeps destination policy'
+        Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'masked.html') -Redact} 'blocked' 'masked dashboard keeps destination policy'
+        Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'masked.xlsx') -Redact} 'blocked' 'masked workbook keeps destination policy'
         Confirm-Summary (![IO.Directory]::Exists($blocked)) 'no sync folder created'
     } finally { $env:OneDrive=$previousRoot }
 }
+$combined=Join-Path $dir 'local-comparison'
+& (Join-Path $PSScriptRoot '../defender-compare.ps1') -BaselineReport $r.JsonReport -CurrentReport $evidence.JsonReport -OutputPath $combined -NoOpenReport *> $null
+Confirm-Summary ([IO.Directory]::GetFiles($combined,'*.json').Length -eq 1 -and [IO.Directory]::GetFiles($combined,'*.html').Length -eq 1) 'local comparison produces both files'
+$fleet=Invoke-MsDefenderFleet -ReportPath $r.JsonReport,$joined.JsonReport -OutputPath (Join-Path $dir 'local-fleet') -IncludeWorkbook
+Confirm-Summary ($fleet.Received -eq 2 -and !$fleet.Failed -and [IO.File]::Exists($fleet.Manifest) -and [IO.File]::Exists($fleet.HtmlReport) -and [IO.File]::Exists($fleet.Workbook)) 'local fleet produces all files'
 $null=[IO.Directory]::CreateDirectory($OutputRoot)
 Copy-Item -LiteralPath $joined.HtmlReport -Destination (Join-Path $OutputRoot 'platform-link.html') -Force
 Copy-Item -LiteralPath $joined.JsonReport -Destination (Join-Path $OutputRoot 'platform-link.json') -Force

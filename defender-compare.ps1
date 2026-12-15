@@ -230,6 +230,11 @@ $current = Read-DefenderReport $CurrentReport
 if (-not $OutputPath) {
     $OutputPath = Split-Path -Parent (Resolve-Path -LiteralPath $CurrentReport).Path
 }
+$privateEvidence=Test-PrivateEvidenceOutput @($baseline,$current)
+if ($privateEvidence) {
+    . (Join-Path $scriptDir 'analysis/LocalOutput.ps1')
+    $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath
+}
 if (-not (Test-Path -LiteralPath $OutputPath)) {
     New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
 }
@@ -317,6 +322,10 @@ $compareResult = [ordered]@{
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $jsonFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.json"
 $htmlFile = Join-Path $OutputPath "DefenderPerfCompare_$runId.html"
+if ($privateEvidence) {
+    $null=Resolve-PrivateEvidenceFile $jsonFile
+    $null=Resolve-PrivateEvidenceFile $htmlFile
+}
 $compareResult | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $jsonFile -Encoding utf8 -NoClobber
 
 Write-DefenderDashboard -Reports @($baseline, $current) -Comparison $compareResult -OutputPath $htmlFile | Out-Null

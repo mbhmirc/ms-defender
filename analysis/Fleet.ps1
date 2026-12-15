@@ -160,7 +160,8 @@ function Invoke-MsDefenderFleet {
         [ValidateRange(0.1,100)][double]$ShareWarningPct=15
     )
     $ErrorActionPreference='Stop'
-    $out=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
+    $privateEvidence=$PSCmdlet.ParameterSetName -eq 'Remote'
+    if ($privateEvidence) { $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath }
     $success=[Collections.Generic.List[object]]::new()
     $failures=[Collections.Generic.List[object]]::new()
     if ($PSCmdlet.ParameterSetName -eq 'Remote') {
@@ -206,6 +207,11 @@ function Invoke-MsDefenderFleet {
             catch { $failures.Add([pscustomobject]@{Server=[IO.Path]::GetFileName($path);Stage='Invalid or missing report'}) }
         }
     }
+    # A failure entry can include the original name even if the corresponding
+    # input could not be opened. Check the manifest before creating any files.
+    $privateEvidence=$privateEvidence -or $failures.Count -gt 0 -or (Test-PrivateEvidenceOutput $success.ToArray())
+    if ($privateEvidence) { $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath }
+    $out=[IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
     $name='DefenderDashboard_Fleet_'+[guid]::NewGuid().ToString('N')
     $aliases=@{}
     $index=0
@@ -222,13 +228,14 @@ function Invoke-MsDefenderFleet {
         $profile=Get-DefenderFleetProfile $success.ToArray() $ShareWarningPct
         if ($Redact) { Protect-DefenderFleetProfile $profile $reports }
     }
+    if ($privateEvidence) { $null=Resolve-PrivateEvidenceFile $manifest }
     [ordered]@{Received=$reports.Count;Failed=$failed;Profile=$profile} | ConvertTo-Json -Depth 10 -Compress |
         Out-File -LiteralPath $manifest -Encoding utf8 -NoClobber
     if (-not $reports.Count) { throw "No reports received. Review $manifest" }
     $reports[0] | Add-Member NoteProperty FleetErrors $failed -Force
     $book=$null
     if ($IncludeWorkbook) {
-        $book=Write-DefenderWorkbookData -Reports $reports -Dest (Join-Path $out.FullName "$name.xlsx") -Redact:$Redact -Profile $profile -Failed $failed
+        $book=Write-DefenderWorkbookData -Reports $reports -Dest (Join-Path $out.FullName "$name.xlsx") -Redact:$Redact -Profile $profile -Failed $failed -PrivateOutput:$privateEvidence
     }
     if ($Compact) {
         # Only the in-memory copies are trimmed. Individual input files
@@ -239,7 +246,7 @@ function Invoke-MsDefenderFleet {
             }
         }
     }
-    $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html") -FleetProfile $profile
+    $page=Write-DefenderDashboard -Reports $reports -OutputPath (Join-Path $out.FullName "$name.html") -FleetProfile $profile -PrivateOutput:$privateEvidence
     [pscustomobject]@{
         HtmlReport=$page.FullName;Manifest=$manifest;Received=$reports.Count;Failed=$failed.Count
         Measured=$profile.Measured;Eligible=$profile.Eligible;Review=$profile.Review;Workbook=if ($book) { $book.FullName } else { $null }

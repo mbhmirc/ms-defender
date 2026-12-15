@@ -15,7 +15,8 @@ function Export-MsDefenderWorkbook {
     )
     $ErrorActionPreference='Stop'
     $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
-    $dest=if (Test-PrivateEvidenceOutput $original) { Resolve-PrivateEvidenceFile $OutputPath }
+    $privateEvidence=Test-PrivateEvidenceOutput $original
+    $dest=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath }
           else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($dest) -ne '.xlsx') { throw 'OutputPath must end in .xlsx' }
     if ([IO.File]::Exists($dest)) { throw 'Workbook already exists.' }
@@ -33,12 +34,12 @@ function Export-MsDefenderWorkbook {
         })
         if ($profile) { Protect-DefenderFleetProfile $profile $reports }
     }
-    Write-DefenderWorkbookData $reports $dest -Redact:$Redact -Profile $profile -MinCpuImprovementPoints $MinCpuImprovementPoints -MinCpuImprovementPct $MinCpuImprovementPct -MaxRamIncreasePoints $MaxRamIncreasePoints
+    Write-DefenderWorkbookData $reports $dest -Redact:$Redact -PrivateOutput:$privateEvidence -Profile $profile -MinCpuImprovementPoints $MinCpuImprovementPoints -MinCpuImprovementPct $MinCpuImprovementPct -MaxRamIncreasePoints $MaxRamIncreasePoints
 }
 
 function Write-DefenderWorkbookData {
     param([object[]]$Reports,[string]$Dest,[switch]$Redact,$Profile,[object[]]$Failed,
-          [double]$MinCpuImprovementPoints=5,[double]$MinCpuImprovementPct=15,[double]$MaxRamIncreasePoints=5)
+          [double]$MinCpuImprovementPoints=5,[double]$MinCpuImprovementPct=15,[double]$MaxRamIncreasePoints=5,[switch]$PrivateOutput)
     $ErrorActionPreference='Stop'
     $windowsByInput=@{}
     if (-not $Redact) {
@@ -662,7 +663,7 @@ function Write-DefenderWorkbookData {
         $xml.Write('</row>')
     }
     Add-Type -AssemblyName System.IO.Compression
-    $privateEvidence=Test-PrivateEvidenceOutput $Reports
+    $privateEvidence=$PrivateOutput -or (Test-PrivateEvidenceOutput $Reports)
     if ($privateEvidence) { $dest=Resolve-PrivateEvidenceFile $dest }
     $target=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
     $temp=[IO.Path]::Combine($target.FullName,[IO.Path]::GetRandomFileName())

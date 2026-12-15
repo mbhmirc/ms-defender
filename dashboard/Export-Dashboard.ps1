@@ -579,11 +579,12 @@ function Write-DefenderDashboard {
         $Comparison,
         [int]$LiveRefreshSeconds=0,
         [switch]$Force,
-        $FleetProfile
+        $FleetProfile,
+        [switch]$PrivateOutput
     )
 
     $ErrorActionPreference = 'Stop'
-    $privateEvidence=Test-PrivateEvidenceOutput $Reports
+    $privateEvidence=$PrivateOutput -or (Test-PrivateEvidenceOutput $Reports)
     $destination=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath }
                  else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }
     if ([IO.Path]::GetExtension($destination) -ne '.html') { throw 'OutputPath must end in .html' }
@@ -699,12 +700,14 @@ function Export-MsDefenderDashboard {
         [switch]$Force,
         [ValidateNotNull()]$VersionReference
     )
+    $privateEvidence=$false
     $aliases = @{}
     $index = 0
     $reports = @(
         foreach ($path in $ReportPath) {
             $index++
             $data = Read-DefenderReport -Path $path
+            if (Test-PrivateEvidenceOutput @($data)) { $privateEvidence=$true }
             if ($PSBoundParameters.ContainsKey('VersionReference')) { Add-DefenderVersionReference $data $VersionReference }
             if ($Redact) { ConvertTo-RedactedReport -Report $data -Aliases $aliases -Index $index }
             else { $data }
@@ -714,5 +717,5 @@ function Export-MsDefenderDashboard {
         $directory = Split-Path -Parent (Resolve-Path -LiteralPath $ReportPath[-1]).Path
         $OutputPath = Join-Path $directory ("DefenderDashboard_{0}.html" -f (Get-Date -Format 'yyyyMMdd_HHmmss_fff'))
     }
-    Write-DefenderDashboard -Reports $reports -OutputPath $OutputPath -Force:$Force
+    Write-DefenderDashboard -Reports $reports -OutputPath $OutputPath -Force:$Force -PrivateOutput:$privateEvidence
 }
