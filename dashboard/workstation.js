@@ -122,7 +122,7 @@
             csvUtf8+=/^[\x00-\x7f]*$/.test(cell)?cell.length:encoder.encode(cell).length;
           }
           csvUtf8+=punctuation;csvChars+=punctuation;
-          check(Math.min(csvUtf8,2+csvChars*2)<=s.Bytes);
+          check(s.Bytes>=csvUtf8||(s.Bytes%2===0&&s.Bytes>=2+csvChars*2));
           const reason=!old?'First record':r.Marker?'Session marker':!timed?null:
             type==='Memory'&&v[2]!==old[2]?'Boot changed':
             (type==='Memory'&&v[3]!==old[3])||(type==='Pool'&&v[2]!==old[2])?'Build changed':

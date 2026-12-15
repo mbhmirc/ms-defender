@@ -443,7 +443,8 @@ namespace DefenderEvidence
             }
             csvUtf8+=punctuation;
             csvChars+=punctuation;
-            if (Math.Min(csvUtf8,2+2*csvChars)>source.Bytes) throw Bad("Records exceed declared file size.");
+            if (source.Bytes<csvUtf8 && ((source.Bytes&1)!=0 || source.Bytes<2+2*csvChars))
+                throw Bad("Records exceed declared file size.");
         }
 
         void Record(IList<string> raw,string marker)

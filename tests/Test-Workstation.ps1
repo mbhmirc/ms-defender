@@ -240,10 +240,30 @@ function Test-StationChange([scriptblock]$Change,[string]$Case) {
 }
 Test-StationChange {$fake.ReportMetadata.PrivateOutput=$false} 'removed privacy marker'
 Test-StationChange {$t.Sources[0].Bytes=1} 'declared source smaller than header'
-Test-StationChange {$t.Sources[6].Bytes=180} 'declared source smaller than quoted input'
+# The smallest representation requires quotes around the comma and a
+# doubled quote. Long CJK text fits only as BOM-prefixed UTF-16LE here.
+$shortest='TimeCreated,Id,ProviderName,LevelDisplayName,Message'+[char]10+'t,42,s,f,"a,""b"'
+$unicodeCsv=Join-Path $dir 'unicode.csv'
+[IO.File]::WriteAllText($unicodeCsv,$shortest,$encoding)
+$exact=Import-MsDefenderWorkstation -Path $unicodeCsv -OutputPath $dir
+$rawExact=[IO.File]::ReadAllText($exact.JsonReport)
+$null=& $module { param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $rawExact
+$boundary=ConvertFrom-Json -InputObject $rawExact
+$boundary.Workstation.Sources[0].Bytes--
+$changed=ConvertTo-Json -InputObject $boundary -Depth 20 -Compress
+Reject-Workstation {& $module {param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $changed} 'Invalid workstation' 'minimum quoted CSV minus one byte'
+$large=$shortest.Replace('a,',(([string][char]0x6C34)*250)+',')
+[IO.File]::WriteAllText($unicodeCsv,$large,[Text.Encoding]::Unicode)
+$wide=Import-MsDefenderWorkstation -Path $unicodeCsv -OutputPath $dir
+$rawWide=[IO.File]::ReadAllText($wide.JsonReport)
+$null=& $module {param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $rawWide
+$boundary=ConvertFrom-Json -InputObject $rawWide
+$boundary.Workstation.Sources[0].Bytes++
+$changed=ConvertTo-Json -InputObject $boundary -Depth 20 -Compress
+Reject-Workstation {& $module {param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $changed} 'Invalid workstation' 'odd count below UTF-8 minimum'
 foreach ($field in 'PrivateOutput','Kind','SchemaVersion','PerformanceImpactTable') {
     $old='"'+$field+'":'
-    $adjusted=$data.Replace($old,$old.ToLowerInvariant())
+    $adjusted=[regex]::new([regex]::Escape($old)).Replace($data,$old.ToLowerInvariant(),1)
     Confirm-Workstation ($adjusted -cne $data) 'header mutation'
     Reject-Workstation {& $module {param($s) ConvertFrom-DefenderReportJson $s 'synthetic'} $adjusted} 'Invalid workstation' 'header case'
 }
@@ -282,6 +302,7 @@ if ($env:OS -eq 'Windows_NT') {
     } finally { $env:OneDrive=$prior }
 }
 $null=[IO.Directory]::CreateDirectory($OutputRoot)
+Copy-Item -LiteralPath $wide.JsonReport -Destination (Join-Path $OutputRoot 'workstation-wide.json') -Force
 Copy-Item -LiteralPath $result.JsonReport -Destination (Join-Path $OutputRoot 'workstation.json') -Force
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'workstation.html') -Force
 Copy-Item -LiteralPath $short.JsonReport -Destination (Join-Path $OutputRoot 'workstation-earlier.json') -Force
