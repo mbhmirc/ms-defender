@@ -516,7 +516,7 @@ These are two individual snapshots.  Every member is counted once.  Routing to t
 | Empty file | 1 | 0 |
 | **Total members** | **103** | **94** |
 
-The [Client Analyzer package](https://learn.microsoft.com/en-us/defender-endpoint/overview-client-analyzer) reviewed had SHA-256 `139dc66c7dbe52b04ee94ee3b61f5d531f8323c1bc09cd61413d7bdd9ed3c2e5`.  The static package test checked 20 option mappings across 42 spellings against the actual Windows parameter declarations.  To reproduce with a local copy of the Microsoft tool ZIP, run `.\tests\Test-AnalyzerPackage.ps1 -Path .\MDEClientAnalyzer.zip`.  Archive tests use simulated results patterned on the script and report stylesheet, native cabinets and a Windows counter log where supported.  The test suite does not run the optional Microsoft collectors.  There is no tenant-sourced Client Analyzer result ZIP in this repository.
+The [Client Analyzer package](https://learn.microsoft.com/en-us/defender-endpoint/overview-client-analyzer) reviewed had SHA-256 `139dc66c7dbe52b04ee94ee3b61f5d531f8323c1bc09cd61413d7bdd9ed3c2e5`.  The static package test checked 20 option mappings across 42 spellings against the actual Windows parameter declarations.  To reproduce with a local copy of the Microsoft tool ZIP, run `.\tests\Test-AnalyzerPackage.ps1 -Path .\MDEClientAnalyzer.zip -CheckComponentFields`.  Archive tests use simulated results patterned on the script and report stylesheet, native cabinets and a Windows counter log where supported.  The test suite does not run the optional Microsoft collectors.  There is no tenant-sourced Client Analyzer result ZIP in this repository.
 
 The tests use realistic synthetic input where deployed services are unavailable.  MDE policy assignments, effective ownership, remote cleanup and scale require a separate representative environment.  No real-world speedup is inferred from the example build timings.
 
@@ -527,6 +527,8 @@ On a Windows 11 PC, the saved settings member from a Defender support cabinet co
 Of 32 `impactedBy` fields, 28 linked to another setting, one was a self reference and three were unresolved. The reader kept 944 trace positions with 938 recognised labels and six withheld values. Per shell, checks covered 11,239 nested fields, 2,032 source fields, 17,738 CSV values, 12 detail views, five viewport widths and 21,783 workbook cells. These are repeated reads of the same evidence. The snapshot did not include an effective exclusion list. Individual entry labels and competing stores were tested separately with synthetic data.
 
 On 15 December 2026 both links on [Microsoft’s Windows Client Analyzer page](https://learn.microsoft.com/en-us/defender-endpoint/run-analyzer-windows) returned the same package digest recorded above. The published and preview URLs therefore supplied one distinct package. All four PowerShell versions verified the 20 aliased parameters and 42 spellings without launching a collector.
+
+The same package declared 63 distinct component fields across 88 literal `Write-Report` calls. The package check compares those pairs of section and field names with the import rules. Nineteen fields are withheld by default. Two older sensor field names remain supported separately. The [component tests](../tests/Test-AnalyzerComponents.ps1) exercise repeated controls, private labels, malformed values, alert retention, registration flags and the shared row limit. The [browser checks](../tests/test_dashboard.py) verify filters, source detail, rejection of altered imports and preservation of the active report.
 
 ## Reproduce
 

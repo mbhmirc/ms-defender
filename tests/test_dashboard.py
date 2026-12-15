@@ -3245,6 +3245,59 @@ def insights(page, root):
             records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    page.goto((root / "analyzer-components.html").as_uri())
+    components=page.get_by_role("table",name="Component health",exact=True)
+    expect(components).to_be_visible()
+    expect(components).not_to_contain_text("private-")
+    page.get_by_label("Component visibility",exact=True).select_option("Visible")
+    expect(components.locator("tbody tr")).to_have_count(5)
+    expect(components).to_contain_text("1.2.3")
+    expect(components).to_contain_text("4.18.25010.1")
+    expect(components).to_contain_text("Mode")
+    expect(components).to_contain_text("Tamper status")
+    page.get_by_label("Component visibility",exact=True).select_option("Withheld")
+    page.get_by_label("Alerts",exact=True).select_option("High")
+    expect(components.locator("tbody tr")).to_have_count(1)
+    components.get_by_role("button",name="DefenderAVProxy",exact=True).click()
+    source=(root/"analyzer-components.json").read_text(encoding="utf-8-sig")
+    for value in ("Withheld","High","MDEClientAnalyzer.xml",json.loads(source)["SupportBundle"]["Files"][0]["Sha256"]):
+        expect(page.locator("#detail")).to_contain_text(value)
+    page.keyboard.press("Escape")
+    page.locator("#files").set_input_files(root/"analyzer-components.json")
+    expect(page.get_by_label("Active report").locator("option")).to_have_count(2)
+    expect(page.locator("#message")).not_to_contain_text("Invalid")
+    for issue in ("value","heading","alert","toggle","section","member","hash","extra","unknown","format",
+                  "case","observation","legacy","shape","null","delete","duplicate","value-array","number","silent",
+                  "rounded","exponent"):
+        obj=json.loads(source)
+        bundle=obj["SupportBundle"]
+        item=bundle["Components"][1]
+        if issue=="value": item["Value"]="private-value"
+        if issue=="heading": item["Setting"]="private-label"
+        if issue=="alert": item["Alert"]="private-alert"
+        if issue=="toggle": item.update(Withheld=False,Value="private-data")
+        if issue=="section": item["Section"]="general"
+        if issue=="member": item["SourceFile"]="different.xml"
+        if issue=="hash": item["SourceHash"]="A"*64
+        if issue=="extra": item["Raw"]="hidden value"
+        if issue=="unknown": item["Field"]="unknown"
+        if issue=="format": bundle["ComponentSchema"]="Other"
+        if issue=="case": bundle["componentschema"]=bundle.pop("ComponentSchema")
+        if issue=="observation": item["Observation"]=1
+        if issue=="legacy": del bundle["ComponentSchema"]
+        if issue=="shape": bundle["Components"]=item
+        if issue=="null": bundle["ComponentSchema"]=None
+        if issue=="delete": bundle["Components"].pop(0)
+        if issue=="value-array": bundle["Components"][0]["Value"]=[]
+        if issue=="number": item["Withheld"]=1
+        if issue=="silent": bundle["Files"][0]["Parser"]="Text signals"
+        raw=json.dumps(obj)
+        if issue=="duplicate": raw=raw.replace('"Observation": 1,','"Observation": 1,"Observation": 1,',1)
+        if issue=="rounded": raw=raw.replace('"Observation": 1,','"Observation": 1.00000000000000000001,',1)
+        if issue=="exponent": raw=raw.replace('"Observation": 1,','"Observation": 1e0,',1)
+        page.locator("#files").set_input_files({"name":"components.json","mimeType":"application/json","buffer":raw.encode()})
+        expect(page.locator("#message:visible"),issue).to_contain_text("Invalid Analyzer components",timeout=1700)
+        expect(page.get_by_label("Active report").locator("option")).to_have_count(2)
     page.goto((root / "change-history.html").as_uri())
     page.get_by_role("button",name="Diagnostics",exact=True).click()
     summary=page.get_by_role("table",name="Configuration change sources",exact=True)

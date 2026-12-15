@@ -15,7 +15,7 @@ function ConvertTo-DefenderEventHeader($Event,[string]$Log) {
     }
 }
 
-function Read-ClientAnalyzerXml([string]$Path) {
+function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Limit) {
     $settings=[Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
     $settings.XmlResolver=$null
@@ -29,24 +29,9 @@ function Read-ClientAnalyzerXml([string]$Path) {
             $doc.Load($reader)
         } finally { $reader.Dispose() }
     } finally { $file.Dispose() }
-    if ($doc.DocumentElement.LocalName -ne 'MDEResults') { throw 'Unknown Client Analyzer format.' }
-    $facts=@(foreach ($node in $doc.DocumentElement.ChildNodes) {
-        if ($node.LocalName -notin 'general','devInfo','AVCompInfo','EDRCompInfo','MDEDevConfig') { continue }
-        foreach ($item in $node.ChildNodes) {
-            if ($item.NodeType -ne [Xml.XmlNodeType]::Element) { continue }
-            $name=$item.GetAttribute('displayName')
-            if (-not $name) { $name=$item.LocalName }
-            $value=$item.SelectSingleNode('./*[local-name()="value"]')
-            $alert=$item.SelectSingleNode('./*[local-name()="alert"]')
-            # Keep the control and alert. Omit known device, tenant and
-            # connection identifiers from the component summary.
-            $withhold=$item.LocalName -in 'deviceName','domainName','DeviceId','OrgId','MachineAuthId','SenseGroupIds',
-                'CurlProxy','DefenderAVProxy','SenseProxyConfig','SenseCustomPolicy','TenantId','UserName','UserSid'
-            [pscustomobject]@{Section=$node.LocalName;Setting=$name;Field=$item.LocalName;Withheld=$withhold
-                Value=if ($withhold) { 'Withheld' } elseif ($value) { $value.InnerText } else { $item.InnerText }
-                Alert=if ($alert) { $alert.InnerText } else { $null }}
-        }
-    })
+    $root=$doc.psbase.DocumentElement
+    if ($root.psbase.Name -cne 'MDEResults' -or $root.psbase.NamespaceURI) { throw 'Unknown Client Analyzer format.' }
+    $facts=$Components.Read($root,$Limit)
     $checks=@(foreach ($node in $doc.SelectNodes('/*/*[local-name()="events"]/*[local-name()="event"]')) {
         $r=[ordered]@{Id=$node.GetAttribute('id')}
         foreach ($key in 'severity','category','check','checkresult','guidance') {
@@ -81,6 +66,7 @@ function Get-SupportBundleDetails {
     $diagnostics=[Collections.Generic.List[object]]::new()
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
+    $components=$null
     $onboard=@{}
     $ambiguous=$false
     foreach ($row in $Inventory) {
@@ -91,7 +77,8 @@ function Get-SupportBundleDetails {
             $row.Status='Analysed'
             switch ($row.Parser) {
                 'Client Analyzer' {
-                    $data=Read-ClientAnalyzerXml $file
+                    if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
+                    $data=Read-ClientAnalyzerXml $file $components (5001-$facts.Count)
                     foreach ($x in $data.Findings) {
                         if ($x.category -match '^(Network )?Connectivity$' -and ($x.check -or $x.checkresult)) {
                             $connectivitySources[$row.File]=$true
@@ -103,18 +90,24 @@ function Get-SupportBundleDetails {
                     }
                     foreach ($x in $data.Components) {
                         if ($facts.Count -ge 5000) { $row.Status='Truncated';break }
-                        $x | Add-Member NoteProperty SourceFile $row.File
-                        $x | Add-Member NoteProperty SourceHash $row.Sha256
+                        $x.SourceFile=$row.File
+                        $x.SourceHash=$row.Sha256
+                        $x.Observation=$facts.Count+1
                         $facts.Add($x)
                     }
                 }
                 'Device registration' {
+                    if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
                     $logReader=Open-DefenderText $file
                     try {
                         while ($null -ne ($line=$logReader.ReadLine())) {
-                            if ($line -match '^\s*(AzureAdJoined|EnterpriseJoined|DomainJoined|WorkplaceJoined|DeviceAuthStatus|AzureAdPrt|WamDefaultSet|NgcSet|TpmProtected)\s*:\s*([A-Za-z0-9_-]+)') {
-                                $facts.Add([pscustomobject]@{Section='Registration';Setting=$Matches[1];Value=$Matches[2];Alert=$null;SourceFile=$row.File;SourceHash=$row.Sha256;Withheld=$false})
-                            }
+                            $x=$components.Registration($line)
+                            if ($null -eq $x) {continue}
+                            if ($facts.Count -ge 5000) { $row.Status='Truncated';break }
+                            $x.SourceFile=$row.File
+                            $x.SourceHash=$row.Sha256
+                            $x.Observation=$facts.Count+1
+                            $facts.Add($x)
                         }
                     } finally { $logReader.Dispose() }
                 }
@@ -366,7 +359,7 @@ function Get-SupportBundleDetails {
     }
     $match=$null
     if (-not $ambiguous -and $onboard.Count -eq 2) { $match=(@($onboard.Values | Sort-Object -Unique).Count -eq 1) }
-    [pscustomobject]@{
+    $result=[pscustomobject]@{
         Options=$options.ToArray()
         Connectivity=Complete-AnalyzerConnectivity $connectivity
         Files=@($Inventory | Select-Object File,Bytes,ModifiedUtc,Sha256,Scenario,Parser,Status,Signals)
@@ -382,4 +375,6 @@ function Get-SupportBundleDetails {
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
         OnboardingOrgMatches=$match
     }
+    if ($facts.Count) { $result | Add-Member NoteProperty ComponentSchema 'AnalyzerComponents/1' }
+    $result
 }

@@ -927,6 +927,10 @@
       check(obj?.Activity?.Updates,part+'.Activity.Updates',['Families','Failures']);
     }
     const channelKeys=(obj,name)=>Object.keys(obj||{}).some(k=>k!==name&&k.toLowerCase()===name.toLowerCase());
+    if(channelKeys(report.SupportBundle,'ComponentSchema')||
+      (Object.hasOwn(report.SupportBundle??{},'ComponentSchema')?
+        !validAnalyzerComponents(report):arr(report.SupportBundle?.Components).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='observation'))))
+      throw Error('Invalid Analyzer components.');
     const channels=['Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC'];
     if(channelKeys(report.SupportBundle,'Events')||arr(report.SupportBundle?.Events).some(row=>!record(row)||channelKeys(row,'Channel')||
       Object.hasOwn(row,'Channel')&&row.Channel!==null&&!channels.includes(row.Channel)))throw Error('Invalid saved event channel.');
@@ -1025,6 +1029,7 @@
   async function load(files) {
     const message=$('#message');
     message.hidden=true;
+    message.textContent='';
     if(!files.length) return;
     try {
       if(reports[0].ReportMetadata.Redacted) throw Error('Generate a new redacted dashboard with all runs together so aliases match.');
@@ -1038,6 +1043,8 @@
           if(nativeTraceLink(report)&&!report.LoadReplay)throw Error('Invalid native profile keys.');
           throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
         }
+        if(report.SupportBundle?.ComponentSchema&&!uniquePreferenceKeys(source,true,false,analyzerNumber))
+          throw Error('Invalid Analyzer components keys.');
         if((report.CABIntelligence?.SettingOrigins||report.CABIntelligence?.ExclusionTrail||report.CABIntelligence?.ChangeSources)&&!uniquePreferenceKeys(source,true,false,settingNumber))
           throw Error([report.CABIntelligence.SettingOrigins&&'Invalid setting origins keys.',report.CABIntelligence.ExclusionTrail&&'Invalid exclusion trail keys.',
             report.CABIntelligence.ChangeSources&&'Invalid change sources keys.'].filter(Boolean).join(' '));

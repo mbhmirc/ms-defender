@@ -614,7 +614,7 @@
     if(signals.length) main.append(grid('File signals',signals,[col('Scenario','Scenario'),col('Member','File'),
       col('Reader','Parser'),col('Result','Status'),col('Observations','Signals')],
       {filters:[['Signal family',r=>r.Scenario],['Readers',r=>r.Parser]],sub:'Text counts are indicators, not verified incidents. Packet and memory contents are omitted.'}));
-    if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert'),col('Source','SourceFile')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
+    showAnalyzerComponents(s);
     if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Counts include recorded method failures, certificate warnings and explicit diagnostic lines. Unstructured text is omitted.'}));
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
     if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[

@@ -64,6 +64,19 @@ function ConvertFrom-DefenderReportJson {
     }
     if ($fields['SupportBundle']) {
         $bundle=$report.SupportBundle
+        if ($bundle -and $bundle.PSObject.Properties['ComponentSchema']) {
+            . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+            . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+            Initialize-DefenderJsonReader
+            try {
+                [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+                (New-DefenderAnalyzerComponents).ValidateReport($report)
+            } catch { throw 'Invalid Analyzer components. Check field names, private values and source files.' }
+        } elseif ($bundle -and $bundle.PSObject.Properties['Components']) {
+            foreach ($row in $bundle.Components) {
+                if ($row -and $row.PSObject.Properties['Observation']) {throw 'Invalid Analyzer components. Missing component format.'}
+            }
+        }
         if (Test-VersionAlias $bundle @('Events')) {throw 'Invalid saved event channel casing.'}
         if ($bundle -and $bundle.PSObject.Properties['Events'] -and $null -ne $bundle.Events) {
             if ($bundle.Events -isnot [array]) { throw 'Invalid saved event channel list.' }
@@ -700,6 +713,9 @@ function Join-DefenderDashboardScript([string]$Template) {
         if ($name -eq 'FIREWALLRULES') {
             $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'FirewallRules.json'))
             $js=$js.Replace('/*@@FIREWALL_RULE_FIELDS@@*/[]',$fields.Trim())
+        } elseif ($name -eq 'ANALYZER') {
+            $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'AnalyzerFields.json'))
+            $js=$js.Replace('/*@@ANALYZER_FIELDS@@*/{}',$fields.Trim())
         } elseif ($name -eq 'BUILD') {
             $markers=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'BuildPatterns.json'))
             $js=$js.Replace('/*@@BUILD_RULES@@*/{}',$markers.Trim())

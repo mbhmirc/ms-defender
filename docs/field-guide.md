@@ -40,6 +40,14 @@ The inventory still shows what the default reader did. Use the extra tables and 
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
 
+### Check a saved component
+
+Open **Support bundle → Component health** and filter by area, alert or visibility. Select a setting to see the original member name, SHA-256 and observation number. Two readings can share a field name. For example, the Analyzer uses `DefenderState` for several distinct controls. Keep the setting label with the value when comparing them.
+
+The component table accepts five XML sections and selected join and authentication flags from `dsregcmd.txt`. A shared 5,000-row limit applies across all members. Check the inventory for **Truncated**. The report withholds 19 known identity, organisation, proxy, policy and location fields, unfamiliar component names and ambiguous values. It retains a recognised alert even when the value is withheld. The Components worksheet includes these observations and source references.
+
+This projection applies to the component table in newly imported reports. Other content, including filenames, findings, guidance and visible health text, can contain private information. Older reports retain the values originally saved. Keep the original archive and reports local. Reimport to apply current rules. Reopening checks internal consistency against the saved inventory and does not establish who created the archive.
+
 ### Review Operational event exports
 
 Open `MPOperationalEvents.txt` or its `.txt.bak` copy directly. For a support cabinet, directory or ZIP, use `-IncludeOperationalLog` or `-DeepArchive`. The usual Support view still provides the smaller selected history.

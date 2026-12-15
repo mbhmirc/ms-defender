@@ -1,3 +1,54 @@
+  const analyzerComponentFields=/*@@ANALYZER_FIELDS@@*/{};
+  function analyzerNumber(key,token,parents) {
+    return parents[1]!=='supportbundle'||parents[2]!=='components'||/^\d+$/.test(token);
+  }
+  function validAnalyzerComponents(report) {
+    const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+    const bundle=report.SupportBundle,rows=bundle.Components;
+    if(bundle.ComponentSchema!=='AnalyzerComponents/1'||!Array.isArray(rows)||!rows.length||rows.length>5000||
+      !Array.isArray(bundle.Files)||bundle.Files.length>4096||!record(report.CABIntelligence))return false;
+    const sources=new Map(),members=new Map(bundle.Files.map(f=>[f?.File,f]));
+    const scalar=x=>typeof x==='string'&&x.length<=256&&!/[\r\n\0]/.test(x);
+    for(const [i,row] of rows.entries()){
+      if(!record(row)||Object.keys(row).length!==9||row.Observation!==i+1||typeof row.Withheld!=='boolean'||
+         !scalar(row.Section)||!Object.hasOwn(analyzerComponentFields.Sections,row.Section)||!scalar(row.Field)||
+         !scalar(row.Setting)||!row.Setting.trim()||!scalar(row.Value)||typeof row.SourceFile!=='string'||
+         row.SourceFile.length>1024||/[\r\n\0]/.test(row.SourceFile)||typeof row.SourceHash!=='string'||
+         !/^[a-f0-9]{64}$/i.test(row.SourceHash)||row.SourceHash.length!==64)return false;
+      const auth=row.Section==='Registration',rule=analyzerComponentFields.Sections[row.Section];
+      const name=auth?/^(?:[^\\/]+\/)*dsregcmd\.txt$/i:/^(?:[^\\/]+\/)*MDEClientAnalyzer(?:Result)?\.xml$/i;
+      if(!name.test(row.SourceFile)||lower(members.get(row.SourceFile)?.Parser)!==(auth?'device registration':'client analyzer')||
+         row.Alert!==null&&(auth||!analyzerComponentFields.Alerts.includes(row.Alert)))return false;
+      const visible=rule.Fields.includes(row.Field);
+      if(row.Withheld){
+        if(!visible&&!rule.Withheld.includes(row.Field)&&(auth||row.Field!=='Other')||
+           row.Setting!==row.Field||row.Value!=='Withheld')return false;
+      }else if(!visible||row.Value==='Withheld'||auth&&(row.Setting!==row.Field||
+         !analyzerComponentFields.RegistrationValues.includes(row.Value)))return false;
+      if(sources.has(row.SourceFile)&&sources.get(row.SourceFile).Sha256!==row.SourceHash)return false;
+      sources.set(row.SourceFile,{File:row.SourceFile,Sha256:row.SourceHash});
+    }
+    return validSourceMembers([...sources.values()],report);
+  }
+
+  function showAnalyzerComponents(s) {
+    if(!arr(s.Components).length)return;
+    const view=row=>detail(text(row.Setting),descriptions([
+      ['Area',row.Section],['Field',row.Field],['Value',row.Value],['Alert',row.Alert],
+      ['Observation',row.Observation],['Source',row.SourceFile],['SHA-256',row.SourceHash]]),
+      row.Withheld&&hint('The component uses a private or unfamiliar field, or the reading could not be separated safely.'));
+    const columns=[col('Area','Section'),openCol('Setting','Setting',view),col('Value','Value'),col('Alert','Alert')];
+    const filters=[['Areas',r=>r.Section],['Alerts',r=>r.Alert]];
+    if(s.ComponentSchema) {
+      columns.splice(1,0,numCol('No.','Observation'),col('Field','Field'));
+      filters.push(['Component visibility',r=>r.Withheld?'Withheld':'Visible']);
+    }
+    columns.push(col('Source','SourceFile'));
+    main.append(grid('Component health',s.Components,columns,{filters,sub:s.ComponentSchema?
+      'Each row is a saved reading. Open a setting for the member name and SHA-256. A withheld value may still have an alert.':
+      'Older component summary. Review private values before sharing the file.'}));
+  }
+
   // Saved observations only. Target aliases are local to the selected report.
   function showAnalyzerConnectivity(data) {
     if(!data) return;

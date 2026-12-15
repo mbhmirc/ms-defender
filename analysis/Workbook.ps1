@@ -260,7 +260,7 @@ function Write-DefenderWorkbookData {
         ArchiveStructures=@('SourceFile','Format','State','Bytes','Records','Detail','SourceHash')
         TraceIndex=@('SourceFile','Scenario','Sampled','Timed','Limit','Limited','FirstUtc','LastUtc','SpanMs','ProviderCount','MissingProvider','ProviderSummary','SourceHash')
         RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
-        Components=@('Section','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
+        Components=@('Observation','Section','Field','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
         Software=@('Product','Version','Publisher','Installed','Source')
         Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
         UpdateReferences=@('KB','Mentions','SourceFile')

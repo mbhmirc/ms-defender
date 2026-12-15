@@ -1,7 +1,7 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerComponents.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
         'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs','ChangeSources.cs','ChangeValidation.cs',
         'ArchiveJournal.cs','JournalValidation.cs','FirewallLog.cs','FirewallValidation.cs','FirewallPreview.cs','FirewallRules.cs',
         'PreferenceField.cs','Preferences.cs','PreferenceEvent.cs','PreferenceWindows.cs') {
@@ -13,9 +13,15 @@ function Initialize-DefenderDiagnosticLog {
         $parameters=[System.CodeDom.Compiler.CompilerParameters]::new()
         $parameters.GenerateInMemory=$true
         $parameters.CompilerOptions='/optimize+'
-        $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll',[Management.Automation.PSObject].Assembly.Location))
+        $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll','System.Xml.dll',[Management.Automation.PSObject].Assembly.Location))
         Add-Type -TypeDefinition $code -CompilerParameters $parameters -ErrorAction Stop
     }
+}
+
+function New-DefenderAnalyzerComponents {
+    Initialize-DefenderDiagnosticLog
+    $rules=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'AnalyzerFields.json')))
+    [DefenderEvidence.AnalyzerComponents]::new($rules)
 }
 
 function Read-DefenderDiagnosticLog($Reader,$Entry) {
