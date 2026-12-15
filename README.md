@@ -186,7 +186,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 | Command logs | [Inspect command history](docs/field-guide.md#review-recorded-commands), errors, timing and local source records. |
 | Intelligence updates | [Trace an update](docs/field-guide.md#trace-a-security-intelligence-update) through inventory, package discovery, patching and validation. |
 | Support bundle | Review source evidence, coverage and Client Analyzer findings. |
-| Remediation review | [Compare two days](docs/field-guide.md#compare-saved-assessment-periods), distinguish device follow-up from missing evidence, inspect support dates and export the complete worklist locally. |
+| Remediation review | [Compare two days](docs/field-guide.md#compare-saved-assessment-periods), distinguish device follow-up from missing evidence, inspect support dates, check saved hunting coverage and export the complete worklist locally. |
 | Exposure | Compare full inventories, review affected devices per update, and [cross-check records against saved KEV, EPSS and NVD data](docs/field-guide.md#compare-an-inventory-with-saved-advisory-files). |
 | Scan activity | Inspect the returned scans and their context.  The duration filter and the top-N limit can omit scans. |
 | Compare runs | Look for higher scan frequency or a higher mean duration per scan.  Check warnings about workload, host, filter and recording length. |
