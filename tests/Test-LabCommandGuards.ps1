@@ -91,4 +91,83 @@ foreach ($lab in $labCommands) {
     finally { $ps.Dispose() }
 }
 
+# Audit commands only change exclusions with -ValidateExclusions. They honour
+# -WhatIf, run without a prompt by default and ask first when that switch is set.
+$auditCommands = @(
+    @{ Name = 'Invoke-MsDefenderPerformanceAudit'; Script = 'defender.ps1' },
+    @{ Name = 'Invoke-MsDefenderSingleRun'; Script = 'defender-single-run.ps1' }
+)
+
+$module = Import-Module $manifest -Force -PassThru
+try {
+    foreach ($audit in $auditCommands) {
+        $name = $audit.Name
+        $command = Get-Command $name -Module MSDefender
+        $binding = @($command.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] })
+        Confirm-Guard ($binding.Count -eq 1 -and $binding[0].SupportsShouldProcess) "$name supports ShouldProcess"
+        Confirm-Guard ($binding.Count -eq 1 -and $binding[0].ConfirmImpact -ne [System.Management.Automation.ConfirmImpact]::High) "$name does not prompt for a standard audit"
+
+        foreach ($validate in @($false, $true)) {
+            & $module $mockScript
+            $null = & $name -WhatIf -RecordingSeconds 30 -ValidateExclusions:$validate
+            $calls = @(& $module { $script:LabGuardCalls })
+            Confirm-Guard ($calls.Count -eq 0) "$name -WhatIf (ValidateExclusions=$validate) runs nothing"
+        }
+
+        & $module $mockScript
+        $null = & $name -ValidateExclusions -Confirm:$false -RecordingSeconds 30
+        $calls = @(& $module { $script:LabGuardCalls })
+        Confirm-Guard ($calls.Count -eq 1) "$name -ValidateExclusions -Confirm:`$false runs the script once"
+        if ($calls.Count -eq 1) {
+            Confirm-Guard ((Split-Path -Leaf $calls[0].ScriptPath) -eq $audit.Script) "$name starts $($audit.Script)"
+            $keys = @($calls[0].Parameters.Keys)
+            Confirm-Guard ($keys -notcontains 'Confirm' -and $keys -notcontains 'WhatIf') "$name does not pass -Confirm or -WhatIf to the script"
+            Confirm-Guard ([bool]$calls[0].Parameters['ValidateExclusions']) "$name passes -ValidateExclusions"
+        }
+    }
+}
+finally {
+    Remove-Module MSDefender -Force -ErrorAction SilentlyContinue
+}
+
+foreach ($audit in $auditCommands) {
+    $name = $audit.Name
+    foreach ($validate in @($false, $true)) {
+        $ps = [PowerShell]::Create()
+        try {
+            $null = $ps.AddScript({
+                param($Manifest, $Name, $Mock, $Validate)
+                $ErrorActionPreference = 'Stop'
+                $module = Import-Module $Manifest -Force -PassThru
+                & $module ([scriptblock]::Create($Mock))
+                $failure = $null
+                try { $null = & $Name -RecordingSeconds 30 -ValidateExclusions:$Validate } catch { $failure = $_.Exception }
+                [PSCustomObject]@{
+                    Calls   = @(& $module { $script:LabGuardCalls }).Count
+                    Failure = $(if ($failure) { $failure.GetType().FullName + ': ' + $failure.Message } else { '' })
+                }
+            }).AddArgument($manifest).AddArgument($name).AddArgument($mockScript.ToString()).AddArgument($validate)
+            $result = @($ps.Invoke())
+            Confirm-Guard ($result.Count -eq 1) "$name default run (ValidateExclusions=$validate) returns a result ($(@($ps.Streams.Error) -join '; '))"
+            if ($validate) {
+                Confirm-Guard ($result[0].Calls -eq 0) "$name -ValidateExclusions does not start the script before confirmation"
+                Confirm-Guard ($result[0].Failure -ne '') "$name -ValidateExclusions asks for confirmation ($($result[0].Failure))"
+            }
+            else {
+                Confirm-Guard ($result[0].Failure -eq '') "$name standard run does not ask ($($result[0].Failure))"
+                Confirm-Guard ($result[0].Calls -eq 1) "$name standard run starts the script without a prompt"
+            }
+        }
+        finally { $ps.Dispose() }
+    }
+}
+
+# Project instructions and the validation guide name the lab module commands.
+foreach ($doc in @('AGENTS.md', 'docs\windows-validation.md')) {
+    $docText = [System.IO.File]::ReadAllText((Join-Path $repo $doc))
+    foreach ($lab in $labCommands) {
+        Confirm-Guard ($docText.Contains($lab.Name)) "$doc names $($lab.Name)"
+    }
+}
+
 Write-Host "[PASS] $checks lab command guard checks."

@@ -87,8 +87,34 @@ function Invoke-MsDefenderScript {
     }
 }
 
+# Standard audits only record, so they run without a prompt.  -ValidateExclusions
+# temporarily adds and removes a Defender exclusion, so it asks first unless the
+# caller passed -Confirm or -Confirm:$false.  -WhatIf always runs nothing.
+function Confirm-MsDefenderAuditRun {
+    param(
+        [Parameter(Mandatory)][System.Management.Automation.PSCmdlet]$Cmdlet,
+        [Parameter(Mandatory)][hashtable]$BoundParameters,
+        [int]$RecordingSeconds,
+        [switch]$ValidateExclusions
+    )
+
+    $target = 'Microsoft Defender on this computer'
+    if (-not $ValidateExclusions) {
+        return $Cmdlet.ShouldProcess($target, "Record Defender performance for $RecordingSeconds second(s)")
+    }
+
+    $action = "Record Defender performance for $RecordingSeconds second(s) and temporarily add and remove a Defender exclusion (-ValidateExclusions)"
+    if (-not $Cmdlet.ShouldProcess($target, $action)) {
+        return $false
+    }
+    if ($BoundParameters.ContainsKey('Confirm')) {
+        return $true
+    }
+    return $Cmdlet.ShouldContinue("$action. Run this only on an approved lab machine. Continue?", 'Lab exclusion validation')
+}
+
 function Invoke-MsDefenderPerformanceAudit {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param(
         [ValidateRange(10, 900)]
         [int]$RecordingSeconds = 600,
@@ -115,11 +141,18 @@ function Invoke-MsDefenderPerformanceAudit {
         [switch]$IncludeProcesses
     )
 
+    if (-not (Confirm-MsDefenderAuditRun -Cmdlet $PSCmdlet -BoundParameters $PSBoundParameters -RecordingSeconds $RecordingSeconds -ValidateExclusions:$ValidateExclusions)) {
+        return
+    }
+
+    # Confirmation is handled here; the script does not declare these.
+    [void]$PSBoundParameters.Remove('Confirm')
+    [void]$PSBoundParameters.Remove('WhatIf')
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.Defender -Parameters $PSBoundParameters
 }
 
 function Invoke-MsDefenderSingleRun {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     param(
         [ValidateRange(10, 900)]
         [int]$RecordingSeconds = 120,
@@ -145,6 +178,13 @@ function Invoke-MsDefenderSingleRun {
         [switch]$IncludeProcesses
     )
 
+    if (-not (Confirm-MsDefenderAuditRun -Cmdlet $PSCmdlet -BoundParameters $PSBoundParameters -RecordingSeconds $RecordingSeconds -ValidateExclusions:$ValidateExclusions)) {
+        return
+    }
+
+    # Confirmation is handled here; the script does not declare these.
+    [void]$PSBoundParameters.Remove('Confirm')
+    [void]$PSBoundParameters.Remove('WhatIf')
     Invoke-MsDefenderScript -ScriptPath $script:EntryScripts.SingleRun -Parameters $PSBoundParameters
 }
 
