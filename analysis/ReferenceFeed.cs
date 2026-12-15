@@ -56,6 +56,17 @@ namespace DefenderEvidence
         public override long Seek(long offset,SeekOrigin origin) { throw new NotSupportedException(); }
     }
 
+    // The projected PowerShell object cannot tell whether another occurrence
+    // of a measurement, capture mode or observation was silently discarded.
+    public static class BenchmarkJson
+    {
+        public static void CheckKeys(string source)
+        {
+            if (String.IsNullOrEmpty(source)) throw new InvalidDataException("Missing benchmark.");
+            new FeedDocument(new StringReader(source)).CheckBenchmarkKeys(source.Length);
+        }
+    }
+
     public static class PreferenceJson
     {
         public static string Verify(string text,bool legacy)
@@ -209,6 +220,18 @@ namespace DefenderEvidence
         readonly char[] block;
         int offset,end,nodes,chars;
         int maxNodes=65536,maxText=4194304;
+        internal void CheckBenchmarkKeys(int length)
+        {
+            // Validate one object and discard each child after inspection.
+            // Count against the source itself so long sample arrays need no
+            // second in-memory object graph or small feed-record allowance.
+            maxNodes=maxText=length;
+            Space();
+            if (Peek()!='{') throw Invalid();
+            ReadValue(0,false);
+            Space();
+            if (Peek()!=-1) throw Invalid();
+        }
         // A combined preference report can hold 32 x 512 small field records.
         // Validate the grammar before PowerShell can coerce strings or collapse
         // repeated property names. Keep the smaller default for all other feeds.
@@ -391,7 +414,7 @@ namespace DefenderEvidence
         {
             foreach (char c in word) if (Next()!=c) throw Invalid();
         }
-        object ReadValue(int depth)
+        object ReadValue(int depth,bool retain=true)
         {
             if (++nodes>maxNodes || depth>48)
                 throw new InvalidDataException("Record exceeds the structure budget.");
@@ -404,16 +427,21 @@ namespace DefenderEvidence
                 {
                     string key=Field();
                     if (fields.ContainsKey(key)) throw new InvalidDataException("Repeated JSON key.");
-                    fields.Add(key,ReadValue(depth+1));
+                    object child=ReadValue(depth+1,retain);
+                    fields.Add(key,retain?child:null);
                 } while (More('}'));
                 return fields;
             }
             if (Take('['))
             {
-                var list=new List<object>();
+                var list=retain?new List<object>():null;
                 Space();
                 if (Take(']')) return list;
-                do { list.Add(ReadValue(depth+1)); } while (More(']'));
+                do
+                {
+                    object item=ReadValue(depth+1,retain);
+                    if (retain) list.Add(item);
+                } while (More(']'));
                 return list;
             }
             switch (Peek())

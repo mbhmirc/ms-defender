@@ -838,6 +838,24 @@ def insights(page, root):
             table = page.get_by_role("table", name="Elapsed time distribution", exact=True)
             expect(table.locator("tbody tr").first).to_contain_text("Scans.Light")
             expect(table.locator("tbody tr").last).to_contain_text("Standard")
+    saved_mode = json.loads(page.locator("#report-data").text_content())["Reports"][2]
+    clean_mode = json.dumps(saved_mode, separators=(",",":"))
+    before_modes = page.get_by_label("Active report", exact=True).locator("option").count()
+    for part, substitution in [
+        ('"TrialCapture":', '"TrialCapture":"Scans.Light","TrialCapture":'),
+        ('"TrialCapture":', r'"Trial\u0043apture":"Scans.Light","TrialCapture":'),
+        ('"ReportMetadata":', '"ReportMetadata":{"TrialCapture":"Clock"},"ReportMetadata":'),
+        ('"Warmup":', '"Warmup":2,"Warmup":'),
+        ('"HostCpu":', '"HostCpu":9,"HostCpu":')
+    ]:
+        broken = clean_mode.replace(part, substitution, 1)
+        assert broken != clean_mode
+        page.locator("#files").set_input_files({"name":"ambiguous.json","mimeType":"application/json","buffer":broken.encode()})
+        expect(page.locator("#message")).to_contain_text("benchmark keys")
+        expect(page.get_by_label("Active report", exact=True).locator("option")).to_have_count(before_modes)
+    saved_mode["ReportMetadata"]["WorkloadId"] = 'Text "TrialCapture":"Scans.Light" with [brackets] and colon'
+    page.locator("#files").set_input_files({"name":"literal.json","mimeType":"application/json","buffer":json.dumps(saved_mode).encode()})
+    expect(page.get_by_label("Active report", exact=True).locator("option")).to_have_count(before_modes + 1)
     page.goto((root / "capture-hidden.html").as_uri())
     safe_modes = json.loads(page.locator("#report-data").text_content())["Reports"]
     assert safe_modes[6]["ReportMetadata"]["TrialCapture"] == "Scans.Light"

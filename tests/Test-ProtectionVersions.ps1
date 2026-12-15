@@ -219,6 +219,33 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     try { $null=New-MsDefenderReview -ReportPath $modeFiles[3] @mismatchOptions }
     catch { $refused=$_.Exception.Message -like '*faster, matched*' }
     Confirm-Version $refused 'removing the recording can never authorise keep'
+    # Repeated keys collapse to the final value on common JSON readers.
+    # An ambiguous source must never reach comparison or the Keep workflow.
+    $clean=$modeReports[0]|ConvertTo-Json -Depth 15 -Compress
+    $corrupt=Join-Path $dir 'ambiguous.json'
+    $mismatchOptions.BaselineReport=$corrupt
+    foreach ($pair in @(
+        @('"TrialCapture":','"TrialCapture":"Scans.Light","TrialCapture":'),
+        @('"TrialCapture":','"Trial\u0043apture":"Scans.Light","TrialCapture":'),
+        @('"ReportMetadata":','"ReportMetadata":{"TrialCapture":"Clock"},"ReportMetadata":'),
+        @('"Warmup":','"Warmup":2,"Warmup":'),
+        @('"HostCpu":','"HostCpu":7,"HostCpu":')
+    )) {
+        $raw=$clean.Replace($pair[0],$pair[1])
+        [IO.File]::WriteAllText($corrupt,$raw)
+        $blocked=$false
+        try { $null=Read-DefenderReport $corrupt }
+        catch { $blocked=$_.Exception.Message -like '*benchmark*keys*' }
+        Confirm-Version ($raw -cne $clean -and $blocked) "reject duplicate benchmark member $($pair[0])"
+        $blocked=$false
+        try { $null=New-MsDefenderReview -ReportPath $modeFiles[3] @mismatchOptions }
+        catch { $blocked=$_.Exception.Message -like '*benchmark*keys*' }
+        Confirm-Version $blocked 'ambiguous source rejected before keep'
+    }
+    $quoted=$modeReports[0]|ConvertTo-Json -Depth 15|ConvertFrom-Json
+    $quoted.ReportMetadata.WorkloadId='Text "TrialCapture":"Scans.Light" with [brackets] and colon'
+    [IO.File]::WriteAllText($corrupt,($quoted|ConvertTo-Json -Depth 15))
+    Confirm-Version ((Read-DefenderReport $corrupt).ReportMetadata.TrialCapture -ceq 'Standard') 'quoted text is not a repeated key'
     foreach ($i in 8..13) {
         $refused=$false
         try { $null=New-MsDefenderReview -ReportPath $inputPaths[$i] @reviewOptions }

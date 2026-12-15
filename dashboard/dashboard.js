@@ -1003,6 +1003,8 @@
       for(const f of files) {
         if(f.size>64*1024*1024) throw Error('Use PowerShell export for files over 64 MiB.');
         const source=(await f.text()).replace(/^\uFEFF/,''),report=validate(JSON.parse(source));
+        if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
+           !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
         if(report.DeveloperBaseline&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid developer baseline keys or numbers.');
         if(report.ScanBreakdown&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid scan breakdown keys or numbers.');
         if(report.ScanBatch&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid scan batch keys or numbers.');

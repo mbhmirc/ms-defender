@@ -33,6 +33,12 @@ function ConvertFrom-DefenderReportJson {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
+    if ($fields['WorkloadMeasurement'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Benchmark') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { [DefenderEvidence.BenchmarkJson]::CheckKeys($Text) }
+        catch { throw 'Invalid benchmark keys or JSON structure. Use a single value for every field.' }
+    }
     # Only the allowlisted export below may claim a report is redacted.
     $claim=$report.ReportMetadata.PSObject.Properties['Redacted']
     if ($claim -and ($claim.Value -isnot [bool] -or $claim.Value)) {
