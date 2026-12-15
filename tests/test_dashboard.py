@@ -1421,6 +1421,9 @@ def insights(page, root):
         ('"Assessment":"Conflicting results"', '"Assessment":"Corroborated"'),
         ('"DetectedUtc":"2026-01-01', '"DetectedUtc":"2026-02-31'),
         ('"Active":false', '"Active":true'),
+        ('"Kind":"Response"', '"kind":"Response"'),
+        ('"SchemaVersion":3', '"schemaVersion":3'),
+        ('"Success":true', '"success":true'),
         ('"Kind":"Response"', '"Kind":"Performance"'),
         ('"ExecutionId":1', '"ExecutionId":1e0'),
     ]:

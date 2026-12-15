@@ -317,8 +317,7 @@ namespace DefenderEvidence
             } while (More('}'));
             Space();
             var meta=Header.Map("ReportMetadata");
-            if (Peek()!=-1 || rows.Coverage==null || meta==null || meta.Text("Kind")!="Response" ||
-                meta.CountOf("SchemaVersion")!=3) throw Invalid();
+            if (Peek()!=-1 || rows.Coverage==null || !ReviewMeta(meta,"Response")) throw Invalid();
             return rows;
         }
     }

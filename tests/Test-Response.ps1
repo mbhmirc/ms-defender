@@ -204,6 +204,16 @@ function Refuse-Response([string]$Body,[string]$Case) {
     catch { $blocked=$_.Exception.Message -like '*Invalid response*' -or $_.Exception.Message -like '*Invalid Defender*' }
     Confirm-Response ($blocked -and -not [IO.File]::Exists($dest)) "block $Case"
 }
+foreach ($key in 'Kind','SchemaVersion','Success','Additional','DetectionId','SkippedEvents','ActiveReported','Active','Timestamp') {
+    Refuse-Response $text.Replace(('"'+$key+'":'),('"'+$key.ToLowerInvariant()+'":')) "inconsistent casing of $key"
+}
+$invalidMeta=Join-Path $dir 'wrong-meta.json'
+[IO.File]::WriteAllText($invalidMeta,$text.Replace('"Kind":','"kind":'))
+$page=Join-Path $dir 'wrong-meta.html'
+$blocked=$false
+try {Export-MsDefenderDashboard -ReportPath $invalidMeta -OutputPath $page|Out-Null}
+catch { $blocked=$_.Exception.Message -like '*Invalid response*' -or $_.Exception.Message -like '*Invalid Defender*' }
+Confirm-Response ($blocked -and -not [IO.File]::Exists($page)) 'a missed metadata alias must not produce an unusable page'
 $past=[regex]::Replace($text,'"(Started|Finished)Utc":"[^"]+"','"$1Utc":"2020-01-01T00:00:00.0000000Z"')
 Refuse-Response $past 'all evidence after capture'
 Refuse-Response $text.Replace('"Corroborated":1','"Corroborated":2') 'derived totals'

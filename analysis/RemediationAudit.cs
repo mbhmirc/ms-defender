@@ -8,9 +8,13 @@ namespace DefenderEvidence
         {
             static readonly System.Reflection.FieldInfo[] Fields=typeof(T).GetFields(
                 System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public);
+            static readonly HashSet<string> Names=new HashSet<string>(Array.ConvertAll(Fields,f=>f.Name),StringComparer.Ordinal);
             internal static T Restore(JsonFields row)
             {
                 if (row==null || row.Count!=Fields.Length) throw Invalid();
+                // The input feed reader ignores case. Saved projections use
+                // the same exact keys as the browser and the workbook.
+                foreach (string key in row.Keys) if (!Names.Contains(key)) throw Invalid();
                 var item=new T();
                 foreach (var field in Fields)
                 {
@@ -94,6 +98,14 @@ namespace DefenderEvidence
             return fields;
         }
 
+        static bool ReviewMeta(JsonFields meta,string kind)
+        {
+            if (meta==null) return false;
+            var keys=new HashSet<string>(meta.Keys,StringComparer.Ordinal);
+            return keys.Contains("Kind") && keys.Contains("SchemaVersion") &&
+                meta.Text("Kind")==kind && meta.CountOf("SchemaVersion")==3;
+        }
+
         internal JsonFields ReviewHeader(ReviewResult result)
         {
             Require('{');
@@ -111,8 +123,7 @@ namespace DefenderEvidence
             } while (More('}'));
             Space();
             var meta=Header.Map("ReportMetadata");
-            if (Peek()!=-1 || review==null || meta==null || meta.Text("Kind")!="Remediation" ||
-                meta.CountOf("SchemaVersion")!=3) throw Invalid();
+            if (Peek()!=-1 || review==null || !ReviewMeta(meta,"Remediation")) throw Invalid();
             return review;
         }
     }
