@@ -11,6 +11,50 @@ using System.Threading;
 
 namespace DefenderEvidence
 {
+    // Concurrent file readers own separate ETW handles and projections.
+    // Parallel.For joins every reader before returning to the caller, which
+    // holds a read lock on each source until all consumers have closed.
+    public sealed class ScanReplay
+    {
+        readonly string file;
+        readonly Action<string,string,long,long> sink;
+        public ScanSnapshot Counts { get; private set; }
+        public long Records { get; private set; }
+        public uint LostEvents { get; private set; }
+        public uint LostBuffers { get; private set; }
+        public ScanReplay(string source,Action<string,string,long,long> projection)
+        {
+            file=source;
+            sink=projection;
+        }
+        void Read()
+        {
+            try
+            {
+                using (var reader=new ScanReader(1))
+                {
+                    reader.Replay(file,sink);
+                    Records=reader.Records;
+                    LostEvents=reader.LostEvents;
+                    LostBuffers=reader.LostBuffers;
+                    Counts=reader.Snapshot(1);
+                }
+            }
+            catch (Exception) { Counts=null; }
+        }
+        public static void ReadGroup(ScanReplay[] inputs)
+        {
+            if (inputs==null || inputs.Length<1 || inputs.Length>4) throw new ArgumentOutOfRangeException();
+            var unique=new HashSet<ScanReplay>();
+            foreach (var item in inputs)
+                if (item==null || !unique.Add(item)) throw new ArgumentException("Expected separate recording readers.");
+            if (inputs.Length==1) inputs[0].Read();
+            else System.Threading.Tasks.Parallel.For(0,inputs.Length,
+                new System.Threading.Tasks.ParallelOptions {MaxDegreeOfParallelism=inputs.Length},
+                delegate(int index) {inputs[index].Read();});
+        }
+    }
+
     public sealed class ScanRow
     {
         public string Activity;

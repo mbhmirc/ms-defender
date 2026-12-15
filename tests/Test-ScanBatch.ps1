@@ -87,7 +87,9 @@ $files=@(foreach ($label in '=demo;one.etl','broken.etl','third.etl','zero.etl')
 $result=& $module {
     param($List,$Samples,$Destination)
     function Test-ScanBatchPlatform { $true }
-    function Read-ScanBatchSource($File,$Record,$Drives,$Top) {
+    function Invoke-ScanBatchReplays($Items) { }
+    function Read-ScanBatchSource($Work,$Top) {
+        $Record=$Work.Record
         if ($Record.InputIndex -eq 2) {throw 'private-string'}
         if ($Record.InputIndex -eq 4) {
             $empty=[DefenderEvidence.ScanBatchCollector]::new($null)
@@ -107,7 +109,9 @@ $light=Join-Path $dir 'no-dashboard'
 $short=& $module {
     param($List,$Samples,$Destination)
     function Test-ScanBatchPlatform { $true }
-    function Read-ScanBatchSource($File,$Record,$Drives,$Top) {
+    function Invoke-ScanBatchReplays($Items) { }
+    function Read-ScanBatchSource($Work,$Top) {
+        $Record=$Work.Record
         $Samples[0]
     }
     function Save-DefenderReport { throw 'Unexpected report write.' }
@@ -124,6 +128,40 @@ Reject-Batch {Export-MsDefenderScanBatch -Path $files -CsvOnly -OutputPath '\\ex
 if ($env:OS -eq 'Windows_NT') {
     Reject-Batch {Export-MsDefenderScanBatch -Path $files -CsvOnly -OutputPath $PSScriptRoot} 'blocked'
 }
+$large=Join-Path $dir 'large.etl'
+$stream=[IO.File]::Open($large,'CreateNew','Write','None')
+try { $stream.SetLength(16MB+1) } finally { $stream.Dispose() }
+$plan=@($files[0],$files[0],$files[0],$files[0],$large,$files[0],$large,$files[2],$files[2])
+foreach ($stride in 1,2,3,4) {
+    $counts=[Collections.Generic.List[int]]::new()
+    $res=& $module {
+        param($Paths,$Directory,$Chunk,$Sizes)
+        function Test-ScanBatchPlatform { $true }
+        function Invoke-ScanBatchReplays($Items) {
+            $Sizes.Add($Items.Count)
+            foreach ($part in $Items) {
+                if ($part.Record.Bytes -gt 16MB -and $Items.Count -ne 1) {throw 'Expected isolated large input'}
+                $denied=$false
+                try { $other=[IO.File]::Open($part.File.FullName,'Open','Write','ReadWrite');$other.Dispose() }
+                catch { $denied=$true }
+                if ($env:OS -eq 'Windows_NT' -and -not $denied) { throw 'Input not locked' }
+            }
+        }
+        function Read-ScanBatchSource($Work,$Top) {
+            $Record=$Work.Record
+            $empty=[DefenderEvidence.ScanBatchCollector]::new($null)
+            $empty.Complete($Record,$Top)
+        }
+        Export-MsDefenderScanBatch -Path $Paths -OutputPath $Directory -CsvOnly -MaxReaders $Chunk
+    } $plan $light $stride $counts
+    $expected=@('','1,1,1,1,1,1,1,1,1','2,2,1,1,1,2','3,1,1,1,1,2','4,1,1,1,2')[$stride]
+    Confirm-Batch (($counts -join ',') -ceq $expected) "bounded groups $stride"
+    $order=@(Import-Csv -LiteralPath $res.SummaryCsv -Delimiter ';')
+    Confirm-Batch (($order.InputIndex -join ',') -ceq '1,2,3,4,5,6,7,8,9' -and
+        $order[4].FileName -ceq 'large.etl' -and $order[7].FileName -ceq 'third.etl') "stable order $stride"
+    Confirm-Batch (@($order|Where-Object State -ne 'No pairs').Count -eq 0) "per-source status $stride"
+}
+Reject-Batch {Export-MsDefenderScanBatch -Path $files -MaxReaders 5 -OutputPath $dir} 'MaxReaders'
 $text=[IO.File]::ReadAllText($result.JsonReport)
 $r=($text|ConvertFrom-Json).ScanBatch
 Confirm-Batch ($r.Recordings.Count -eq 4 -and $r.Groups.Count -eq 18 -and $r.Rankings.Count -eq 24) 'all input outcomes'

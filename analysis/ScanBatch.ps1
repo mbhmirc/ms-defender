@@ -2,28 +2,29 @@ function Test-ScanBatchPlatform {
     $env:OS -eq 'Windows_NT' -and [IntPtr]::Size -eq 8
 }
 
-function Read-ScanBatchSource($File,$Record,$Drives,$Top) {
-    $collector=[DefenderEvidence.ScanBatchCollector]::new($Drives)
-    # Keep one detail row only. Each completed pair also contributes to
-    # the full distribution before an older row can roll out of the window.
-    $reader=[DefenderEvidence.ScanReader]::new(1)
-    try {
-        $reader.Replay($File.FullName,$collector.Observer())
-        if ($collector.InvalidData) { throw 'Malformed scan data.' }
-        if ($collector.LimitReached) { return }
-        $snapshot=$reader.Snapshot(1)
-        if ($reader.Records -lt 0 -or $snapshot.Pairs -gt 2000000) { throw 'Invalid replay counts.' }
-        $Record.Records=$reader.Records
-        $Record.LostEvents=$reader.LostEvents
-        $Record.LostBuffers=$reader.LostBuffers
-        foreach ($name in 'Pairs','Starts','Stops','MissingActivity','OrphanStops','IdConflicts','InvalidTimes',
-            'DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending') {
-            $Record.$name=$snapshot.$name
-        }
-        $data=$collector.Complete($Record,$Top)
-        if ($data.Recording.Ticks -cne [string]$snapshot.TotalTicks) {throw 'Inconsistent request distribution.'}
-        $data
-    } finally { $reader.Dispose() }
+function Invoke-ScanBatchReplays($Items) {
+    $readers=[DefenderEvidence.ScanReplay[]]@(foreach ($item in $Items) { $item.Reader })
+    [DefenderEvidence.ScanReplay]::ReadGroup($readers)
+}
+
+function Read-ScanBatchSource($Work,$Top) {
+    $collector=$Work.Collector
+    $reader=$Work.Reader
+    $record=$Work.Record
+    $snapshot=$reader.Counts
+    if ($null -eq $snapshot -or $collector.InvalidData) { throw 'Malformed scan data.' }
+    if ($collector.LimitReached) { return }
+    if ($reader.Records -lt 0 -or $snapshot.Pairs -gt 2000000) { throw 'Invalid replay counts.' }
+    $record.Records=$reader.Records
+    $record.LostEvents=$reader.LostEvents
+    $record.LostBuffers=$reader.LostBuffers
+    foreach ($name in 'Pairs','Starts','Stops','MissingActivity','OrphanStops','IdConflicts','InvalidTimes',
+        'DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending') {
+        $record.$name=$snapshot.$name
+    }
+    $data=$collector.Complete($record,$Top)
+    if ($data.Recording.Ticks -cne [string]$snapshot.TotalTicks) {throw 'Inconsistent request distribution.'}
+    $data
 }
 
 function Save-ScanBatchCsv($Report,[string]$Path,[switch]$Rounded) {
@@ -65,6 +66,9 @@ function Export-MsDefenderScanBatch {
     .PARAMETER UseLocalVolumes
         Display unambiguous hard disk volume paths using current local drive
         letters. Only choose this for a matching device and volume layout.
+    .PARAMETER MaxReaders
+        Replay up to four small files together, three by default. Larger
+        files run alone. Select one for sequential reads on a busy machine.
     .PARAMETER CsvOnly
         Write only the summary CSV and any requested rounded copy. No JSON or
         HTML files are created. All input, coverage and output checks apply.
@@ -75,7 +79,8 @@ function Export-MsDefenderScanBatch {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateCount(1,128)][string[]]$Path,
         [Parameter(Mandatory)][string]$OutputPath,[ValidateRange(1,100)][int]$Top=20,
-        [switch]$UseLocalVolumes,[switch]$IncludeRoundedCsv,[switch]$CsvOnly)
+        [switch]$UseLocalVolumes,[switch]$IncludeRoundedCsv,[switch]$CsvOnly,
+        [ValidateRange(1,4)][int]$MaxReaders=3)
     $ErrorActionPreference='Stop'
     $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
     $paths=@(foreach ($p in $Path) {
@@ -96,37 +101,61 @@ function Export-MsDefenderScanBatch {
     $volumes=[Collections.Generic.List[object]]::new()
     $index=0
     $chars=0L
-    foreach ($pathItem in $paths) {
-        $index++
-        $source=Resolve-LocalEvidencePath -Path $pathItem -InputFile
-        $file=[IO.FileInfo]::new($source)
-        $inputStream=[IO.File]::Open($source,'Open','Read','Read')
+    while ($index -lt $paths.Count) {
+        $items=[Collections.Generic.List[object]]::new()
+        $locks=[Collections.Generic.List[IO.Stream]]::new()
         try {
-            $length=$inputStream.Length
-            if ($length -le 0 -or $length -gt 2GB) {throw 'Invalid ETL size.'}
-            $digest=(Get-FileHash -InputStream $inputStream -Algorithm SHA256).Hash
-            $record=[DefenderEvidence.BatchRecording]@{InputIndex=$index;FileName=$file.Name;Sha256=$digest;Bytes=$length}
-            $failure='Limit exceeded'
-            try { $item=Read-ScanBatchSource $file $record $drives $Top }
-            catch {
-                $item=$null
-                $failure='Unreadable'
-            }
-            if ($null -eq $item) {
-                $recordings.Add([DefenderEvidence.BatchRecording]@{
-                    InputIndex=$index;FileName=$file.Name;Sha256=$digest;Bytes=$length;State=$failure
+            # Parallelism only applies to small recordings. Preflight again
+            # while holding each lock, including the actual file length.
+            while ($index -lt $paths.Count -and $items.Count -lt $MaxReaders) {
+                $source=Resolve-LocalEvidencePath -Path $paths[$index] -InputFile
+                $file=[IO.FileInfo]::new($source)
+                if ($items.Count -and $file.Length -gt 16MB) {break}
+                $inputStream=[IO.File]::Open($source,'Open','Read','Read')
+                $locks.Add($inputStream)
+                $length=$inputStream.Length
+                if ($length -le 0 -or $length -gt 2GB) {throw 'Invalid ETL size.'}
+                if ($items.Count -and $length -gt 16MB) {break}
+                $index++
+                $digest=(Get-FileHash -InputStream $inputStream -Algorithm SHA256).Hash
+                $record=[DefenderEvidence.BatchRecording]@{InputIndex=$index;FileName=$file.Name;Sha256=$digest;Bytes=$length}
+                $collector=[DefenderEvidence.ScanBatchCollector]::new($drives)
+                $items.Add([pscustomobject]@{
+                    File=$file;Record=$record;Collector=$collector
+                    Reader=[DefenderEvidence.ScanReplay]::new($source,$collector.Observer())
                 })
-                continue
+                if ($length -gt 16MB) { break }
             }
-            $recordings.Add($item.Recording)
-            foreach ($volume in $item.Volumes) { $volumes.Add($volume) }
-            foreach ($group in $item.Groups) { $groups.Add($group) }
-            foreach ($entry in $item.Rankings) {
-                $chars+=$entry.Key.Length
-                if ($chars -gt 12000000) {throw 'Too much ranking text. Use a smaller Top value or split the batch.'}
-                $rankings.Add($entry)
+            Invoke-ScanBatchReplays $items
+            foreach ($work in $items) {
+                $failure='Limit exceeded'
+                try { $item=Read-ScanBatchSource $work $Top }
+                catch {
+                    $item=$null
+                    $failure='Unreadable'
+                }
+                if ($null -eq $item) {
+                    $record=$work.Record
+                    $recordings.Add([DefenderEvidence.BatchRecording]@{
+                        InputIndex=$record.InputIndex;FileName=$record.FileName;Sha256=$record.Sha256;Bytes=$record.Bytes;State=$failure
+                    })
+                    continue
+                }
+                $recordings.Add($item.Recording)
+                foreach ($volume in $item.Volumes) { $volumes.Add($volume) }
+                foreach ($group in $item.Groups) { $groups.Add($group) }
+                foreach ($entry in $item.Rankings) {
+                    $chars+=$entry.Key.Length
+                    if ($chars -gt 12000000) {throw 'Too much ranking text. Use a smaller Top value or split the batch.'}
+                    $rankings.Add($entry)
+                }
             }
-        } finally { $inputStream.Dispose() }
+        } finally {
+            foreach ($stream in $locks) { $stream.Dispose() }
+            $work=$null
+            $collector=$null
+            $items.Clear()
+        }
     }
     $batch=[DefenderEvidence.ScanBatchReport]@{
         Top=$Top;LocalDrives=$UseLocalVolumes.IsPresent;Recordings=$recordings.ToArray()
