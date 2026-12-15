@@ -26,12 +26,26 @@ function Read-ScanBreakdownPart($Options) {
 }
 
 function Initialize-ScanPlatformReader {
+    param([switch]$Summary)
     if ($env:OS -ne 'Windows_NT' -or [IntPtr]::Size -ne 8) { throw 'Provider details require 64-bit Windows.' }
-    if (-not ('DefenderProvider.SavedReader' -as [type])) {
-        $compile=@{}
-        if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }
-        Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlatformReader.cs'))) -ErrorAction Stop @compile
-    }
+    $native=-not ('DefenderProvider.SavedReader' -as [type])
+    $project=$Summary -and !('DefenderEvidence.ScanBreakdown' -as [type]) -and !('DefenderReplay.ScanBreakdown' -as [type])
+    if (!$native -and !$project) { return }
+    # The first short replay should not have to build unrelated analyses.
+    # Compile a distinct namespace from the same validation source so either
+    # order of replay, full module use and dashboard reopening is supported.
+    $source=@(
+        if ($project) {
+            '#define DEFENDER_REPLAY'
+            foreach ($part in 'ReferenceFeed.cs','ReplayFields.cs','ReplaySummary.cs') {
+                [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
+            }
+        }
+        if ($native) { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlatformReader.cs')) }
+    ) -join [Environment]::NewLine
+    $compile=@{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }
+    Add-Type -TypeDefinition $source -ErrorAction Stop @compile
 }
 
 function Read-ScanPlatformParts($Stream,$Scope) {

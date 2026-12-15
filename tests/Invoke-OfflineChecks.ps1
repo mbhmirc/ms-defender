@@ -51,6 +51,7 @@ try {
     .\tests\Test-BuildTimings.ps1
     .\tests\Test-DeveloperBaseline.ps1
     .\tests\Test-ProviderDetails.ps1
+    .\tests\Test-ReplayProjection.ps1
     .\tests\Test-PlatformReplay.ps1
     .\tests\Test-ReplayCommand.ps1
     .\tests\Test-Workstation.ps1

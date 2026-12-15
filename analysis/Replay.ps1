@@ -92,7 +92,7 @@ function Import-MsDefenderRecording {
 }
 
 function Read-PlatformReplaySummary($Stream,$TopN,$Nested,$ScanLimit,$MinDurationMs) {
-    Initialize-ScanPlatformReader
+    Initialize-ScanPlatformReader -Summary
     [DefenderProvider.SavedReader]::ReadSummary($Stream,$TopN,$Nested,$ScanLimit,$MinDurationMs)
 }
 
@@ -108,8 +108,13 @@ function Read-DefenderPlatformRecording {
             $data=Read-PlatformReplaySummary $stream $TopN $Nested $ScanLimit $MinDurationMs
             if ($data.Documents.Length -ne 1 -or $data.Warnings.Length -ne 1 -or $data.Hash -cnotmatch '\A[A-F0-9]{64}\z' -or
                 $data.Version -cnotmatch '\A[0-9]{1,5}(\.[0-9]{1,5}){3}\z') {throw 'Unexpected platform reader.'}
-            Initialize-DefenderJsonReader
-            $raw=[DefenderEvidence.ScanBreakdown]::ReadReplaySummary($data.Documents[0],$TopN,$Nested,$ScanLimit,$MinDurationMs,$data.Warnings[0])
+            $projection='DefenderEvidence.ScanBreakdown' -as [type]
+            if (!$projection) { $projection='DefenderReplay.ScanBreakdown' -as [type] }
+            if (!$projection) {
+                Initialize-DefenderJsonReader
+                $projection=[DefenderEvidence.ScanBreakdown]
+            }
+            $raw=$projection::ReadReplaySummary($data.Documents[0],$TopN,$Nested,$ScanLimit,$MinDurationMs,$data.Warnings[0])
         } catch {throw 'Platform replay failed. Check the signed Windows reader, trace, size and query limits.'}
         $stream.Position=0
         if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -cne $digest) {throw 'Recording changed during replay.'}

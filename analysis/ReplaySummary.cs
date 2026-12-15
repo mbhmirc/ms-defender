@@ -1,7 +1,11 @@
 // An optional one-query projection for repeated or wide ETL replay.
 // Only the signed Windows reader supplies these documents. Keep ranked,
 // nested and chronological output separate, without re-reading the trace.
+#if DEFENDER_REPLAY
+namespace DefenderReplay
+#else
 namespace DefenderEvidence
+#endif
 {
     public sealed class ReplaySummary
     {

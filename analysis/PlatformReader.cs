@@ -1,18 +1,18 @@
 // Optional Windows-only replay. No shell, arbitrary arguments, online trust
 // retrieval, installation, settings changes or access to the files in the ETL.
-using System;
-using System.IO;
-using System.Text;
-using System.Diagnostics;
-using System.Globalization;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Security.Cryptography;
-using System.Runtime.InteropServices;
-using Microsoft.Win32;
-
 namespace DefenderProvider
 {
+    using System;
+    using System.IO;
+    using System.Text;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using System.Security.Cryptography;
+    using System.Runtime.InteropServices;
+    using Microsoft.Win32;
+
     public sealed class SavedReader
     {
         public string Version {get; private set;}

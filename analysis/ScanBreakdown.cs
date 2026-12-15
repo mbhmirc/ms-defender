@@ -19,13 +19,7 @@ namespace DefenderEvidence
         public long? RealTimeScans,OnDemandScans,FileScans,ProcessScans,SkipScanCount;
         public string RealTimeTicks,OnDemandTicks,FileTicks,ProcessTicks,MaxScanTicks,MedianScanTicks;
     }
-    public sealed class BreakdownGroup
-    {
-        public int Id,ParentId,Position;
-        public string Dimension,Label,Sections;
-        public long Count;
-        public string TotalTicks,MinTicks,MeanTicks,MedianTicks,MaxTicks;
-    }
+
     public sealed class BreakdownScan
     {
         public int Id,GroupId,Position;
@@ -100,42 +94,10 @@ namespace DefenderEvidence
         public BreakdownScan[] Scans;
         public BreakdownNote[] Notes;
         static readonly string[] Kinds={"File","Process","Extension","Folder","Scan"};
-        static readonly string[] Roots={"TopFiles","TopProcesses","TopExtensions","TopPaths","TopScans"};
         static readonly string[] Children={"Files","Processes","Extensions","Folder","Scans"};
-        static readonly string[] Labels={"Path","ProcessPath","Extension","Path"};
-        static readonly string[] Stats={"Count","TotalDuration","MinDuration","AverageDuration","MedianDuration","MaxDuration"};
         static readonly string[] Details={"ScanType","Reason","SkipReason","Path","ProcessPath","ProcessName","Image","ProcessId",
             "StartTime","EndTime","Duration","Comments"};
-        static readonly string[] SummaryKeys={"StartTime","EndTime","RealTimeScans","OnDemandScans","FileScans","ProcessScans",
-            "SkipScanCount","RealTimeScansDuration","OnDemandScansDuration","FileScansDuration","ProcessScansDuration",
-            "MaxScanDuration","MedianScanDuration","PerfHints"};
 
-        static void Check(bool ok)
-        { if (!ok) throw new InvalidDataException("Inconsistent performance breakdown."); }
-        static long Number(JsonFields row,string key,long limit)
-        {
-            var n=row.Value(key) as JsonNumber;
-            Check(n!=null);
-            return n.Unsigned(limit);
-        }
-        static long? CountOf(JsonFields row,string key)
-        { return row.ContainsKey(key)?(long?)Number(row,key,UInt32.MaxValue):null; }
-        static string NumberText(JsonFields row,string key,bool optional)
-        {
-            if (optional && !row.ContainsKey(key)) return null;
-            return Number(row,key,Int64.MaxValue).ToString(CultureInfo.InvariantCulture);
-        }
-        static string ScanStatus(string kind,string reason)
-        {
-            string type=(kind??"").ToUpperInvariant();
-            if (type=="SKIPPED" || type=="SKIPPEDSCAN" || type=="SCANSKIPPED") return "Skipped";
-            switch ((reason??"").ToUpperInvariant())
-            {
-                case "OPTIMIZATION":case "EXCLUDED":case "EXCLUSION":case "SKIPPED":return "Skipped";
-                case "0":case "NONE":case "NOT SKIPPED":case "NOTSKIPPED":return "Measured";
-                default:return String.IsNullOrWhiteSpace(reason)?"Unspecified":"Unknown";
-            }
-        }
         static string Provided(JsonFields row,string[] names)
         {
             var sections=new List<string>();

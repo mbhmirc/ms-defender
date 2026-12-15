@@ -5,7 +5,11 @@ using System.Text;
 using System.Globalization;
 using System.Collections.Generic;
 
+#if DEFENDER_REPLAY
+namespace DefenderReplay
+#else
 namespace DefenderEvidence
+#endif
 {
     // Bound the decoded stream, including its optional UTF-8 BOM.
     public sealed class FeedStream : Stream

@@ -59,10 +59,6 @@ namespace DefenderEvidence
     public sealed partial class ScanBreakdown
     {
         public BreakdownProvider Provider;
-        static readonly string[] ProviderScan={"ScanType","Reason","SkipReason","Path","ProcessPath","ProcessId","Image",
-            "ScannedProcessId","ScannedProcessIdPath","Type","Flags","ResourceType","ThreadId","StartTime","EndTime","Duration","Extra"};
-        static readonly string[] SubScan={"ScanType","Path","ProcessPath","StartTime","EndTime","Duration"};
-        static readonly string[] SubOperation={"Name","Message","StartTime","EndTime","Duration","Debug"};
 
         sealed class PlatformData
         {
