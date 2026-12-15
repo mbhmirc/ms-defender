@@ -749,6 +749,8 @@ if ($ValidateExclusions) {
         }
 
         # Policy refresh can lag removal: retry with backoff, then fail closed.
+        # Each probe failure is reported once, not on every retry.
+        $cleanupWarned = @{}
         $cleanupProbe = {
             if ($m1Found) {
                 try {
@@ -757,14 +759,14 @@ if ($ValidateExclusions) {
                         @($postPrefs.ExclusionPath) -notcontains $testExclPath
                     }
                 }
-                catch { Write-Warn "Preference verification unavailable. $_" }
+                catch { if (-not $cleanupWarned['Preference']) { $cleanupWarned['Preference'] = $true; Write-Warn "Preference verification unavailable. $_" } }
             }
             if ($m2Found) {
                 try {
                     $postKey = Get-Item -LiteralPath "$regBase\Paths" -ErrorAction Stop
                     $postKey.GetValueNames() -notcontains $testExclPath
                 }
-                catch { Write-Warn "Registry verification unavailable. $_" }
+                catch { if (-not $cleanupWarned['Registry']) { $cleanupWarned['Registry'] = $true; Write-Warn "Registry verification unavailable. $_" } }
             }
         }
         $cleanup = if ($removalFailed) { [pscustomobject]@{ Verified = $false; Attempts = 0; WaitMs = 0 } }

@@ -26,6 +26,8 @@ function New-ExclusionValidationDetails([bool]$Requested) {
 # Policy refresh after Remove-MpPreference can lag. Probe returns one boolean
 # per available check: $true when the entry is gone, $false while visible.
 # Fails closed (Verified=$false) if any check still sees it after the last try.
+# Once a check has seen the entry, an attempt with fewer checks answering (one
+# unavailable) cannot clear it; only no sighting at all leaves it unverified.
 function Invoke-ExclusionCleanupCheck {
     param([Parameter(Mandatory)][scriptblock]$Probe,
         [int[]]$DelaysMs=@(250,500,1000,2000,4000),
@@ -33,14 +35,16 @@ function Invoke-ExclusionCleanupCheck {
     $attempts=0
     $waited=0
     $checks=@()
+    $needed=0
     foreach ($delay in $DelaysMs) {
         & $Sleep $delay
         $waited+=$delay
         $attempts++
         $checks=@(& $Probe)
-        if ($checks -notcontains $false) {break}
+        if ($checks -contains $false) {if ($checks.Count -gt $needed) {$needed=$checks.Count}}
+        elseif ($checks.Count -ge $needed) {break}
     }
-    $verified=if ($checks -contains $false) {$false} elseif ($checks.Count) {$true} else {$null}
+    $verified=if ($checks -contains $false -or $checks.Count -lt $needed) {$false} elseif ($checks.Count) {$true} else {$null}
     [pscustomobject]@{Verified=$verified;Attempts=$attempts;WaitMs=$waited}
 }
 
