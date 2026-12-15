@@ -68,12 +68,12 @@ namespace DefenderEvidence
             return fields;
         }
 
-        static void CompareProfile(PSObject p,ReplayProfile expected)
+        static void CompareProfile(PSObject p,ReplayProfile expected,bool native=false)
         {
             foreach(var field in typeof(ReplayProfile).GetFields())
             {
                 string key=field.Name;
-                if (key=="Rows") continue;
+                if (key=="Rows" || (native && (key=="RequestedLimit" || key=="ReportedTotal" || key=="ReportedSkipped"))) continue;
                 object value=field.GetValue(expected),actual=IO.Get(p,key);
                 if (value==null) Check(actual==null);
                 else if (value is string) Check(actual as string==(string)value);

@@ -1072,6 +1072,74 @@ def insights(page, root):
                                                "buffer":json.dumps(changed).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid workload replay")
         expect(page.locator("#run option")).to_have_count(0)
+    for scenario in ("hidden", "hiddenRank", "missing", "reasons", "helperRows", "helperMethod", "mode", "samples", "replayLimit"):
+        changed=json.loads(workload_doc)
+        deep=changed["LoadReplay"]
+        ranked=changed["LoadEvidence"]
+        if scenario=="hidden":
+            deep["Matches"].pop()
+            deep.update(MatchedCount=2,TotalMs=2.8,HelperScans=1)
+            deep["Rejected"]["OtherTarget"]+=1
+        elif scenario=="hiddenRank":
+            ranked.update(MatchedCount=0,Matches=[],Verdict="Inconclusive")
+            ranked["Helper"]["MatchedScans"]=0
+            ranked["Rejected"]["OtherTarget"]+=1
+        elif scenario=="missing":
+            deep["Rejected"]["OtherTarget"]-=1
+            deep["Rejected"]["MissingTime"]+=1
+        elif scenario=="reasons":
+            deep["Rejected"]["OutsideWindow"]-=1
+            deep["Rejected"]["Skipped"]+=1
+        elif scenario=="helperRows":
+            ranked["Helper"].update(ThisRun=2,Other=0)
+        elif scenario=="helperMethod":
+            ranked["Helper"]["Method"]="Unresolved"
+        elif scenario=="mode":
+            ranked["Mode"]="PowerShell"
+        elif scenario=="samples":
+            changed["TraceLink"]["SamplesOutside"]=1
+        else:
+            changed["TraceLink"]["ReplayScanLimit"]=1
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json",
+                                               "buffer":json.dumps(changed).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid workload replay")
+        expect(page.locator("#run option")).to_have_count(0)
+    for scenario in ("union", "custom", "coverage", "skip", "measured", "gap", "peak", "busy", "percentile", "missingKey", "duplicate"):
+        changed=json.loads(workload_doc)
+        ranked=changed["LoadEvidence"]
+        profile=changed["ScanProfile"]
+        if scenario=="union":
+            ranked["Files"]=2
+            ranked["Matches"][0]["File"]="third.obj"
+            row=changed["TopScanContexts"][0]
+            row["TargetPath"]=row["TargetPath"].rsplit("\\",1)[0]+"\\third.obj"
+        elif scenario=="custom":
+            ranked["CustomScan"]="false"
+        elif scenario=="coverage":
+            profile["ReportedTotal"]=20
+        elif scenario=="skip":
+            profile["ReportedSkipped"]=2
+        elif scenario=="measured":
+            profile.update(Skipped=2,Measured=6)
+        elif scenario=="gap":
+            profile.update(Timed=6,Untimed=1)
+        elif scenario=="peak":
+            profile["PeakParallel"]+=1
+        elif scenario=="busy":
+            profile["BusyMs"]+=0.0001
+        elif scenario=="percentile":
+            profile["P95Ms"]+=1
+        elif scenario=="missingKey":
+            del changed["TopScanContexts"][0]["ProcessImage"]
+            hit=ranked["Matches"][0]
+            del hit["Process"]
+            hit["Debug"]="extra"
+        content=json.dumps(changed)
+        if scenario=="duplicate":
+            content=content.replace('"MatchedCount": 3','"MatchedCount": 80, "MatchedCount": 3')
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":content.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid workload replay")
+        expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files(root / "verified-workload.json")
     expect(page.locator("#run option")).to_have_count(2)
     page.goto((root / "station-combined.html").as_uri())

@@ -43,48 +43,138 @@
       insist(load.OverlapMs===Math.max(0,right-left)&&link.WorkloadStartMs===begin-origin-f/10000&&
         link.WorkloadEndMs===end-origin-f/10000&&link.RequestedStartMs===start-origin-f/10000&&
         link.RequestedEndMs===start-origin-f/10000+1000*duration&&p.SourceRows===p.Rows.length);
-      const marker='\\'+load.Folder.toUpperCase()+'\\',files=new Set();
+      const nullable=s=>s===null||field(s);
+      const shape=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&
+        keys.every(k=>Object.hasOwn(obj,k));
+      const initial=report.TopScanContexts,rows=p.Rows;
+      insist(Array.isArray(initial)&&Array.isArray(rows)&&initial.length<=100000&&rows.length<=100000);
+      insist(Object.keys(load).length===18&&(load.Mode==='Mixed'||load.Mode===(load.NativeHelper?'NativeExe':'PowerShell'))&&
+        int(load.Children,2147483647)&&int(load.Bytes)&&typeof load.CustomScan==='boolean');
+      insist(link.MatchedRanks===null&&link.ReplayScanLimit===p.RequestedLimit&&link.RequestedStartMs<p.SpanMs&&link.RequestedEndMs>0);
+      const samples=report.ResourceSamples??[];
+      insist(Array.isArray(samples));
+      const inside=samples.filter(row=>{
+        const at=number(row?.AtMs);
+        return at!=null&&at-origin>=f/10000&&at-origin-f/10000<p.SpanMs;
+      }).length;
+      insist(link.SamplesInTrace===inside&&link.SamplesOutside===samples.length-inside);
+      if(!Object.hasOwn(link,'ReplaySource')){
+        const total=p.ReportedTotal,skips=p.ReportedSkipped,limit=p.RequestedLimit,threshold=link.ReplayMinDurationMs;
+        insist((limit===null||int(limit,100000)&&limit>0&&limit>=rows.length)&&int(threshold,900000)&&
+          (total===null||int(total,39999999996))&&(skips===null||int(skips,9999999999)));
+        let skipped=0,unknown=0;
+        const measured=[];
+        for(const row of rows){
+          insist(validScanRow(row)&&field(row.Type)&&field(row.Skip));
+          const start=scanTicks(row.OffsetMs);
+          insist(row.OffsetMs===null||Number.isSafeInteger(start)&&scanMs(start)===row.OffsetMs);
+          const length=row.DurationMs===null?null:ticks(row.DurationMs);
+          if(row.State==='Skipped')skipped++;
+          else if(row.State==='Unknown')unknown++;
+          else measured.push({start,length});
+        }
+        const mismatch=total!==null&&total<rows.length||skips!==null&&(skipped>skips||total!==null&&skips>total-measured.length);
+        const coverage=mismatch?'Count mismatch':total===null?(limit&&rows.length>=limit?'Limit reached':'Ranked sample'):
+          total!==rows.length||threshold||skips!==null&&skips!==skipped?'Partial':'All reported rows';
+        const s=intervalStats(measured);
+        const expected={Coverage:coverage,Skipped:skipped,Unknown:unknown,Measured:s.count,Timed:s.timed,Untimed:s.count-s.timed,
+          TotalMs:s.total,BusyMs:s.busy,OverlapMs:s.overlap,PeakParallel:s.peak,P50Ms:s.p50,P95Ms:s.p95,P99Ms:s.p99};
+        insist(Object.keys(expected).every(key=>p[key]===expected[key]));
+      }
+      const marker='\\'+load.Folder.toUpperCase()+'\\',known=new Set();
+      const helperLeaf='DEFENDER-WORKLOAD-HELPER.EXE';
       let root=null;
+      function parent(name){
+        const cut=name?.indexOf(marker);
+        if(!(cut>=2&&cut===name.lastIndexOf(marker)))return null;
+        const dir=name.slice(0,cut+marker.length-1);
+        return name===dir+'\\'+helperLeaf?null:dir;
+      }
+      function collect(section,source,deep){
+        const {Matches:matches,Examined:n}=section,seen=new Set();
+        insist(Array.isArray(matches)&&n===source.length&&matches.length===section.MatchedCount);
+        const keys=['Rank','OffsetMs','DurationMs','File','Process'];
+        if(deep)keys.push('Type','Helper');
+        let last=0;
+        for(const h of matches){
+          insist(shape(h,keys)&&int(h.Rank,n)&&h.Rank>last);
+          last=h.Rank;
+          const row=source[last-1],target=deep?row.Target:row.TargetPath,name=path(target),dir=parent(name);
+          insist(dir!==null&&leaf(target)===h.File);
+          root??=dir;
+          insist(root===dir);
+          known.add(name);
+          seen.add(name);
+        }
+        insist(known.size<=load.Files&&(!deep||seen.size===section.DistinctFiles));
+      }
+      collect(load,initial,false);
+      collect(replay,rows,true);
+      const helper=load.Helper,processes=report.TopProcesses??[];
+      insist(shape(helper,['Method','ThisRun','Other','Unresolved','MatchedScans'])&&Array.isArray(processes)&&processes.length<=100000);
+      insist(helper.Method===(load.NativeHelper?'Recorded path digest':'No helper requested'));
+      const byHelper=name=>load.NativeHelper&&root!==null&&name===root+'\\'+helperLeaf;
+      let sameRun=0,totalHelpers=0,unresolved=0;
+      for(const row of processes){
+        const proc=row.ProcessPath||row.Process||null;
+        insist(nullable(proc));
+        if(leaf(proc).toUpperCase()!==helperLeaf)continue;
+        const name=path(proc);
+        if(load.NativeHelper&&!name)unresolved++;
+        else {totalHelpers++;if(byHelper(name))sameRun++;}
+      }
+      insist(int(helper.ThisRun)&&int(helper.Other)&&helper.ThisRun+helper.Other===totalHelpers&&helper.Unresolved===unresolved&&
+        (load.NativeHelper&&root===null||helper.ThisRun===sameRun));
+
+      // Use all eligible observations of established paths, even when just
+      // one of the two projections includes a match for the file.
       function reconcile(section,source,deep){
         const {Matches:matches,Rejected:why,Examined:n}=section;
-        insist(Array.isArray(source)&&Array.isArray(matches)&&n===source.length&&n<=100000&&matches.length===section.MatchedCount);
         const rejects=['OtherTarget','MissingTime','OutsideWindow','Skipped','Unconfirmed'];
-        insist(Object.keys(why).length===5&&rejects.every(k=>int(why[k],n))&&rejects.reduce((sum,k)=>sum+why[k],matches.length)===n);
+        const certain=[0,0,0,0,0],possible=[0,0,0,0,0];
+        insist(shape(why,rejects)&&rejects.every(k=>int(why[k],n))&&rejects.reduce((sum,k)=>sum+why[k],matches.length)===n);
         const at=t=>(t-(deep?origin:start))*10000-(deep?f:0);
         const lo=at(left),hi=at(right);
-        let last=0,helpers=0,total=0;
-        for(const h of matches){
-          insist(Object.keys(h).length===(deep?7:5)&&int(h.Rank,n)&&h.Rank>last);
-          last=h.Rank;
-          const row=source[last-1],target=deep?row.Target:row.TargetPath,name=path(target);
-          const cut=name?.indexOf(marker);
-          insist(cut>=2&&cut===name.lastIndexOf(marker));
-          const parent=name.slice(0,cut+marker.length-1);
-          root??=parent;
-          const helper=parent+'\\DEFENDER-WORKLOAD-HELPER.EXE';
-          insist(root===parent&&name!==helper&&leaf(target)===h.File);
-          const time=ticks(h.OffsetMs),length=ticks(h.DurationMs);
-          insist(time>=lo&&time<hi&&time<(deep?span:duration*10000000)&&length>0&&row.DurationMs===h.DurationMs);
+        let index=0,helpers=0,total=0;
+        for(const [i,row] of source.entries()){
+          const target=deep?row.Target:row.TargetPath;
+          insist(nullable(target));
+          const name=path(target),dir=parent(name),member=known.has(name);
+          if(!member&&(!dir||root&&root!==dir||known.size===load.Files)){certain[0]++;continue;}
           const skip=deep?row.Skip:row.SkipReason,kind=deep?row.Type:row.ScanType;
-          insist(/^(0|None|Not skipped|NotSkipped)$/i.test(skip)&&!/^(Skipped|SkippedScan|ScanSkipped)$/i.test(kind));
+          insist(nullable(kind)&&(nullable(skip)||skip===0));
+          const skipped=/^(Skipped|SkippedScan|ScanSkipped)$/i.test(kind)||/^(Optimization|Excluded|Exclusion|Skipped)$/i.test(skip);
+          const measured=/^(0|None|Not skipped|NotSkipped)$/i.test(skip);
+          const ms=deep?number(row.OffsetMs):Number.isSafeInteger(row.StartUnixMs)?row.StartUnixMs-start:null;
+          const time=scanTicks(ms);
+          const reason=ms===null?1:ms<0||time<lo||time>=hi||time>=(deep?span:duration*10000000)?2:
+            skipped?3:!measured||!(number(row.DurationMs)>=0.0001)?4:0;
+          if(!member){
+            if(!reason)certain[0]++;
+            else {possible[0]++;possible[reason]++;}
+            continue;
+          }
+          if(reason){certain[reason]++;continue;}
+          const h=matches[index++];
+          insist(h?.Rank===i+1&&ticks(h.OffsetMs)===time&&row.DurationMs===h.DurationMs);
           const process=deep?row.Process:row.ProcessPath;
-          insist(process===null||field(process));
-          const same=load.NativeHelper&&path(process)===helper;
+          insist(nullable(process));
+          const same=byHelper(path(process));
           if(same)helpers++;
           if(deep){
             insist(row.State==='Measured'&&row.OffsetMs===h.OffsetMs&&h.Helper===same&&h.Type===kind&&h.Process===leaf(process));
-            total+=length;
-            files.add(name);
+            total+=ticks(h.DurationMs);
           }else{
-            insist((!Object.hasOwn(row,'ScanState')||row.ScanState==='Measured')&&row.ProcessImage===h.Process&&
-              int(row.StartUnixMs,253402300799999)&&time===(row.StartUnixMs-start)*10000);
+            insist((!Object.hasOwn(row,'ScanState')||row.ScanState==='Measured')&&nullable(row.ProcessImage)&&row.ProcessImage===h.Process&&
+              int(row.StartUnixMs,253402300799999)&&ticks(h.DurationMs)>0);
           }
         }
-        if(deep)insist(helpers===section.HelperScans&&files.size===section.DistinctFiles&&files.size<=load.Files&&ticks(section.TotalMs)===total);
-        else insist(section.Helper.MatchedScans===helpers&&section.Verdict===(matches.length?'Generated files observed':'Inconclusive'));
+        insist(index===matches.length&&rejects.every((k,i)=>why[k]>=certain[i]&&why[k]<=certain[i]+possible[i]));
+        if(deep)insist(helpers===section.HelperScans&&ticks(section.TotalMs)===total);
+        else insist(helper.MatchedScans===helpers&&section.Verdict===(matches.length?'Generated files observed':'Inconclusive'));
       }
-      reconcile(load,report.TopScanContexts,false);
-      reconcile(replay,p.Rows,true);
+      reconcile(load,initial,false);
+      reconcile(replay,rows,true);
     }catch{throw Error('Invalid workload replay. Check the file, process, rank, time window and scan counts.');}
   }
 

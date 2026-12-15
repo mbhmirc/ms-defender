@@ -148,7 +148,7 @@ function Join-MsDefenderTrace {
     }
     if ($audit.PSObject.Properties['LoadReplay']) {
         Initialize-DefenderJsonReader
-        try { [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($audit) }
+        try { [DefenderEvidence.ScanBreakdown]::ValidateWorkloadReport($audit,$inventory) }
         catch { throw 'Invalid workload replay. Check the original audit, inventory and recording.' }
     }
     Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation' -PrivateOutput:$platform -Compact:$platform

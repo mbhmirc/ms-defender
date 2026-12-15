@@ -117,6 +117,32 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             $details[3].c[3].v -eq '199.26') 'deep matches retain clock precision'
     } finally { $archive.Dispose() }
     $edits=[ordered]@{
+        filesAcross={ $copy.LoadEvidence.Files=2
+            $copy.TopScanContexts[0].TargetPath=$copy.TopScanContexts[0].TargetPath -replace '[^\\]+$', 'third.obj'
+            $copy.LoadEvidence.Matches[0].File='third.obj' }
+        custom={ $copy.LoadEvidence.CustomScan='false' }
+        profileTotal={ $copy.ScanProfile.ReportedTotal=20 }
+        recordedSkip={ $copy.ScanProfile.ReportedSkipped=2 }
+        stateCounts={ $copy.ScanProfile.Skipped=2; $copy.ScanProfile.Measured=6 }
+        gap={ $copy.ScanProfile.Timed=6; $copy.ScanProfile.Untimed=1 }
+        peak={ $copy.ScanProfile.PeakParallel++ }
+        busy={ $copy.ScanProfile.BusyMs+=0.0001 }
+        percentile={ $copy.ScanProfile.P95Ms+=1 }
+        lostProcess={ $copy.TopScanContexts[0].PSObject.Properties.Remove('ProcessImage')
+            $hit=$copy.LoadEvidence.Matches[0]; $hit.PSObject.Properties.Remove('Process')
+            $hit | Add-Member NoteProperty Debug 'extra' }
+        hidden={ $deep=$copy.LoadReplay; $deep.Matches=$deep.Matches[0,1]; $deep.MatchedCount=2; $deep.TotalMs=2.8
+            $deep.HelperScans=1; $deep.Rejected.OtherTarget++ }
+        hiddenRank={ $initial=$copy.LoadEvidence; $initial.Matches=@(); $initial.MatchedCount=0; $initial.Verdict='Inconclusive'
+            $initial.Helper.MatchedScans=0; $initial.Rejected.OtherTarget++ }
+        missing={ $copy.LoadReplay.Rejected.OtherTarget--; $copy.LoadReplay.Rejected.MissingTime++ }
+        reasons={ $copy.LoadReplay.Rejected.OutsideWindow--; $copy.LoadReplay.Rejected.Skipped++ }
+        helperRow={ $copy.LoadEvidence.Helper.ThisRun=2; $copy.LoadEvidence.Helper.Other=0 }
+        helperMethod={ $copy.LoadEvidence.Helper.Method='Unresolved' }
+        mode={ $copy.LoadEvidence.Mode='PowerShell' }
+        samples={ $copy.TraceLink.SamplesOutside=1 }
+        replayLimit={ $copy.TraceLink.ReplayScanLimit=1 }
+        dateToken={ $copy.LoadEvidence.StartMs=@($copy.LoadEvidence.StartMs) }
         repeated={ $copy.LoadReplay.Matches[1].Rank=1 }
         swapped={ $copy.LoadReplay.Matches=$copy.LoadReplay.Matches[2,1,0] }
         stale={ $copy.LoadReplay.Matches[2].Rank=6 }
@@ -154,6 +180,31 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         try { $null=Read-DefenderReport $badPath }
         catch { $stopped=$_.Exception.Message -like '*Invalid workload replay*' }
         Confirm-Workload $stopped "reject $case"
+    }
+    # A same-folder file that was never generated is invisible to a
+    # projection-only reader. At join time we have the original inventory.
+    foreach ($case in 'outsideList','hiddenRank','missingMember','unknownCount') {
+        $copy=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($first.JsonReport))
+        $initial=$copy.LoadEvidence
+        if ($case -eq 'outsideList') {
+            $copy.TopScanContexts[0].TargetPath="$folder\app\absent.obj"
+            $initial.Matches[0].File='absent.obj'
+        } elseif ($case -eq 'unknownCount') {
+            $copy.WorkloadInventory.Version='1'
+        } else {
+            if ($case -eq 'missingMember') { $copy.TopScanContexts[0].TargetPath=$private }
+            $initial.Matches=@()
+            $initial.MatchedCount=0
+            $initial.Verdict='Inconclusive'
+            $initial.Rejected.OtherTarget=1
+            $initial.Helper.MatchedScans=0
+        }
+        $forged=Join-Path $dir 'forged.json'
+        [IO.File]::WriteAllText($forged,(ConvertTo-Json -InputObject $copy -Depth 20 -Compress))
+        $stopped=$false
+        try { Join-MsDefenderTrace -AuditPath $forged -ReplayPath $secondFile.JsonReport -OutputPath $dir | Out-Null }
+        catch { $stopped=$_.Exception.Message -like '*workload*' }
+        Confirm-Workload $stopped "inventory rejects $case"
     }
     $audit.WorkloadInventory.PathHashes[0]='C'*64
     $bad=Save-DefenderReport $audit $dir 'mismatch'

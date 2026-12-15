@@ -133,11 +133,16 @@ namespace DefenderEvidence
                 profile.ReportedSkipped>profile.ReportedTotal-ticks.Count;
             partial|=rows.Length<profile.ReportedTotal || profile.Skipped!=profile.ReportedSkipped;
             profile.Coverage=mismatch?"Count mismatch":partial?"Partial":"All reported rows";
+            return FinishReplay(profile,ticks,edges,sum);
+        }
+
+        static ReplayProfile FinishReplay(ReplayProfile profile,List<long> ticks,Dictionary<long,int> edges,long sum)
+        {
             if (ticks.Count==0) return profile;
             var timeline=new long[edges.Count];
             edges.Keys.CopyTo(timeline,0);
             Array.Sort(timeline);
-            previous=0;
+            long previous=0;
             int active=0,peak=0;
             long busy=0,overlap=0;
             foreach(long at in timeline)
@@ -149,9 +154,12 @@ namespace DefenderEvidence
                 previous=at;
             }
             profile.TotalMs=sum/10000.0;
-            profile.BusyMs=busy/10000.0;
-            profile.OverlapMs=overlap/10000.0;
-            profile.PeakParallel=peak;
+            if (profile.Timed>0)
+            {
+                profile.BusyMs=busy/10000.0;
+                profile.OverlapMs=overlap/10000.0;
+                profile.PeakParallel=peak;
+            }
             ticks.Sort();
             profile.P50Ms=ticks[(ticks.Count-1)/2]/10000.0;
             profile.P95Ms=ticks[(ticks.Count*95-1)/100]/10000.0;

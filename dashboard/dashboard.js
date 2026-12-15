@@ -1019,7 +1019,9 @@
         const source=(await f.text()).replace(/^\uFEFF/,''),report=validate(JSON.parse(source));
         if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
            !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
-        if(platformReplay(report)&&!uniquePreferenceKeys(source,true))throw Error('Invalid platform replay keys.');
+        if((platformReplay(report)||Object.hasOwn(report,'LoadReplay'))&&!uniquePreferenceKeys(source,true)){
+          throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
+        }
         if(report.StationTiming&&!uniquePreferenceKeys(source,true,false,stationToken))throw Error('Invalid workstation history keys.');
         if(report.Workstation&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid workstation keys or numbers.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');
