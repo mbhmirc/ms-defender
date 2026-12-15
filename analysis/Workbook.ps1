@@ -140,7 +140,8 @@ function Write-DefenderWorkbookData {
         ImportSources=@('Kind','Bytes','Sha256')
         References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs','StartRemainderTicks')
-        ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid','Reason','ReportedStart','ReportedEnd')
+        ReplaySource=@('Format','Name','File','Sha256','Reader','ReaderVersion','ReaderSha256')
+        ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid','Reason','ReportedStart','ReportedEnd','PidSource','CallerIdToken','ScannedProcessId','ThreadId')
         CabLogSources=@('File','Copy','Headers','Selected','Limited','SourceHash')
         CabEventCounts=@('File','Copy','Area','Id','Outcome','Headers','Selected','Limited')
         CabEvents=@('File','Copy','Line','Timestamp','Area','Id','Outcome','ScanId','ThreatId','TestLabel','Version','ErrorCode','Conflicts')
@@ -348,6 +349,7 @@ function Write-DefenderWorkbookData {
         ExposureChanges='Exposure.Comparison.Changes'
         ImportSources='Exposure.Inputs'
         References='Exposure.Reference'
+        ReplaySource='SourceInfo'
         ScanRecords='ScanProfile.Rows'
         CabLogSources='CABIntelligence.OperationalHistory.Sources'
         CabEventCounts='CABIntelligence.OperationalHistory.Summary'

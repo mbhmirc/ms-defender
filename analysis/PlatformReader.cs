@@ -231,11 +231,41 @@ namespace DefenderProvider
             }
         }
 
+        // Use the same signed local reader and byte budget for a single
+        // ordinary replay. Only nested extension scans feed folder totals.
+        static void ValidateSummary(int top,int nested,int scans,int ms)
+        {
+            Check(top>=1 && top<=1000 && nested>=1 && nested<=100 &&
+                scans>=top && scans<=100000 && ms>=0 && ms<=900000);
+        }
+        static string SummaryArguments(string trace,int top,int nested,int scans,int ms)
+        {
+            ValidateSummary(top,nested,scans,ms);
+            var line=new StringBuilder("-PerformanceReport -RecordingPath \"").Append(trace).Append("\"");
+            line.Append(" -TopScans ").Append(Value(scans));
+            foreach(string name in new[]{"Files","Processes","Extensions","Paths"})
+                line.Append(" -Top").Append(name).Append(" ").Append(Value(top));
+            line.Append(" -TopPathsDepth 1 -TopScansPerExtension ").Append(Value(nested));
+            if (ms>0) line.Append(" -MinDuration ").Append((10000L*ms).ToString(CultureInfo.InvariantCulture));
+            return line.Append(" -Overview").ToString();
+        }
+
+        public static SavedReader ReadSummary(FileStream trace,int top,int nested,int scans,int ms)
+        {
+            ValidateSummary(top,nested,scans,ms);
+            return ReadCore(trace,top,nested,scans,0,ms,true);
+        }
+
         public static SavedReader Read(FileStream trace,int top,int nested,int samples,int depth,int ms)
         {
-            Check(Environment.OSVersion.Platform==PlatformID.Win32NT && IntPtr.Size==8 &&
-                top>=1 && top<=100 && nested>=1 && nested<=25 && samples>=1 && samples<=25 &&
+            Check(top>=1 && top<=100 && nested>=1 && nested<=25 && samples>=1 && samples<=25 &&
                 depth>=1 && depth<=8 && ms>=0 && ms<=900000);
+            return ReadCore(trace,top,nested,samples,depth,ms,false);
+        }
+
+        static SavedReader ReadCore(FileStream trace,int top,int nested,int samples,int depth,int ms,bool summary)
+        {
+            Check(Environment.OSVersion.Platform==PlatformID.Win32NT && IntPtr.Size==8);
             Check(trace!=null && trace.CanRead && !trace.CanWrite && trace.Length>0 && trace.Length<=2147483648L &&
                 String.Equals(Path.GetExtension(trace.Name),".etl",StringComparison.OrdinalIgnoreCase));
             CheckLocal(trace.Name);
@@ -246,7 +276,8 @@ namespace DefenderProvider
                 var version=FileVersionInfo.GetVersionInfo(executable);
                 Check(String.Equals(version.OriginalFilename,"MpCmdRun.exe",StringComparison.OrdinalIgnoreCase) &&
                     version.CompanyName=="Microsoft Corporation");
-                var result=new SavedReader {Documents=new string[4],Warnings=new int[4]};
+                int count=summary?1:4;
+                var result=new SavedReader {Documents=new string[count],Warnings=new int[count]};
                 result.Version=String.Join(".",Value(version.FileMajorPart),Value(version.FileMinorPart),
                     Value(version.FileBuildPart),Value(version.FilePrivatePart));
                 Check(Path.GetFileName(Path.GetDirectoryName(executable)).StartsWith(result.Version+"-",StringComparison.Ordinal));
@@ -256,9 +287,10 @@ namespace DefenderProvider
                     result.Hash=BitConverter.ToString(sha.ComputeHash(locked)).Replace("-","");
                 }
                 int remaining=33554432;
-                for(int i=0;i<4;i++)
+                for(int i=0;i<count;i++)
                 {
-                    string line=Arguments(trace.Name,i,top,nested,samples,depth,ms);
+                    string line=summary?SummaryArguments(trace.Name,top,nested,samples,ms):
+                        Arguments(trace.Name,i,top,nested,samples,depth,ms);
                     result.Documents[i]=Query(executable,line,ref remaining,out result.Warnings[i]);
                 }
                 Check(String.Equals(ActiveBinary(),executable,StringComparison.OrdinalIgnoreCase));

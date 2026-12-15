@@ -510,7 +510,8 @@ function ConvertTo-RedactedReport {
 
 function Test-PrivateEvidenceOutput($Reports) {
     foreach ($report in $Reports) {
-        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
+        if ((Get-Prop (Get-Prop $report SourceInfo) Reader) -eq 'Platform' -or
+            (Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
             (Get-Prop $report Exposure) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or (Get-Prop $report BuildTimings)) { return $true }
     }
     return $false

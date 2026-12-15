@@ -36,7 +36,8 @@ function Save-DefenderReport {
     $json = Join-Path $folder.FullName "$($Prefix)_$id.json"
     $html = [IO.Path]::ChangeExtension($json,'html')
     $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact
-    if (((Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report ScanBatch)) -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
+    if (((Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report ScanBatch) -or
+        (Get-Prop (Get-Prop $Report SourceInfo) Reader) -eq 'Platform') -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
         throw 'Scan report exceeds the 64 MiB input limit. Reduce the number of rankings or examples.'
     }
     if ($ValidateFileIo) { $null=ConvertFrom-DefenderReportJson $document 'captured file operations' }

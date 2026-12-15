@@ -25,13 +25,17 @@ function Read-ScanBreakdownPart($Options) {
     Get-DefenderNativeReport $Options
 }
 
-function Read-ScanPlatformParts($Stream,$Scope) {
+function Initialize-ScanPlatformReader {
     if ($env:OS -ne 'Windows_NT' -or [IntPtr]::Size -ne 8) { throw 'Provider details require 64-bit Windows.' }
     if (-not ('DefenderProvider.SavedReader' -as [type])) {
         $compile=@{}
         if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }
         Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlatformReader.cs'))) -ErrorAction Stop @compile
     }
+}
+
+function Read-ScanPlatformParts($Stream,$Scope) {
+    Initialize-ScanPlatformReader
     try {
         $result=[DefenderProvider.SavedReader]::Read($Stream,$Scope.TopN,$Scope.Nested,$Scope.ScansPerGroup,$Scope.PathDepth,$Scope.MinDurationMs)
     } catch { throw 'Platform replay failed. Check the installed platform, trace, signature trust, size and query limits.' }

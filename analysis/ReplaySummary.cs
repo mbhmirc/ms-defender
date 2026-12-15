@@ -1,0 +1,363 @@
+// An optional one-query projection for repeated or wide ETL replay.
+// Only the signed Windows reader supplies these documents. Keep ranked,
+// nested and chronological output separate, without re-reading the trace.
+namespace DefenderEvidence
+{
+    public sealed class ReplaySummary
+    {
+        public ReplayGroup[] TopFiles,TopProcesses,TopExtensions,TopPaths;
+        public ReplayExample[] TopScans;
+        public Dictionary<string,object> Overview;
+        public ReplayProfile ScanProfile;
+    }
+
+    public sealed class ReplayGroup
+    {
+        public string Path,ProcessPath,Extension;
+        public long Count,TotalDuration,AverageDuration,MinDuration,MedianDuration,MaxDuration;
+        public ReplayExample[] Scans;
+    }
+
+    public sealed class ReplayExample
+    {
+        public string Path,ProcessPath,Image,ProcessName,ScanType,Reason,SkipReason;
+        public long? ProcessId;
+        public long StartTime,Duration;
+        public string[] Comments;
+    }
+
+    public sealed class ReplayPoint
+    {
+        public double OffsetMs,DurationMs;
+        public string State,Type,Skip,Target,Process,Reason,CallerIdToken,PidSource;
+        public long? Pid,ScannedProcessId;
+        public long ThreadId;
+    }
+
+    public sealed class ReplayProfile
+    {
+        public ReplayPoint[] Rows;
+        public int SourceRows,Measured,Timed,Untimed,Unknown,Skipped,RequestedLimit;
+        public long ReportedTotal,ReportedSkipped,StartUnixMs,StartRemainderTicks;
+        public string Coverage,Clock;
+        public double SpanMs;
+        public double? TotalMs,BusyMs,OverlapMs,P50Ms,P95Ms,P99Ms;
+        public int? PeakParallel;
+    }
+
+    public sealed partial class ScanBreakdown
+    {
+        sealed class ProfileBuilder
+        {
+            readonly ReplayProfile profile=new ReplayProfile();
+            readonly List<long> ticks=new List<long>();
+            readonly Dictionary<long,int> edges=new Dictionary<long,int>();
+            long sum;
+            internal readonly long First,Last,Max,Threshold;
+            readonly int top,nested;
+            readonly ReplaySummary result=new ReplaySummary();
+
+            internal ProfileBuilder(JsonFields header,int limit,int ranks,int examples,int minimum)
+            {
+                top=ranks;
+                nested=examples;
+                Threshold=10000L*minimum;
+                Check(header!=null);
+                var overview=new Dictionary<string,object>(StringComparer.Ordinal);
+                foreach(string key in header.Keys)
+                {
+                    Check(Array.IndexOf(SummaryKeys,key)>=0);
+                    if (key=="PerfHints")
+                    {
+                        var hints=header.Array(key);
+                        Check(hints!=null && hints.Count<=1024);
+                        foreach(object value in hints) ValidateText(value as string,true);
+                        overview.Add(key,hints.ToArray());
+                    }
+                    else overview.Add(key,Number(header,key,Int64.MaxValue));
+                }
+                result.Overview=overview;
+                First=Number(header,"StartTime",2650467743999999999L);
+                Last=Number(header,"EndTime",2650467743999999999L);
+                Check(Last>=First && Last-First<=8640000000000L);
+                Max=header.ContainsKey("MaxScanDuration")?Number(header,"MaxScanDuration",Last-First):Last-First;
+                if (header.ContainsKey("MedianScanDuration")) Number(header,"MedianScanDuration",Max);
+                profile.Clock="Trace start";
+                profile.StartUnixMs=First/10000L-11644473600000L;
+                profile.StartRemainderTicks=First%10000L;
+                profile.SpanMs=(Last-First)/10000.0;
+                profile.RequestedLimit=limit;
+                foreach(string name in new[]{"RealTimeScans","OnDemandScans","FileScans","ProcessScans"})
+                    profile.ReportedTotal+=Number(header,name,UInt32.MaxValue);
+                profile.ReportedSkipped=Number(header,"SkipScanCount",UInt32.MaxValue);
+                result.ScanProfile=profile;
+            }
+
+            // Provider text may contain literal commands or file names. It is
+            // converted to data only. Do not query or open any referenced path.
+            static string FieldText(JsonFields item,string key)
+            {
+                string text=item.Text(key);
+                ValidateText(text,false);
+                return text;
+            }
+            static string ImageLeaf(string path)
+            {
+                if (String.IsNullOrEmpty(path) || path.StartsWith("pid",StringComparison.Ordinal)) return null;
+                return path.Substring(1+Math.Max(path.LastIndexOf('\\'),path.LastIndexOf('/')));
+            }
+            static void AddLine(List<string> lines,string text)
+            {
+                ValidateText(text,true);
+                Check(lines.Count<4096);
+                lines.Add(text);
+            }
+            static string[] NotesFor(JsonFields item,long first,long last,bool keep)
+            {
+                var extras=item.Array("Extra");
+                Check(extras!=null && extras.Count<=4096);
+                if (extras.Count==0) return null;
+                var lines=new List<string>();
+                // Sort chronologically, preserving source order at equal times.
+                var ordered=new SortedDictionary<long,List<JsonFields>>();
+                foreach (object value in extras)
+                {
+                    var r=value as JsonFields;
+                    Check(r!=null);
+                    long at=Number(r,"StartTime",last);
+                    long end=Number(r,"EndTime",last);
+                    Check(at>=first && end-at==Number(r,"Duration",last-first));
+                    bool scan=r.ContainsKey("ScanType");
+                    foreach(string name in r.Keys)
+                    {
+                        Check(Array.IndexOf(scan?SubScan:SubOperation,name)>=0);
+                        if (name!="StartTime" && name!="EndTime" && name!="Duration" && name!="Debug") FieldText(r,name);
+                    }
+                    if (r.ContainsKey("Debug"))
+                    {
+                        var notes=r.Array("Debug");
+                        Check(notes!=null && notes.Count<=1024);
+                        foreach(object entry in notes) ValidateText(entry as string,true);
+                    }
+                    Check(scan?!String.IsNullOrWhiteSpace(r.Text("ScanType")):r.Text("Message")!=null);
+                    if (!keep) continue;
+                    List<JsonFields> bucket;
+                    if (!ordered.TryGetValue(at,out bucket)) ordered.Add(at,bucket=new List<JsonFields>());
+                    bucket.Add(r);
+                }
+                foreach(var bucket in ordered.Values) foreach(JsonFields r in bucket)
+                {
+                    string length=NumberText(r,"Duration",false);
+                    if (r.ContainsKey("ScanType"))
+                    {
+                        string detail=r.Text("Path")??r.Text("ProcessPath")??"Internal operation";
+                        AddLine(lines,r.Text("ScanType")+" "+detail+" lasted "+length);
+                    }
+                    else
+                    {
+                        AddLine(lines,"Expensive operation \""+r.Text("Message")+"\" started at "+
+                            NumberText(r,"StartTime",false)+" lasted "+length);
+                        var notes=r.Array("Debug");
+                        if (notes==null) continue;
+                        foreach(string note in notes)
+                            if (note.IndexOf("error",StringComparison.OrdinalIgnoreCase)>=0 ||
+                                note.EndsWith("is NOT trusted",StringComparison.Ordinal) ||
+                                note.StartsWith("Not trusted, ",StringComparison.Ordinal) ||
+                                note.Contains("Result of ValidateTrust")) AddLine(lines,note);
+                    }
+                }
+                return keep?lines.ToArray():null;
+            }
+
+            // Preserve the original caller token even when the ordinary
+            // command would fall back to the scanned process identifier.
+            ReplayExample Scan(JsonFields item,int index,long previous,bool root)
+            {
+                Check(item!=null);
+                foreach(string key in item.Keys) Check(Array.IndexOf(ProviderScan,key)>=0);
+                string type=FieldText(item,"ScanType");
+                string skip=FieldText(item,"SkipReason")??"";
+                Check(!String.IsNullOrEmpty(type));
+                long begin=Number(item,"StartTime",Last);
+                long end=Number(item,"EndTime",Last);
+                long duration=Number(item,"Duration",Max);
+                Check(begin>=First && end-begin==duration && duration<=previous && (!root || duration>=Threshold));
+                long thread=Number(item,"ThreadId",UInt32.MaxValue);
+                long? caller=null,target=CountOf(item,"ScannedProcessId");
+                string token=null;
+                if (item.ContainsKey("ProcessId"))
+                {
+                    var value=item.Value("ProcessId") as JsonNumber;
+                    Check(value!=null);
+                    if (value.IsNegativeOne) token="-1";
+                    else
+                    {
+                        caller=value.Unsigned(UInt32.MaxValue);
+                        token=caller.Value.ToString(CultureInfo.InvariantCulture);
+                        if (caller==0) caller=null;
+                    }
+                }
+                long? pid=caller??(target>0?target:null);
+                string reason=FieldText(item,"Reason")??"";
+                string file=FieldText(item,"Path"),process=FieldText(item,"ProcessPath");
+                string image=FieldText(item,"Image")??ImageLeaf(process);
+                string name=!String.IsNullOrEmpty(image) && pid.HasValue?
+                    image+" ("+pid.Value.ToString(CultureInfo.InvariantCulture)+")":null;
+                ValidateText(name,false);
+                var notes=NotesFor(item,begin,end,root && index<top);
+                if (root)
+                {
+                    string state=ScanStatus(type,skip);
+                    if (state=="Unspecified") state="Unknown";
+                    if (state=="Skipped") profile.Skipped++;
+                    else if (state!="Measured") profile.Unknown++;
+                    else
+                    {
+                        sum=checked(sum+duration);
+                        ticks.Add(duration);
+                        if (!edges.ContainsKey(begin)) edges.Add(begin,0);
+                        if (!edges.ContainsKey(end)) edges.Add(end,0);
+                        edges[begin]++;
+                        edges[end]--;
+                    }
+                    profile.Rows[index]=new ReplayPoint {
+                        OffsetMs=(begin-First)/10000.0,DurationMs=duration/10000.0,State=state,Type=type,Skip=skip,
+                        Target=String.IsNullOrEmpty(file)?null:file,Reason=reason,
+                        Process=String.IsNullOrEmpty(process)?(String.IsNullOrEmpty(image)?name:image):process,
+                        Pid=pid,PidSource=caller.HasValue?"Caller":pid.HasValue?"Target":"Unavailable",
+                        CallerIdToken=token,ThreadId=thread,ScannedProcessId=target};
+                }
+                return new ReplayExample {ScanType=type,SkipReason=skip,Path=file,ProcessPath=process,
+                    ProcessId=pid,Image=image,ProcessName=name,StartTime=begin,Duration=duration,Comments=notes,Reason=reason};
+            }
+
+            ReplayGroup[] Groups(List<object> set,int kind)
+            {
+                Check(set!=null && set.Count<=top);
+                string key=kind==1?"Process":Labels[kind];
+                var list=new ReplayGroup[set.Count];
+                for(int i=0;i<list.Length;i++)
+                {
+                    var row=set[i] as JsonFields;
+                    Check(row!=null);
+                    foreach(string part in row.Keys) Check(part==key || Array.IndexOf(Stats,part)>=0 ||
+                        (kind==2 && part=="Scans") || (kind==3 && part=="Folder"));
+                    if (row.ContainsKey("Folder")) Check(row.Array("Folder")!=null && row.Array("Folder").Count==0);
+                    var group=new ReplayGroup();
+                    list[i]=group;
+                    string value=FieldText(row,key);
+                    Check(value!=null);
+                    if (kind==2) group.Extension=value;
+                    else if (kind==1) group.ProcessPath=value;
+                    else group.Path=value;
+                    group.Count=Number(row,"Count",UInt32.MaxValue);
+                    group.TotalDuration=Number(row,"TotalDuration",Int64.MaxValue);
+                    group.MinDuration=Number(row,"MinDuration",Max);
+                    group.MaxDuration=Number(row,"MaxDuration",Max);
+                    group.AverageDuration=Number(row,"AverageDuration",Max);
+                    group.MedianDuration=Number(row,"MedianDuration",Max);
+                    Check(group.Count>0 && group.AverageDuration==group.TotalDuration/group.Count &&
+                        group.MinDuration<=group.AverageDuration && group.AverageDuration<=group.MaxDuration &&
+                        group.MinDuration<=group.MedianDuration && group.MedianDuration<=group.MaxDuration &&
+                        group.TotalDuration>=Threshold && (i==0 || list[i-1].TotalDuration>=group.TotalDuration));
+                    var prefix=new List<long>();
+                    if (kind==2)
+                    {
+                        var samples=row.Array("Scans");
+                        Check(samples!=null && samples.Count<=nested && samples.Count<=group.Count);
+                        group.Scans=new ReplayExample[samples.Count];
+                        long previous=group.MaxDuration;
+                        for(int j=0;j<samples.Count;j++)
+                        {
+                            var scan=Scan(samples[j] as JsonFields,j,previous,false);
+                            Check(scan.Duration>=group.MinDuration);
+                            prefix.Add(scan.Duration);
+                            previous=scan.Duration;
+                            group.Scans[j]=scan;
+                        }
+                    }
+                    var stats=new BreakdownGroup {
+                        Count=group.Count,TotalTicks=NumberText(row,"TotalDuration",false),
+                        MinTicks=NumberText(row,"MinDuration",false),MaxTicks=NumberText(row,"MaxDuration",false),
+                        MedianTicks=NumberText(row,"MedianDuration",false)};
+                    Check(Possible(stats,prefix));
+                }
+                return list;
+            }
+
+            internal ReplaySummary Project(JsonFields root,int warnings)
+            {
+                var set=root.Array("TopScans");
+                Check(set!=null && set.Count<=profile.RequestedLimit && warnings>=0 && (warnings==0 || set.Count>0));
+                result.TopScans=new ReplayExample[Math.Min(top,set.Count)];
+                profile.Rows=new ReplayPoint[set.Count];
+                profile.SourceRows=set.Count;
+                long previous=Max;
+                for(int i=0;i<set.Count;i++)
+                {
+                    ReplayExample example=Scan(set[i] as JsonFields,i,previous,true);
+                    previous=example.Duration;
+                    if (i<top) result.TopScans[i]=example;
+                }
+                profile.Measured=profile.Timed=ticks.Count;
+                bool mismatch=profile.ReportedTotal<set.Count || profile.ReportedSkipped<profile.Skipped ||
+                    profile.ReportedSkipped>profile.ReportedTotal-ticks.Count;
+                profile.Coverage=mismatch?"Count mismatch":set.Count<profile.ReportedTotal || Threshold>0 ||
+                    profile.Skipped!=profile.ReportedSkipped?"Partial":"All reported rows";
+                if (ticks.Count>0)
+                {
+                    var timeline=new long[edges.Count];
+                    edges.Keys.CopyTo(timeline,0);
+                    Array.Sort(timeline);
+                    previous=First;
+                    int active=0,peak=0;
+                    long busy=0,overlap=0;
+                    foreach(long at in timeline)
+                    {
+                        if (active>0) busy+=at-previous;
+                        if (active>1) overlap+=at-previous;
+                        active+=edges[at];
+                        peak=Math.Max(peak,active);
+                        previous=at;
+                    }
+                    profile.TotalMs=sum/10000.0;
+                    profile.BusyMs=busy/10000.0;
+                    profile.OverlapMs=overlap/10000.0;
+                    profile.PeakParallel=peak;
+                    ticks.Sort();
+                    profile.P50Ms=ticks[(ticks.Count-1)/2]/10000.0;
+                    profile.P95Ms=ticks[(ticks.Count*95-1)/100]/10000.0;
+                    profile.P99Ms=ticks[(ticks.Count*99-1)/100]/10000.0;
+                }
+                result.TopFiles=Groups(root.Array("TopFiles"),0);
+                result.TopProcesses=Groups(root.Array("TopProcesses"),1);
+                result.TopExtensions=Groups(root.Array("TopExtensions"),2);
+                result.TopPaths=Groups(root.Array("TopPaths"),3);
+                return result;
+            }
+        }
+
+        public static ReplaySummary ReadReplaySummary(string text,int top,int nested,int limit,int threshold,int warnings)
+        {
+            Check(!String.IsNullOrEmpty(text) && text.Length<=33554432 && top>=1 && top<=1000 &&
+                nested>=1 && nested<=100 && limit>=top && limit<=100000 && threshold>=0 && threshold<=900000);
+            var document=new FeedDocument(new StringReader(text));
+            JsonFields root=document.NativeSummary();
+            Check(root.Count==6);
+            foreach(string k in root.Keys) Check(Array.IndexOf(Roots,k)>=0 || k=="Overview");
+            var builder=new ProfileBuilder(root.Map("Overview"),limit,top,nested,threshold);
+            return builder.Project(root,warnings);
+        }
+    }
+
+    internal sealed partial class FeedDocument
+    {
+        internal JsonFields NativeSummary()
+        {
+            platformKeys=true;
+            maxNodes=2200000;
+            maxText=16777216;
+            return Descriptor();
+        }
+    }
+}

@@ -46,6 +46,7 @@ try {
     .\tests\Test-BuildTimings.ps1
     .\tests\Test-DeveloperBaseline.ps1
     .\tests\Test-ProviderDetails.ps1
+    .\tests\Test-PlatformReplay.ps1
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1
     .\tests\Test-WatchHistory.ps1

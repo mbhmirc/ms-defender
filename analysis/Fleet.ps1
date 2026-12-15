@@ -1,8 +1,9 @@
 function ConvertFrom-DefenderTrace {
-    param($Raw,[string]$SourceHost,[int]$Seconds,[int]$TopN,[int]$MinDurationMs,[string]$Name,[int]$ScanLimit=0)
+    param($Raw,[string]$SourceHost,[int]$Seconds,[int]$TopN,[int]$MinDurationMs,[string]$Name,[int]$ScanLimit=0,$PreparedProfile)
     $allScans=@(foreach ($entry in (Get-Prop $Raw TopScans)) { if ($null -ne $entry) { $entry } })
     $overview=Get-Prop $Raw Overview
-    $profile=Get-DefenderScanProfile -Scans $allScans -Overview $overview -Limit $ScanLimit -MinDurationMs $MinDurationMs
+    $profile=$PreparedProfile
+    if (!$profile) { $profile=Get-DefenderScanProfile -Scans $allScans -Overview $overview -Limit $ScanLimit -MinDurationMs $MinDurationMs }
     # Keep ranked tables bounded regardless of the interval sample size.
     $ranked=@{}
     foreach ($k in 'TopFiles','TopProcesses','TopExtensions','TopPaths','TopScans') {
@@ -35,6 +36,10 @@ function Import-MsDefenderRecording {
     .SYNOPSIS
         Reanalyse existing ETL files or directories locally, without running a new trace.
         Supply a duration only if all selected recordings have that duration.
+    .PARAMETER PlatformReader
+        Read one summary directly through the active signed Microsoft platform
+        on 64-bit Windows. Use a private local destination. The initial call
+        compiles the readers. The standard path uses Get-MpPerformanceReport.
     #>
     [CmdletBinding()]
     param(
@@ -45,10 +50,13 @@ function Import-MsDefenderRecording {
         [ValidateRange(1,1000)][int]$TopN=25,
         [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(0,900000)][int]$MinDurationMs=0,
-        [ValidateRange(1,100)][int]$Nested=3
+        [ValidateRange(1,100)][int]$Nested=3,
+        [switch]$PlatformReader
     )
     $ErrorActionPreference='Stop'
+    if ($PlatformReader) { $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot }
     $files=@(foreach ($target in $Path) {
+        if ($PlatformReader) { $target=Resolve-LocalEvidencePath -Path $target -InputEntry }
         $file=Get-Item -LiteralPath $target -ErrorAction Stop
         if ($file.PSIsContainer) { Get-ChildItem -LiteralPath $file.FullName -File -Filter '*.etl' }
         elseif ($file.Extension -eq '.etl') { $file }
@@ -58,11 +66,48 @@ function Import-MsDefenderRecording {
     if (-not $ScanLimit) { $ScanLimit=$TopN }
     if ($ScanLimit -lt $TopN) { throw 'ScanLimit must be at least TopN.' }
     $created=@(foreach ($file in $files) {
-        $report=Read-DefenderRecording $file $SourceHost $RecordingSeconds $TopN $ScanLimit $MinDurationMs $Nested
-        Save-DefenderReport $report $OutputPath 'DefenderPerf_Replay'
+        if ($PlatformReader) {
+            $report=Read-DefenderPlatformRecording $file $SourceHost $RecordingSeconds $TopN $ScanLimit $MinDurationMs $Nested
+        } else {
+            $report=Read-DefenderRecording $file $SourceHost $RecordingSeconds $TopN $ScanLimit $MinDurationMs $Nested
+        }
+        Save-DefenderReport $report $OutputPath 'DefenderPerf_Replay' -Compact:$PlatformReader -PrivateOutput:$PlatformReader
     })
     $created
     if ($created.Count -gt 1) { Export-MsDefenderDashboard -ReportPath $created.JsonReport }
+}
+
+function Read-PlatformReplaySummary($Stream,$TopN,$Nested,$ScanLimit,$MinDurationMs) {
+    Initialize-ScanPlatformReader
+    [DefenderProvider.SavedReader]::ReadSummary($Stream,$TopN,$Nested,$ScanLimit,$MinDurationMs)
+}
+
+function Read-DefenderPlatformRecording {
+    param([IO.FileInfo]$File,[string]$SourceHost,[int]$RecordingSeconds,[int]$TopN,[int]$ScanLimit,[int]$MinDurationMs,[int]$Nested)
+    $local=Resolve-LocalEvidencePath -Path $File.FullName -InputFile
+    $stream=[IO.File]::Open($local,'Open','Read','Read')
+    try {
+        if (!$stream.Length -or $stream.Length -gt 2GB) {throw 'Expected a nonempty platform recording up to 2 GiB.'}
+        $digest=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        $stream.Position=0
+        try {
+            $data=Read-PlatformReplaySummary $stream $TopN $Nested $ScanLimit $MinDurationMs
+            if ($data.Documents.Length -ne 1 -or $data.Warnings.Length -ne 1 -or $data.Hash -cnotmatch '\A[A-F0-9]{64}\z' -or
+                $data.Version -cnotmatch '\A[0-9]{1,5}(\.[0-9]{1,5}){3}\z') {throw 'Unexpected platform reader.'}
+            Initialize-DefenderJsonReader
+            $raw=[DefenderEvidence.ScanBreakdown]::ReadReplaySummary($data.Documents[0],$TopN,$Nested,$ScanLimit,$MinDurationMs,$data.Warnings[0])
+        } catch {throw 'Platform replay failed. Check the signed Windows reader, trace, size and query limits.'}
+        $stream.Position=0
+        if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -cne $digest) {throw 'Recording changed during replay.'}
+    } finally { $stream.Dispose() }
+    if ($data.Warnings[0]) {Write-Warning 'The platform reported duplicate starts. Coverage may be incomplete.'}
+    $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $File.Name $ScanLimit -PreparedProfile $raw.ScanProfile
+    $report.ReportMetadata | Add-Member NoteProperty DuplicateStartWarnings $data.Warnings[0]
+    $report.SourceInfo=[pscustomobject]@{
+        Name=$File.Name;Overview=$raw.Overview;Format='ETL';Sha256=$digest
+        Reader='Platform';ReaderVersion=$data.Version;ReaderSha256=$data.Hash
+    }
+    $report
 }
 
 function Read-DefenderRecording {
@@ -76,7 +121,10 @@ function Read-DefenderRecording {
         TopScansPerExtension=$Nested
         MinDuration="$($MinDurationMs)ms";Raw=$true
     }
-    if ($cmd.Parameters.ContainsKey('TopPaths')) { $params.TopPaths=$TopN }
+    if ($cmd.Parameters.ContainsKey('TopPaths')) {
+        $params.TopPaths=$TopN
+        if ($cmd.Parameters.ContainsKey('TopPathsDepth')) { $params.TopPathsDepth=1 }
+    }
     if ($cmd.Parameters.ContainsKey('Overview')) { $params.Overview=$true }
     $raw=Get-DefenderNativeReport $params
     $report=ConvertFrom-DefenderTrace $raw $SourceHost $RecordingSeconds $TopN $MinDurationMs $file.Name $ScanLimit

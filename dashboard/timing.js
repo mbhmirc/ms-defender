@@ -219,7 +219,37 @@
       guide.append(hint('Each column shows the peak number of scans. The strip shows the share of the interval with active scans. Select a range to clip durations at both boundaries.'));
     }
 
+    const metadata=report.SourceInfo,platform=metadata?.Reader==='Platform';
+    const identityCols=()=>[col('PID source','PidSource'),col('Reported caller','CallerIdToken'),
+      numCol('Target PID','ScannedProcessId'),numCol('Thread ID','ThreadId'),col('Scan reason','Reason')];
+    function sourceDialog(){
+      detail('Replay source',group('Recording',descriptions([
+        ['File',metadata.Name],['ETL SHA-256',metadata.Sha256],['Duplicate starts',report.ReportMetadata.DuplicateStartWarnings],
+        ['Requested scans',p.RequestedLimit],['Rank limit',report.ReportMetadata.TopN],['Minimum duration',scanLabel(report.ReportMetadata.MinDurationMs)]
+      ])),group('Microsoft platform',descriptions([
+        ['Reader version',metadata.ReaderVersion],['Reader SHA-256',metadata.ReaderSha256]
+      ])),hint('Digests describe the input and reader at import. Compare them with local originals to verify a supplied report.'));
+    }
+    function identities() {
+      const shown=rows.map((r,i)=>({...r,Ordinal:i+1}));
+      function inspect(row){
+        detail('Request '+row.Ordinal,group('Process identity',descriptions([
+          ['Process',row.Process],['PID',row.Pid],['PID source',row.PidSource],['Reported caller',row.CallerIdToken],
+          ['Target PID',row.ScannedProcessId],['Thread ID',row.ThreadId]
+        ])),group('Request',descriptions([
+          ['File',row.Target],['Type',row.Type],['Scan reason',row.Reason],['Status',row.State],
+          ['Skip reason',row.Skip],['Start offset',scanLabel(row.OffsetMs)],['Reported duration',scanLabel(row.DurationMs)]
+        ])),hint('A target PID identifies the scanned process. A missing or nonpositive caller ID cannot identify the caller.'));
+      }
+      return grid('Request identities',shown,[
+        col('Row','Ordinal',(v,r)=>button('#'+v,()=>inspect(r),'link'),true),
+        col('Status','State'),col('Process','Process'),numCol('PID','Pid'),...identityCols(),
+        col('File','Target'),col('Type','Type'),col('Skip reason','Skip'),msCol('Start','OffsetMs'),msCol('Reported','DurationMs')
+      ],{sort:0,desc:false,size:10,filters:[['PID source',r=>r.PidSource],['Request status',r=>r.State]],
+        sub:'All rows in this view, including skipped and unknown requests. Durations use the original boundaries. IDs can be reused.'});
+    }
     const modes=['Process','Folder','Extension','File','Scan type','Process ID'];
+    if(platform)modes.push('Thread ID','Scan reason');
     const selector=select('Group scans by',modes.map(k=>[k,k]),'Process',drawGroups);
     const msCol=(title,key)=>col(title,key,scanLabel,true,'',title+' (ms)');
     function bucket(row) {
@@ -236,7 +266,9 @@
         }
         case 'File': return text(row.Target);
         case 'Scan type': return text(row.Type);
-        case 'Process ID': return text(row.Pid);
+        case 'Process ID': return platform?row.Pid==null?'Unavailable':text(row.PidSource)+' '+text(row.Pid):text(row.Pid);
+        case 'Thread ID': return text(row.ThreadId);
+        case 'Scan reason': return text(row.Reason);
         default: return text(row.Process);
       }
     }
@@ -257,7 +289,7 @@
         const records=items.map(v=>({...v.row,SelectedMs:scanMs(v.length)}));
         const table=grid('Individual scans',records,[
           col('File','Target'),msCol('Selected','SelectedMs'),msCol('Original','DurationMs'),msCol('Start','OffsetMs'),
-          col('Process','Process'),col('Type','Type'),col('PID','Pid')],{sort:1,size:8});
+          col('Process','Process'),col('Type','Type'),col('PID','Pid'),...(platform?identityCols():[])],{sort:1,size:8});
         detail(g.name,group('Selection',descriptions([
           ['Measured scans',fmt(g.count)],['Timed scans',fmt(g.timed)],
           ['Summed time',scanLabel(g.total)],['Active scan time',scanLabel(g.busy)],['Overlap',scanLabel(g.overlap)],
@@ -275,6 +307,8 @@
           sub:(clipped?'Durations clipped to the selected interval. ':'')+'Select a group to inspect the scans. Groups may overlap in time.'}));
     }
     main.append(summary);
+    if(platform) main.append(el('div','line',hint('Microsoft platform '+text(metadata.ReaderVersion)+' · Caller and target IDs are distinguished below.'),
+      button('Replay source',sourceDialog,'','lock')));
     if(generated) main.append(hint('Only measured scans of inventoried files starting inside both the recording and workload windows. CPU readings still cover the whole host.'));
     if(link?.Method==='Ranked scan match') main.append(notice('Legacy recording linked by '+fmt(link.MatchedRanks)+' matching ranked scans. The original audit has no recording digest.','info'));
     if(recorded.timed&&end>start) {
@@ -294,4 +328,5 @@
     if(excluded.length) main.append(grid('Skipped and unknown records',excluded,[
       col('File','Target'),col('Status','State'),col('Reason','Skip'),col('Process','Process'),col('Type','Type'),msCol('Start','OffsetMs')],
       {sub:'Entire recording. These records are excluded from all time calculations.',filters:[['Status',r=>r.State],['Reason',r=>r.Skip]]}));
+    if(platform)main.append(identities());
   }

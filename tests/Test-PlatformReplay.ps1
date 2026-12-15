@@ -1,0 +1,172 @@
+#Requires -Version 5.1
+# Compile the constrained argument builder and feed synthetic platform
+# replies into the module. Never launch the Windows platform in these tests.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if (!$OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+$dir=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('summary-'+[guid]::NewGuid().ToString('N')))).FullName
+Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
+$module=Get-Module MSDefender
+$checks=0
+function Confirm-Summary([bool]$Pass,[string]$Case) {
+    if (!$Pass) {throw "Platform replay failed for $Case"}
+    $script:checks++
+}
+function Reject-Summary([scriptblock]$Run,[string]$Token,[string]$Case) {
+    $why=$false
+    try {& $Run|Out-Null} catch {$why=$_.Exception.Message -like "*$Token*"}
+    Confirm-Summary $why "refuse $Case"
+}
+if (!('DefenderProvider.SavedReader' -as [type])) {
+    $refs=@{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $refs.ReferencedAssemblies=@('System','System.Core') }
+    $source=Join-Path $PSScriptRoot '../analysis/PlatformReader.cs'
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($source)) -ErrorAction Stop @refs
+}
+$reader=[DefenderProvider.SavedReader]
+$builder=$reader.GetMethod('SummaryArguments',[Reflection.BindingFlags]'Static,NonPublic')
+Confirm-Summary ($null -ne $builder -and $null -ne $reader.GetMethod('ReadSummary')) 'summary operation'
+$example='C:\example\literal spaces [1].etl'
+$line=$builder.Invoke($null,@($example,20,3,2000,0))
+Confirm-Summary ($line -ceq '-PerformanceReport -RecordingPath "C:\example\literal spaces [1].etl" -TopScans 2000 -TopFiles 20 -TopProcesses 20 -TopExtensions 20 -TopPaths 20 -TopPathsDepth 1 -TopScansPerExtension 3 -Overview') 'single query with no filter'
+$line=$builder.Invoke($null,@($example,1000,100,100000,900000))
+Confirm-Summary ($line.EndsWith(' -TopScansPerExtension 100 -MinDuration 9000000000 -Overview')) 'maximum ticks without overflow'
+foreach($bad in @(
+    @(0,1,1,0),@(1001,1,1001,0),@(1,0,1,0),@(1,101,1,0),@(2,1,1,0),@(1,1,100001,0),@(1,1,1,-1),@(1,1,1,900001)
+)) {
+    Reject-Summary { $builder.Invoke($null,@($example)+$bad) } 'validate' 'invalid query sizes'
+}
+Confirm-Summary ((Get-Command Import-MsDefenderRecording).Parameters.ContainsKey('PlatformReader')) 'alternate replay switch'
+$path=Join-Path $dir 'example.etl'
+[IO.File]::WriteAllText($path,'Synthetic input')
+$sourceHash=(Get-FileHash -LiteralPath $path).Hash
+$open='{ScanType:"RealTimeScan",Reason:"File open",SkipReason:"Not skipped",Path:"C:\\source\\file.cs",ProcessPath:"C:\\bin\\app.exe",ProcessId:100,ThreadId:4294967295,StartTime:133828416000000001,EndTime:133828416000003001,Duration:3000,Extra:[{ScanType:"FileScan",Path:"C:\\src\\other.cs",StartTime:133828416000000011,EndTime:133828416000000101,Duration:90},{Message:"Read",Name:"C:\\log.txt",StartTime:133828416000000031,EndTime:133828416000000071,Duration:40,Debug:["clean","an error"]}]}'
+$skipped='{ScanType:"ProcessScan",SkipReason:"Optimization",ScannedProcessId:552,ScannedProcessIdPath:"C:\\bin\\target.exe",ProcessId:-1,Image:"target.exe",ThreadId:0,StartTime:133828416000001501,EndTime:133828416000002500,Duration:999,Extra:[]}'
+$other='{ScanType:"FileScan",SkipReason:"0",ProcessPath:"C:\\bin\\app.exe",Path:"C:\\src\\test.txt",ThreadId:55,StartTime:133828416000002999,EndTime:133828416000005001,Duration:2002,Extra:[]}'
+$undetermined=$other.Replace('SkipReason:"0"','SkipReason:"Other"').Replace('2002,','2001,').Replace('000005001','000005000')
+$stats='Count:1,TotalDuration:3000,AverageDuration:3000,MinDuration:3000,MaxDuration:3000,MedianDuration:3000'
+$document='{Overview:{StartTime:133828416000000001,EndTime:133828416000100001,FileScans:2,FileScansDuration:4003,ProcessScans:1,ProcessScansDuration:999,RealTimeScans:1,OnDemandScans:0,RealTimeScansDuration:3000,OnDemandScansDuration:0,SkipScanCount:1,MaxScanDuration:3000,MedianScanDuration:2001,PerfHints:["Review repeats"]},TopScans:['+$open+','+$other+','+$undetermined+','+$skipped+'],TopFiles:[{Path:"C:\\source\\file.cs",'+$stats+'}],TopProcesses:[{Process:"C:\\bin\\app.exe",'+$stats+'}],TopExtensions:[{Extension:"cs",'+$stats+',Scans:['+$open+']}],TopPaths:[{Path:"C:\\source",'+$stats+'}]}'
+$empty='{Overview:{StartTime:133828416000000001,EndTime:133828416000100001,RealTimeScans:0,OnDemandScans:0,FileScans:0,ProcessScans:0,SkipScanCount:0,PerfHints:[]},TopScans:[],TopFiles:[],TopProcesses:[],TopExtensions:[],TopPaths:[]}'
+function Open-Example([string]$Document,[int]$Warnings=0,[int]$Top=2,[int]$Cap=20,[int]$Threshold=0,[string]$Folder=$dir) {
+    & $module {
+        param($Name,$Dest,$Document,$Warnings,$Top,$Cap,$Threshold)
+        function Read-PlatformReplaySummary($Stream,$TopN,$Nested,$ScanLimit,$MinDurationMs) {
+            if ($Stream.CanWrite -or $Stream.Name -ne $Name -or $TopN -ne $Top -or $Nested -ne 3 -or
+                $ScanLimit -ne $Cap -or $MinDurationMs -ne $Threshold) {throw 'Bad platform request'}
+            [pscustomobject]@{Version='4.18.10000.100';Hash=('A'*64);Documents=@($Document);Warnings=@($Warnings)}
+        }
+        function Get-MpPerformanceReport {throw 'Unrequested standard replay'}
+        Import-MsDefenderRecording -Path $Name -OutputPath $Dest -SourceHost 'Fixture' -TopN $Top -Nested 3 -ScanLimit $Cap -MinDurationMs $Threshold -PlatformReader -WarningAction SilentlyContinue
+    } $path $Folder $Document $Warnings $Top $Cap $Threshold
+}
+$r=Open-Example $document 2
+$v=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($r.JsonReport))
+Confirm-Summary ($v.SourceInfo.Format -ceq 'ETL' -and $v.SourceInfo.Sha256 -ceq $sourceHash -and $v.ReportMetadata.DuplicateStartWarnings -eq 2) 'input name and warning counts'
+Confirm-Summary ($v.SourceInfo.Reader -ceq 'Platform' -and $v.SourceInfo.ReaderVersion -ceq '4.18.10000.100' -and $v.SourceInfo.ReaderSha256 -ceq ('A'*64)) 'reader version and digest'
+Confirm-Summary ($v.TopScanContexts.Count -eq 2 -and $v.TopScanContexts[0].ProcessName -ceq 'app.exe (100)' -and
+    $v.TopScanContexts[0].CommentSamples[0] -ceq 'FileScan C:\src\other.cs lasted 90' -and
+    $v.TopScanContexts[0].CommentSamples[1] -ceq 'Expensive operation "Read" started at 133828416000000031 lasted 40' -and
+    $v.TopScanContexts[0].CommentSamples[2] -ceq 'an error') 'preserve named operations and chronological detail'
+Confirm-Summary ($v.ExtensionHotspots.Count -eq 1 -and $v.ExtensionHotspots[0].DominantFolderPath -ceq 'C:\source' -and
+    $v.ExtensionHotspots[0].ObservedDurationMs -eq 0.3 -and $v.ExtensionHotspots[0].AttributionSource -eq 'Extension scans') 'nested extension scope'
+Confirm-Summary ($v.PerformanceImpactTable.Count -eq 6 -and $v.PerformanceImpactTable[1].Item -ceq 'C:\bin\app.exe' -and
+    $v.PerformanceImpactTable[0].MedianMs -eq 0.3) 'same ranked table'
+$p=$v.ScanProfile
+Confirm-Summary ($p.SourceRows -eq 4 -and $p.Measured -eq 2 -and $p.Timed -eq 2 -and $p.Unknown -eq 1 -and $p.Skipped -eq 1 -and
+   $p.ReportedTotal -eq 4 -and $p.ReportedSkipped -eq 1 -and $p.Coverage -ceq 'All reported rows') 'full rows outside the rank limit'
+Confirm-Summary ($p.StartRemainderTicks -eq 1 -and $p.SpanMs -eq 10 -and $p.Rows[1].OffsetMs -eq 0.2998 -and $p.TotalMs -eq 0.5002 -and
+    $p.BusyMs -eq 0.5 -and $p.OverlapMs -eq 0.0002 -and $p.PeakParallel -eq 2 -and
+    $p.P50Ms -eq 0.2002 -and $p.P95Ms -eq 0.3 -and $p.P99Ms -eq 0.3) 'union and overlap to a single tick'
+Confirm-Summary ($p.Rows[0].Pid -eq 100 -and $p.Rows[0].ThreadId -eq 4294967295 -and $p.Rows[0].PidSource -ceq 'Caller' -and
+    $p.Rows[0].CallerIdToken -ceq '100' -and $null -eq $p.Rows[1].Pid -and $p.Rows[1].PidSource -ceq 'Unavailable' -and
+    $p.Rows[3].Pid -eq 552 -and $p.Rows[3].PidSource -ceq 'Target' -and $p.Rows[3].CallerIdToken -ceq '-1' -and $p.Rows[3].ScannedProcessId -eq 552) 'separate caller and target'
+$zero=Open-Example $empty
+$z=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($zero.JsonReport))).ScanProfile
+Confirm-Summary ($z.SourceRows -eq 0 -and $null -eq $z.P95Ms -and $null -eq $z.BusyMs -and $z.Coverage -ceq 'All reported rows') 'zero request report'
+$limited=Open-Example ($document.Replace('FileScans:2','FileScans:3'))
+Confirm-Summary ((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($limited.JsonReport))).ScanProfile.Coverage -ceq 'Partial') 'ranked sample'
+$conflict=Open-Example ($document.Replace('SkipScanCount:1','SkipScanCount:0'))
+Confirm-Summary ((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($conflict.JsonReport))).ScanProfile.Coverage -ceq 'Count mismatch') 'overview conflict'
+$filtered=Open-Example $empty 0 2 20 100
+Confirm-Summary ((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($filtered.JsonReport))).ScanProfile.Coverage -ceq 'Partial') 'filter not complete'
+$index=0
+foreach ($bad in @(
+    'missing',($document+'{}'),$document.Replace('TopFiles:', 'TopScans:[],TopFiles:'),
+    $document.Replace('SkipScanCount:1','SkipScanCount:1,skipscancount:1'),
+    $document.Replace('TopScans:', 'ExtraScanList:'),$document.Replace('ThreadId:55','ThreadId:-1'),
+    $document.Replace('ThreadId:55','ThreadId:4294967296'),$document.Replace('ProcessId:100','ProcessId:-2'),
+    $document.Replace('Duration:2002','Duration:2001'),$document.Replace('Duration:2002','Duration:2002.0'),
+    $document.Replace('StartTime:133828416000002999','StartTime:133828416000005002'),
+    $document.Replace('EndTime:133828416000100001','EndTime:133828416000000000'),
+    $document.Replace('Extra:[]','Extra:[true]'),$document.Replace('Count:1,TotalDuration','Count:0,TotalDuration'),
+    $document.Replace('MedianDuration:3000','MedianDuration:4000'),
+    $document.Replace('TotalDuration:3000','TotalDuration:0'),$document.Replace('Process:"','ProcessX:"'),
+    $document.Replace('TopExtensions:[','TopExtensions:[true,')
+)) {
+    $index++
+    if ($bad -ceq $document){throw "Unchanged fixture $index"}
+    Reject-Summary {Open-Example $bad} 'platform' "malformed response $index"
+}
+Reject-Summary {Open-Example $empty 1} 'platform' 'no scans with warnings'
+Reject-Summary {Open-Example $document -1} 'platform' 'negative warnings'
+Reject-Summary {Open-Example $document 0 2 3} 'platform' 'too many scans'
+Reject-Summary {Open-Example $document 0 4 2} 'ScanLimit' 'scope'
+if ($env:OS -eq 'Windows_NT') {
+    Reject-Summary {Open-Example $document 0 2 20 0 $PSScriptRoot} 'blocked' 'unsafe output'
+}
+$xlsx=[IO.Path]::ChangeExtension($r.JsonReport,'.xlsx')
+$null=Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath $xlsx
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$package=[IO.Compression.ZipFile]::OpenRead($xlsx)
+try {
+    $stream=[IO.StreamReader]::new($package.GetEntry('xl/workbook.xml').Open())
+    try { $indexText=$stream.ReadToEnd() } finally { $stream.Dispose() }
+    Confirm-Summary ($indexText.Contains('ReplaySource') -and $indexText.Contains('ScanRecords')) 'workbook identity sheets'
+    $parts=@(foreach($entry in $package.Entries) {
+        if (!$entry.FullName.StartsWith('xl/worksheets/')) {continue}
+        $stream=[IO.StreamReader]::new($entry.Open())
+        try {$stream.ReadToEnd()} finally { $stream.Dispose() }
+    })
+    $content=$parts -join ''
+    foreach($expected in 'ReaderSha256','ThreadId','PidSource','ScannedProcessId','CallerIdToken','4.18.10000.100','4294967295','552','-1') {
+        Confirm-Summary ($content.Contains('>'+$expected+'<')) "exported $expected"
+    }
+} finally {$package.Dispose()}
+$private=Join-Path $dir 'marked.html'
+$null=Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath $private -Redact
+$masked=[IO.File]::ReadAllText($private)
+Confirm-Summary (!$masked.Contains($sourceHash) -and !$masked.Contains('4.18.10000.100') -and !$masked.Contains('example.etl') -and !$masked.Contains('C:\\source')) 'redaction omits platform context'
+if ($env:OS -eq 'Windows_NT') {
+    $previousRoot=$env:OneDrive
+    try {
+        $blocked=Join-Path $dir 'synthetic-sync'
+        $env:OneDrive=$blocked
+        Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'reopened dashboard stays local'
+        Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'workbook stays local'
+        Confirm-Summary (![IO.Directory]::Exists($blocked)) 'no sync folder created'
+    } finally { $env:OneDrive=$previousRoot }
+}
+$null=[IO.Directory]::CreateDirectory($OutputRoot)
+Copy-Item -LiteralPath $r.HtmlReport -Destination (Join-Path $OutputRoot 'platform-replay.html') -Force
+Copy-Item -LiteralPath $r.JsonReport -Destination (Join-Path $OutputRoot 'platform-replay.json') -Force
+# The top-level performance table never reads child directories. Request
+# only the root ranking when this provider exposes a depth switch.
+& $module {
+    param($Path)
+    function Get-MpPerformanceReport {param($TopPaths,$TopPathsDepth,$Overview)}
+    function Get-DefenderNativeReport($Options) {
+        if ($Options.TopPathsDepth -ne 1 -or $Options.TopPaths -ne 20 -or !$Options.Overview) {throw 'Expected shallow folder rankings'}
+        [pscustomobject]@{TopScans=@();DuplicateStartWarnings=0}
+    }
+    $null=Read-DefenderRecording (Get-Item -LiteralPath $Path) 'test' 30 20 20 0 3
+    function Get-MpPerformanceReport {param($TopPaths)}
+    function Get-DefenderNativeReport($Options) {
+        if ($Options.ContainsKey('TopPathsDepth') -or $Options.TopPaths -ne 20 -or $Options.ContainsKey('Overview')) {throw 'Unknown parameter sent to legacy reader'}
+        [pscustomobject]@{TopScans=@();DuplicateStartWarnings=0}
+    }
+    $null=Read-DefenderRecording (Get-Item -LiteralPath $Path) 'test' 30 20 20 0 3
+} $path
+$checks+=2
+Write-Host "[PASS] $checks input and summary checks."
