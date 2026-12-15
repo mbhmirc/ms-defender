@@ -1,6 +1,6 @@
 @{
     RootModule        = 'MSDefender.psm1'
-    ModuleVersion     = '0.3.0'
+    ModuleVersion     = '0.4.0'
     GUID              = '7d7b8e47-d5d0-4fa8-a7cb-dcd0e6d2c52b'
     Author            = 'MS Defender contributors'
     CompanyName       = 'Open source'
