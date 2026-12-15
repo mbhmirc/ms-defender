@@ -10,7 +10,23 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $libPath = Join-Path $scriptDir 'defender-report-lib.ps1'
 $compareScript = Join-Path $scriptDir 'defender-compare.ps1'
 if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("tests\results\offline_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    # Default runs replace earlier default runs. Only plain timestamped folders
+    # under this checkout's tests\results are removed; links are left alone.
+    $resultsRoot = Join-Path $scriptDir 'tests\results'
+    $linked = @((Join-Path $scriptDir 'tests'), $resultsRoot | Where-Object {
+            [IO.Directory]::Exists($_) -and ([IO.File]::GetAttributes($_) -band [IO.FileAttributes]::ReparsePoint) })
+    if ([IO.Directory]::Exists($resultsRoot) -and -not $linked.Count) {
+        $separator = [IO.Path]::DirectorySeparatorChar
+        $prefix = [IO.Path]::GetFullPath($resultsRoot).TrimEnd($separator) + $separator
+        foreach ($old in [IO.Directory]::GetDirectories($resultsRoot, 'offline_*')) {
+            $full = [IO.Path]::GetFullPath($old)
+            if ((Split-Path -Leaf $full) -match '^offline_\d{8}_\d{6}$' -and $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+                -not ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint)) {
+                [IO.Directory]::Delete($full, $true)
+            }
+        }
+    }
+    $OutputRoot = Join-Path $resultsRoot ("offline_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
 }
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 
