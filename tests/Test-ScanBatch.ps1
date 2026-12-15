@@ -103,6 +103,27 @@ $result=& $module {
     }
     Export-MsDefenderScanBatch -Path $List -OutputPath $Destination -Top 2 -IncludeRoundedCsv
 } $files $cases $dir
+$light=Join-Path $dir 'no-dashboard'
+$short=& $module {
+    param($List,$Samples,$Destination)
+    function Test-ScanBatchPlatform { $true }
+    function Read-ScanBatchSource($File,$Record,$Drives,$Top) {
+        $Samples[0]
+    }
+    function Save-DefenderReport { throw 'Unexpected report write.' }
+    Export-MsDefenderScanBatch -Path $List[0] -OutputPath $Destination -Top 2 -CsvOnly -IncludeRoundedCsv
+} $files $cases $light
+Confirm-Batch ($null -eq $short.JsonReport -and $null -eq $short.HtmlReport -and @(Get-ChildItem -LiteralPath $light -File).Count -eq 2) 'CSV-only writes exactly two requested files'
+Confirm-Batch ($short.SummarySha256 -ceq (Get-FileHash -LiteralPath $short.SummaryCsv).Hash -and
+    $short.RoundedSha256 -ceq (Get-FileHash -LiteralPath $short.RoundedCsv).Hash) 'CSV-only result digests'
+Confirm-Batch (((Get-Content -LiteralPath $result.SummaryCsv -TotalCount 2) -join '|') -ceq
+    ((Get-Content -LiteralPath $short.SummaryCsv) -join '|')) 'CSV-only includes complete first row'
+Confirm-Batch (((Get-Content -LiteralPath $result.RoundedCsv -TotalCount 2) -join '|') -ceq
+    ((Get-Content -LiteralPath $short.RoundedCsv) -join '|')) 'CSV-only includes rounded row'
+Reject-Batch {Export-MsDefenderScanBatch -Path $files -CsvOnly -OutputPath '\\example.invalid\evidence'} 'local'
+if ($env:OS -eq 'Windows_NT') {
+    Reject-Batch {Export-MsDefenderScanBatch -Path $files -CsvOnly -OutputPath $PSScriptRoot} 'blocked'
+}
 $text=[IO.File]::ReadAllText($result.JsonReport)
 $r=($text|ConvertFrom-Json).ScanBatch
 Confirm-Batch ($r.Recordings.Count -eq 4 -and $r.Groups.Count -eq 18 -and $r.Rankings.Count -eq 24) 'all input outcomes'

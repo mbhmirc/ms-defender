@@ -65,6 +65,9 @@ function Export-MsDefenderScanBatch {
     .PARAMETER UseLocalVolumes
         Display unambiguous hard disk volume paths using current local drive
         letters. Only choose this for a matching device and volume layout.
+    .PARAMETER CsvOnly
+        Write only the summary CSV and any requested rounded copy. No JSON or
+        HTML files are created. All input, coverage and output checks apply.
     .PARAMETER IncludeRoundedCsv
         Also write a seven-column, semicolon-delimited CSV with times rounded
         to two decimal places. Use the main summary for full precision.
@@ -72,7 +75,7 @@ function Export-MsDefenderScanBatch {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateCount(1,128)][string[]]$Path,
         [Parameter(Mandatory)][string]$OutputPath,[ValidateRange(1,100)][int]$Top=20,
-        [switch]$UseLocalVolumes,[switch]$IncludeRoundedCsv)
+        [switch]$UseLocalVolumes,[switch]$IncludeRoundedCsv,[switch]$CsvOnly)
     $ErrorActionPreference='Stop'
     $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
     $paths=@(foreach ($p in $Path) {
@@ -137,13 +140,21 @@ function Export-MsDefenderScanBatch {
         PerformanceImpactTable=@()
         ScanBatch=$batch
     }
-    $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_ScanBatch' -Compact -PrivateOutput
-    $summary=[IO.Path]::ChangeExtension($saved.JsonReport,'csv')
+    if ($CsvOnly) {
+        $folder=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
+        $null=[IO.Directory]::CreateDirectory($folder)
+        $folder=Resolve-ValidationOutput $folder $script:RepositoryRoot
+        $saved=[pscustomobject]@{JsonReport=$null;HtmlReport=$null}
+        $summary=Join-Path $folder ('DefenderPerf_ScanBatch_'+(Get-Date -Format 'yyyyMMdd_HHmmss_fff')+'_'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.csv')
+    } else {
+        $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_ScanBatch' -Compact -PrivateOutput
+        $summary=[IO.Path]::ChangeExtension($saved.JsonReport,'csv')
+    }
     $hash=Save-ScanBatchCsv $batch $summary
     $saved|Add-Member NoteProperty SummaryCsv $summary
     $saved|Add-Member NoteProperty SummarySha256 $hash
     if ($IncludeRoundedCsv) {
-        $other=[IO.Path]::ChangeExtension($saved.JsonReport,'rounded.csv')
+        $other=[IO.Path]::ChangeExtension($summary,'rounded.csv')
         $rounded=Save-ScanBatchCsv $batch $other -Rounded
         $saved|Add-Member NoteProperty RoundedCsv $other
         $saved|Add-Member NoteProperty RoundedSha256 $rounded
