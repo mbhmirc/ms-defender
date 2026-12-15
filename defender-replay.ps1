@@ -30,7 +30,9 @@ $options=@{}+$PSBoundParameters
 $script:RepositoryRoot=$PSScriptRoot
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1') -ReplayTablesOnly
 . (Join-Path $PSScriptRoot 'dashboard/Export-Dashboard.ps1')
-foreach ($component in 'History','TraceProfile','LocalOutput','Fleet','ScanBreakdown','JsonReader') {
+$components='History','TraceProfile','LocalOutput','Replay'
+if ($PlatformReader) { $components+='ScanBreakdown','JsonReader' }
+foreach ($component in $components) {
     . (Join-Path $PSScriptRoot "analysis/$component.ps1")
 }
 Import-MsDefenderRecording @options -LocalOnly

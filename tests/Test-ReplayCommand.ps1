@@ -20,6 +20,7 @@ foreach($n in 'a','b') { [IO.File]::WriteAllText((Join-Path $saved "$n.etl"),'Fi
 $first=Join-Path $saved 'a.etl'
 [IO.File]::WriteAllText((Join-Path $saved 'a.etlx'),'PerfView index')
 $seen=[Collections.Generic.List[string]]::new()
+$providerCommands=[Collections.Generic.List[string]]::new()
 function Get-MpPerformanceReport {
     [CmdletBinding()]
     param([string]$Path,[switch]$Raw,[bool]$Overview,$TopFiles,$TopProcesses,$TopExtensions,$TopPaths,
@@ -27,6 +28,10 @@ function Get-MpPerformanceReport {
     if (!$Raw -or !$Overview -or !$Path.EndsWith('.etl') -or !$Path.StartsWith($saved) -or $TopPathsDepth -ne 1 -or
         $TopFiles -ne 2 -or $TopProcesses -ne 2 -or $TopExtensions -ne 2 -or $TopPaths -ne 2 -or
         $TopScans -ne 8 -or $TopScansPerExtension -ne 1 -or $MinDuration -ne '1ms') {throw 'Wrong replay arguments'}
+    # Inspect the command surface at the point where a provider would run.
+    foreach ($name in 'Get-DefenderNativeReport','Invoke-MsDefenderFleet','Initialize-ScanPlatformReader','Initialize-DefenderJsonReader') {
+        if (Get-Command $name -ListImported -ErrorAction SilentlyContinue) { $providerCommands.Add($name) }
+    }
     $seen.Add($Path)
     $clock=133828416000000001L
     $row=[pscustomobject]@{Path='D:\Temp\fixture.c';ProcessPath='D:\App\fixture.exe';ProcessId=7;
@@ -43,6 +48,7 @@ $before=Get-Module -Name MSDefender
 $single=& $entry -Path $first @opts
 Confirm-ReplayCommand ($seen.Count -eq 1 -and $seen[0] -ceq $first -and [IO.File]::Exists($single.HtmlReport)) 'one trace'
 if (!$before) {
+    Confirm-ReplayCommand ($providerCommands.Count -eq 1 -and $providerCommands[0] -eq 'Get-DefenderNativeReport') 'standalone loads only the requested reader'
     Confirm-ReplayCommand (!(Get-Module -Name MSDefender)) 'no implicit full module import'
     Confirm-ReplayCommand (!(Get-Command -Name Get-DefenderNativeReport -ListImported -ErrorAction SilentlyContinue)) 'no leaked functions'
 }
