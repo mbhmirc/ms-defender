@@ -615,10 +615,15 @@ $review = Get-MsDefenderResponseReview -OutputPath $out
 $review.HtmlReport
 $report = Get-Content -LiteralPath $review.JsonReport -Raw | ConvertFrom-Json
 $report.ResponseHistory.Summary
+$report.ResponseHistory.Activity | Where-Object ActiveFlags -gt 0
 $report.ResponseHistory.Cases | Where-Object Assessment -ne 'Corroborated'
 $book = [IO.Path]::ChangeExtension($review.JsonReport,'xlsx')
 Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath $book
 ```
+
+When the snapshot includes an active flag, check [Protection history in Windows Security](https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app) for current status. The report is a point-in-time view. **Review active flags** opens all summaries that reported one, including rows without identifiers. **Review missing actions** appears when a case under one of those threat IDs has exactly one service record marked Detected (status 1) and no matching action event. The button lists those cases. A missing event cannot establish whether an action occurred.
+
+**Threat activity** groups complete cases and summaries by the exact decimal threat ID. Select an ID to see its cases. Missing and conflicting IDs remain in the source views. An ID with both true and false active flags is marked **Mixed**. Counts of Blocked and Detected require one service record for that case. Counts of events include repetitions. The earliest and latest detection times use event 1116 and exclude cases with conflicting clocks. The same totals are available in the **ThreatActivity** workbook sheet.
 
 Open **Cases** and select **Inspect**. A case groups records by a nonempty detection GUID. The interval runs from the last 1116 to the last later 1117, 1118 or 1119 under that GUID. Ordering, clock and identity conflicts suppress unreliable intervals. Inspect the event sequence, including repeated detections and earlier failures. This interval measures log timing. It cannot establish when a file became inaccessible.
 
