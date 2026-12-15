@@ -33,6 +33,19 @@ function ConvertFrom-DefenderReportJson {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
+    $direct=Get-Prop $report SourceInfo
+    $linked=Get-Prop $report TraceLink
+    if (($direct -and ($direct.PSObject.Properties['Reader'] -or $direct.PSObject.Properties['ReaderSha256'] -or
+            $direct.PSObject.Properties['ReaderVersion'])) -or
+        ($linked -and ($linked.PSObject.Properties['ReplaySource'] -or $linked.PSObject.Properties['ReplayTopN'])) -or
+        ($fields['ScanProfile'] -and $text -match '"PidSource"\s*:')) {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try {
+            [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+            [DefenderEvidence.ScanBreakdown]::ValidateReplayReport($report)
+        } catch { throw 'Invalid platform replay. Check reader details, identifiers, times, coverage and the original evidence.' }
+    }
     if ($fields['WorkloadMeasurement'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Benchmark') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
@@ -531,7 +544,7 @@ function Resolve-PrivateEvidenceFile([string]$Path) {
 # assembled modules or interpret output from one component as another marker.
 function Join-DefenderDashboardScript([string]$Template) {
     $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $null=$expected.Add($part.ToUpperInvariant())
     }
     $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')

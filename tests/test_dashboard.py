@@ -1140,6 +1140,41 @@ def insights(page, root):
     expect(source_view).to_contain_text("4.18.10000.100")
     expect(source_view).to_contain_text("AAAAAAAAAAAA")
     page.keyboard.press("Escape")
+    for file_name, edits in (
+        ("platform-replay.json", [
+            ("ScanProfile.Rows.3.PidSource", "Caller"), ("ScanProfile.Rows.3.ScannedProcessId", 93),
+            ("ScanProfile.Rows.0.CallerIdToken", "0100"), ("ScanProfile.Rows.0.CallerIdToken", 100),
+            ("ScanProfile.Rows.1.ThreadId", -1), ("ScanProfile.Rows.1.ThreadId", 4294967296),
+            ("ScanProfile.Rows.1.PidSource", "Target"), ("ScanProfile.Rows.3.OffsetMs", 10.0001),
+            ("ScanProfile.Rows.0.OffsetMs", 9.7001), ("ScanProfile.Rows.0.DurationMs", 0.30001),
+            ("ScanProfile.StartRemainderTicks", 2), ("ScanProfile.BusyMs", 0.49), ("ScanProfile.P95Ms", 0.2),
+            ("ScanProfile.ReportedSkipped", 2), ("ScanProfile.Untimed", 1), ("SourceInfo.Overview.FileScansDuration", 0),
+            ("SourceInfo.ReaderVersion", "v1"), ("SourceInfo.ReaderSha256", "G"*64), ("SourceInfo.Reader", "Legacy"),
+            ("SourceInfo", None), ("ReportMetadata.MinDurationMs", 1), ("ReportMetadata.DuplicateStartWarnings", -1),
+            ("TopScanContexts.0.ProcessName", "app.exe (552)"), ("ScanProfile.Coverage", "Partial")]),
+        ("platform-link.json", [
+            ("TraceLink.ReplaySource.Sha256", "B"*64), ("TraceLink.ReplaySource", None), ("TraceLink.ReplayTopN", 0),
+            ("TraceLink.ReplayScanLimit", 1), ("TraceLink.TraceSpanMs", 100), ("ScanProfile.Rows.3.Pid", 15)])
+    ):
+        for path_replay, value in edits:
+            replay_body = json.loads((root / file_name).read_text(encoding="utf-8-sig"))
+            fields_replay = path_replay.split(".")
+            item_replay = replay_body
+            for key in fields_replay[:-1]:
+                item_replay = item_replay[int(key) if key.isdigit() else key]
+            assert item_replay[fields_replay[-1]] != value
+            item_replay[fields_replay[-1]] = value
+            page.locator("#files").set_input_files({"name":"replaced.json","mimeType":"application/json",
+                                                    "buffer":json.dumps(replay_body).encode()})
+            expect(page.locator("#message")).to_be_visible()
+            expect(page.locator("#message")).to_contain_text("Invalid platform replay")
+            expect(page.locator("#run option")).to_have_count(0)
+    replay_key = (root / "platform-replay.json").read_text(encoding="utf-8-sig").replace(
+        '"PidSource":"Caller"', '"Pid\\u0053ource":"Target","PidSource":"Caller"')
+    assert "Pid\\u0053ource" in replay_key
+    page.locator("#files").set_input_files({"name":"ambiguous.json","mimeType":"application/json","buffer":replay_key.encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid platform replay keys")
+    expect(page.locator("#run option")).to_have_count(0)
     page.goto((root / "scan-profile.html").as_uri())
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     timing = page.get_by_role("region", name="Scan timing summary")

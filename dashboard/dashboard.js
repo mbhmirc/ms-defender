@@ -397,6 +397,7 @@
   /*@@INSIGHTS@@*/
   /*@@FLEET@@*/
   /*@@TIMING@@*/
+  /*@@REPLAY@@*/
   /*@@BUILD@@*/
   /*@@VERSIONS@@*/
   /*@@STREAM@@*/
@@ -907,6 +908,7 @@
       }
     };
     check(report,'',[...tables,'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','WithheldEvidence','Reviews','FleetErrors']);
+    validatePlatformReplay(report);
     if(!validRankings(report.PerformanceImpactTable,report.ScanProfile)) throw Error('Invalid ranked performance data.');
     for(const sample of report.ResourceSamples||[]) check(sample,'ResourceSamples',['Groups','Top','Processes']);
     for(const part of ['Endpoint','SupportBundle']) {
@@ -1009,6 +1011,7 @@
         const source=(await f.text()).replace(/^\uFEFF/,''),report=validate(JSON.parse(source));
         if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
            !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
+        if(platformReplay(report)&&!uniquePreferenceKeys(source,true))throw Error('Invalid platform replay keys.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');
         if(report.DeveloperBaseline&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid developer baseline keys or numbers.');
         if(report.ScanBreakdown&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid scan breakdown keys or numbers.');

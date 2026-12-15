@@ -91,6 +91,21 @@ $conflict=Open-Example ($document.Replace('SkipScanCount:1','SkipScanCount:0'))
 Confirm-Summary ((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($conflict.JsonReport))).ScanProfile.Coverage -ceq 'Count mismatch') 'overview conflict'
 $filtered=Open-Example $empty 0 2 20 100
 Confirm-Summary ((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($filtered.JsonReport))).ScanProfile.Coverage -ceq 'Partial') 'filter not complete'
+# A matching grand total can mask impossible per-family counts or costs.
+function Check-Coverage([string]$Document,[string]$Label,[string]$Case) {
+    $value=[DefenderEvidence.ScanBreakdown]::ReadReplaySummary($Document,2,3,20,0,0)
+    Confirm-Summary ($value.ScanProfile.Coverage -ceq $Label) $Case
+}
+Check-Coverage ($document.Replace('FileScans:2','FileScans:1').Replace('ProcessScans:1','ProcessScans:2')) 'Count mismatch' 'swapped family counts'
+Check-Coverage ($document.Replace('FileScansDuration:4003','FileScansDuration:0')) 'Count mismatch' 'time below observed file requests'
+Check-Coverage ($document.Replace('FileScansDuration:4003','FileScansDuration:4004')) 'Count mismatch' 'time left with no missing file requests'
+Check-Coverage ($document.Replace('FileScans:2','FileScans:3').Replace('FileScansDuration:4003','FileScansDuration:7004')) 'Count mismatch' 'unattainable remaining file duration'
+Check-Coverage ($document.Replace('OnDemandScansDuration:0','OnDemandScansDuration:1')) 'Count mismatch' 'impossible unobserved family duration'
+Check-Coverage ($document.Replace('ProcessScansDuration:999','ProcessScansDuration:998')) 'Count mismatch' 'skipped family has a reported duration'
+Check-Coverage ($document.Replace('FileScans:2','FileScans:3').Replace('FileScansDuration:4003','FileScansDuration:4100')) 'Partial' 'feasible partial family'
+Check-Coverage ($document.Replace('FileScansDuration:4003,','')) 'Partial' 'missing duration for a populated family'
+Check-Coverage ($document.Replace('ScanType:"FileScan"','ScanType:"OtherScan"')) 'Partial' 'unclassified family'
+Check-Coverage ($document.Replace('OnDemandScansDuration:0,','')) 'All reported rows' 'missing duration for zero-count family'
 $index=0
 foreach ($bad in @(
     'missing',($document+'{}'),$document.Replace('TopFiles:', 'TopScans:[],TopFiles:'),
@@ -167,6 +182,54 @@ $null=Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath $joi
 $joinedMasked=[IO.File]::ReadAllText($joinedView)
 Confirm-Summary (!$joinedMasked.Contains('4.18.10000.100') -and !$joinedMasked.Contains('example.etl') -and !$joinedMasked.Contains($sourceHash)) 'redacted join omits both source identities'
 $noRows=Open-Example ($empty.Replace('RealTimeScans:0','RealTimeScans:9')) 0 2 20 100
+$corrupt=Join-Path $dir 'changed.json'
+function Reject-Edit([string]$Report,[scriptblock]$Edit,[string]$Case) {
+    $changed=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Report))
+    & $Edit $changed
+    [IO.File]::WriteAllText($corrupt,(ConvertTo-Json -InputObject $changed -Compress -Depth 20))
+    Reject-Summary { & $module { param($file) Read-DefenderReport $file } $corrupt } 'platform replay' $Case
+}
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[3].PidSource='Caller'} 'caller supplied by a target'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[3].ScannedProcessId=91} 'different target ID'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[0].CallerIdToken='0100'} 'malformed token'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[0].CallerIdToken=100} 'non-string token'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[1].ThreadId=-1} 'negative thread'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[1].ThreadId=4294967296} 'oversized thread'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[1].PidSource='Target'} 'no target ID'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[3].OffsetMs=10.0001} 'untimed status outside trace'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[0].OffsetMs=9.7001} 'last tick outside trace'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[0].DurationMs=0.30001} 'fractional tick'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.StartRemainderTicks=2} 'changed start fraction'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Rows[3].State='Measured'} 'mislabeled skipped scan'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.BusyMs=0.49} 'changed union'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.P95Ms=0.2} 'changed percentile'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.ReportedSkipped=2} 'changed skipped count'
+Reject-Edit $r.JsonReport {param($c) $c.ScanProfile.Untimed=1} 'changed timed count'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo.Overview.FileScansDuration=0} 'saved family inconsistency'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo.Overview.FileScans=1;$c.SourceInfo.Overview.ProcessScans=2} 'saved swapped counts'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo.ReaderVersion='v1'} 'bad version'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo.ReaderSha256='G'*64} 'nonhex reader digest'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo.Reader='Legacy'} 'unsupported reader'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo=$null} 'removed direct source'
+Reject-Edit $r.JsonReport {param($c) $c.ReportMetadata.MinDurationMs=1} 'threshold excludes displayed scans'
+Reject-Edit $r.JsonReport {param($c) $c.ReportMetadata.DuplicateStartWarnings=-1} 'stored warning count'
+Reject-Edit $r.JsonReport {param($c) $c.TopScanContexts[0].ProcessName='app.exe (552)'} 'context PID contradicts the request'
+Reject-Edit $evidence.JsonReport {param($c) $c.TopScanContexts[3].ProcessName='caller.exe (552)'} 'append target to caller after import'
+Reject-Edit $noRows.JsonReport {param($c) $c.ScanProfile.Coverage='All reported rows'} 'claim filtered scans are complete'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplaySource.Sha256='B'*64} 'changed linked digest'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplaySource=$null} 'removed linked source'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplayTopN=0} 'invalid linked scope'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplayScanLimit=1} 'changed linked limit'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.TraceSpanMs=100} 'changed linked span'
+Reject-Edit $joined.JsonReport {param($c) $c.ScanProfile.Rows[3].Pid=15} 'changed linked target'
+$duplicate=[IO.File]::ReadAllText($r.JsonReport).Replace('"PidSource":"Caller"','"Pid\u0053ource":"Target","PidSource":"Caller"')
+Confirm-Summary ($duplicate.Contains('Pid\u0053ource')) 'duplicate key fixture'
+[IO.File]::WriteAllText($corrupt,$duplicate)
+Reject-Summary { & $module { param($file) Read-DefenderReport $file } $corrupt } 'platform replay' 'duplicate source'
+foreach($case in @($zero,$noRows,$limited,$filtered,$conflict,$r,$joined)) {
+    $confirmed=& $module { param($file) Read-DefenderReport $file } $case.JsonReport
+    Confirm-Summary ($null -ne $confirmed.ScanProfile) 'consistent reloaded evidence'
+}
 $private=Join-Path $dir 'marked.html'
 $null=Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath $private -Redact
 $masked=[IO.File]::ReadAllText($private)

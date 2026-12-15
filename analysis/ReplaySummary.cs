@@ -47,12 +47,122 @@ namespace DefenderEvidence
 
     public sealed partial class ScanBreakdown
     {
+        // Use the same calculations for new and reopened platform replays.
+        // Ranked examples nested under an extension are not extra requests.
+        static readonly string[] Families={"RealTimeScan","OnDemandScan","FileScan","ProcessScan"};
+
+        static long OverviewNumber(Dictionary<string,object> data,string key,long limit)
+        {
+            object value;
+            Check(data.TryGetValue(key,out value) && value is long && (long)value>=0 && (long)value<=limit);
+            return (long)value;
+        }
+
+        static long RequestTicks(double ms)
+        {
+            Check(ms>=0 && ms<=864000000.0);
+            long ticks=(long)Math.Round(ms*10000.0);
+            Check(ms==ticks/10000.0);
+            return ticks;
+        }
+
+        static ReplayProfile MeasureReplay(Dictionary<string,object> overview,ReplayPoint[] rows,int limit,int threshold)
+        {
+            long first=OverviewNumber(overview,"StartTime",2650467743999999999L);
+            long last=OverviewNumber(overview,"EndTime",2650467743999999999L);
+            Check(last>=first && last-first<=8640000000000L);
+            long max=overview.ContainsKey("MaxScanDuration")?OverviewNumber(overview,"MaxScanDuration",last-first):last-first;
+            if (overview.ContainsKey("MedianScanDuration")) OverviewNumber(overview,"MedianScanDuration",max);
+            Check(rows.Length<=limit && limit>=1 && limit<=100000 && threshold>=0 && threshold<=900000);
+            var profile=new ReplayProfile {
+                Rows=rows,SourceRows=rows.Length,Clock="Trace start",RequestedLimit=limit,
+                StartUnixMs=first/10000L-11644473600000L,StartRemainderTicks=first%10000L,
+                SpanMs=(last-first)/10000.0,ReportedSkipped=OverviewNumber(overview,"SkipScanCount",UInt32.MaxValue)
+            };
+            var ticks=new List<long>();
+            var edges=new Dictionary<long,int>();
+            var observed=new long[Families.Length];
+            var durations=new long[Families.Length];
+            bool partial=threshold>0,mismatch=false;
+            long previous=max,sum=0;
+            foreach(ReplayPoint point in rows)
+            {
+                long begin=RequestTicks(point.OffsetMs),duration=RequestTicks(point.DurationMs),end=begin+duration;
+                Check(end<=last-first && duration<=previous && duration>=threshold*10000L);
+                previous=duration;
+                int family=Array.IndexOf(Families,point.Type);
+                if (family<0) partial=true;
+                else
+                {
+                    observed[family]++;
+                    durations[family]+=duration;
+                }
+                string status=ScanStatus(point.Type,point.Skip);
+                Check(point.State==(status=="Unspecified"?"Unknown":status));
+                if (point.State=="Skipped") profile.Skipped++;
+                else if (point.State!="Measured") profile.Unknown++;
+                else
+                {
+                    sum+=duration;
+                    Check(sum<=9007199254740991L);
+                    ticks.Add(duration);
+                    if (!edges.ContainsKey(begin)) edges.Add(begin,0);
+                    if (!edges.ContainsKey(end)) edges.Add(end,0);
+                    edges[begin]++;
+                    edges[end]--;
+                }
+            }
+            profile.Measured=profile.Timed=ticks.Count;
+            for(int i=0;i<Families.Length;i++)
+            {
+                string key=Families[i]+"s";
+                long count=OverviewNumber(overview,key,UInt32.MaxValue);
+                profile.ReportedTotal+=count;
+                long missing=count-observed[i];
+                if (missing<0) mismatch=true;
+                if (missing>0) partial=true;
+                if (!overview.ContainsKey(key+"Duration"))
+                {
+                    if (count>0) partial=true;
+                    continue;
+                }
+                long remainder=OverviewNumber(overview,key+"Duration",Int64.MaxValue)-durations[i];
+                if (remainder<0 || remainder>missing*(decimal)max) mismatch=true;
+            }
+            mismatch|=profile.ReportedTotal<rows.Length || profile.ReportedSkipped<profile.Skipped ||
+                profile.ReportedSkipped>profile.ReportedTotal-ticks.Count;
+            partial|=rows.Length<profile.ReportedTotal || profile.Skipped!=profile.ReportedSkipped;
+            profile.Coverage=mismatch?"Count mismatch":partial?"Partial":"All reported rows";
+            if (ticks.Count==0) return profile;
+            var timeline=new long[edges.Count];
+            edges.Keys.CopyTo(timeline,0);
+            Array.Sort(timeline);
+            previous=0;
+            int active=0,peak=0;
+            long busy=0,overlap=0;
+            foreach(long at in timeline)
+            {
+                if (active>0) busy+=at-previous;
+                if (active>1) overlap+=at-previous;
+                active+=edges[at];
+                peak=Math.Max(peak,active);
+                previous=at;
+            }
+            profile.TotalMs=sum/10000.0;
+            profile.BusyMs=busy/10000.0;
+            profile.OverlapMs=overlap/10000.0;
+            profile.PeakParallel=peak;
+            ticks.Sort();
+            profile.P50Ms=ticks[(ticks.Count-1)/2]/10000.0;
+            profile.P95Ms=ticks[(ticks.Count*95-1)/100]/10000.0;
+            profile.P99Ms=ticks[(ticks.Count*99-1)/100]/10000.0;
+            return profile;
+        }
+
         sealed class ProfileBuilder
         {
-            readonly ReplayProfile profile=new ReplayProfile();
-            readonly List<long> ticks=new List<long>();
-            readonly Dictionary<long,int> edges=new Dictionary<long,int>();
-            long sum;
+            ReplayPoint[] points;
+            readonly int requested,minimumMs;
             internal readonly long First,Last,Max,Threshold;
             readonly int top,nested;
             readonly ReplaySummary result=new ReplaySummary();
@@ -82,15 +192,8 @@ namespace DefenderEvidence
                 Check(Last>=First && Last-First<=8640000000000L);
                 Max=header.ContainsKey("MaxScanDuration")?Number(header,"MaxScanDuration",Last-First):Last-First;
                 if (header.ContainsKey("MedianScanDuration")) Number(header,"MedianScanDuration",Max);
-                profile.Clock="Trace start";
-                profile.StartUnixMs=First/10000L-11644473600000L;
-                profile.StartRemainderTicks=First%10000L;
-                profile.SpanMs=(Last-First)/10000.0;
-                profile.RequestedLimit=limit;
-                foreach(string name in new[]{"RealTimeScans","OnDemandScans","FileScans","ProcessScans"})
-                    profile.ReportedTotal+=Number(header,name,UInt32.MaxValue);
-                profile.ReportedSkipped=Number(header,"SkipScanCount",UInt32.MaxValue);
-                result.ScanProfile=profile;
+                requested=limit;
+                minimumMs=minimum;
             }
 
             // Provider text may contain literal commands or file names. It is
@@ -209,18 +312,7 @@ namespace DefenderEvidence
                 {
                     string state=ScanStatus(type,skip);
                     if (state=="Unspecified") state="Unknown";
-                    if (state=="Skipped") profile.Skipped++;
-                    else if (state!="Measured") profile.Unknown++;
-                    else
-                    {
-                        sum=checked(sum+duration);
-                        ticks.Add(duration);
-                        if (!edges.ContainsKey(begin)) edges.Add(begin,0);
-                        if (!edges.ContainsKey(end)) edges.Add(end,0);
-                        edges[begin]++;
-                        edges[end]--;
-                    }
-                    profile.Rows[index]=new ReplayPoint {
+                    points[index]=new ReplayPoint {
                         OffsetMs=(begin-First)/10000.0,DurationMs=duration/10000.0,State=state,Type=type,Skip=skip,
                         Target=String.IsNullOrEmpty(file)?null:file,Reason=reason,
                         Process=String.IsNullOrEmpty(process)?(String.IsNullOrEmpty(image)?name:image):process,
@@ -288,10 +380,9 @@ namespace DefenderEvidence
             internal ReplaySummary Project(JsonFields root,int warnings)
             {
                 var set=root.Array("TopScans");
-                Check(set!=null && set.Count<=profile.RequestedLimit && warnings>=0 && (warnings==0 || set.Count>0));
+                Check(set!=null && set.Count<=requested && warnings>=0 && (warnings==0 || set.Count>0));
                 result.TopScans=new ReplayExample[Math.Min(top,set.Count)];
-                profile.Rows=new ReplayPoint[set.Count];
-                profile.SourceRows=set.Count;
+                points=new ReplayPoint[set.Count];
                 long previous=Max;
                 for(int i=0;i<set.Count;i++)
                 {
@@ -299,35 +390,15 @@ namespace DefenderEvidence
                     previous=example.Duration;
                     if (i<top) result.TopScans[i]=example;
                 }
-                profile.Measured=profile.Timed=ticks.Count;
-                bool mismatch=profile.ReportedTotal<set.Count || profile.ReportedSkipped<profile.Skipped ||
-                    profile.ReportedSkipped>profile.ReportedTotal-ticks.Count;
-                profile.Coverage=mismatch?"Count mismatch":set.Count<profile.ReportedTotal || Threshold>0 ||
-                    profile.Skipped!=profile.ReportedSkipped?"Partial":"All reported rows";
-                if (ticks.Count>0)
+                result.ScanProfile=MeasureReplay(result.Overview,points,requested,minimumMs);
+                // A browser cannot represent FILETIME as an exact JSON number.
+                // Keep both clock boundaries, and any very large total, lossless.
+                foreach (string key in SummaryKeys)
                 {
-                    var timeline=new long[edges.Count];
-                    edges.Keys.CopyTo(timeline,0);
-                    Array.Sort(timeline);
-                    previous=First;
-                    int active=0,peak=0;
-                    long busy=0,overlap=0;
-                    foreach(long at in timeline)
-                    {
-                        if (active>0) busy+=at-previous;
-                        if (active>1) overlap+=at-previous;
-                        active+=edges[at];
-                        peak=Math.Max(peak,active);
-                        previous=at;
-                    }
-                    profile.TotalMs=sum/10000.0;
-                    profile.BusyMs=busy/10000.0;
-                    profile.OverlapMs=overlap/10000.0;
-                    profile.PeakParallel=peak;
-                    ticks.Sort();
-                    profile.P50Ms=ticks[(ticks.Count-1)/2]/10000.0;
-                    profile.P95Ms=ticks[(ticks.Count*95-1)/100]/10000.0;
-                    profile.P99Ms=ticks[(ticks.Count*99-1)/100]/10000.0;
+                    object value;
+                    if (result.Overview.TryGetValue(key,out value) && value is long &&
+                        (key=="StartTime" || key=="EndTime" || (long)value>9007199254740991L))
+                        result.Overview[key]=((long)value).ToString(CultureInfo.InvariantCulture);
                 }
                 result.TopFiles=Groups(root.Array("TopFiles"),0);
                 result.TopProcesses=Groups(root.Array("TopProcesses"),1);
