@@ -348,6 +348,45 @@ Open the printed `index.html` path while the command runs. Select an interval or
 - Unless `-NoCounters` is set, the live reader also samples system resources and reports the change in kernel and user time for the whole engine process. The CPU clock has its own measured interval. It includes activity outside the files in the stream. CPU markers represent sampled peaks within the corresponding start-time bins. Empty bins have no inferred CPU value.
 - Redacted HTML and workbook exports replace names with aliases, use relative offsets and drop process, request and activity IDs, file hashes and absolute timestamps. The private originals stay in the output directory. Review the aliases and timings before sharing.
 
+### Explore native rankings
+
+Use `Import-MsDefenderScanBreakdown` to investigate one saved trace. It reads a local file and writes private JSON and standalone HTML outside the repository and OneDrive. It starts no trace or scan. The default ETL reader uses [Get-MpPerformanceReport](https://learn.microsoft.com/en-us/powershell/module/defenderperformance/get-mpperformancereport) on Windows.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
+$trace = Join-Path $out 'before.etl'
+$view = Import-MsDefenderScanBreakdown -Path $trace -OutputPath $out -TopN 25 -Nested 10 -ScansPerGroup 10
+Export-MsDefenderWorkbook -ReportPath $view.JsonReport -OutputPath (Join-Path $out 'rankings.xlsx')
+
+# Optional secondary activities, thread IDs and target process details on 64-bit Windows
+$more = Import-MsDefenderScanBreakdown -Path $trace -OutputPath $out -ProviderDetails
+```
+
+**Explore** starts at the reported files, processes, extensions, folders or individual scans. Select a label, follow the child lists, and use the trail to return. A folder label can be a path segment or a full path. The displayed group count includes operations outside its list of top examples. The bars compare total time against the leader within one list. Select a duration to see UTC times, FILETIME ticks, reason, skip state and available comments.
+
+**All groups** and **Scan appearances** search the full set of retained rows. Rank is local to the parent and grouping. A scan can occur in multiple lists. IDs link rows within one report and identify appearances, so adding their times can double count work. A skipped scan can still have a recorded duration. Overlapping scans also make the sum of durations different from elapsed time.
+
+**Provider details** uses the performance report operation of the installed Windows Defender platform. The reader checks the active binary location, local Authenticode trust and signer, runs hidden with fixed report options, and accepts only known report fields. The trust check uses cached information without online revocation retrieval. The platform output is version dependent. If the check or parser rejects it, use the standard command without `-ProviderDetails`. The two readers expose different fields.
+
+- **Scan threads** separates the caller from the scanned process. A raw caller token of `-1` or `0` is retained with a blank usable PID. A missing ID cannot establish that the target triggered its own scan.
+- **Secondary activities** shows inner scans and operations with exact start, end and duration. They can overlap inside the selected scan. **Operation messages** retains ordered source text. An ID in either table opens its parent or its evidence.
+- **Source** shows the input hash, query limits, overview and duplicate-start warnings. Four separate queries report the same top scans and overview. They must agree before one shared copy is retained. The same warning can occur in every query. A blank field means unavailable. A supplied empty list is different from an omitted list.
+
+The ETL parameters are `-TopN` (1–100, default 10), `-Nested` (1–25, default 5), `-ScansPerGroup` (1–25, default 3), `-PathDepth` (1–8, default 3) and `-MinDurationMs` (0–900,000, default 0). The duration threshold applies to group totals and individual ranked examples. Short operations still contribute to a qualifying group. The overview can include work outside filtered results.
+
+For offline import of one saved PowerShell result, use UTF-8 JSON with the original integer clocks. This also works without the native reader installed. Omit ETL query options on import. The saved source does not establish which filters were used.
+
+```powershell
+$raw = Join-Path $out 'top-processes.json'
+Get-MpPerformanceReport -Path $trace -TopProcesses 10 -TopFilesPerProcess 5 -Overview -Raw |
+    ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $raw -Encoding UTF8
+Import-MsDefenderScanBreakdown -Path $raw -OutputPath $out
+```
+
+Keep these reports private. Paths, process names and operation messages can identify people and files. Redacted export is unavailable for this report type. CSV exports the filtered rows and preserves durations to seven decimal places in seconds. Use the workbook or import FILETIME columns as text to preserve every digit.
+
+ETLs are limited to 2 GiB. Raw JSON is limited to 32 MiB. The platform reader accepts up to 32 MiB across four query outputs with five minutes per query. A report can hold up to 50,000 groups, 75,000 scan entries, 50,000 notes, 100,000 secondary activities and 100,000 message lines within the 64 MiB saved JSON limit. Reduce the list sizes or depth if a recording exceeds a limit.
+
 ### Compare saved ETL recordings
 
 Use `Export-MsDefenderScanBatch` with 64-bit PowerShell on Windows to compare stream requests from one to 128 local ETLs. Keep the output outside OneDrive and the repository. The command opens the recordings for reading and starts no trace or scan. It never follows paths found inside the recordings.

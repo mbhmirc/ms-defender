@@ -79,6 +79,12 @@ $traces = @((Join-Path $out 'before.etl'), (Join-Path $out 'after.etl'))
 Export-MsDefenderScanBatch -Path $traces -OutputPath $out -IncludeRoundedCsv
 ```
 
+[Explore one recording](docs/field-guide.md#explore-native-rankings) down to the processes, files and scans inside each ranking. On 64-bit Windows, add `-ProviderDetails` for scanned process IDs, thread IDs and secondary operation timings.
+
+```powershell
+Import-MsDefenderScanBreakdown -Path $traces[0] -OutputPath $out -TopN 25 -Nested 10 -ScansPerGroup 10
+```
+
 For longer-running counter history, use the local journal.
 
 ```powershell

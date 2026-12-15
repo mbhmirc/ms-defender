@@ -126,6 +126,25 @@ The Windows picker supports file selection, local file drops and reordering befo
 
 In separate PowerShell command trials, one and three readers produced byte-identical full and rounded CSVs in every measured pair across Windows PowerShell 5.1 and PowerShell 7.4, 7.6 and 7.7. Mixed batches included repeated recordings and an unreadable input. Independent synthetic checks covered 768 inputs across six ranking depths, including a 76,800-row report, exact time values beyond the JavaScript safe integer range, the two-million-pair boundary and all three collector limits. These capacity cases did not record two million live requests.
 
+## Native scan rankings on the same recordings
+
+The [scan breakdown](field-guide.md#explore-native-rankings) adds nested rankings, exact scan clocks and links to secondary operations. The comparison used five saved ETLs from the same Windows 11 PC. We reproduced the read-only Performance Analyzer queries in the pinned projects. The comparison excludes their setup, UI, scan loops and policy actions.
+
+| Reference | Queries reproduced |
+| --- | --- |
+| [MDAV troubleshooting](https://github.com/BrandonMiyazaki/DefenderForEndpoint_MDAV_PerformanceAnalyzer_Scripts/tree/c68df2ce32ee3f7c299c28ef330f6e100ef76c2e) | Top three processes, scans and paths, five files per process, overview |
+| [Performance Analyzer logs](https://github.com/sudheerroy/Defender--Performance-Analyzer-logs-/tree/223f37633400cba2fcc1466220cd86288a58c8b3) | Top ten files, extensions, processes and scans in one query |
+| [Workstation forensics](https://github.com/LZong-tw/workstation-forensics/tree/cde25e16bcee0be9f9ae7be0083065877e0dc19f) | Separate top 25 files, extensions, processes and scans |
+| [CsCmdLine](https://github.com/citelao/CsCmdLine/tree/b5974e75ad4b9e231120ed28ad85512a584cd2f7) | Top ten files, ten scans for the first file, ten processes per file with ten scans per process |
+
+- Thirteen scopes on five traces yielded 65 PowerShell results per output format on both Windows PowerShell 5.1 and PowerShell 7.7. The wider queries matched the 7,845 values present in the narrower raw results. Each individual scan had a duration. The group count and group total duration fields used in the workstation script were absent on all 125 top scan rows.
+- The module re-imported all 65 raw reports on each of four PowerShell runtimes. Separate ETL tests used a top limit of 25, ten nested groups, ten scan examples and three path levels. Eight additional cases included duration filtering, one-level and empty results. The cross-check followed each parent and position, including repeated labels.
+- Standard replay retained 3,456 groups and 13,455 scan appearances. Direct platform replay retained 3,804 groups and 15,463 appearances, including 348 additional folder-by-extension groups. All 24,192 common group values and 121,095 common scan values agreed after normalizing missing reason text. Additional appearances can represent the same operation.
+- On this platform, 691 common entries carried a caller token of `-1`. The two PowerShell hosts differed in whether they derived image names for those entries. Direct replay kept the token, separate scanned-process IDs and 595 secondary activities with their timing. The PowerShell reader instead supplied 543 comments derived from the underlying activity records.
+- Both readers preserve each query’s duplicate-start warning count. The dashboard and workbook verify timing bounds, feasible medians, group relationships and example coverage. These structural checks cannot prove a report was never tampered with. Compare the input hash and rerun a trusted recording when provenance matters.
+
+PowerShell 5.1, 7.4, 7.6 and 7.7 ran the synthetic checks and generated offline Chrome and workbook exports. The platform-specific comparison depends on the active Microsoft binary and the recordings. It establishes feature coverage for the four query sets, without comparing full product runtimes or protection quality.
+
 ## File operations on the same input
 
 The offline comparison used the [AvProfiler aggregator](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/HotEntryAggregator.cs), [v1 exporter](https://github.com/trucule/ETDucky.AvProfiler/blob/b91b4af542bb73b48736eb5c49a52703d02bd9c6/Services/ResultExporter.cs), associated model types and the original excess-time calculation. The fixture used its JSON writer with synthetic paths, mixed case, missing fields, four status classes, six operation types and calibration values of 112, 22, 17 and 42 microseconds for create, read, write and delete. The reference's collector, probing and recommendation code did not run.
