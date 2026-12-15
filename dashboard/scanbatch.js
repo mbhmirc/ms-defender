@@ -157,8 +157,8 @@
       return (t<0n?'-':'')+(a/10000000n).toString()+'.'+(a%10000000n).toString().padStart(7,'0');
     };
     const human=v=>v==null?'—':(Math.abs(Number(v))>=10000000?fmt(Number(v)/10000000,3)+' s':fmt(Number(v)/10000,4)+' ms');
-    const tcol=(title,key)=>col(title,typeof key==='function'?row=>seconds(key(row)):row=>seconds(row[key]),
-      v=>v==null?'—':human(Math.round(Number(v)*1e7)),true,'',title+' (s)');
+    const tcol=(title,key)=>({seconds:true,...col(title,typeof key==='function'?row=>seconds(key(row)):row=>seconds(row[key]),
+      v=>v==null?'—':human(Math.round(Number(v)*1e7)),true,'',title+' (s)')});
     const status=f=>gap(f)?'Check coverage':f.State;
     const states=v=>tag(v,v==='Read'?'info':v==='Unreadable'||v==='Limit exceeded'?'bad':'warn');
     const source=()=>col('Recording',x=>file(x.InputIndex).FileName,(v,x)=>button(v,()=>inspect(file(x.InputIndex)),'link'));

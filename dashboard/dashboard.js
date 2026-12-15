@@ -145,13 +145,14 @@
 
   // One data source for display, search, numeric sorting, pagination and exports.
   function csv(rows,cols,name) {
-    const quote = value => {
+    const quote = (value,seconds=false) => {
       let v=value==null?'':text(value);
+      if(seconds&&typeof value==='string'&&/^-?(?:0|[1-9]\d{0,11})\.\d{7}$/.test(value))return '"'+value+'"';
       if (typeof value!=='number' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+\-@＝＋－＠])/.test(v)) v="'"+v;
       return '"'+v.replace(/"/g,'""')+'"';
     };
     const lines=[cols.map(c=>quote(c.csv||c.title)).join(',')];
-    for (const row of rows) lines.push(cols.map(c=>quote(c.value(row))).join(','));
+    for (const row of rows) lines.push(cols.map(c=>quote(c.value(row),c.seconds===true)).join(','));
     const url=URL.createObjectURL(new Blob(['\ufeff',lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
     const a=el('a');
     a.href=url;
@@ -244,6 +245,10 @@
         active.sort((x,y)=>{
           const a=c.value(x),b=c.value(y);
           if(a==null || b==null) return (a==null)-(b==null);
+          if(c.seconds===true){
+            const left=BigInt(a.replace('.','')),right=BigInt(b.replace('.',''));
+            return direction*(left<right?-1:left>right?1:0);
+          }
           if (c.render===impact) return direction*(['low','medium','high'].indexOf(lower(a))-['low','medium','high'].indexOf(lower(b)));
           return direction*(c.numeric?a-b:collator.compare(text(a),text(b)));
         });

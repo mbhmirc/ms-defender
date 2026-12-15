@@ -1457,6 +1457,31 @@ def insights(page, root):
     page.get_by_label("Comparison recording", exact=True).select_option("2")
     expect(page.locator("main")).to_contain_text("A selected input is unavailable")
     page.reload()
+    scaled = json.loads(raw_batch)
+    smaller = scaled["ScanBatch"]["Recordings"][2]
+    smaller["Sha256"] = "D" * 64
+    smaller["LastFileTime"] = str(int(smaller["FirstFileTime"]) + int(smaller["SpanTicks"]) // 2)
+    for section in ("Recordings", "Groups", "Rankings"):
+        for row in scaled["ScanBatch"][section]:
+            if row["InputIndex"] == 3:
+                for key in row:
+                    if key.endswith("Ticks"):
+                        row[key] = str(int(row[key]) // 2)
+            if row.get("Dimension") in ("Process", "Executable") and "Key" in row:
+                row["Key"] = row["Key"].replace("worker.exe", "-1.0000000")
+    page.locator("#files").set_input_files({"name":"scaled.json","mimeType":"application/json","buffer":json.dumps(scaled).encode()})
+    expect(page.get_by_label("Active report", exact=True)).to_be_visible()
+    batch_tabs.get_by_role("button", name="Compare", exact=True).click()
+    for before, after, delta in [("1","3","-3.5000000"),("3","1","3.5000000")]:
+        page.get_by_label("Baseline recording", exact=True).select_option(before)
+        page.get_by_label("Comparison recording", exact=True).select_option(after)
+        with page.expect_download() as downloaded:
+            page.get_by_role("button", name="CSV", exact=True).click()
+        with downloaded.value.path().open(encoding="utf-8-sig", newline="") as file:
+            changed = list(csv.DictReader(file))
+        assert changed[0]["Label"] == "'-1.0000000"
+        assert changed[0]["Change (s)"] == delta
+    page.reload()
     page.set_viewport_size({"width":390,"height":844})
     for section in ["Recordings","Rankings","Compare","Coverage"]:
         batch_tabs.get_by_role("button", name=section, exact=True).click()
