@@ -115,6 +115,7 @@ try {
     .\tests\Test-EvidenceScope.ps1
     .\tests\Test-OfflineGate.ps1
     .\tests\Test-FixtureCleanup.ps1
+    .\tests\Test-ModuleParity.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }
