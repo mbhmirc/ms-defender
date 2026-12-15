@@ -10,11 +10,29 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $libPath = Join-Path $scriptDir 'defender-report-lib.ps1'
 $compareScript = Join-Path $scriptDir 'defender-compare.ps1'
 if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("tests\results\offline_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    # Default runs replace earlier default runs. Only plain timestamped folders
+    # under this checkout's tests\results are removed; links are left alone.
+    $resultsRoot = Join-Path $scriptDir 'tests\results'
+    $linked = @((Join-Path $scriptDir 'tests'), $resultsRoot | Where-Object {
+            [IO.Directory]::Exists($_) -and ([IO.File]::GetAttributes($_) -band [IO.FileAttributes]::ReparsePoint) })
+    if ([IO.Directory]::Exists($resultsRoot) -and -not $linked.Count) {
+        $separator = [IO.Path]::DirectorySeparatorChar
+        $prefix = [IO.Path]::GetFullPath($resultsRoot).TrimEnd($separator) + $separator
+        foreach ($old in [IO.Directory]::GetDirectories($resultsRoot, 'offline_*')) {
+            $full = [IO.Path]::GetFullPath($old)
+            if ((Split-Path -Leaf $full) -match '^offline_\d{8}_\d{6}$' -and $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+                -not ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint)) {
+                try { [IO.Directory]::Delete($full, $true) }
+                catch { Write-Warning "Could not remove earlier run ${full}: $($_.Exception.Message)" }
+            }
+        }
+    }
+    $OutputRoot = Join-Path $resultsRoot ("offline_{0}" -f ((Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)))
 }
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 
 . $libPath
+. (Join-Path $scriptDir 'analysis\Resources.ps1')
 
 $tests = [System.Collections.Generic.List[object]]::new()
 $pass = 0
@@ -65,6 +83,9 @@ function HtmlEncode([string]$Value) {
 Write-Host "Running offline recommendation fixtures..." -ForegroundColor Cyan
 $rankingFixturePath = Join-Path $scriptDir 'tests\fixtures\recommendation-ranking\cases.json'
 $rankingCases = Get-Content -LiteralPath $rankingFixturePath -Raw | ConvertFrom-Json
+# Positive expectations are checked after the audit's review gate, so a
+# suggestion without verified evidence can never satisfy them.
+$reviewPressure = Resolve-DefenderReviewPressure ([PSCustomObject]@{ Status = 'Elevated' })
 
 foreach ($case in $rankingCases) {
     $result = Get-DefenderRecommendationResult `
@@ -72,10 +93,25 @@ foreach ($case in $rankingCases) {
         -DiscoveredExclusions $case.Input.DiscoveredExclusions `
         -ContextualExclusionsSupported ([bool]$case.Input.ContextualExclusionsSupported) `
         -ValidateLoad ([bool]$case.Input.ValidateLoad)
+    $reviewed = @((Select-DefenderReviewCandidates -Analysis $result -Pressure $reviewPressure).Candidates)
 
     if ($case.Name -eq 'Trusted builder gets contextual file-pattern exclusion') {
         $contextualDemoCase = $case
-        $contextualDemoResult = $result
+        $contextualDemoResult = [PSCustomObject]@{
+            Suggestions          = $reviewed
+            SuppressedCandidates = @($result.SuppressedCandidates)
+            TopScanContexts      = @($result.TopScanContexts)
+            ExtensionHotspots    = @($result.ExtensionHotspots)
+        }
+    }
+
+    $unverified = @($reviewed | Where-Object { -not ((Get-ValidCounter (Get-Prop $_ 'EvidenceMs')) -gt 0) })
+    Add-TestResult -Name "$($case.Name): reviewed candidates have verified evidence" -Passed ($unverified.Count -eq 0) -Details "unverified=$($unverified.Count)"
+    $positive = @('FirstSuggestionType', 'ContainsSuggestionCommand', 'ContainsSuggestionValue' | Where-Object { $case.Expected.PSObject.Properties[$_] })
+    if ($positive.Count -or $case.Expected.PSObject.Properties['ReviewedCount']) {
+        # Every positive case must name how many candidates pass the gate.
+        $wanted = if ($case.Expected.PSObject.Properties['ReviewedCount']) { [int]$case.Expected.ReviewedCount } else { -1 }
+        Add-TestResult -Name "$($case.Name): reviewed candidate count" -Passed ($reviewed.Count -eq $wanted -and ($wanted -gt 0 -or -not $positive.Count)) -Details "expected=$wanted actual=$($reviewed.Count)"
     }
 
     if ($case.Expected.PSObject.Properties['SuggestionCount']) {
@@ -92,17 +128,17 @@ foreach ($case in $rankingCases) {
     }
 
     if ($case.Expected.PSObject.Properties['FirstSuggestionType']) {
-        $firstType = if (@($result.Suggestions).Count -gt 0) { [string]$result.Suggestions[0].Type } else { '' }
+        $firstType = if ($reviewed.Count -gt 0) { [string]$reviewed[0].Type } else { '' }
         Add-TestResult -Name "$($case.Name): first suggestion type" -Passed ($firstType -eq [string]$case.Expected.FirstSuggestionType) -Details "actual=$firstType"
     }
 
     if ($case.Expected.PSObject.Properties['ContainsSuggestionCommand']) {
-        $commands = @($result.Suggestions | ForEach-Object { [string]$_.Command })
+        $commands = @($reviewed | ForEach-Object { [string]$_.Command })
         Add-TestResult -Name "$($case.Name): expected suggestion command" -Passed (Test-ContainsText -Haystacks $commands -Needle ([string]$case.Expected.ContainsSuggestionCommand))
     }
 
     if ($case.Expected.PSObject.Properties['ContainsSuggestionValue']) {
-        $values = @($result.Suggestions | ForEach-Object { [string]$_.Value })
+        $values = @($reviewed | ForEach-Object { [string]$_.Value })
         Add-TestResult -Name "$($case.Name): expected suggestion value" -Passed (Test-ContainsText -Haystacks $values -Needle ([string]$case.Expected.ContainsSuggestionValue))
     }
 
@@ -248,7 +284,7 @@ Write-Host "Running reporting and safety regressions..." -ForegroundColor Cyan
 & { . (Join-Path $scriptDir 'tests\Test-Reporting.ps1') -Root $scriptDir -Output $OutputRoot }
 
 $result = [ordered]@{
-    GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     OutputRoot  = (Resolve-Path -LiteralPath $OutputRoot).Path
     Passed      = $pass
     Failed      = $fail

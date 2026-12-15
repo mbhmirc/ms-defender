@@ -1,0 +1,126 @@
+{
+  "Members": [
+    {
+      "Role": "Current",
+      "Parser": "Onboarding",
+      "Files": [
+        "RegOnboardedInfoCurrent.Json"
+      ]
+    },
+    {
+      "Role": "Onboarding policy",
+      "Parser": "Onboarding",
+      "Files": [
+        "RegOnboardingInfoPolicy.Json"
+      ]
+    },
+    {
+      "Role": "Offboarding policy",
+      "Parser": "Onboarding",
+      "Files": [
+        "RegOffboardingInfo.Json"
+      ]
+    },
+    {
+      "Role": "Analyzer",
+      "Parser": "Client Analyzer",
+      "Files": [
+        "MDEClientAnalyzer.xml",
+        "MDEClientAnalyzerResult.xml"
+      ]
+    },
+    {
+      "Role": "Tenant mapping",
+      "Parser": "Defender state",
+      "Files": [
+        "MdeAadTenantIdMapping.json"
+      ]
+    }
+  ],
+  "Readings": [
+    {
+      "Field": "Organisation",
+      "Role": "Current",
+      "Side": "Current",
+      "Key": "orgId",
+      "Section": null
+    },
+    {
+      "Field": "Organisation",
+      "Role": "Onboarding policy",
+      "Side": "Onboarding policy",
+      "Key": "orgId",
+      "Section": null
+    },
+    {
+      "Field": "Organisation",
+      "Role": "Offboarding policy",
+      "Side": "Offboarding policy",
+      "Key": "orgId",
+      "Section": null
+    },
+    {
+      "Field": "Organisation",
+      "Role": "Analyzer",
+      "Side": "Analyzer",
+      "Key": "OrgId",
+      "Section": "EDRCompInfo"
+    },
+    {
+      "Field": "Organisation",
+      "Role": "Tenant mapping",
+      "Side": "Tenant mapping",
+      "Key": "orgId",
+      "Section": null
+    },
+    {
+      "Field": "Directory",
+      "Role": "Analyzer",
+      "Side": "Analyzer",
+      "Key": "AADTenantId",
+      "Section": "MDEDevConfig"
+    },
+    {
+      "Field": "Directory",
+      "Role": "Analyzer",
+      "Side": "SCP",
+      "Key": "SCPTenantID",
+      "Section": "MDEDevConfig"
+    },
+    {
+      "Field": "Directory",
+      "Role": "Tenant mapping",
+      "Side": "Tenant mapping",
+      "Key": "mdeAadTenantId",
+      "Section": null
+    },
+    {
+      "Field": "Data region",
+      "Role": "Current",
+      "Side": "Current",
+      "Key": "vortexGeoLocation",
+      "Section": null
+    },
+    {
+      "Field": "Data region",
+      "Role": "Onboarding policy",
+      "Side": "Onboarding policy",
+      "Key": "vortexGeoLocation",
+      "Section": null
+    },
+    {
+      "Field": "Partner region",
+      "Role": "Current",
+      "Side": "Current",
+      "Key": "partnerGeoLocation",
+      "Section": null
+    },
+    {
+      "Field": "Partner region",
+      "Role": "Onboarding policy",
+      "Side": "Onboarding policy",
+      "Key": "partnerGeoLocation",
+      "Section": null
+    }
+  ]
+}

@@ -9,11 +9,13 @@
     test directory only. This is a separate control for on-demand scanning.
 #>
 [CmdletBinding()]
-param([switch]$Eicar,[switch]$ScanIfPresent,[ValidateRange(15,180)][int]$TimeoutSeconds=75)
+param([switch]$Eicar,[switch]$ScanIfPresent,[ValidateRange(15,180)][int]$TimeoutSeconds=75,[string]$SaveEventLog)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if (-not $Eicar) { throw 'Live EICAR validation requires explicit -Eicar on an authorised Windows test machine.' }
 if ($env:OS -ne 'Windows_NT') { throw 'Windows Defender Antivirus is required.' }
+. (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+if ($SaveEventLog) { $SaveEventLog=Resolve-ValidationEventFile $SaveEventLog (Split-Path -Parent $PSScriptRoot) }
 $root=Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $root 'MSDefender\MSDefender.psd1') -Force
 $module=Get-Module MSDefender
@@ -99,7 +101,7 @@ try {
     Write-Host '[PASS] EICAR detection 1116 and protective action 1117 linked by GUID, exact path and fresh records. File absent before cleanup.'
 
     $stage='endpoint and archive verification'
-    & (Join-Path $PSScriptRoot 'Test-EventArchive.ps1') -Detection $result.Detection -Action $result.Action
+    & (Join-Path $PSScriptRoot 'Test-EventArchive.ps1') -Detection $result.Detection -Action $result.Action -SaveEventLog $SaveEventLog
 } catch {
     $info=$_.Exception.GetBaseException().GetType().Name
     throw "Detection test failed during $stage at line $($_.InvocationInfo.ScriptLineNumber) ($info). Raw evidence kept local."

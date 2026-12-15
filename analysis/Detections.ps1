@@ -1,9 +1,7 @@
 # Windows renders event messages in the local language. Prefer named XML data.
 # Retain a short event history without raw XML, paths, accounts or message text.
-function ConvertFrom-DefenderDetection {
-    param($Event,[string]$ExpectedPath)
-    if ($Event.ProviderName -ne 'Microsoft-Windows-Windows Defender' -or
-        $Event.Id -notin 1116,1117,1118,1119) { return }
+function Read-DefenderEventFields {
+    param($Event,[string[]]$Names)
     $options=[Xml.XmlReaderSettings]::new()
     $options.DtdProcessing=[Xml.DtdProcessing]::Prohibit
     $options.XmlResolver=$null
@@ -20,10 +18,28 @@ function ConvertFrom-DefenderDetection {
     $data=@{}
     foreach ($node in $doc.SelectNodes('/*[local-name()="Event"]/*[local-name()="EventData"]/*[local-name()="Data"]')) {
         $key=$node.GetAttribute('Name') -replace '\s',''
-        if ($key -notin 'DetectionID','ThreatName','ActionName','ActionID','ErrorCode','Path') { continue }
+        if ($key -notin $Names) { continue }
         if ($data.ContainsKey($key)) { throw 'Duplicate detection field.' }
         $data[$key]=$node.InnerText.Trim()
     }
+    return $data
+}
+
+function ConvertFrom-DefenderDetection {
+    param($Event,[string]$ExpectedPath,[switch]$ResponseReview)
+    if ($Event.ProviderName -ne 'Microsoft-Windows-Windows Defender' -or
+        $Event.Id -notin 1116,1117,1118,1119) { return }
+    if ($ResponseReview) {
+        # The response view needs the same provider filter but never paths,
+        # localized action names or arbitrary event text.
+        $data=Read-DefenderEventFields $Event @('DetectionID','ThreatID','ThreatName','ActionID','ErrorCode')
+        return [pscustomobject]@{
+            Id=[int]$Event.Id;Record=$Event.RecordId;TimeCreated=$Event.TimeCreated
+            DetectionId=$data['DetectionID'];ThreatId=$data['ThreatID'];ThreatName=$data['ThreatName']
+            ActionId=$data['ActionID'];ErrorCode=$data['ErrorCode']
+        }
+    }
+    $data=Read-DefenderEventFields $Event @('DetectionID','ThreatName','ActionName','ActionID','ErrorCode','Path')
     if ($ExpectedPath) {
         $fileMatch=$false
         foreach ($value in ([string]$data['Path'] -split ';')) {
@@ -57,7 +73,7 @@ function ConvertFrom-DefenderDetection {
 # Query the newest threat events separately. A busy channel's general sample
 # can otherwise miss every detection. Missing channels are reported by callers.
 function Read-DefenderDetections {
-    param([string]$FilePath,[ValidateRange(1,500)][int]$Limit=100,[long]$AfterRecord=0,[string]$ExpectedPath)
+    param([string]$FilePath,[ValidateRange(1,10001)][int]$Limit=100,[long]$AfterRecord=0,[string]$ExpectedPath,[switch]$ResponseReview)
     $name='Microsoft-Windows-Windows Defender/Operational'
     $kind=[Diagnostics.Eventing.Reader.PathType]::LogName
     if ($FilePath) {
@@ -72,7 +88,11 @@ function Read-DefenderDetections {
         for ($i=0;$i -lt $Limit;$i++) {
             $event=$log.ReadEvent()
             if (-not $event) { break }
-            try { ConvertFrom-DefenderDetection -Event $event -ExpectedPath $ExpectedPath }
+            try { ConvertFrom-DefenderDetection -Event $event -ExpectedPath $ExpectedPath -ResponseReview:$ResponseReview }
+            catch {
+                if (-not $ResponseReview) { throw }
+                [pscustomobject]@{UnreadableEvent=$true}
+            }
             finally { $event.Dispose() }
         }
     } finally { $log.Dispose() }

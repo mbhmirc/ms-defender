@@ -9,12 +9,18 @@ param(
 Set-StrictMode -Version Latest
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $scriptDir 'analysis/CabFindings.ps1')
+. (Join-Path $scriptDir 'analysis/Bundle.ps1')
+. (Join-Path $scriptDir 'analysis/LocalOutput.ps1')
 $ownedTemp = $null
 $tempDir = Join-Path $env:TEMP "MpSupportFiles_Extract_$([guid]::NewGuid().ToString('N'))"
-$logPath = if ($LogPath) { $LogPath } else { Join-Path $scriptDir 'cab_contents.log' }
-
-$logPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($logPath)
-New-Item -ItemType Directory -Path (Split-Path -Parent $logPath) -Force | Out-Null
+# The log previews CAB members, including exclusions. Keep it out of the checkout and OneDrive.
+if (-not $LogPath) { $LogPath = Join-Path (Get-DefenderPrivateOutputRoot 'cab') 'cab_contents.log' }
+$logBlocked = @($scriptDir,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+# The log is a file. An existing log from an earlier run is replaced.
+$logPath = Resolve-LocalEvidencePath -Path $LogPath -OutputFile -Blocked $logBlocked
+$logFolder = New-PrivateOutputDirectory -Path ([IO.Path]::GetDirectoryName($logPath)) -Repository $scriptDir
+$logPath = Resolve-LocalEvidencePath -Path (Join-Path $logFolder ([IO.Path]::GetFileName($logPath))) -OutputFile -Blocked $logBlocked
 
 # Start capturing output
 $output = [System.Text.StringBuilder]::new()
@@ -41,9 +47,11 @@ try {
     # Step 1: Extract CAB to temp dir
     Log "--- Extracting to: $tempDir ---"
     $ownedTemp = New-Item -ItemType Directory -Path $tempDir -ErrorAction Stop
-    expand.exe $cabPath -F:* $tempDir | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "expand.exe failed with exit code $LASTEXITCODE"
+    # expand.exe exits 0 for an empty or non-cabinet file. Check the member table and output.
+    $extraction = Invoke-DefenderCabExtraction $cabPath $tempDir
+    Log "Extraction status: $($extraction.Status)"
+    if ($extraction.Status -ne 'Extracted') {
+        throw "CAB extraction failed ($($extraction.Status)): $($extraction.Error)"
     }
     Log "Extraction complete."
     Log ""
@@ -53,10 +61,12 @@ try {
     Log ("{0,-80} {1,15}" -f "FILE", "SIZE (bytes)")
     Log ("-" * 96)
 
-    $files = @(Get-ChildItem -LiteralPath $tempDir -Recurse -File | Sort-Object FullName)
+    # FileInfo.FullName is the long form, while TEMP can be an 8.3 short path.
+    $root = $ownedTemp.FullName.TrimEnd('\', '/')
+    $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName)
     $totalSize = 0
     foreach ($f in $files) {
-        $rel = $f.FullName.Substring($tempDir.Length + 1)
+        $rel = $f.FullName.Substring($root.Length + 1)
         Log ("{0,-80} {1,15:N0}" -f $rel, $f.Length)
         $totalSize += $f.Length
     }
@@ -69,7 +79,7 @@ try {
     if ($textFiles) {
         Log "=== PREVIEW OF .TXT AND .LOG FILES (first 20 lines each) ==="
         foreach ($tf in $textFiles) {
-            $rel = $tf.FullName.Substring($tempDir.Length + 1)
+            $rel = $tf.FullName.Substring($root.Length + 1)
             Log ""
             Log "--- $rel ---"
             $lines = Get-Content -LiteralPath $tf.FullName -TotalCount 20 -ErrorAction SilentlyContinue
@@ -91,8 +101,9 @@ try {
     throw
 } finally {
     # Step 5: Clean up
-    if ($ownedTemp -and $ownedTemp.FullName -eq $tempDir -and (Test-Path -LiteralPath $tempDir)) {
-        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    # Remove only the folder this run created, by its expanded name.
+    if ($ownedTemp -and (Test-Path -LiteralPath $ownedTemp.FullName)) {
+        Remove-Item -LiteralPath $ownedTemp.FullName -Recurse -Force -ErrorAction SilentlyContinue
         Log "Cleaned up temp directory."
     }
 

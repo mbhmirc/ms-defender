@@ -56,19 +56,22 @@ $fromJson = $raw | ConvertTo-Json -Depth 10 | ConvertFrom-Json
 $replay = Get-MsDefenderRecommendationResult -PerfReport $fromJson -DiscoveredExclusions $emptyDiscovery -RawTicks
 Add-TestResult 'Signed JSON ticks match original live duration' ($replay.ExtensionHotspots[0].TotalDurationMs -eq 3000)
 $quiet = Get-MsDefenderRecommendationResult -PerfReport ([PSCustomObject]@{}) -DiscoveredExclusions $emptyDiscovery
-Add-TestResult 'Empty capture produces no suggestions' ($quiet.Suggestions.Count -eq 0 -and $quiet.ExtensionHotspots.Count -eq 0)
+Add-TestResult 'Empty capture produces no suggestions' ($quiet.Suggestions.Count -eq 0 -and $quiet.WithheldEvidence.Count -eq 0 -and $quiet.ExtensionHotspots.Count -eq 0)
 $catalog = Get-DefenderRiskCatalog
 foreach ($path in @('D:\', 'D:\..\Temp', 'D:\Build\*', "$env:SystemRoot\Logs", 'D:\DefenderWorkload_example\logs')) {
     Add-TestResult 'Root, unsafe or synthetic folder rejected' (-not (Test-SafeSuggestedFolderPath $path $catalog.DangerousPathPrefixes))
 }
-Add-TestResult 'No global extension command in advice or fallbacks' (-not (($live.Suggestions | ConvertTo-Json -Depth 10) -match 'ExclusionExtension'))
+# The export holds these status-less rows, so inspect the engine's ranked output.
+$ranked = @((Get-DefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery).Suggestions)
+Add-TestResult 'Module export withholds rows without verified evidence' ($ranked.Count -gt 0 -and $live.Suggestions.Count -eq 0 -and $live.WithheldEvidence.Count -eq $ranked.Count)
+Add-TestResult 'No global extension command in advice or fallbacks' ($ranked.Count -gt 0 -and -not (($ranked | ConvertTo-Json -Depth 10) -match 'ExclusionExtension'))
 $raw.TopProcesses = @([PSCustomObject]@{Process='D:\Build\DefenderWorkload_demo\defender-workload-helper.exe';TotalDuration=[uint64]80000000})
 $mixed = Get-MsDefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery -ValidateLoad $true -ContextualExclusionsSupported $true -RequireExistingProcessPath
-Add-TestResult 'Synthetic capture has no live recommendations' ($mixed.Suggestions.Count -eq 0)
+Add-TestResult 'Synthetic capture has no live recommendations' ($mixed.Suggestions.Count -eq 0 -and $mixed.WithheldEvidence.Count -eq 0)
 Add-TestResult 'Cleaned-up native helper still recorded as validation only' ($mixed.SuppressedCandidates.Count -eq 1 -and $mixed.SuppressedCandidates[0].Type -eq 'ValidationOnlyProcess')
 $raw.TopExtensions[0].Extension = 'ps1'
 $blocked = Get-MsDefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery
-Add-TestResult 'Blocked extension never promoted' ($blocked.Suggestions.Count -eq 0)
+Add-TestResult 'Blocked extension never promoted' ($blocked.Suggestions.Count -eq 0 -and $blocked.WithheldEvidence.Count -eq 0)
 $registryDump = @"
 HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths
     D:\Build outputs\*.pdb    REG_DWORD    0x0
@@ -111,6 +114,47 @@ Add-TestResult 'One-sided nested CAB fields detected' ('NewSection.Flag' -in $si
 $delta = Invoke-Pair $baseline $current 'partial'
 $new = $delta.ExtensionHotspotChanges | Where-Object Extension -eq '.pdb'
 Add-TestResult 'Missing top-N entry is not zero' ($new.Presence -eq 'Current only' -and $null -eq $new.DurationDeltaMs -and $null -eq $new.BaselineCount)
+Add-TestResult 'Legacy reports compare with a schema flag' ((Get-Prop $delta.Summary LegacySchema) -eq $true -and
+    @($delta.Summary.ComparisonWarnings -match 'no ReportMetadata\.SchemaVersion').Count -eq 2)
+# A version given as a string is written as a raw JSON number, so 3.0 has the same spelling in both editions.
+function Save-Variant([string]$Name, $Version, [string]$Kind) {
+    $copy = Get-Content -LiteralPath $baseline -Raw | ConvertFrom-Json
+    $raw = $Version -is [string] -and $Version -match '^[0-9.e+-]+$'
+    if ($null -ne $Version) { $copy.ReportMetadata | Add-Member NoteProperty SchemaVersion $(if ($raw) { '@raw' } else { $Version }) -Force }
+    if ($Kind) { $copy.ReportMetadata | Add-Member NoteProperty Kind $Kind -Force }
+    $path = Join-Path $dir.FullName "$Name.json"
+    $text = $copy | ConvertTo-Json -Depth 10
+    if ($raw) { $text = $text.Replace('"@raw"', $Version) }
+    $text | Set-Content -LiteralPath $path -Encoding UTF8
+    return $path
+}
+function Get-Refusal([string]$Left, [string]$Right, [string]$Name) {
+    try { Invoke-Pair $Left $Right $Name | Out-Null } catch { return $_.Exception.Message }
+    return $null
+}
+$audit3 = Save-Variant 'schema-audit' 3 'Audit'
+$versioned = Invoke-Pair $audit3 $audit3 'schema-same'
+Add-TestResult 'Same schema version compares without a legacy flag' ((Get-Prop $versioned.Summary LegacySchema) -eq $false -and
+    @($versioned.Summary.ComparisonWarnings -match 'SchemaVersion').Count -eq 0 -and (Get-Prop $versioned.Current SchemaVersion) -eq 3 -and (Get-Prop $versioned.Current Kind) -eq 'Audit')
+$mixed = Invoke-Pair $baseline $audit3 'schema-mixed'
+Add-TestResult 'Legacy baseline still compares with a current audit' ((Get-Prop $mixed.Summary LegacySchema) -eq $true -and
+    @($mixed.Summary.ComparisonWarnings -match 'Baseline report has no ReportMetadata\.SchemaVersion').Count -eq 1 -and
+    @($mixed.Summary.ComparisonWarnings -match 'Different SchemaVersion').Count -eq 0)
+$whole = Invoke-Pair $audit3 (Save-Variant 'schema-decimal' '3.0' 'Audit') 'schema-decimal'
+Add-TestResult 'Whole-number decimal schema version compares' ((Get-Prop $whole.Summary LegacySchema) -eq $false -and
+    @($whole.Summary.ComparisonWarnings -match 'SchemaVersion').Count -eq 0)
+$fraction = Get-Refusal $audit3 (Save-Variant 'schema-fraction' '3.5' 'Audit') 'schema-fraction'
+Add-TestResult 'Fractional schema version refused' ("$fraction" -match 'unrecognised ReportMetadata\.SchemaVersion')
+$order = Get-Refusal (Save-Variant 'schema-replay-newer' 4 'Replay') $audit3 'schema-order'
+Add-TestResult 'Kind mismatch reported before the version limit' ("$order" -match 'Incompatible report kinds')
+$newer = Get-Refusal $audit3 (Save-Variant 'schema-newer' 4 'Audit') 'schema-newer'
+Add-TestResult 'Newer schema version refused' ("$newer" -match 'SchemaVersion 4' -and -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'schema-newer')))
+$unknown = Get-Refusal $audit3 (Save-Variant 'schema-text' 'three' 'Audit') 'schema-text'
+Add-TestResult 'Unrecognised schema version refused' ("$unknown" -match 'unrecognised ReportMetadata\.SchemaVersion')
+$kind = Get-Refusal $audit3 (Save-Variant 'schema-support' 3 'Support') 'schema-kind'
+Add-TestResult 'Audit and Support reports refused' ("$kind" -match 'Incompatible report kinds' -and -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'schema-kind')))
+$replay = Get-Refusal (Save-Variant 'schema-replay' 3 'Replay') $audit3 'schema-replay'
+Add-TestResult 'Replay and Audit reports refused' ("$replay" -match 'Incompatible report kinds')
 $hostile = '</script><img src=x onerror=alert(1)>@@DATA@@'
 $data = [ordered]@{
     ReportMetadata=@{ ComputerName='PRIVATE-HOST'; GeneratedAt='2026-04-04 10:00:00'; RecordDuration=60; RealTimeProtection=$null }

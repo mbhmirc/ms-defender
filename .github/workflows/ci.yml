@@ -13,7 +13,7 @@ jobs:
   offline-fixture-tests:
     name: Offline tests (${{ matrix.shell }})
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -25,9 +25,10 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          node --check dashboard/dashboard.js
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --check dashboard/insights.js
+          foreach ($script in (Get-ChildItem -LiteralPath dashboard -Filter *.js -File)) {
+            node --check $script.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       - name: Check PowerShell syntax, fixtures and workload isolation
         shell: pwsh

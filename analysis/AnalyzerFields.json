@@ -1,0 +1,142 @@
+{
+  "Sections": {
+    "general": {
+      "Fields": [
+        "PSlanguageMode",
+        "scriptRunTime",
+        "scriptVersion",
+        "traceStartTime",
+        "traceStopTime"
+      ],
+      "Withheld": []
+    },
+    "devInfo": {
+      "Fields": [
+        "Architecture",
+        "Edition",
+        "OSBuild",
+        "OSName",
+        "SimplifiedConnectivity",
+        "SystemBootTime"
+      ],
+      "Withheld": [
+        "AzureResourceId",
+        "CurlProxy",
+        "SystemWideProxy",
+        "deviceName",
+        "domainName"
+      ]
+    },
+    "AVCompInfo": {
+      "Fields": [
+        "AVEngineVersion",
+        "AVPlatformVersion",
+        "AVSignatureVersion",
+        "DefenderServiceStartType",
+        "DefenderServiceStatus",
+        "DefenderState",
+        "DisableAntiSpyware",
+        "NetworkProtectionState",
+        "OobeEnableRtpAndSigUpdate",
+        "PlatformUpdate",
+        "SSLOptions",
+        "SecurityHealthService",
+        "SignatureUpdates",
+        "SmartLockerMode",
+        "WindowsSecurityCenter"
+      ],
+      "Withheld": [
+        "DefenderAVProxy"
+      ]
+    },
+    "EDRCompInfo": {
+      "Fields": [
+        "AFState",
+        "EndpointDLP",
+        "InvestigationMode",
+        "MDfWSState",
+        "SenseConfigVersion",
+        "SenseServiceStatus",
+        "SenseStartType",
+        "SenseVersion",
+        "SimplifiedConnectivity",
+        "UTCServiceStatus",
+        "WLIDServiceStartType",
+        "Service",
+        "state"
+      ],
+      "Withheld": [
+        "DeviceId",
+        "Location",
+        "MachineAuthId",
+        "OrgId",
+        "SenseCustomPolicy",
+        "SenseGroupIds",
+        "SenseProxyConfig",
+        "StateReg"
+      ]
+    },
+    "MDEDevConfig": {
+      "Fields": [
+        "AzureADJoined",
+        "DomainJoined",
+        "MDMEnrollmentState",
+        "SCPClientSide",
+        "SenseCMEnrollmentStatus",
+        "SwitchMode",
+        "WorkplaceJoined"
+      ],
+      "Withheld": [
+        "AADDeviceID",
+        "AADTenantId",
+        "IntuneDeviceID",
+        "SCPTenantID",
+        "SCPTenantName"
+      ]
+    },
+    "Registration": {
+      "Fields": [
+        "AzureAdJoined",
+        "EnterpriseJoined",
+        "DomainJoined",
+        "WorkplaceJoined",
+        "DeviceAuthStatus",
+        "AzureAdPrt",
+        "WamDefaultSet",
+        "NgcSet",
+        "TpmProtected"
+      ],
+      "Withheld": []
+    }
+  },
+  "Alerts": [
+    "None",
+    "Normal",
+    "High",
+    "Medium",
+    "Low",
+    "Information",
+    "Warning",
+    "Error",
+    "Unknown",
+    "Yes",
+    "No",
+    "True",
+    "False",
+    "0",
+    "1"
+  ],
+  "RegistrationValues": [
+    "YES",
+    "NO",
+    "TRUE",
+    "FALSE",
+    "UNKNOWN",
+    "SUCCESS",
+    "FAILED",
+    "ERROR",
+    "NOT SET",
+    "NOT RUN",
+    "N/A"
+  ]
+}

@@ -1,0 +1,34 @@
+Synthetic MPRegistry.txt in the bracketed location-block layout. No host data.
+Current configuration options for location "effective policy"
+[.]
+    DisableRealtimeMonitoring [REG_DWORD] : 0 (0x0)
+[Exclusions]
+    DisableAutoExclusions [REG_DWORD] : 0 (0x0)
+[Exclusions\Paths]
+    D:\Build [REG_DWORD] : 0 (0x0)
+    D:\Policy Cache [REG_DWORD] : 0 (0x0)
+[Exclusions\Processes]
+    D:\Tools\builder.exe [REG_DWORD] : 0 (0x0)
+[Exclusions\Extensions]
+    .PDB [REG_DWORD] : 0 (0x0)
+[Scan]
+    ScanAvgCPULoadFactor [REG_DWORD] : 50 (0x32)
+Current configuration options for location "system policy"
+[Exclusions\Paths]
+    D:\Policy Cache [REG_DWORD] : 0 (0x0)
+Current configuration options for location "mdm policy"
+[.]
+    PUAProtection [REG_DWORD] : 1 (0x1)
+Current configuration options for location "preferences"
+[.]
+    DisableBehaviorMonitoring [REG_DWORD] : 1 (0x1)
+[Exclusions\Paths]
+    D:\Build [REG_DWORD] : 0 (0x0)
+[Exclusions\Processes]
+    D:\Tools\builder.exe [REG_DWORD] : 0 (0x0)
+[Exclusions\Extensions]
+    pdb [REG_DWORD] : 0 (0x0)
+[Exclusions\IpAddresses]
+Windows Setup keys from "SYSTEM\Setup"
+[HKEY_LOCAL_MACHINE\SYSTEM\Setup]
+    SystemSetupInProgress [REG_DWORD] : 0 (0x0)

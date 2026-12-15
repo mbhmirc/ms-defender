@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'ArchiveInspection.ps1')
 # Local support bundles are untrusted. Only stage recognised evidence in a fresh
 # directory. Do not follow links, run embedded HTML or load a supplied stylesheet.
 function Test-BundleName([string]$Name) {
@@ -8,82 +9,44 @@ function Test-BundleName([string]$Name) {
     return $true
 }
 
-function Get-BundleParser([string]$Name) {
-    switch -Regex ($Name) {
-        '^MDEClientAnalyzer(Result)?\.xml$' { return 'Client Analyzer' }
-        '^MpSupportFiles\.cab$' { return 'Embedded CAB' }
-        '^(MPLog|MPDeviceControl|MPDetection|MPScanSkip)-.*\.log$|^MpSigStub\.log$' { return 'Defender log' }
-        '^(MpRegistry|DeviceControlInfo|FileVersions|FltmcInfo|IFEO|MPOperationalEvents|MPStateInfo|NetworkProtectionState|WSCInfo)\.txt$' { return 'Defender state' }
-        '^(MPSupportEffectiveConfig|MdeAadTenantIdMapping)\.json$' { return 'Defender state' }
-        '^dsregcmd\.txt$' { return 'Device registration' }
-        '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
-        '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy)\.json$' { return 'Onboarding' }
-        '^(SecurityManagementConfiguration|policies|report_.*)\.json$' { return 'Policy' }
-        '\.evtx$' { return 'Event log' }
-        '^(MDEClientAnalyzer\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }
-        '^(MDMLogs|ArcLogs)\.zip$' { return 'Nested ZIP' }
-        '^WfpDiag\.cab$' { return 'Network CAB' }
-        '\.(txt|log|reg|ini|out|inf|jsonl|ndjson)$' { return 'Text signals' }
-        '\.xml$' { return 'Structured XML' }
-        '\.json$' { return 'Structured JSON' }
-        '\.csv$' { return 'CSV records' }
-        '\.etl$' { return 'Trace index' }
-        '\.blg$' { return 'Counter log' }
-        '\.(pcapng|pcap|npcap)$' { return 'Network capture' }
-        '\.(dmp|mdmp|pml)$' { return 'Binary metadata' }
-        '\.(htm|html|mht|mhtml|xsl|xslt|js|vbs|cmd|bat|ps1|psm1|psd1|exe|dll|msi|lnk|url|com|zip|cab|jpg|gif|png|bmp|mp4)$' { return 'Inventory only' }
-        default { return 'File metadata' }
-    }
-}
-
-function Read-BundleDirectory([string]$Directory) {
-    $stack=[Collections.Generic.Stack[string]]::new()
-    $stack.Push($Directory)
-    $count=0
-    while ($stack.Count) {
-        foreach ($f in (Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop)) {
-            if (++$count -gt 4096) { throw 'Too many items in bundle.' }
-            if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not accepted in support bundles.' }
-            if ($f.PSIsContainer) { $stack.Push($f.FullName) } else { $f }
-        }
-    }
-}
 
 function Expand-DefenderCab {
     # Validate the cabinet member table before handing a single local cabinet
     # to the Windows decompressor. No spanned cabinets or external references.
+    # Member table faults are InvalidDataException so callers can tell an
+    # invalid cabinet from a failed extraction.
     param([string]$Path,[string]$Destination,[long]$Budget,[long]$FileLimit)
     $source=[IO.File]::Open($Path,'Open','Read','Read')
     $reader=[IO.BinaryReader]::new($source)
     $members=[Collections.Generic.Dictionary[string,long]]::new([StringComparer]::OrdinalIgnoreCase)
     try {
-        if ($source.Length -lt 36 -or $reader.ReadUInt32() -ne 0x4643534D) { throw 'Invalid cabinet header.' }
+        if ($source.Length -lt 36 -or $reader.ReadUInt32() -ne 0x4643534D) { throw [IO.InvalidDataException]'Invalid cabinet header.' }
         $source.Position=8
-        if ($reader.ReadUInt32() -gt $source.Length) { throw 'Truncated cabinet.' }
+        if ($reader.ReadUInt32() -gt $source.Length) { throw [IO.InvalidDataException]'Truncated cabinet.' }
         $source.Position=16
         $pos=$reader.ReadUInt32()
         $source.Position=26
         $folders=$reader.ReadUInt16()
         $count=$reader.ReadUInt16()
         if (($reader.ReadUInt16() -band 3) -or $pos -lt 36 -or $pos -ge $source.Length -or $count -gt 4096 -or -not $count) {
-            throw 'Invalid or multi-part cabinet.'
+            throw [IO.InvalidDataException]'Invalid or multi-part cabinet.'
         }
         $source.Position=$pos
         $total=0L
         for ($i=0;$i -lt $count;$i++) {
             $length=[long]$reader.ReadUInt32()
             $total+=$length
-            if ($total -gt $Budget -or $length -gt $FileLimit) { throw 'Cabinet exceeds extraction budget.' }
+            if ($total -gt $Budget -or $length -gt $FileLimit) { throw [IO.InvalidDataException]'Cabinet exceeds extraction budget.' }
             [void]$reader.ReadUInt32()
-            if ($reader.ReadUInt16() -ge $folders) { throw 'Invalid or multi-part cabinet member.' }
+            if ($reader.ReadUInt16() -ge $folders) { throw [IO.InvalidDataException]'Invalid or multi-part cabinet member.' }
             $source.Position+=6
             $leaf=''
             while (($byte=$reader.ReadByte()) -ne 0) {
-                if ($leaf.Length -ge 240 -or $byte -gt 127) { throw 'Unsupported cabinet member name.' }
+                if ($leaf.Length -ge 240 -or $byte -gt 127) { throw [IO.InvalidDataException]'Unsupported cabinet member name.' }
                 $leaf+=[char]$byte
             }
             $key=$leaf.Replace('\','/')
-            if (-not (Test-BundleName $leaf) -or $members.ContainsKey($key)) { throw 'Unsafe or duplicate cabinet member.' }
+            if (-not (Test-BundleName $leaf) -or $members.ContainsKey($key)) { throw [IO.InvalidDataException]'Unsafe or duplicate cabinet member.' }
             $members.Add($key,$length)
         }
         if ($env:OS -ne 'Windows_NT') { throw 'Native cabinet extraction requires Windows.' }
@@ -100,11 +63,24 @@ function Expand-DefenderCab {
         if ($LASTEXITCODE) { throw 'Windows could not expand the cabinet.' }
         $out=@(Read-BundleDirectory $Destination)
         if ($out.Count -ne $count) { throw 'Incomplete cabinet expansion.' }
+        # Compare against the expanded form. TEMP is often an 8.3 short path.
+        $root=(Get-Item -LiteralPath $Destination -Force).FullName.TrimEnd('\','/')
         foreach ($f in $out) {
-            $key=$f.FullName.Substring($Destination.Length+1).Replace('\','/')
+            $key=$f.FullName.Substring($root.Length+1).Replace('\','/')
             if (-not $members.ContainsKey($key) -or $members[$key] -ne $f.Length) { throw 'Unexpected cabinet output.' }
         }
     } finally { $reader.Dispose();$source.Dispose() }
+}
+
+function Invoke-DefenderCabExtraction {
+    # expand.exe exits 0 for an empty or non-cabinet file and copies it
+    # unchanged, so an exit code alone never proves extraction.
+    param([string]$Path,[string]$Destination,[long]$Budget=4GB,[long]$FileLimit=2GB)
+    $result=[pscustomobject]@{Status='Extracted';Error=$null}
+    try { Expand-DefenderCab $Path $Destination $Budget $FileLimit }
+    catch [IO.InvalidDataException],[IO.EndOfStreamException] { $result.Status='InvalidCabinet';$result.Error=$_.Exception.Message }
+    catch { $result.Status='ExtractFailed';$result.Error=$_.Exception.Message }
+    $result
 }
 
 function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {
@@ -122,7 +98,7 @@ function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {
 function Import-MsDefenderSupportBundle {
     <#
     .SYNOPSIS
-        Read a Defender support CAB, Client Analyzer result ZIP or extracted directory.
+        Read a Defender support CAB, Client Analyzer result ZIP, EVTX, MPOperationalEvents, MPRegistry, service, MpSigStub or MpCmdRun log or extracted directory.
         Produce a standalone local evidence report. No collection or elevation required.
     #>
     [CmdletBinding()]
@@ -130,10 +106,24 @@ function Import-MsDefenderSupportBundle {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$OutputPath,
         [string]$SourceHost,
+        [string]$RecordingMember,
+        [ValidateRange(1,1000)][int]$TopN=25,
+        [ValidateRange(0,100000)][int]$ScanLimit=0,
         [ValidateRange(1,512)][int]$MaxFileMB=64,
-        [ValidateRange(1,2048)][int]$MaxTotalMB=512
+        [ValidateRange(1,2048)][int]$MaxTotalMB=512,
+        [switch]$DeepArchive,
+        [switch]$IncludeOperationalLog,
+        [switch]$IncludeRegistryIndex,
+        [switch]$IncludeServiceLogs,
+        [switch]$IncludeLogContext
     )
     $ErrorActionPreference='Stop'
+    if (-not $ScanLimit) { $ScanLimit=$TopN }
+    if ($ScanLimit -lt $TopN) { throw 'ScanLimit must be at least TopN.' }
+    if ($PSBoundParameters.ContainsKey('RecordingMember') -and
+        (-not (Test-BundleName $RecordingMember) -or [IO.Path]::GetExtension($RecordingMember) -ne '.etl')) {
+        throw 'Specify one exact relative recording member ending in .etl.'
+    }
     $source=Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($source.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Links are not accepted in support bundles.' }
     $folder=Join-Path ([IO.Path]::GetTempPath()) ('DefenderReview_'+[guid]::NewGuid().ToString('N'))
@@ -174,7 +164,7 @@ function Import-MsDefenderSupportBundle {
         # effective settings, onboarding or Analyzer findings.
         if ($Nested) {
             if ($parser -in 'Embedded CAB','Network CAB','Nested ZIP') { $parser='Inventory only' }
-            elseif ($parser -in 'Defender state','Defender log','Client Analyzer','Onboarding','Diagnostics') {
+            elseif ($parser -in 'Defender state','Defender log','Client Analyzer','Device registration','Onboarding','Diagnostics') {
                 $parser=switch -Regex ($leaf) {
                     '\.json$' { 'Structured JSON' }
                     '\.xml$' { 'Structured XML' }
@@ -183,6 +173,7 @@ function Import-MsDefenderSupportBundle {
             }
         }
         $row=[pscustomobject]@{File=$name;Bytes=$Entry.Length;Scenario=Get-AnalyzerScenario $name
+            Sha256=$null;Nested=$Nested;ModifiedUtc=if ($Zip) { $Entry.LastWriteTime.UtcDateTime.ToString('o') } else { $Entry.LastWriteTimeUtc.ToString('o') }
             Parser=$parser;Status='Inventory only';Signals=$null;Location=$null}
         $inventory.Add($row)
         if ($parser -eq 'Inventory only') { return }
@@ -202,6 +193,7 @@ function Import-MsDefenderSupportBundle {
         if ($Zip) { [IO.File]::SetLastWriteTimeUtc($target,$Entry.LastWriteTime.UtcDateTime) }
         else { [IO.File]::SetLastWriteTimeUtc($target,$Entry.LastWriteTimeUtc) }
         $row.Location=$target
+        $row.Sha256=(Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash
         $row.Status='Selected'
         if ($parser -eq 'Embedded CAB') {
             if ($state.Cab) { throw 'Separate multiple support cabinets before analysing them.' }
@@ -218,10 +210,16 @@ function Import-MsDefenderSupportBundle {
         [void][IO.Directory]::CreateDirectory($staging)
         $base=$source.FullName
         if (-not $source.PSIsContainer) {
-            if ($source.Extension -notin '.zip','.cab') { throw 'Expected a ZIP, CAB or directory.' }
+            $log=$source.Name -match '^(?:MpSigStub|MpCmdRun(?:-[\w-]+)?|MP(?:Log|Detection|ScanSkip|DeviceControl)(?:-.+)?)\.log(?:\.bak)?$'
+            if ($source.Name -match '^MP(?:Registry|OperationalEvents)\.txt(?:\.bak)?$') { $log=$true }
+            if (-not $log -and $source.Extension -notin '.zip','.cab','.evtx') { throw 'Expected a ZIP, CAB, EVTX, supported Defender log or directory.' }
             if ($source.Length -gt 2GB) { throw 'Support archive exceeds 2 GiB.' }
             $digest=(Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
-            if ($source.Extension -eq '.cab') {
+            if ($log -or $source.Extension -eq '.evtx') {
+                $kind=if ($log) {'Log'} else {'EVTX'}
+                Stage-Entry $source $source.Name $false
+                if ($inventory[0].Sha256 -and $inventory[0].Sha256 -ne $digest) { throw 'Source log changed while reading.' }
+            } elseif ($source.Extension -eq '.cab') {
                 $kind='CAB'
                 $base=Join-Path $folder 'cab'
                 Expand-DefenderCab $source.FullName $base $budget $limit
@@ -230,7 +228,7 @@ function Import-MsDefenderSupportBundle {
                 Read-ZipEntries $base ''
             }
         }
-        if ($kind -ne 'ZIP') {
+        if ($kind -notin 'ZIP','EVTX','Log') {
             foreach ($item in (Read-BundleDirectory $base)) {
                 Stage-Entry $item ($item.FullName.Substring($base.Length).TrimStart('\','/')) $false
             }
@@ -256,26 +254,56 @@ function Import-MsDefenderSupportBundle {
             } else { $state.Wfp.Status='Requires Windows' }
         }
         if (-not $inventory.Count) { throw 'The support bundle is empty.' }
-        # One ZIP can carry its own settings file as well as a CAB snapshot.
-        # Never choose which conflicting policy was effective by enumeration order.
-        $snapshots=@($inventory | Where-Object {
-            $_.Parser -eq 'Defender state' -and $_.Status -eq 'Selected' -and
-            [IO.Path]::GetFileName($_.Location) -eq 'MPSupportEffectiveConfig.json'
-        })
-        if ($snapshots.Count -gt 1) {
-            $digests=@($snapshots | ForEach-Object { (Get-FileHash -LiteralPath $_.Location -Algorithm SHA256).Hash } | Sort-Object -Unique)
-            if ($digests.Count -gt 1) {
-                foreach ($snap in $snapshots) {
-                    $snap.Status='Conflicting snapshots'
-                    $snap.Signals='Effective settings withheld. Import the different snapshots separately.'
-                    # Only remove the staged copy, never the source.
-                    [IO.File]::Delete($snap.Location)
+        # Never pass an archive-provided path to a cmdlet. Only a staged ETL
+        # named explicitly by the reviewer can be opened as a recording.
+        $trace=$null
+        if ($RecordingMember) {
+            $memberName=$RecordingMember.Replace('\','/')
+            $selected=@($inventory | Where-Object {
+                $_.File -eq $memberName -and $_.Parser -eq 'Trace index' -and $_.Status -eq 'Selected' -and -not $_.Nested
+            })
+            if ($selected.Count -ne 1) { throw 'No readable, top-level recording member matched the exact name within the size limits.' }
+            $entry=$selected[0]
+            $file=Get-Item -LiteralPath $entry.Location -ErrorAction Stop
+            $trace=Read-DefenderRecording $file $SourceHost 0 $TopN $ScanLimit 0 3
+            if ($trace.SourceInfo.Sha256 -ne $entry.Sha256) {throw 'The recording member changed during analysis.'}
+            $trace.SourceInfo | Add-Member NoteProperty Member $entry.File
+            $entry.Status='Replayed'
+            $entry.Signals="Ranked rows $($trace.PerformanceImpactTable.Count), scan rows $($trace.ScanProfile.SourceRows)"
+        }
+        Set-DefenderSnapshotStatus $inventory.ToArray()
+        $issues=@()
+        $details=Get-SupportBundleDetails $inventory
+        if ($DeepArchive) {
+            $details | Add-Member NoteProperty Inspection (Get-ArchiveInspection $inventory)
+        }
+        $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -EvidenceInventory $inventory.ToArray() -IncludeLogContext:$IncludeLogContext -WarningVariable issues -WarningAction SilentlyContinue
+        $operational=$null
+        if ($DeepArchive -or $IncludeOperationalLog -or $kind -eq 'Log') {
+            $operational=Get-DefenderOperationalIndex $inventory
+            if ($operational) { $details | Add-Member NoteProperty OperationalLog $operational }
+        }
+        $registry=$null
+        if ($DeepArchive -or $IncludeRegistryIndex -or $kind -eq 'Log') {
+            $registry=Get-DefenderRegistryIndex $inventory $cab $details
+            if ($registry) { $details | Add-Member NoteProperty Registry $registry }
+        }
+        $service=$null
+        if ($DeepArchive -or $IncludeServiceLogs -or $kind -eq 'Log') {
+            $service=Get-DefenderServiceIndex $inventory
+            if ($service) { $details | Add-Member NoteProperty ServiceLogs $service }
+        }
+        $history=Get-Prop $cab CommandHistory
+        if ($history) {
+            $byFile=@{}
+            foreach ($s in $history.Sources) { $byFile[$s.File]=$s }
+            foreach ($member in $details.Files) {
+                $s=$byFile[$member.File]
+                if ($s) {
+                    $member.Signals="Lines $($s.Lines), commands $($s.Attempts), warning or error lines $($s.WarningLines), reader $($s.Status)"
                 }
             }
         }
-        $issues=@()
-        $cab=Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $staging -WarningVariable issues -WarningAction SilentlyContinue
-        $details=Get-SupportBundleDetails $inventory
         $details | Add-Member NoteProperty ParseWarnings (@($issues).Count)
         $report=[pscustomobject]@{
             ReportMetadata=[pscustomobject]@{Kind='Support'; SchemaVersion=3; ComputerName=$SourceHost
@@ -283,7 +311,15 @@ function Import-MsDefenderSupportBundle {
             PerformanceImpactTable=@()
             CABIntelligence=$cab; SupportBundle=$details
         }
-        Save-DefenderReport $report $OutputPath 'DefenderPerf_Support'
+        if ($trace) {
+            foreach ($key in 'PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','ExclusionSuggestions','SourceInfo') {
+                $report | Add-Member NoteProperty $key $trace.$key -Force
+            }
+            foreach ($key in 'TopN','MinDurationMs','RawDurationUnit','DuplicateStartWarnings') {
+                $report.ReportMetadata | Add-Member NoteProperty $key $trace.ReportMetadata.$key
+            }
+        }
+        Save-DefenderReport $report $OutputPath 'DefenderPerf_Support' -Compact:($null -ne $history -or $null -ne $service -or $null -ne $registry -or $null -ne $operational)
     } finally {
         if ($owned -and (Test-Path -LiteralPath $owned.FullName -PathType Container)) {
             Remove-Item -LiteralPath $owned.FullName -Recurse -Force -ErrorAction Stop
