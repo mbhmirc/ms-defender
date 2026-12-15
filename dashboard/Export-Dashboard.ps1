@@ -281,8 +281,16 @@ function ConvertFrom-DefenderReportJson {
         } catch { throw "Invalid exclusion trail. $($_.Exception.Message)" }
     }
     if ($originCab -and !$originCab.PSObject.Properties['ChangeSources'] -and $originCab.PSObject.Properties['ChangeHistory']) {
+        $summary=Get-Prop $originCab PolicySummary
+        if ($summary -and $summary.PSObject.Properties['ChangeLimited'] -and
+                ($summary.ChangeLimited -or $summary.ChangeFieldsShown -or $summary.ChangeEvents)) {
+            throw 'Invalid change sources. Missing source inventory.'
+        }
         foreach ($row in $originCab.ChangeHistory) {
-            if ($row -and $row.PSObject.Properties['EventIndex']) { throw 'Invalid change sources. Missing source inventory.' }
+            if ($row -and ($row.PSObject.Properties['EventIndex'] -or $row.PSObject.Properties['EventLine'] -or
+                    $row.PSObject.Properties['SourceId'] -or $row.PSObject.Properties['Line'] -or $row.PSObject.Properties['Copy'])) {
+                throw 'Invalid change sources. Missing source inventory.'
+            }
         }
     }
     if ($originCab -and $originCab.PSObject.Properties['ChangeSources']) {

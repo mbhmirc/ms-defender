@@ -161,6 +161,7 @@ namespace DefenderEvidence
                         Check(n>0 && n<=changes.Length && seen.Add(n),"history position");
                         object c=changes[n-1];
                         Check(Text(c,"Source")==r.Store && Text(c,"File")==r.SourceFile &&
+                            Count(c as PSObject,"Line")==r.Line &&
                             String.Equals(Text(c,"Setting"),@"Exclusions\"+r.Type,StringComparison.OrdinalIgnoreCase) &&
                             String.Equals(Text(c,"Field"),r.Kind.Substring(5),StringComparison.OrdinalIgnoreCase),"history link");
                     } else Check(false,"missing history link");

@@ -115,7 +115,7 @@
           if(!store||!/^(?:[^\\/]+\/)*MPOperationalEvents\.txt(?:\.bak)?$/i.test(file))return false;
           if(r.ChangeIndex!==null) {
             const c=history[r.ChangeIndex-1];
-            if(!pos(r.ChangeIndex)||!c||changed.has(r.ChangeIndex)||c.Source!==r.Store||c.File!==file||
+            if(!pos(r.ChangeIndex)||!c||changed.has(r.ChangeIndex)||c.Line!==r.Line||c.Source!==r.Store||c.File!==file||
                 lower(c.Setting)!=='exclusions\\'+lower(r.Type)||lower(c.Field)!==r.Kind.slice(5))return false;
             changed.add(r.ChangeIndex);
           } else return false;

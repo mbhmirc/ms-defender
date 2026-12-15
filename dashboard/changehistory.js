@@ -3,16 +3,25 @@
     const index=report.SupportBundle?.OperationalLog,complete=new Map(),pairs=new Map();
     if(index) {
       const digest=x=>index.Sources[x.SourceId-1].Sha256;
-      for(const src of index.Sources)if(src.Status==='Parsed')complete.set(src.Sha256,{lines:src.Lines,expected:0});
-      for(const e of index.Events)if(e.Id===5007)pairs.set(digest(e)+'/'+e.Line,{stamp:e.Stamp});
+      for(const src of index.Sources)if(src.Verified&&src.Status!=='Duplicate')
+        complete.set(src.Sha256,{lines:src.Lines,expected:[],parsed:src.Status==='Parsed'});
+      for(const e of index.Events)if(e.Id===5007)pairs.set(digest(e)+'/'+e.Line,{
+        stamp:e.Stamp,last:e.LastLine-Number(['Separator','Broken separator'].includes(e.Boundary)),
+        conflicts:e.Conflicts,cut:e.Boundary==='Read limit'
+      });
       for(const c of index.Changes){
         const hash=digest(c);
         pairs.get(hash+'/'+c.Line).row=c;
-        if(complete.has(hash))complete.get(hash).expected++;
+        if(complete.has(hash))complete.get(hash).expected.push(c.Line);
       }
     }
     const pair=(file,line)=>pairs.get(file.Sha256+'/'+line);
     return {complete,pair};
+  }
+  function requiresChangeSources(cab) {
+    const summary=cab?.PolicySummary;
+    if(summary&&Object.hasOwn(summary,'ChangeLimited')&&(summary.ChangeLimited||summary.ChangeEvents||summary.ChangeFieldsShown))return true;
+    return arr(cab?.ChangeHistory).some(x=>x&&['EventIndex','EventLine','SourceId','Line','Copy'].some(k=>Object.hasOwn(x,k)));
   }
   function validChangeSources(report) {
     const cab=report.CABIntelligence,data=cab.ChangeSources,fields=cab.ChangeHistory,summary=cab.PolicySummary;
@@ -22,7 +31,9 @@
     if(!shape(data,3)||data.Format!=='ChangeSources/1'||!Array.isArray(data.Events)||data.Events.length>20000||
         !Array.isArray(fields)||fields.length>20000||!summary||!cab.Manifest&&!report.SupportBundle||
         !validLogSources(data.Sources,250000,500000,pattern)||!validSourceMembers(data.Sources,report))return false;
-    const expected=new Set(arr(cab.Manifest?.Files).filter(f=>pattern.test(f.File)&&f.Sha256).map(f=>f.File));
+    if(report.SupportBundle&&!allLogMembers(data.Sources,report,'Defender state',pattern))return false;
+    const expected=new Set(arr(cab.Manifest?.Files).filter(f=>pattern.test(f.File)&&f.Sha256&&
+      ['mpoperationalevents','operationalhistory'].includes(lower(f.Parser))).map(f=>f.File));
     const {complete,pair}=configurationPairs(report),bytes=new Map();
     for(const table of [cab.Manifest,report.SupportBundle]){
       if(!table)continue;
@@ -31,7 +42,7 @@
         bytes.set(file.File,file.Bytes);
       }
     }
-    let ei=0,fi=0,hidden=0,limited=false;
+    let ei=0,fi=0,hidden=0,limited=false,used=0,capacity=0;
     for(const src of data.Sources){
       if(!shape(src,16)||cab.Manifest&&!expected.delete(src.File))return false;
       if(src.Status==='Sampled'||src.Status==='Failed')limited=true;
@@ -46,9 +57,9 @@
         const stamp=e.Timestamp?.toUpperCase().replaceAll('T',' '),clock=e.Timestamp===null?'Absent':operationalClock(stamp);
         if(!clock||clock!==e.Clock||e.Form==='Number'&&e.Timestamp!==null||e.Form==='Provider'&&e.Timestamp===null)return false;
         const linked=pair(src,e.Line);
-        if(linked?e.Form!=='Provider'||linked.stamp!==stamp:e.Form==='Provider'&&complete.has(src.Sha256))return false;
+        if(linked?e.Form!=='Provider'||linked.stamp!==stamp:e.Form==='Provider'&&complete.get(src.Sha256)?.parsed)return false;
         if(linked)links++;
-        let old=false,next=false;
+        let old=false,next=false,moreOld=0,moreNew=0;
         prior=e.Line;
         for(let j=0;j<e.Fields;j++){
           const r=fields[fi++];
@@ -59,21 +70,41 @@
           if(r.Setting==='Withheld')hidden++;
           else if(typeof r.Setting!=='string'||(!/^Exclusions\\(?:Paths|Processes|Extensions|IpAddresses)$/i.test(r.Setting)&&
               !validOpPath('Defender\\'+r.Setting)))return false;
-          if(linked) {
+          capacity+=r.File.length+r.Setting.length;
+          if(/^Exclusions\\(?:Paths|Processes|Extensions|IpAddresses)$/i.test(r.Setting)){
+            if(!cab.ExclusionTrail)return false;
+            capacity+=8192;
+          }
+          if(linked&&!(linked.cut&&r.Line>linked.last)){
             const row=linked.row,key=r.Field,line=row[key+'Line'],path=row[key+'Path'];
-            if(line!==r.Line&&!(row[key+'State']==='Repeated'&&line<r.Line))return false;
+            if(row[key+'State']==='Blank'||r.Line>linked.last||line!==r.Line&&!(row[key+'State']==='Repeated'&&line<r.Line))return false;
+            if(line!==r.Line){
+              if(r.Line===row[key==='Old'?'NewLine':'OldLine'])return false;
+              if(key==='Old')moreOld++;else moreNew++;
+            }
             if(path!==null&&path!==(r.Source==='Policy registry'?'Policies\\':'Defender\\')+r.Setting)return false;
           }
           if(r.Field==='Old')old=true;else next=true;
           prior=r.Line;
         }
-        if(linked&&src.Status==='Parsed'){
-          const {OldPath:a,NewPath:b}=linked.row;
-          if(!old&&a&&!a.startsWith('Default\\')||!next&&b&&!b.startsWith('Default\\'))return false;
+        if(linked){
+          const {OldPath:a,NewPath:b,OldLine:al,NewLine:bl,OldState:as,NewState:bs}=linked.row;
+          if(!old&&a&&al<=src.Lines&&!a.startsWith('Default\\')||!next&&b&&bl<=src.Lines&&!b.startsWith('Default\\'))return false;
+          const pending=Number(as==='Repeated'&&!moreOld)+Number(bs==='Repeated'&&!moreNew);
+          if(moreOld+moreNew+pending>linked.conflicts)return false;
         }
       }
+      used+=src.Lines;
+      if(src.Status==='Sampled') {
+        if(!(src.Limit==='Member line limit'&&src.Lines===250000||src.Limit==='Combined line limit'&&used===500000||
+          src.Limit==='Index size limit'&&(ei===20000||fi===20000||capacity>=8000000)))return false;
+      }else if(src.Limit!==null)return false;
       const indexed=complete.get(src.Sha256);
-      if(src.Status==='Parsed'&&indexed&&(indexed.lines!==src.Lines||links!==indexed.expected))return false;
+      if(src.Status!=='Duplicate'&&indexed){
+        const last=src.Lines-Number(src.Limit==='Index size limit'&&ei===20000&&prior<src.Lines);
+        if(links!==indexed.expected.filter(line=>line<=last).length||
+            src.Status==='Parsed'&&indexed.parsed&&indexed.lines!==src.Lines)return false;
+      }
       if(src.Attempts!==ei-start||fi-first+src.Attempts+src.Ignored!==src.Lines||
           src.LongLines+src.Malformed>src.Ignored||src.ContextOmitted||src.WarningLines)return false;
     }

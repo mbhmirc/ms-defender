@@ -36,7 +36,6 @@ namespace DefenderEvidence
         protected override bool IsFull {get{return (Events.Count>=MaxEvents && current==null) ||
             Fields.Count>=MaxFields || characters>=MaxText;}}
         static readonly Regex legacy=Pattern(@"\A(?:(?<stamp>[0-9]{1,4}[-/][0-9]{1,2}[-/][0-9]{1,4}[ T][0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?: [AP]M|Z|[+-][0-9]{2}:[0-9]{2})?) +)?Event *ID *[:=] *5007(?: .*)?\z");
-        static readonly Regex broken=Pattern(@"\A(?:Event\s*ID|[0-9]{1,10}\b)");
         static readonly Regex field=Pattern(@"\A(Old|New) Value\s*:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)\z");
         static readonly Regex assignmentValue=Pattern(@"\A(?:0x[0-9a-f]{1,8}|[0-9]{1,10})\z");
         static readonly Regex exclusion=Pattern(@"\AExclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)\z");
@@ -63,7 +62,7 @@ namespace DefenderEvidence
                 (text.Length>0 && text.Trim('*').Length==0)) {
                 current=null;source.Ignored++;return;
             }
-            if (OperationalLog.LooksLikeHeader(text) || broken.IsMatch(text)) {
+            if (OperationalLog.LooksLikeHeader(text)) {
                 current=null;
                 if (text.IndexOf('\t')>=0) {
                     var header=OperationalLog.Header(text,source.Id,Line);

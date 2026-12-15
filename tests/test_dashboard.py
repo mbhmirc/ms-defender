@@ -3324,6 +3324,62 @@ def insights(page, root):
         expect(page.locator("#run option")).to_have_count(2)
     page.locator("#files").set_input_files(root / "change-small.json")
     expect(page.locator("#run option")).to_have_count(3)
+    for mode in ("position","blank","separator","repeated","occupied","partial","trail","sampled","cap","prefix"):
+        sample=json.loads((root / "change-edge.json").read_text(encoding="utf-8-sig"))
+        cab=sample["CABIntelligence"]
+        note=cab["ChangeSources"]
+        s=note["Sources"][0]
+        rows=cab["ChangeHistory"]
+        reason="Invalid change sources"
+        if mode=="position":
+            cab["ExclusionTrail"]["Rows"][0]["Line"]=12
+            reason="Invalid exclusion trail"
+        if mode=="blank":
+            rows.insert(0,dict(rows[0],Line=2,Field="Old"))
+            note["Events"][0]["Fields"]+=1
+        if mode=="separator":rows[2]["Line"]=9
+        if mode=="repeated":
+            rows.insert(3,dict(rows[2],Line=8))
+            note["Events"][1]["Fields"]+=1
+        if mode in ("blank","repeated"):
+            s["Ignored"]-=1
+            cab["ExclusionTrail"]["Rows"][0]["ChangeIndex"]+=1
+            cab["PolicySummary"]["ChangeFieldsShown"]+=1
+        if mode=="occupied":rows[1]["Line"]=7;rows[2]["Line"]=8
+        if mode=="partial":
+            del cab["ChangeSources"]
+            for row in rows:del row["EventIndex"]
+        if mode=="trail":del cab["ExclusionTrail"]
+        if mode in ("sampled","cap"):
+            s["Status"]="Sampled"
+            s["Limit"]={} if mode=="sampled" else "Index size limit"
+            cab["PolicySummary"]["ChangeLimited"]=True
+        if mode=="prefix":
+            s["Status"]="Failed"
+            cab["PolicySummary"]["ChangeLimited"]=True
+            cab["PolicySummary"]["ChangeFieldsShown"]-=1
+            note["Events"][0]["Fields"]=0
+            s["Ignored"]+=1
+            rows.pop(0)
+            cab["ExclusionTrail"]["Rows"][0]["ChangeIndex"]-=1
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(sample).encode()})
+        expect(page.locator("#message")).to_contain_text(reason)
+        expect(page.locator("#run option")).to_have_count(3)
+    sample=json.loads(initial)
+    cab=sample["CABIntelligence"]
+    del cab["Manifest"]
+    note=cab["ChangeSources"]
+    note["Sources"]=[x for x in note["Sources"] if x["Status"]!="Duplicate"]
+    src=note["Sources"][-1]
+    for r in note["Events"]+cab["ChangeHistory"]:
+        if r["SourceId"]==src["Id"]:r["SourceId"]=2
+    src["Id"]=2
+    page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(sample).encode()})
+    expect(page.locator("#message")).to_contain_text("Invalid change sources")
+    expect(page.locator("#run option")).to_have_count(3)
+    for count,variant in enumerate(("change-edge","change-nested"),4):
+        page.locator("#files").set_input_files(root / (variant+".json"))
+        expect(page.locator("#run option")).to_have_count(count)
     page.goto((root / "exclusion-trail.html").as_uri())
     page.get_by_role("button", name="Support bundle", exact=True).click()
     trail_grid=page.get_by_role("table",name="Exclusion sources",exact=True)

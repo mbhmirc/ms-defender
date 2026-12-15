@@ -33,27 +33,28 @@ namespace DefenderEvidence
         // different copy. Match the digest and source line instead of IDs.
         sealed class Pair
         {
-            internal string Stamp;
+            internal string Stamp,Boundary;
+            internal int Last,Conflicts,Later,MoreOld,MoreNew;
             internal RecordedChange Row;
         }
         sealed class Index
         {
             internal HashSet<string> Complete=new HashSet<string>();
             internal Dictionary<string,int> Lines=new Dictionary<string,int>();
-            internal Dictionary<string,int> Expected=new Dictionary<string,int>();
+            internal Dictionary<string,List<int>> Expected=new Dictionary<string,List<int>>();
             internal Dictionary<string,Pair> Pairs=new Dictionary<string,Pair>();
             internal Index(PSObject data)
             {
                 if (data==null) return;
                 var sources=SavedLog.Rows<LogSource>(data,"Sources",4096);
-                foreach (var s in sources) if (s.Status=="Parsed") {
-                    Complete.Add(s.Sha256);
+                foreach (var s in sources) if (s.Verified && s.Status!="Duplicate") {
+                    if (s.Status=="Parsed") Complete.Add(s.Sha256);
                     Lines.Add(s.Sha256,s.Lines);
-                    Expected.Add(s.Sha256,0);
+                    Expected.Add(s.Sha256,new List<int>());
                 }
                 foreach (var row in SavedLog.Rows<RecordedChange>(data,"Changes",50000)) {
                     string digest=sources[row.SourceId-1].Sha256;
-                    if (Complete.Contains(digest)) Expected[digest]++;
+                    Expected[digest].Add(row.Line);
                     string key=digest+"/"+row.Line;
                     Pairs.Add(key,new Pair{Row=row});
                 }
@@ -61,17 +62,30 @@ namespace DefenderEvidence
                     PSObject e=value as PSObject;
                     if (Convert.ToInt32(Get(e,"Id"))!=5007) continue;
                     string key=sources[Convert.ToInt32(Get(e,"SourceId"))-1].Sha256+"/"+Get(e,"Line");
-                    Pairs[key].Stamp=Get(e,"Stamp") as string;
+                    var pair=Pairs[key];
+                    pair.Stamp=Get(e,"Stamp") as string;
+                    pair.Boundary=Get(e,"Boundary") as string;
+                    pair.Last=Convert.ToInt32(Get(e,"LastLine"));
+                    pair.Conflicts=Convert.ToInt32(Get(e,"Conflicts"));
+                    if (pair.Boundary=="Separator" || pair.Boundary=="Broken separator") pair.Last--;
                 }
             }
         }
-        static void CheckSide(ChangeField row,RecordedChange pair)
+        static void CheckSide(ChangeField row,Pair link)
         {
+            if (link.Boundary=="Read limit" && row.Line>link.Last) return;
+            var pair=link.Row;
             bool old=row.Field=="Old";
             string path=old?pair.OldPath:pair.NewPath;
             int? line=old?pair.OldLine:pair.NewLine;
             string state=old?pair.OldState:pair.NewState;
-            Check(line==row.Line || (state=="Repeated" && line<row.Line),"paired field line");
+            Check(state!="Blank" && row.Line<=link.Last &&
+                (line==row.Line || (state=="Repeated" && line<row.Line)),"paired field line");
+            if (line!=row.Line) {
+                Check(row.Line!=(old?pair.NewLine:pair.OldLine),"occupied field position");
+                link.Later++;
+                if (old) link.MoreOld++; else link.MoreNew++;
+            }
             if (path!=null) {
                 string prefix=row.Source=="Policy registry"?@"Policies\":@"Defender\";
                 Check(path==prefix+row.Setting,"paired setting");
@@ -87,11 +101,15 @@ namespace DefenderEvidence
             Check(Get(data,"Format") as string=="ChangeSources/1" && (bundle!=null || manifest!=null),"source inventory");
             const string pattern=@"MPOperationalEvents\.txt(?:\.bak)?";
             var sources=SavedLog.Sources(data,PerFile,Total,pattern);
-            SavedLog.Bind(sources,report);
+            if (bundle!=null) SavedLog.BindAll(sources,report,"Defender state",pattern);
+            else SavedLog.Bind(sources,report);
             var expected=new HashSet<string>(StringComparer.Ordinal);
             if (manifest!=null) foreach (var member in (object[])SavedLog.Value(manifest,"Files")) {
                 string file=Get(member as PSObject,"File") as string;
-                if (SavedLog.Matches(file,@"(?:[^\\/]+/)*"+pattern) &&
+                string parser=Get(member as PSObject,"Parser") as string;
+                if ((String.Equals(parser,"MPOperationalEvents",StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(parser,"OperationalHistory",StringComparison.OrdinalIgnoreCase)) &&
+                    SavedLog.Matches(file,@"(?:[^\\/]+/)*"+pattern) &&
                     !String.IsNullOrEmpty(Get(member as PSObject,"Sha256") as string)) expected.Add(file);
             }
             var events=SavedLog.Rows<ChangeEvent>(data,"Events",MaxEvents);
@@ -101,7 +119,8 @@ namespace DefenderEvidence
             Shapes(cab,"ChangeHistory",10);
             var details=new Index(Get(bundle,"OperationalLog") as PSObject);
             var bytes=ExclusionTrail.MemberBytes(cab,report);
-            int i=0,k=0,withheld=0;
+            int i=0,k=0,withheld=0,used=0;
+            long capacity=0;
             bool limited=false;
             foreach (var s in sources) {
                 if (manifest!=null) Check(expected.Remove(s.File),"missing member");
@@ -131,18 +150,41 @@ namespace DefenderEvidence
                             (r.Source=="Policy registry" || r.Source=="Local registry"),"field type");
                         if (r.Setting=="Withheld") withheld++;
                         else Check(Reportable(r.Setting),"setting label");
-                        if (pair!=null) CheckSide(r,pair.Row);
+                        capacity+=r.File.Length+r.Setting.Length;
+                        if (category.IsMatch(r.Setting)) {
+                            Check(Get(cab,"ExclusionTrail") is PSObject,"missing exclusion observations");
+                            capacity+=8192;
+                        }
+                        if (pair!=null) CheckSide(r,pair);
                         if (r.Field=="Old") old=true; else next=true;
                         prior=r.Line;
                     }
-                    if (pair!=null && s.Status=="Parsed") {
+                    if (pair!=null) {
                         string a=pair.Row.OldPath,b=pair.Row.NewPath;
-                        Check((old || a==null || a.StartsWith(@"Default\",StringComparison.Ordinal)) &&
-                            (next || b==null || b.StartsWith(@"Default\",StringComparison.Ordinal)),"missing paired registry field");
+                        Check((old || a==null || pair.Row.OldLine>s.Lines || a.StartsWith(@"Default\",StringComparison.Ordinal)) &&
+                            (next || b==null || pair.Row.NewLine>s.Lines || b.StartsWith(@"Default\",StringComparison.Ordinal)),"missing paired registry field");
+                        int pending=(pair.Row.OldState=="Repeated" && pair.MoreOld==0?1:0)+
+                            (pair.Row.NewState=="Repeated" && pair.MoreNew==0?1:0);
+                        Check(pair.Later+pending<=pair.Conflicts,"repeated field count");
                     }
                 }
-                if (s.Status=="Parsed" && details.Complete.Contains(s.Sha256))
-                    Check(details.Lines[s.Sha256]==s.Lines && linked==details.Expected[s.Sha256],"paired source totals");
+                used+=s.Lines;
+                if (s.Status=="Sampled") {
+                    Check((s.Limit=="Member line limit" && s.Lines==PerFile) ||
+                        (s.Limit=="Combined line limit" && used==Total) ||
+                        (s.Limit=="Index size limit" && (i==MaxEvents || k==MaxFields || capacity>=MaxText)),"read limit");
+                } else Check(s.Limit==null,"unexpected read limit");
+                if (s.Status!="Duplicate" && details.Expected.ContainsKey(s.Sha256)) {
+                    // A header at the event cap can be consumed only to
+                    // establish that an additional record existed.
+                    int last=s.Lines;
+                    if (s.Limit=="Index size limit" && i==MaxEvents && prior<last) last--;
+                    int expectedLinks=0;
+                    foreach (int line in details.Expected[s.Sha256]) if (line<=last) expectedLinks++;
+                    Check(linked==expectedLinks,"paired header total");
+                    if (s.Status=="Parsed" && details.Complete.Contains(s.Sha256))
+                        Check(details.Lines[s.Sha256]==s.Lines,"paired line count");
+                }
                 Check(s.Attempts==i-start && k-first+s.Attempts+s.Ignored==s.Lines &&
                     s.LongLines+s.Malformed<=s.Ignored && s.ContextOmitted==0 && s.WarningLines==0,"source totals");
             }

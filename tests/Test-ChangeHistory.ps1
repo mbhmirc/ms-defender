@@ -70,7 +70,23 @@ $journal=Join-Path $small 'MPOperationalEvents.txt'
 [IO.File]::WriteAllLines($journal,[string[]]@($header,$old,$new,'************',$header,$old,$new))
 $sample=Import-MsDefenderSupportBundle -Path $small -OutputPath (Join-Path $dir 'small') -IncludeOperationalLog
 $compact=[IO.File]::ReadAllText($sample.JsonReport)
-foreach ($mode in 'Field','Event','Remove','Oversize') {
+$secondary=Join-Path $small 'MDMLogs.zip'
+Add-Type -AssemblyName System.IO.Compression
+$stream=[IO.File]::Open($secondary,[IO.FileMode]::CreateNew)
+try {
+    $archive=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $member=$archive.CreateEntry('MPOperationalEvents.txt')
+        $writer=[IO.StreamWriter]::new($member.Open())
+        try { $writer.WriteLine($header);$writer.WriteLine($wrong) } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
+} finally { $stream.Dispose() }
+$nested=Import-MsDefenderSupportBundle -Path $small -OutputPath (Join-Path $dir 'secondary') -IncludeOperationalLog
+$nest=Open-Changes ([IO.File]::ReadAllText($nested.JsonReport))
+Check-Changes ($nest.CABIntelligence.ChangeSources.Sources.Count -eq 1 -and $nest.CABIntelligence.ChangeHistory.Count -eq 4 -and
+    @($nest.SupportBundle.Files|Where-Object {$_.File -like '*MDMLogs.zip*/*MPOperationalEvents.txt' -and $_.Parser -eq 'Text signals'}).Count -eq 1) 'nested files do not become host changes'
+Copy-Item -LiteralPath $nested.JsonReport -Destination (Join-Path $OutputRoot 'change-nested.json') -Force
+foreach ($mode in 'Field','Event','Remove','Oversize','Sampled','Reason','Failed') {
     $shrink=Open-Changes $compact
     $c=$shrink.CABIntelligence
     $o=$c.ChangeSources
@@ -87,12 +103,90 @@ foreach ($mode in 'Field','Event','Remove','Oversize') {
             $c.PolicySummary.ChangeEvents--;$c.PolicySummary.ChangeFieldsShown-=2
         }
         Remove { $c.PSObject.Properties.Remove('ChangeSources') }
+        Sampled {
+            $c.ChangeHistory=@($c.ChangeHistory[0..1])
+            $o.Events=@($o.Events[0])
+            $o.Sources[0].Attempts--;$o.Sources[0].Ignored+=3
+            $c.PolicySummary.ChangeEvents--;$c.PolicySummary.ChangeFieldsShown-=2
+            $o.Sources[0].Status='Sampled';$o.Sources[0].Limit='Index size limit'
+            $c.PolicySummary.ChangeLimited=$true
+        }
+        Reason {
+            $o.Sources[0].Status='Sampled';$o.Sources[0].Limit='unsupported'
+            $c.PolicySummary.ChangeLimited=$true
+        }
+        Failed {
+            $c.ChangeHistory=@($c.ChangeHistory[0..2])
+            $o.Events[1].Fields=1;$o.Sources[0].Ignored++
+            $c.PolicySummary.ChangeFieldsShown--
+            $o.Sources[0].Status='Failed';$c.PolicySummary.ChangeLimited=$true
+        }
         Oversize { $o.Sources[0].Lines+=8000;$o.Sources[0].Ignored+=8000 }
     }
     $caught=$false
     try { $null=Open-Changes ($shrink|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*change source*' }
     Check-Changes $caught ('missing or impossible linked observations '+$mode)
 }
+$minimal=Open-Changes $text
+$minimal.CABIntelligence.PSObject.Properties.Remove('Manifest')
+$null=Open-Changes ($minimal|ConvertTo-Json -Depth 40 -Compress)
+$minimal.CABIntelligence.ChangeSources.Sources=@($minimal.CABIntelligence.ChangeSources.Sources | Where-Object Status -ne 'Duplicate')
+$remaining=$minimal.CABIntelligence.ChangeSources.Sources[-1]
+$last=$remaining.Id
+$remaining.Id=2
+foreach ($x in @($minimal.CABIntelligence.ChangeSources.Events)+@($minimal.CABIntelligence.ChangeHistory)) { if ($x.SourceId -eq $last) {$x.SourceId=2} }
+$caught=$false
+try { $null=Open-Changes ($minimal|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*change source*' }
+Check-Changes $caught 'bundle still requires identical copies when only the support inventory is supplied'
+[IO.File]::WriteAllLines($journal,[string[]]@($header,'1 item changed',$new))
+$numeric=Import-MsDefenderSupportBundle -Path $small -OutputPath (Join-Path $dir 'numeric') -IncludeOperationalLog
+$explained=Open-Changes ([IO.File]::ReadAllText($numeric.JsonReport))
+Check-Changes ($explained.CABIntelligence.ChangeHistory.Count -eq 1 -and $explained.CABIntelligence.ChangeHistory[0].Line -eq 3) 'a number starting ordinary text cannot end an event'
+[IO.File]::WriteAllLines($journal,[string[]]@(
+    $header,'Old Value:',$new,'************',
+    $header,$old,$old,'other detail','************',
+    $header,"New Value: $($registry)Exclusions\Paths\D:\Saved = 0",'************'))
+$edgeCase=Import-MsDefenderSupportBundle -Path $small -OutputPath (Join-Path $dir 'edge') -IncludeOperationalLog
+$edgeText=[IO.File]::ReadAllText($edgeCase.JsonReport)
+$edge=Open-Changes $edgeText
+Check-Changes ($edge.CABIntelligence.ChangeHistory.Count -eq 4 -and $edge.SupportBundle.OperationalLog.Changes[0].OldState -eq 'Blank' -and
+    $edge.SupportBundle.OperationalLog.Changes[1].OldState -eq 'Repeated') 'distinct blank and repeated sides'
+foreach ($mode in 'Position','Blank','Separator','Repetitions','Occupied','Partial','NoTrail') {
+    $shrink=Open-Changes $edgeText
+    $c=$shrink.CABIntelligence
+    $o=$c.ChangeSources
+    $f=$c.ChangeHistory
+    switch ($mode) {
+        Position { $c.ExclusionTrail.Rows[0].Line=12 }
+        NoTrail { $c.PSObject.Properties.Remove('ExclusionTrail') }
+        Partial { $c.PSObject.Properties.Remove('ChangeSources');foreach ($r in $f) {$r.PSObject.Properties.Remove('EventIndex')} }
+        Blank {
+            $copy=$f[0].PSObject.Copy()
+            $copy.Field='Old';$copy.Line=2
+            $c.ChangeHistory=@($copy)+$f
+            $o.Events[0].Fields++
+        }
+        Separator { $f[2].Line=9 }
+        Repetitions {
+            $copy=$f[2].PSObject.Copy()
+            $copy.Line=8
+            $c.ChangeHistory=@($f[0..2])+@($copy,$f[3])
+            $o.Events[1].Fields++
+        }
+        Occupied {
+            $f[1].Line=7;$f[2].Line=8
+        }
+    }
+    if ($mode -in 'Blank','Repetitions') {
+        $o.Sources[0].Ignored--
+        $c.PolicySummary.ChangeFieldsShown++
+        $c.ExclusionTrail.Rows[0].ChangeIndex++
+    }
+    $caught=$false
+    try { $null=Open-Changes ($shrink|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*change source*' -or $_.Exception.Message -like '*exclusion trail*' }
+    Check-Changes $caught ('contradictory paired observations '+$mode)
+}
+Copy-Item -LiteralPath $edgeCase.JsonReport -Destination (Join-Path $OutputRoot 'change-edge.json') -Force
 [IO.File]::WriteAllLines($journal,[string[]]@(
     $header, "Old Value: $($registry)Exclusions\Paths\D:\ambiguous = part = 0",
     "New Value: $($registry)Exclusions\Paths\D:\without-number = private-data",

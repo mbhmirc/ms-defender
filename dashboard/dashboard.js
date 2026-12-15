@@ -948,7 +948,7 @@
     check(report.SupportBundle?.OperationalLog,'SupportBundle.OperationalLog',['Sources','Events','Changes'],true);
     if(report.SupportBundle?.OperationalLog&&!validOperationalLog(report.SupportBundle.OperationalLog,report))throw Error('Invalid operational log.');
     if(channelKeys(report.CABIntelligence,'ChangeSources')||
-       (!report.CABIntelligence?.ChangeSources&&arr(report.CABIntelligence?.ChangeHistory).some(x=>x&&Object.hasOwn(x,'EventIndex')))||
+       (!report.CABIntelligence?.ChangeSources&&requiresChangeSources(report.CABIntelligence))||
        (Object.hasOwn(report.CABIntelligence??{},'ChangeSources')&&!validChangeSources(report)))throw Error('Invalid change sources.');
     check(report.SupportBundle?.Registry,'SupportBundle.Registry',['Sources','Values'],true);
     if(report.SupportBundle?.Registry&&!validRegistryIndex(report.SupportBundle.Registry,report))throw Error('Invalid registry index.');
