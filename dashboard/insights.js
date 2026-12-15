@@ -117,8 +117,15 @@
     }
     return true;
   }
+  function trialCapture(m) {
+    if(Object.keys(m).some(k=>k.toLowerCase()==='trialcapture'&&k!=='TrialCapture'))return 'Invalid';
+    if(!Object.hasOwn(m,'TrialCapture'))return 'Unspecified';
+    return ['Standard','Clock','Scans.Light'].includes(m.TrialCapture)?m.TrialCapture:'Invalid';
+  }
   function verification(a,b) {
     const x=a.ReportMetadata,y=b.ReportMetadata,issues=[];
+    const modes=[trialCapture(x),trialCapture(y)];
+    if(modes[0]==='Invalid'||modes[0]!==modes[1])issues.push('Different or invalid trial capture modes.');
     const versions=compareDefenderVersions(a,b);
     if(versions.Issue) issues.push(versions.Issue);
     const string=v=>typeof v==='string'&&v.trim().length>0;
@@ -164,7 +171,7 @@
       else if(gain<=-5 && right.min>left.max) status='Slower';
       else issues.push('Overlapping observations or median shift below 5%.');
     }
-    return {status,left,right,gain,inputs,inputMatch,issues:[...new Set(issues)]};
+    return {status,left,right,gain,inputs,inputMatch,modes,issues:[...new Set(issues)]};
   }
   function verifyRuns(a,b) {
     if(a.WorkloadMeasurement||b.WorkloadMeasurement) {
@@ -176,9 +183,9 @@
           hint([v.inputs,'Elapsed time alone cannot establish that Defender caused the difference.'].filter(Boolean).join(' ')))));
       if(a.WorkloadMeasurement&&b.WorkloadMeasurement&&!a.ReportMetadata.Redacted&&!b.ReportMetadata.Redacted)showHostImpact(a,b,v);
       if(v.left&&v.right) {
-        const rows=[{run:'Baseline',...v.left},{run:'Current',...v.right}];
+        const rows=[{run:'Baseline',capture:v.modes[0],...v.left},{run:'Current',capture:v.modes[1],...v.right}];
         main.append(grid('Elapsed time distribution',rows,[
-          col('Run','run'),numCol('Timed','count'),timeCol('Minimum','min'),timeCol('Median','median'),timeCol('P95','p95'),
+          col('Run','run'),col('Capture','capture'),numCol('Timed','count'),timeCol('Minimum','min'),timeCol('Median','median'),timeCol('P95','p95'),
           timeCol('Maximum','max'),timeCol('Median absolute deviation','mad')
         ],{compact:true,sub:'Warm-ups excluded. P95 uses nearest rank. Median absolute deviation measures spread around the median.'}));
         const runs=Array.from({length:Math.max(v.left.count,v.right.count)},(_,i)=>({

@@ -821,6 +821,27 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("macOS counter sources")
     expect(page.get_by_role("table",name="Top active processes")).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("Background Worker")
+    page.goto((root / "capture-modes.html").as_uri())
+    page.get_by_label("Active report", exact=True).select_option("6")
+    page.locator("nav").get_by_text("Resources", exact=True).click()
+    expect(page.locator("main")).to_contain_text("Capture · Scans.Light")
+    page.locator("nav").get_by_text("Compare runs").first.click()
+    for baseline, current in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 3), (2, 5), (4, 3), (6, 3), (2, 7), (0, 8), (0, 9)]:
+        page.get_by_label("Baseline", exact=True).select_option(str(baseline))
+        page.get_by_label("Current", exact=True).select_option(str(current))
+        valid = baseline + 1 == current
+        expect(page.locator("main")).to_contain_text("Workload verification · " + ("Faster" if valid else "Inconclusive"))
+        expect(page.locator("main")).to_contain_text("Host impact · " + ("Better" if valid else "Inconclusive"))
+        if not valid:
+            expect(page.locator("main")).to_contain_text("Different or invalid trial capture")
+        if baseline == 6 and current == 3:
+            table = page.get_by_role("table", name="Elapsed time distribution", exact=True)
+            expect(table.locator("tbody tr").first).to_contain_text("Scans.Light")
+            expect(table.locator("tbody tr").last).to_contain_text("Standard")
+    page.goto((root / "capture-hidden.html").as_uri())
+    safe_modes = json.loads(page.locator("#report-data").text_content())["Reports"]
+    assert safe_modes[6]["ReportMetadata"]["TrialCapture"] == "Scans.Light"
+    assert all("TrialCapture" not in safe_modes[n]["ReportMetadata"] for n in (0, 1, 8, 9))
     page.goto((root / "version-changes.html").as_uri())
     page.get_by_label("Active report", exact=True).select_option("2")
     vrows = page.get_by_role("table", name="Defender version observations", exact=True)

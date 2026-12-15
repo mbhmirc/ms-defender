@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# No ETW, status calls, subprocesses or external workloads in this test.
+# No ETW, status calls or external workloads. A local shell supplies test stderr.
 [CmdletBinding()]
 param()
 $ErrorActionPreference='Stop'
@@ -15,6 +15,25 @@ if (-not (Get-Command Measure-MsDefenderWorkload).Parameters.ContainsKey('TrialT
         if (-not $Pass){throw "Trial capture failed for $Case"}
         $state.Checks++
     }
+    # Exercise the native wrapper with an inert PowerShell process. Windows
+    # PowerShell can turn a redirected stderr warning into a terminating error.
+    $exe=if ($PSVersionTable.PSEdition -eq 'Desktop') {'powershell.exe'} elseif ($env:OS -eq 'Windows_NT') {'pwsh.exe'} else {'pwsh'}
+    $binary=Join-Path $PSHOME $exe
+    $global:LASTEXITCODE=41
+    foreach ($exit in 0,9) {
+        $message=$null
+        try {
+            $lines=@(Invoke-TrialRecorderNative $binary @('-NoProfile','-NonInteractive','-Command',"[Console]::Error.WriteLine('notice'); exit $exit"))
+        } catch { $message=$_.Exception.Message }
+        if ($exit) { Confirm-Recording ($message -like '*exit 9*') 'native failure despite stderr warning' }
+        else { Confirm-Recording (-not $message -and -not $lines.Count) 'native success despite stderr warning' }
+        Confirm-Recording ($global:LASTEXITCODE -eq 41 -and $ErrorActionPreference -eq 'Stop') 'preserve caller preferences and exit code'
+    }
+    $message=$null
+    try {Invoke-TrialRecorderNative (Join-Path $Folder 'absent-program.exe') @()}
+    catch {$message=$_.Exception.Message}
+    Confirm-Recording ([bool]$message -and $global:LASTEXITCODE -eq 41) 'unavailable executable does not inherit success'
+    $global:LASTEXITCODE=0
     function Assert-DeveloperWindows {}
     function Start-DefenderSampler {return}
     function Get-MeasurementProtectionPoint { [pscustomobject]@{
@@ -93,6 +112,10 @@ if (-not (Get-Command Measure-MsDefenderWorkload).Parameters.ContainsKey('TrialT
     $record=Invoke-LedgerCase Linked $options
     Confirm-Recording (($state.History -join ',') -ceq 'Start,Stop' -and $state.Name -ceq $record.TrialRecording -and
         [IO.File]::Exists($record.TrialJson) -and [IO.File]::Exists($record.TrialHtml)) 'result paths and cleanup'
+    foreach ($sample in @(@($legacy,'Standard'),@($local,'Clock'),@($record,'Scans.Light'))) {
+        $meta=([IO.File]::ReadAllText($sample[0].JsonReport)|ConvertFrom-Json).ReportMetadata
+        Confirm-Recording ($meta.TrialCapture -ceq $sample[1]) 'benchmark retains recording mode'
+    }
     $data=([IO.File]::ReadAllText($record.TrialJson)|ConvertFrom-Json).ScanBreakdown
     Confirm-Recording ($data.Scope.Format -ceq 'TrialETL' -and $data.TrialLink.Series[0].Folder -ceq 'D:\temp\out' -and
         $data.TrialLink.Source.Sha256 -ceq (Get-FileHash -LiteralPath $record.TrialPath).Hash -and

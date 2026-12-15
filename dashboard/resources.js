@@ -67,7 +67,7 @@
       const stats=elapsedStats(work.ElapsedMs);
       const identity=Number.isSafeInteger(m.InputCount)&&m.InputCount>0?fmt(m.InputCount)+(m.InputCount===1?' declared input file':' declared input files'):'Inputs not recorded';
       const warmup=fmt(work.Warmup)+(work.Warmup===1?' warm-up run excluded':' warm-up runs excluded');
-      const info=[warmup,identity,m.PowerShellVersion?'PowerShell '+text(m.PowerShellVersion):null].filter(Boolean).join(' · ');
+      const info=[warmup,identity,'Capture · '+trialCapture(m),m.PowerShellVersion?'PowerShell '+text(m.PowerShellVersion):null].filter(Boolean).join(' · ');
       if(stats) main.append(panel(head(text(m.WorkloadId)+' · '+duration(stats.median)+' median',info),
         body(el('div','run-times',...work.ElapsedMs.map((v,i)=>tag((i+1)+' · '+duration(v)))),
           hint('Range '+duration(stats.min)+' to '+duration(stats.max)+' · P95 '+duration(stats.p95)+' · Median absolute deviation '+duration(stats.mad)),

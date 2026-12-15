@@ -47,7 +47,7 @@ function Write-DefenderWorkbookData {
         }
     }
     $sheets=[ordered]@{
-        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
+        Runs=@('RecordDuration','RealTimeProtection','TopN','MinDurationMs','DefenderEngine','SignatureVersion','Kind','SyntheticWorkload','WorkloadId','WorkloadHash','TrialCapture','Redacted','InputCount','InputSha256','PowerShellVersion','LogicalProcessors','Platform','RealTimeProtectionEnd','DuplicateStartWarnings','ReplayDuplicateStartWarnings','AsOf')
         FirewallRuleSources=@('Store','Kind','State','ReadUtc','ElapsedMs','Count','MissingId','Ambiguous','Linked','Unmatched','Unresolved')
         PreferenceSamples=@('Sample','ObservedUtc','FinishedUtc','ComputerName','Format','Identity','Settings','Platform','Engine','Signature','Mode','Antivirus','Service','RealTime','OnAccess','Behavior','Ioav','Tamper','HashObserved','HashPolicy','HashProduct','HashComparison','PromptEvidence','MarkerId','MarkerTicks','SourceSha256')
         PreferenceFields=@('Sample','Name','Type','Shape','Count','Value','Digest','ContentDigest')
@@ -243,7 +243,8 @@ function Write-DefenderWorkbookData {
         BenchmarkWindows=@('StartMs','DurationMs','IntervalMs','Readings','JointSamples','CoveragePct','LongestGapMs','Ready','Reasons')
         BenchmarkChanges=@('BaselineInput','Timing','Outcome','TradeOff','TailWorse','CpuDropPoints','CpuDropPct','RamRisePoints',
             'Metric','BeforeCount','AfterCount','BeforeMs','AfterMs','BeforeMean','AfterMean','Delta','ChangePct','BeforeMedian','AfterMedian',
-            'BeforeP95','AfterP95','BeforePeak','AfterPeak','MinCpuImprovementPoints','MinCpuImprovementPct','MaxRamIncreasePoints','Reasons')
+            'BeforeP95','AfterP95','BeforePeak','AfterPeak','MinCpuImprovementPoints','MinCpuImprovementPct','MaxRamIncreasePoints','Reasons',
+            'BaselineCapture','CurrentCapture','TimingReasons')
         ResourcePressure=@('Status','CoveragePct','MeanThreshold','PeakThreshold','MinimumTargetShare','MinimumTargetMs')
     }
     if ($Profile) {
@@ -552,6 +553,8 @@ function Write-DefenderWorkbookData {
                         if (-not $metrics.Count) { $metrics=@([pscustomobject]@{Metric=$null}) }
                         foreach ($metric in $metrics) {
                             $row=[ordered]@{
+                                BaselineCapture=$comparison.BaselineCapture;CurrentCapture=$comparison.CurrentCapture
+                                TimingReasons=$comparison.Reasons -join ' '
                                 BaselineInput=1;Timing=$comparison.Verdict;Outcome=$h.Outcome;TradeOff=$h.TradeOff;TailWorse=$h.TailWorse
                                 CpuDropPoints=$h.CpuDropPoints;CpuDropPct=$h.CpuDropPct;RamRisePoints=$h.RamRisePoints;Reasons=$h.Reasons
                                 MinCpuImprovementPoints=$h.Criteria.MinCpuImprovementPoints;MinCpuImprovementPct=$h.Criteria.MinCpuImprovementPct

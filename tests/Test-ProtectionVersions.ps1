@@ -177,6 +177,48 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         Ticket='Synthetic';Owner='Tester';Decision='Keep';Reason='Timing';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1)
         BaselineReport=$inputPaths[0];OutputPath=$dir;RollbackPlan='Return to the earlier workload.'
     }
+    # Reject a change in instrumentation even when the two workloads and
+    # protection versions match and the observed distributions do not overlap.
+    $modeReports=@(foreach ($mode in 'Standard','Clock','Scans.Light') {
+        $base=New-VersionTrial 0
+        $repeat=New-VersionTrial 1
+        $base.ReportMetadata.TrialCapture=$repeat.ReportMetadata.TrialCapture=$mode
+        $match=Get-DefenderVerification $base $repeat
+        Confirm-Version ($match.Verdict -eq 'Faster' -and $match.HostAssessment.Outcome -eq 'Better' -and
+            $match.BaselineCapture -ceq $mode -and $match.CurrentCapture -ceq $mode) "matched $mode"
+        foreach ($other in 'Standard','Clock','Scans.Light','Unspecified','Invalid','scans.light','',$null,7,@('Clock')) {
+            if ($other -is [string] -and $mode -ceq $other) {continue}
+            $badRun=New-VersionTrial 1
+            $badRun.ReportMetadata.TrialCapture=$other
+            $different=Get-DefenderVerification $base $badRun
+            Confirm-Version ($different.Verdict -eq 'Inconclusive' -and $null -eq $different.ElapsedReductionPct -and
+                $different.HostAssessment.Outcome -eq 'Inconclusive' -and ($different.Reasons -match 'capture')) "different or invalid mode for $mode"
+        }
+        $oldRun=Get-DefenderVerification $base $b
+        Confirm-Version ($oldRun.Verdict -eq 'Inconclusive' -and $oldRun.CurrentCapture -eq 'Unspecified') "legacy vs $mode"
+        $base
+        $repeat
+    })
+    $alias=New-VersionTrial 1
+    $alias.ReportMetadata.trialCapture='Standard'
+    Confirm-Version ((Get-DefenderVerification $alias $alias).CurrentCapture -eq 'Invalid') 'wrong capture key'
+    $badMode=New-VersionTrial 1
+    $badMode.ReportMetadata.TrialCapture='not-a-valid-mode'
+    Confirm-Version ((Get-DefenderVerification $badMode $badMode).Verdict -eq 'Inconclusive') 'same invalid modes'
+    $modeFiles=@(foreach ($item in (@($a,$b)+$modeReports+@($alias,$badMode))) {
+        $file=Join-Path $dir ([guid]::NewGuid().ToString('N')+'.json')
+        [IO.File]::WriteAllText($file,($item|ConvertTo-Json -Depth 15))
+        $file
+    })
+    $null=Export-MsDefenderDashboard -ReportPath $modeFiles -OutputPath (Join-Path $Root 'capture-modes.html') -Force
+    $safeModes=Export-MsDefenderDashboard -ReportPath $modeFiles -OutputPath (Join-Path $Root 'capture-hidden.html') -Force -Redact
+    Confirm-Version (-not [IO.File]::ReadAllText($safeModes.FullName).Contains('not-a-valid-mode')) 'no unchecked capture strings in redaction'
+    $mismatchOptions=$reviewOptions.Clone()
+    $mismatchOptions.BaselineReport=$modeFiles[6]
+    $refused=$false
+    try { $null=New-MsDefenderReview -ReportPath $modeFiles[3] @mismatchOptions }
+    catch { $refused=$_.Exception.Message -like '*faster, matched*' }
+    Confirm-Version $refused 'removing the recording can never authorise keep'
     foreach ($i in 8..13) {
         $refused=$false
         try { $null=New-MsDefenderReview -ReportPath $inputPaths[$i] @reviewOptions }
@@ -212,5 +254,23 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             }
         } finally { $archive.Dispose() }
     }
+    $captureBook=Export-MsDefenderWorkbook -ReportPath $modeFiles[6],$modeFiles[3],$modeFiles[7] -OutputPath (Join-Path $dir 'modes.xlsx')
+    $archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($captureBook.FullName),[IO.Compression.ZipArchiveMode]::Read)
+    try {
+        $tabs=@((Read-VersionPart 'xl/workbook.xml').workbook.sheets.sheet.name)
+        $idx=1+[array]::IndexOf($tabs,'BenchmarkChanges')
+        $rows=(Read-VersionPart "xl/worksheets/sheet$idx.xml").worksheet.sheetData.row
+        $columns=@($rows[0].c | ForEach-Object {$_.is.t.InnerText})
+        foreach ($field in 'Timing','Outcome','BaselineCapture','CurrentCapture','TimingReasons') {
+            $column=[array]::IndexOf($columns,$field)
+            $expected=@{Timing='Inconclusive';Outcome='Inconclusive';BaselineCapture='Scans.Light';CurrentCapture='Standard'
+                TimingReasons='Different or invalid trial capture modes.'}[$field]
+            Confirm-Version ($column -ge 0) "capture column $field"
+            $ref=$rows[0].c[$column].r -replace '1$','2'
+            $cell=@($rows[1].c|Where-Object r -eq $ref)
+            Confirm-Version ($cell.Count -eq 1 -and $cell[0].InnerText -ceq $expected) "capture workbook $field"
+        }
+        Confirm-Version ($rows[-1].c[[array]::IndexOf($columns,'Timing')].InnerText -ceq 'Faster') 'same capture in workbook'
+    } finally { $archive.Dispose() }
     Write-Host "[PASS] $($checks.Count) Defender component version checks."
 } $OutputRoot

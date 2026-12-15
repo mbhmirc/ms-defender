@@ -482,6 +482,8 @@ function ConvertTo-RedactedReport {
     if ($mdatp) { $view.Mdatp=ConvertTo-RedactedMdatp $mdatp $Aliases }
     $measurement=Get-Prop $Report WorkloadMeasurement
     if ($measurement) {
+        $mode=Get-WorkloadCaptureMode $source
+        if ($mode -in 'Standard','Clock','Scans.Light') {$metadata.TrialCapture=$mode}
         $metadata.WorkloadId=Get-ReportAlias $Aliases Workload (Get-Prop $source WorkloadId)
         $view.WorkloadMeasurement=@{
             ElapsedMs=@(foreach ($time in (Get-Prop $measurement ElapsedMs)) { Get-ReportNumber $time })

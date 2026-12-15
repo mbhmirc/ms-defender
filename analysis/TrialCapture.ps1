@@ -50,6 +50,25 @@ function Get-TrialRecorderTools {
     throw 'The Windows Defender performance recording profile is unavailable.'
 }
 
+function Invoke-TrialRecorderNative([string]$Binary,[string[]]$Options,[string]$Action) {
+    # A stderr warning from a successful start is not a failed start. Wait for
+    # native exit even under a caller's Stop preference (Windows PowerShell).
+    $previous=Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+    $old=if ($previous) {$previous.Value}
+    $preference=$ErrorActionPreference
+    try {
+        $ErrorActionPreference='Continue'
+        $global:LASTEXITCODE=$null
+        & $Binary @Options *> $null
+        $code=$global:LASTEXITCODE
+    } finally {
+        $ErrorActionPreference=$preference
+        if ($previous) {$global:LASTEXITCODE=$old}
+        else {Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue}
+    }
+    if ($null -eq $code -or $code -ne 0) {throw "Windows Performance Recorder failed during $Action (exit $code)."}
+}
+
 function Invoke-TrialRecorder($Capture,[ValidateSet('Start','Stop','Cancel')][string]$Action) {
     $binary=$Capture.Tools.Recorder
     $id=$Capture.Token
@@ -59,8 +78,7 @@ function Invoke-TrialRecorder($Capture,[ValidateSet('Start','Stop','Cancel')][st
         Stop { @('-stop',$Capture.Path,'-instancename',$id) }
         Cancel { @('-cancel','-instancename',$id) }
     }
-    & $binary @options *> $null
-    if ($LASTEXITCODE -ne 0) {throw "Windows Performance Recorder failed during $Action (exit $LASTEXITCODE)."}
+    Invoke-TrialRecorderNative $binary $options $Action
 }
 
 function Start-DefenderTrialRecording([string]$Directory) {

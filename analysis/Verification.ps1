@@ -5,6 +5,16 @@ function Get-MeasurementField($Object,[string]$Name) {
     if ($Object -and $Object.PSObject.Properties[$Name]) { return ,$Object.$Name }
 }
 
+function Get-WorkloadCaptureMode($Metadata) {
+    if (Test-VersionAlias $Metadata @('TrialCapture')) {return 'Invalid'}
+    $exists=if ($Metadata -is [Collections.IDictionary]) { $Metadata.Contains('TrialCapture') }
+        else { $Metadata -and $null -ne $Metadata.PSObject.Properties['TrialCapture'] }
+    if (-not $exists) {return 'Unspecified'}
+    $mode=Get-MeasurementField $Metadata TrialCapture
+    if ($mode -is [string] -and @('Standard','Clock','Scans.Light').Contains($mode)) {return $mode}
+    return 'Invalid'
+}
+
 function Test-MeasurementInteger($Value,[long]$Minimum,[long]$Maximum=9007199254740991L) {
     $n=Get-ReportNumber $Value
     return $null -ne $n -and $n -ge $Minimum -and $n -le $Maximum -and $n -eq [math]::Floor([double]$n)
@@ -94,6 +104,11 @@ function Get-DefenderVerification {
     $right=Get-MeasurementField $Current WorkloadMeasurement
     $versions=Compare-DefenderVersionEvidence (Get-DefenderVersionEvidence $Baseline) (Get-DefenderVersionEvidence $Current)
     if ($versions.Issue) { $issues.Add($versions.Issue) }
+    $baselineCapture=Get-WorkloadCaptureMode $a
+    $currentCapture=Get-WorkloadCaptureMode $b
+    if ($baselineCapture -eq 'Invalid' -or $baselineCapture -cne $currentCapture) {
+        $issues.Add('Different or invalid trial capture modes.')
+    }
     if ($left -is [array] -or $right -is [array]) { $issues.Add('Expected a single workload measurement per report.') }
     foreach ($field in 'ComputerName','WorkloadId','WorkloadHash','Platform') {
         $x=Get-MeasurementField $a $field
@@ -179,6 +194,7 @@ function Get-DefenderVerification {
     })
     [pscustomobject]@{
         Verdict=$status; Reasons=@($issues | Select-Object -Unique); Versions=$versions
+        BaselineCapture=$baselineCapture;CurrentCapture=$currentCapture
         Before=$before;After=$after;InputStatus=$inputState
         BeforeMedianMs=Get-Prop $before MedianMs; AfterMedianMs=Get-Prop $after MedianMs
         ElapsedReductionPct=if ($null -ne $gain) { [math]::Round($gain,2) } else { $null }
@@ -299,6 +315,7 @@ function Measure-MsDefenderWorkload {
             SchemaVersion=3; Kind='Benchmark'; ComputerName=[Environment]::MachineName
             GeneratedAt=$end.UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss UTC'); RecordingStartUnixMs=$start.ToUnixTimeMilliseconds()
             RecordDuration=($end-$start).TotalSeconds; SampleIntervalSeconds=1
+            TrialCapture=if ($RecordTrials) {'Scans.Light'} elseif ($log) {'Clock'} else {'Standard'}
             WorkloadId=$WorkloadId; WorkloadHash=$digest; RealTimeProtection=$initial.RealTimeProtection; SyntheticWorkload=$false
             Platform=[Environment]::OSVersion.VersionString; LogicalProcessors=[Environment]::ProcessorCount
             PowerShellVersion=$PSVersionTable.PSVersion.ToString();RealTimeProtectionEnd=$final.RealTimeProtection
