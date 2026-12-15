@@ -1358,6 +1358,119 @@ def insights(page, root):
     page.keyboard.press("Escape")
     expect(page.locator("main")).to_contain_text("2 chart points")
     expect(page.locator("main")).not_to_contain_text("weight each populated bucket equally")
+    page.goto((root / "remediation.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Remediation review")
+    queue = page.get_by_role("table", name="Finding worklist", exact=True)
+    expect(queue.locator("tbody tr")).to_have_count(5)
+    expect(queue.locator("tbody tr").first).to_contain_text("Alpha")
+    expect(page.get_by_label("Review day", exact=True)).to_have_value("60")
+    page.get_by_label("Review day", exact=True).focus()
+    page.keyboard.press("Home")
+    expect(page.locator(".review-date")).to_contain_text("2024-02-29")
+    expect(page.locator(".review-date")).to_contain_text("4 open")
+    page.keyboard.press("End")
+    expect(page.locator(".review-date")).to_contain_text("5 open")
+    expect(page.locator(".review-date")).to_contain_text("2 carried")
+    page.get_by_label("Worklist columns", exact=True).select_option("Observation dates")
+    expect(queue.get_by_role("columnheader", name="Latest observation")).to_be_visible()
+    page.get_by_label("Worklist columns", exact=True).select_option("Support and updates")
+    expect(queue.get_by_role("columnheader", name="Update ID")).to_be_visible()
+    expect(queue.get_by_role("columnheader", name="Latest observation")).to_have_count(0)
+    page.get_by_label("Worklist columns", exact=True).select_option("Summary")
+    expect(queue.get_by_role("columnheader", name="Device", exact=True)).to_be_visible()
+    page.get_by_label("Review signals", exact=True).select_option("Known exploited")
+    expect(queue.locator("tbody tr")).to_have_count(1)
+    queue.get_by_text("CVE-2099-0011", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("2024-03-31")
+    expect(page.locator("dialog")).to_contain_text("EOS Version")
+    expect(page.locator("dialog")).to_contain_text("LAB-A")
+    expect(page.locator("dialog")).to_contain_text("Input 2")
+    page.keyboard.press("Escape")
+    page.get_by_label("Review signals", exact=True).select_option("Exploit reported")
+    expect(queue.locator("tbody tr")).to_have_count(1)
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="CSV", exact=True).click()
+    with downloaded.value.path().open(encoding="utf-8-sig", newline="") as stream:
+        worklist = list(csv.DictReader(stream))
+    assert len(worklist) == 1 and worklist[0]["Update"] == "'=ignore" and worklist[0]["State"] == "Reappeared"
+    page.get_by_label("Review signals", exact=True).select_option("")
+    page.get_by_label("Minimum age in days", exact=True).fill("90")
+    expect(queue.locator("tbody tr")).to_have_count(1)
+    page.get_by_label("Minimum age in days", exact=True).fill("")
+    page.get_by_label("Device tags", exact=True).select_option("Canary")
+    expect(queue.locator("tbody tr")).to_have_count(1)
+    page.get_by_label("Device tags", exact=True).select_option("")
+    page.get_by_label("Operating systems", exact=True).select_option("Windows11")
+    expect(queue.locator("tbody tr")).to_have_count(1)
+    page.get_by_label("Operating systems", exact=True).select_option("")
+    page.get_by_label("Device groups", exact=True).select_option("Blue")
+    expect(queue.locator("tbody tr")).to_have_count(2)
+    page.get_by_role("button", name="Show later activity", exact=True).click()
+    expect(queue.locator("tbody tr")).to_have_count(1)
+    expect(queue).to_contain_text("Beta")
+    page.get_by_label("Finding scope", exact=True).select_option("At baseline")
+    expect(queue.locator("tbody tr")).to_have_count(4)
+    page.get_by_label("Finding scope", exact=True).select_option("")
+    expect(queue.locator("tbody tr")).to_have_count(7)
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Updates", exact=True).click()
+    updates = page.get_by_role("table", name="Update coverage", exact=True)
+    expect(updates.locator("tbody tr")).to_have_count(4)
+    updates.get_by_role("button", name="Update Lab", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("CVE-2099-0011")
+    page.keyboard.press("Escape")
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Devices", exact=True).click()
+    devices = page.get_by_role("table", name="Device coverage", exact=True)
+    expect(devices.locator("tbody tr")).to_have_count(8)
+    devices.get_by_text("Quiet", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Reader")
+    expect(page.locator("dialog")).to_contain_text("No assessment")
+    page.keyboard.press("Escape")
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Software", exact=True).click()
+    inventory = page.get_by_role("table", name="Installed software", exact=True)
+    page.get_by_label("Support states", exact=True).select_option("Ended")
+    expect(inventory.locator("tbody tr")).to_have_count(3)
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Daily counts", exact=True).click()
+    days = page.get_by_role("table", name="Daily findings", exact=True)
+    expect(days).to_contain_text("2024-02-29")
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Evidence", exact=True).click()
+    expect(page.get_by_role("table", name="Saved inputs").locator("tbody tr")).to_have_count(5)
+    expect(page.locator("main")).to_contain_text("2024.04.29")
+    for w in [390, 870, 1440]:
+        page.set_viewport_size({"width": w, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+    for field in ["order", "day", "total", "membership", "age", "source", "contradiction", "support", "alias", "duplicate"]:
+        saved = json.loads((root / "remediation.json").read_text(encoding="utf-8-sig"))
+        history = saved["Remediation"]
+        if field == "order":
+            history["Findings"][0], history["Findings"][1] = history["Findings"][1], history["Findings"][0]
+        if field == "day":
+            history["Days"][20]["Active"] += 1
+        if field == "total":
+            history["Summary"]["LaterActivity"] += 1
+        if field == "membership":
+            history["Findings"][1]["AtBaseline"] = True
+        if field == "age":
+            history["Findings"][0]["AgeDays"] += 1
+        if field == "source":
+            history["Findings"][0]["Row"] = 200
+        if field == "contradiction":
+            history["Devices"][0]["Comparison"] += 3
+        if field == "support":
+            history["Findings"][0]["Support"] = "Unknown"
+        if field == "alias":
+            saved["remediation"] = 0
+        data = json.dumps(saved)
+        if field == "duplicate":
+            data = data.replace('"AgeDays": 90', '"AgeDays": 10, "AgeDays": 90', 1)
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":data.encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    page.goto((root / "remediation-limited.html").as_uri())
+    expect(page.locator("main")).to_contain_text("5 findings omitted")
+    expect(queue.locator("tbody tr")).to_have_count(2)
+    page.locator("#files").set_input_files(str(root / "remediation.json"))
+    expect(queue.locator("tbody tr")).to_have_count(5)
+    expect(page.locator("#message")).to_be_hidden()
     page.goto((root / "nvd.html").as_uri())
     expect(page.locator("h1")).to_have_text("Exposure")
     advisories = page.get_by_role("table", name="NVD advisories", exact=True)

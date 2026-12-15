@@ -41,6 +41,7 @@ namespace DefenderEvidence
     public sealed class ReviewDevice : ReviewDeviceFields
     {
         public int Baseline, Comparison, AssessmentRows, Installed, Ended, Carried;
+        public ReviewDevice() {}
         internal ReviewDevice(ReviewAsset d)
         {
             Identify(d); Baseline=d.Before; Comparison=d.Now; AssessmentRows=d.Records;

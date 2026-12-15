@@ -324,3 +324,43 @@ details p,details li {margin:9px 0}
 .stream-table{min-width:0}
 @media(max-width:680px){.stream-bars{gap:1px;height:110px}}
 @media print{.stream-bars{print-color-adjust:exact;break-inside:avoid}.stream-table{margin-bottom:14px}}
+
+.review-nav,.review-target,.review-evidence{min-width:0}
+.review-nav .segments{width:fit-content;flex-wrap:wrap}
+.review-nav{margin-bottom:-7px}
+.review-nav button{padding:7px 14px;font-size:13px}
+.review-evidence{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.review-steps{display:grid;gap:4px;margin-bottom:12px}
+.review-state{display:grid;grid-template-columns:minmax(106px,1.3fr) minmax(36px,1fr) minmax(26px,auto) 16px;justify-items:stretch;text-align:left;gap:10px;width:100%;padding:7px;border-color:transparent;font-size:13px}
+.review-state strong{text-align:right;font-variant-numeric:tabular-nums}
+.review-state .track{width:100%;min-width:0;align-self:center}
+.review-state .ico{width:15px;height:15px;color:var(--muted)}
+.review-state:nth-child(3) .fill{background:var(--c3)}
+.review-state:nth-child(4) .fill{background:var(--c2)}
+.review-state:nth-child(5) .fill{background:var(--c4)}
+.review-date,.review-count{color:var(--accent);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.review-key{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--muted);font-size:12px}
+.review-key span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:3px;background:var(--c1)}
+.review-key span:last-child:before{background:var(--c4)}
+.review-curve svg{height:150px}
+.review-curve .chart-scale{padding:0 6px 0 0}
+.review-bounds{margin-left:42px;font-size:12px;color:var(--muted)}
+.review-summary .hint{margin-top:7px}
+.review-digest{overflow-wrap:anywhere}
+.review-target .panel-body,.review-target .table-box{min-width:0}
+.review-target [aria-label="Finding worklist"] td:first-child .link{white-space:nowrap}
+.review-target [aria-label="Finding worklist"] td{min-width:92px}
+.review-target [aria-label="Finding worklist"] td.number{min-width:0}
+.review-target [aria-label="Finding worklist"] td:first-child{min-width:133px}
+.review-target [aria-label="Finding worklist"] td:not(.number){min-width:116px}
+.review-target [aria-label="Finding worklist"] td .ico{flex-shrink:0}
+.review-target .filters select{max-width:min(100%,230px)}
+.review-target .filters input[type=search]:last-of-type{flex:0 1 173px}
+@media(max-width:680px){.review-nav .segments{width:100%}.review-nav button{flex:1;padding:5px 10px}.review-state{padding:5px;gap:6px}.review-target .filters>*{max-width:100%}}
+@media print{
+  .review-target table tr>*:nth-child(n+9 of :not([hidden])){display:none}
+  .review-target td,.review-target th{min-width:0!important;overflow-wrap:anywhere}
+  .review-target .pill,.review-target td button.link{white-space:normal!important;overflow-wrap:anywhere}
+  .review-target .pill{font-size:10px;padding:2px 3px}
+  .review-target .pill:before{display:none}
+  .review-nav{display:none}.review-steps .review-state{display:grid}.review-curve,.review-steps,.review-key{print-color-adjust:exact;break-inside:avoid}}

@@ -223,4 +223,30 @@ foreach ($software in @(@($spelled,$known),@($known,$spelled))) {
 $next=Save-Period 'deadline.json' '{"deviceId":"x","softwareName":"Suite","endOfSupportStatus":"Upcoming EOS Software"}'
 $uncertain=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath @($known,$next)
 Check-Period (([IO.File]::ReadAllText($uncertain.JsonReport)|ConvertFrom-Json).Remediation.Inventory[0].Support -eq 'Conflict') 'opposing support states'
+$book=Export-MsDefenderWorkbook -ReportPath $out.JsonReport -OutputPath (Join-Path $dir 'coverage.xlsx')
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip=[IO.Compression.ZipFile]::OpenRead($book.FullName)
+try {
+    $reader=[IO.StreamReader]::new($zip.GetEntry('xl/workbook.xml').Open())
+    try { $tabs=([xml]$reader.ReadToEnd()).workbook.sheets.sheet.name } finally { $reader.Dispose() }
+    foreach ($tab in 'ReviewScope','ReviewCounts','FindingQueue','ReviewDays','ReviewDevices','InstalledSoftware','UpdateCoverage','ReviewInputs','ReviewReferences') {
+        Check-Period ($tabs -contains $tab) "worksheet $tab"
+    }
+} finally { $zip.Dispose() }
+function Refuse-Report([string]$Altered,[string]$Case) {
+    $modified=Save-Period 'tampered.json' $Altered
+    $failed=$false
+    try {
+        Export-MsDefenderWorkbook -ReportPath $modified -OutputPath (Join-Path $dir ('denied-'+[guid]::NewGuid().ToString('N')+'.xlsx'))|Out-Null
+    } catch { $failed=$_.Exception.Message -like '*Invalid remediation*' }
+    Check-Period $failed $Case
+}
+Refuse-Report $body.Replace('"LaterActivity":1','"LaterActivity":0') 'summary identity'
+Refuse-Report $body.Replace('"AgeDays":90','"AgeDays":89') 'age check'
+Refuse-Report $body.Replace('"AgeDays":90','"AgeDays":10,"AgeDays":90') 'duplicate report key'
+Refuse-Report $body.Replace('"Row":2','"Row":999') 'source index'
+Refuse-Report $body.Replace('"AtComparison":true','"AtComparison":false') 'state conflict'
+Refuse-Report $body.Replace('"Support":"Ended"','"Support":"Unknown"') 'support status'
+Refuse-Report $body.Replace('"Active":4','"Active":432') 'daily counts'
+Refuse-Report $body.Replace('"Comparison":5','"Comparison":6') 'review count'
 Write-Host "[PASS] $checks remediation history and device coverage checks."

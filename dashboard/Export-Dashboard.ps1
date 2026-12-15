@@ -73,6 +73,18 @@ function ConvertFrom-DefenderReportJson {
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
     }
+    if ($fields['Remediation'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Remediation') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try {
+            $saved=[DefenderEvidence.RemediationReview]::Validate($Text)
+            # Restore strings from the original JSON even when PowerShell
+            # parsed a date-like device or product label as a DateTime.
+            foreach ($key in 'Summary','Findings','Days','Actions','Devices','Inventory') {
+                $report.Remediation.$key=$saved.$key
+            }
+        } catch { throw "Invalid remediation review. $($_.Exception.Message)" }
+    }
     if ($fields['PreferenceHistory'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Preferences') {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
@@ -508,7 +520,7 @@ function Write-DefenderDashboard {
     $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'))
     $style = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.css'))
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.js')).Replace("`r`n","`n")
-    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','operationallog','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
         $extra = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$part.js")).Replace("`r`n","`n")
         $code = $code.Replace(('/*@@'+$part.ToUpperInvariant()+'@@*/'), $extra)
     }

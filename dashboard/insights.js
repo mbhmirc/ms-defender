@@ -1,6 +1,7 @@
   // Inlined into dashboard.js at export. Only the watch command can set the
   // refresh interval outside the individual reports, never a dropped JSON file.
   function startPage(r) {
+    if(r.Remediation) return 'remediation';
     if(r.PreferenceHistory) return 'preferences';
     if(r.WatchHistory) return 'watch';
     if(r.IoTrace) return 'fileio';
@@ -22,6 +23,7 @@
   }
   function visible(key,r) {
     const m=r.ReportMetadata;
+    if(key==='remediation'||r.Remediation) return key==='remediation'&&!!r.Remediation&&!m.Redacted;
     if(key==='preferences'||r.PreferenceHistory) return key==='preferences'&&!!r.PreferenceHistory&&!m.Redacted;
     if(key==='watch'||r.WatchHistory) return key==='watch'&&!!r.WatchHistory;
     if(key==='fileio'||r.IoTrace) return key==='fileio'&&!!r.IoTrace;

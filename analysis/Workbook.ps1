@@ -82,6 +82,15 @@ function Write-DefenderWorkbookData {
         SuppressedCandidates=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','SuppressedBecause')
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
+        ReviewScope=@('Baseline','AsOf','InactivityDays','DetailLimit','DetailMiB','Scores')
+        ReviewCounts=@('AssessmentRows','MachineRows','SoftwareRows','FutureRows','FutureMachines','FutureSoftware','SpanningRows','Devices','NameOnlyDevices','Machines','MachinesWithoutAssessments','UnmatchedDevices','DeviceConflicts','Installations','EndedInstallations','InventoryConflicts','DistinctFindings','Tracked','OutsideEndpoints','Omitted','OmittedDevices','OmittedInstallations','OmittedActions','SizeLimited','Baseline','Comparison','BaselineDevices','ComparisonDevices','BaselineOnlyDevices','ComparisonOnlyDevices','NewlyObserved','Continuing','Reappeared','LaterActivity','NoFollowUp','BaselineObservations','ComparisonObservations','Carried','Spanning','Known','ExploitReported','Ended','Critical','High','Conflicts','Actions','Priorities','DecodedBytes')
+        FindingQueue=@('State','AtBaseline','AtComparison','DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','CVE','Vendor','Software','Version','Severity','First','Last','LatestObservation','Evidence','AgeDays','DaysSinceSeen','Priority','Known','KnownDate','ExploitReported','Epss','Support','SupportStatus','SupportEnd','Update','UpdateId','Available','Action','Conflict','SourceInput','Row','Records')
+        ReviewDays=@('Date','Active','InSpan','Carried','Entered','Left','StartingRows','EndingRows')
+        ReviewDevices=@('DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','Baseline','Comparison','Carried','AssessmentRows','Installed','Ended')
+        InstalledSoftware=@('DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','Vendor','Software','Version','Support','SupportStatus','SupportEnd')
+        UpdateCoverage=@('Action','Vendor','Software','Version','Update','UpdateId','Available','Findings','Devices','Cves','Critical','High','Known','ExploitReported','Ended','Carried','Priorities','MaxEpss')
+        ReviewInputs=@('Kind','Rows','Bytes','Sha256')
+        ReviewReferences=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group','NvdState','NvdScore','NvdSeverity')
         NvdSummary=@('Files','Records','Matched','Missing','Scored','Rejected','Unscored','Duplicates','Revisions','Conflicts','MetricConflicts','TextConflicts','DisputedRows','AfterSnapshot','ScoreDifferences','TextIncluded')
         NvdSources=@('SourceInput','Format','Published','Records','MatchedRows','SelectedIds','StartIndex','TotalResults','PageSize','DecodedBytes','DecodedSha256','VerifiedMetaInput')
@@ -243,6 +252,15 @@ function Write-DefenderWorkbookData {
         CpuWindows='ResourceActivity.Windows'
         WorkloadGroups='ResourceActivity.Groups'
         ASR='Endpoint.ASR'
+        ReviewScope='Remediation'
+        ReviewCounts='Remediation.Summary'
+        FindingQueue='Remediation.Findings'
+        ReviewDays='Remediation.Days'
+        ReviewDevices='Remediation.Devices'
+        InstalledSoftware='Remediation.Inventory'
+        UpdateCoverage='Remediation.Actions'
+        ReviewInputs='Remediation.Inputs'
+        ReviewReferences='Remediation.Reference'
         Exposure='Exposure.Records'
         NvdSummary='Exposure.Nvd.Summary'
         NvdSources='Exposure.Nvd.Sources'
@@ -645,7 +663,9 @@ function Write-DefenderWorkbookData {
                         }
                         for ($f=0;$f -lt $fields.Count;$f++) {
                             $field=$fields[$f]
-                            if ($field -eq 'AsOf' -and $name -in 'Runs','ExposureSummary') {
+                            if ($field -eq 'SourceInput' -and $name -eq 'FindingQueue') {
+                                $cells[$f+2]=Get-Prop $item Input
+                            } elseif ($field -eq 'AsOf' -and $name -in 'Runs','ExposureSummary') {
                                 $cells[$f+2]=Get-Prop (Get-Prop $report Exposure) AsOf
                             } elseif ($item -is [Collections.IDictionary]) { $cells[$f+2]=$item[$field] }
                             else {
