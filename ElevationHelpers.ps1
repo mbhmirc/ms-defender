@@ -74,18 +74,31 @@ function Join-CommandLineArguments {
 
 # Windows PowerShell 5.1 and pwsh in Legacy mode pass native arguments without
 # escaping quotes or trailing backslashes, so quote them here for those hosts.
+# 5.1 also counts escaped quotes and wraps an argument again when whitespace falls
+# outside its count, which splits values such as 'a "b c" d'.  Those are refused there.
 function ConvertTo-NativeCommandArguments {
     param([AllowEmptyCollection()][object[]]$Arguments)
 
-    $legacy = $PSVersionTable.PSVersion.Major -lt 7
+    $desktop = $PSVersionTable.PSVersion.Major -lt 7
+    $legacy = $desktop
     if (-not $legacy) {
         $mode = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
         $legacy = ($null -eq $mode) -or ([string]$mode -eq 'Legacy')
     }
 
     foreach ($argument in @($Arguments)) {
-        if ($legacy) { ConvertTo-CommandLineArgument -Value ([string]$argument) }
-        else { [string]$argument }
+        if (-not $legacy) { [string]$argument; continue }
+        $quoted = ConvertTo-CommandLineArgument -Value ([string]$argument)
+        if ($desktop) {
+            $inside = $false
+            foreach ($character in $quoted.ToCharArray()) {
+                if ($character -eq '"') { $inside = -not $inside }
+                elseif ([char]::IsWhiteSpace($character) -and -not $inside) {
+                    throw "Windows PowerShell 5.1 cannot pass this argument to a child process intact: [$argument]. Use PowerShell 7 or a value without double quotes."
+                }
+            }
+        }
+        $quoted
     }
 }
 
@@ -133,6 +146,10 @@ function Invoke-ElevatedRelaunch {
 
     # Process.WaitForExit has no timeout ceiling and, unlike Start-Process -Wait,
     # does not wait for windows the elevated run leaves open (such as the report).
-    if ($process -is [System.Diagnostics.Process]) { $process.WaitForExit() }
+    # Short waits in a loop let Ctrl+C stop the wait between slices.
+    if ($process.PSObject.Methods['WaitForExit']) {
+        Write-Stage -Stage 'ELEVATE' -Message 'Elevated run started in a new window. Waiting for it to finish (Ctrl+C stops waiting, not the run).'
+        while (-not $process.WaitForExit(1000)) { }
+    }
     return [int]$process.ExitCode
 }

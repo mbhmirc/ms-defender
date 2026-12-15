@@ -48,6 +48,10 @@ $cancel=Invoke-ElevatedRelaunch -StartProcess { throw (New-Object System.Compone
 Check-Elevation ($cancel -eq 1223) 'map a UAC cancel to 1223'
 $cancel=Invoke-ElevatedRelaunch -StartProcess { throw (New-Object System.InvalidOperationException 'outer',(New-Object System.ComponentModel.Win32Exception 1223,'not the usual text')) } 6>$null
 Check-Elevation ($cancel -eq 1223) 'find the cancel in the exception chain'
+$fake=[pscustomobject]@{ExitCode=9;Waits=(New-Object System.Collections.ArrayList)}
+$fake|Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Milliseconds) [void]$this.Waits.Add($Milliseconds); return ($this.Waits.Count -ge 3) }
+$code=Invoke-ElevatedRelaunch -StartProcess { $fake } 6>$null
+Check-Elevation ($code -eq 9 -and $fake.Waits.Count -eq 3 -and @($fake.Waits|Where-Object { $_ -ne 1000 }).Count -eq 0) ("wait in one-second slices so Ctrl+C can stop it, got [{0}]" -f ($fake.Waits -join ','))
 foreach ($failure in @(
     { throw (New-Object System.ComponentModel.Win32Exception 2) },
     { throw (New-Object System.InvalidOperationException 'The operation was canceled by the user.') },
@@ -98,14 +102,14 @@ exit $Code
 
     # Wrapper path: one quoted command line through ShellExecute, as the RunAs relaunch does.
     $argumentLine=Join-CommandLineArguments -Arguments ($arguments+@('-Code',7))
-    $code=Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $dir -Verb '' -WindowStyle Hidden }
+    $code=Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $dir -Verb '' -WindowStyle Hidden } 6>$null
     Check-Elevation ($code -eq 7) "relaunch exit code propagates, got $code"
     Test-Echo (Read-Echo) 'relaunch'
 
     # The wait covers the relaunched process only, not windows it leaves open.
     $argumentLine=Join-CommandLineArguments -Arguments ($arguments+@('-Code',3,'-Linger',30))
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    $code=Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $dir -Verb '' -WindowStyle Hidden }
+    $code=Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $dir -Verb '' -WindowStyle Hidden } 6>$null
     $clock.Stop()
     $data=Read-Echo
     $lingerId=[int]$data.Linger
@@ -124,6 +128,38 @@ exit $Code
     foreach ($name in $values.Keys) { $parameters[$name]=$values[$name] }
     & (Get-Module MSDefender) { param($Path,$Parameters) Invoke-MsDefenderScript -ScriptPath $Path -Parameters $Parameters } $child $parameters
     Test-Echo (Read-Echo) 'module shim'
+
+    # Embedded quotes: the relaunch line keeps them in both editions.  Windows PowerShell 5.1
+    # wraps some quoted values a second time, so its native path refuses them instead of splitting.
+    foreach ($quoted in @('a "b c" d','"quoted x"','a\" b c','" "',('a'+"`t"+'"b c"'))) {
+        $values.Quoted=$quoted
+        $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$child)
+        foreach ($name in $values.Keys) { $arguments+="-$name"; $arguments+=$values[$name] }
+        $arguments+='-Flag'
+        $argumentLine=Join-CommandLineArguments -Arguments $arguments
+        $code=Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $dir -Verb '' -WindowStyle Hidden } 6>$null
+        Check-Elevation ($code -eq 0) "relaunch with [$quoted], got $code"
+        Test-Echo (Read-Echo) "relaunch [$quoted]"
+        if ($PSVersionTable.PSVersion.Major -lt 7) {
+            $message=$null
+            try { $null=ConvertTo-NativeCommandArguments -Arguments $arguments } catch { $message=$_.Exception.Message }
+            Check-Elevation ($message -like '*cannot pass*') "5.1 refuses [$quoted] on the native path, got [$message]"
+            $parameters.Quoted=$quoted
+            $message=$null
+            try { & (Get-Module MSDefender) { param($Path,$Parameters) Invoke-MsDefenderScript -ScriptPath $Path -Parameters $Parameters } $child $parameters } catch { $message=$_.Exception.Message }
+            Check-Elevation ($message -like '*cannot pass*' -and -not (Test-Path -LiteralPath $echo)) "5.1 module shim refuses [$quoted] before starting, got [$message]"
+            continue
+        }
+        foreach ($mode in 'Windows','Legacy') {
+            & {
+                $PSNativeCommandArgumentPassing=$mode
+                $nativeArguments=@(ConvertTo-NativeCommandArguments -Arguments $arguments)
+                & $hostExecutable @nativeArguments
+            }
+            Check-Elevation ($LASTEXITCODE -eq 0) "$mode native call with [$quoted], got $LASTEXITCODE"
+            Test-Echo (Read-Echo) "$mode native call [$quoted]"
+        }
+    }
 } finally {
     if ($lingerId) { Stop-Process -Id $lingerId -Force -ErrorAction SilentlyContinue }
     $env:MSDEFENDER_ELEVATION_ECHO=$oldEcho
