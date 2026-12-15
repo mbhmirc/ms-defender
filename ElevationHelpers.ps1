@@ -18,18 +18,20 @@ function Test-IsAdministrator {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# Relaunch with a console host.  Other hosts, such as the ISE, cannot run -File.
 function Get-PowerShellHostExecutable {
     $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue
-    if ($currentProcess -and $currentProcess.Path) {
+    if ($currentProcess -and $currentProcess.Path -and (Split-Path -Leaf $currentProcess.Path) -in 'powershell.exe', 'pwsh.exe') {
         return $currentProcess.Path
     }
 
-    $candidate = Join-Path $PSHOME 'powershell.exe'
+    $consoleName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $candidate = Join-Path $PSHOME $consoleName
     if (Test-Path -LiteralPath $candidate) {
         return $candidate
     }
 
-    return 'powershell.exe'
+    return $consoleName
 }
 
 function Get-SafeElevationWorkingDirectory {

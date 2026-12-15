@@ -187,4 +187,33 @@ foreach ($wrapper in 'defender-single-run.ps1','defender-validation-loop.ps1') {
     Check-Elevation ($source -notmatch [regex]::Escape("'`"{0}`"'")) "$wrapper has no hand-quoted arguments"
     Check-Elevation ($source -match 'exit \$elevatedExitCode') "$wrapper exits with the elevated exit code"
 }
+# The ISE cannot run -File, so the relaunch uses the console host of the same edition.
+$consoleName=if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+$script:fakeHostPath=$null
+function Get-Process { param([int]$Id,$ErrorAction) [pscustomobject]@{ Path=$script:fakeHostPath } }
+try {
+    $script:fakeHostPath='C:\Windows\System32\WindowsPowerShell\v1.0\powershell_ise.exe'
+    $relaunchHost=Get-PowerShellHostExecutable
+    Check-Elevation ((Split-Path -Leaf $relaunchHost) -ieq $consoleName) "relaunch an ISE session with $consoleName, got [$relaunchHost]"
+    foreach ($console in 'C:\Tools\PowerShell\7\pwsh.exe','C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe') {
+        $script:fakeHostPath=$console
+        Check-Elevation ((Get-PowerShellHostExecutable) -ceq $console) "keep the console host [$console]"
+    }
+}
+finally { Remove-Item -LiteralPath function:Get-Process }
+
+# Hosts without a console, such as the ISE, refuse a new console encoding.
+$scripts=Get-ChildItem -LiteralPath $repo -Filter '*.ps1' -File
+foreach ($folder in 'MSDefender','analysis','dashboard') {
+    $scripts+=@(Get-ChildItem -LiteralPath (Join-Path $repo $folder) -Filter '*.ps1' -File -Recurse -ErrorAction SilentlyContinue)
+}
+foreach ($file in $scripts) {
+    $ast=[Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$null,[ref]$null)
+    $sets=$ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\[(System\.)?Console\]::(Output|Input)Encoding$' },$true)
+    foreach ($set in $sets) {
+        $parent=$set.Parent
+        while ($parent -and $parent -isnot [Management.Automation.Language.TryStatementAst]) { $parent=$parent.Parent }
+        Check-Elevation ($null -ne $parent) ("{0} line {1} sets the console encoding inside try" -f $file.Name,$set.Extent.StartLineNumber)
+    }
+}
 Write-Host "[PASS] $script:checks elevation helper, quoting and exit code checks."
