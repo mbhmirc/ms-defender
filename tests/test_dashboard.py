@@ -2579,6 +2579,31 @@ def insights(page, root):
                                                "buffer":json.dumps(changed_saved).encode()})
         expect(page.locator("#message")).to_be_visible()
         expect(page.locator("#run option")).to_have_count(0)
+    counts_only = (root / "saved-counts.json").read_text(encoding="utf-8-sig")
+    for case in ("kind","assessments","reference","model","no_installation","future_software"):
+        changed_saved=json.loads(counts_only if case=="no_installation" else hunting_source)
+        review=changed_saved["Remediation"]
+        source=review["Inputs"][1]
+        if case=="kind":
+            source.update(Kind="Software", Rows=source["SoftwareRows"], Layout="PRIVATE-TEXT", LoggedOnUsers=["PRIVATE-NAME"])
+        elif case=="assessments":
+            review["Inputs"][0]["Layout"]="PRIVATE-TEXT"
+        elif case=="reference":
+            review["Reference"]["LoggedOnUsers"]=["PRIVATE-NAME"]
+        elif case=="model":
+            review["Reference"]["EpssModel"]="fake"
+        elif case=="no_installation":
+            source.update(MatchedDeviceRows=0, DeviceUserRows=0, SoftwareRows=1, InventoryRows=1)
+            review["Summary"]["SoftwareRows"]=1
+        else:
+            for field in ("Rows","InventoryRows","SoftwareRows"):
+                source[field]+=1
+            review["Summary"]["SoftwareRows"]+=1
+            review["Summary"]["FutureSoftware"]+=1
+        page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json",
+                                               "buffer":json.dumps(changed_saved).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#run option")).to_have_count(0)
     page.goto((root / "remediation.html").as_uri())
     expect(page.locator("h1")).to_have_text("Remediation review")
     queue = page.get_by_role("table", name="Finding worklist", exact=True)

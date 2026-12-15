@@ -183,6 +183,23 @@ namespace DefenderEvidence
                 b.EndingRows==s.BaselineObservations && c.EndingRows==s.ComparisonObservations);
         }
 
+        static bool Only(JsonFields row,params string[] fields)
+        { return row!=null && new HashSet<string>(row.Keys,StringComparer.Ordinal).SetEquals(fields); }
+
+        static void CheckReference(JsonFields r,bool kev,bool epss)
+        {
+            RequireReview(Only(r,"KevVersion","KevReleased","EpssModel","EpssDate","KevSupplied","EpssSupplied") &&
+                Object.Equals(r.Value("KevSupplied"),kev) && Object.Equals(r.Value("EpssSupplied"),epss));
+            string version=r.Text("KevVersion"),released=r.Text("KevReleased"),model=r.Text("EpssModel"),date=r.Text("EpssDate");
+            if (kev) {
+                RequireReview(System.Text.RegularExpressions.Regex.IsMatch(version??"",@"\A[\w.-]{1,48}\z") &&
+                    released!=null && (released.Length==10 || (released.Length==28 && released[10]=='T' && released[27]=='Z')) &&
+                    AssessmentDate.Read(released,false).Day>0);
+            } else RequireReview(version==null && released==null);
+            RequireReview((model==null && date==null) || (epss && Day(date)>0 &&
+                System.Text.RegularExpressions.Regex.IsMatch(model??"",@"\A[A-Za-z0-9._-]{1,48}\z")));
+        }
+
         static long HuntingInput(JsonFields row,ReviewSummary summary)
         {
             string layout=row.Text("Layout");
@@ -207,31 +224,36 @@ namespace DefenderEvidence
             var files=header.Array("Inputs");
             RequireReview(files!=null && files.Count>0 && files.Count<=258);
             int[] lengths=new int[files.Count+1];
-            long observations=0,machines=0,software=0,extra=0;
-            bool kevFile=false,scores=false;
+            long observations=0,machines=0,software=0,applied=0,extra=0;
+            bool kevFile=false,scores=false,assessments=false;
             for (int i=0;i<files.Count;i++)
             {
                 var row=files[i] as JsonFields;
                 RequireReview(row!=null && row.Value("Bytes") is JsonNumber &&
-                    ((JsonNumber)row.Value("Bytes")).Unsigned(Int64.MaxValue)>=0 &&
+                    ((JsonNumber)row.Value("Bytes")).Unsigned(9007199254740991L)>=0 &&
                     System.Text.RegularExpressions.Regex.IsMatch(row.Text("Sha256")??"",@"\A[A-F0-9]{64}\z"));
-                switch (row.Text("Kind"))
+                string kind=row.Text("Kind");
+                if (kind=="CISA KEV" || kind=="FIRST EPSS") RequireReview(Only(row,"Kind","Bytes","Sha256"));
+                else if (kind!="Hunting") RequireReview(Only(row,"Kind","Rows","Bytes","Sha256"));
+                switch (kind)
                 {
-                    case "Assessments": lengths[i+1]=row.CountOf("Rows"); observations+=lengths[i+1]; break;
+                    case "Assessments": assessments=true; lengths[i+1]=row.CountOf("Rows"); observations+=lengths[i+1]; break;
                     case "Machines": machines+=row.CountOf("Rows"); break;
                     case "Software": software+=row.CountOf("Rows"); break;
                     case "Hunting":
                         extra+=HuntingInput(row,s);
-                        software+=row.CountOf("SoftwareRows"); break;
+                        applied+=row.CountOf("SoftwareRows"); break;
                     case "CISA KEV": RequireReview(!kevFile); kevFile=true; break;
                     case "FIRST EPSS": RequireReview(!scores); scores=true; break;
                     default: throw new InvalidDataException("Unknown review input.");
                 }
             }
             var reference=header.Map("Reference");
-            RequireReview(observations==s.AssessmentRows && machines==s.MachineRows && software==s.SoftwareRows &&
-                observations+machines+software+extra<=MaxRows && reference!=null &&
-                Object.Equals(reference.Value("KevSupplied"),kevFile) && Object.Equals(reference.Value("EpssSupplied"),scores));
+            long used=observations+machines+software+applied;
+            RequireReview(assessments && observations==s.AssessmentRows && machines==s.MachineRows &&
+                software+applied==s.SoftwareRows && s.FutureSoftware<=software &&
+                (s.Installations>0)==(s.SoftwareRows>s.FutureSoftware) && used>0 && used+extra<=MaxRows);
+            CheckReference(reference,kevFile,scores);
             int date=Day(reference.Text("EpssDate"));
             RequireReview(header.Text("Scores")==(!scores?"Not supplied":date==0?"Undated scores withheld":
                 date>today?"Later scores withheld":"Dated reference"));

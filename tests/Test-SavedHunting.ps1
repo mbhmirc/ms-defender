@@ -116,6 +116,67 @@ foreach ($name in 'MatchedAdvisories','Layout','UndatedInventory','Rows','Softwa
     catch { $why=$_.Exception.Message -like '*Invalid remediation*' }
     Check-SavedRows $why "refuse inconsistent saved $name"
 }
+$countsOnly=Import-MsDefenderRemediation @options -HuntingPath $graph
+$coverageOnly=[IO.File]::ReadAllText($countsOnly.JsonReport)
+$null=Export-MsDefenderDashboard -ReportPath $countsOnly.JsonReport -OutputPath (Join-Path $dir 'counts.html')
+foreach ($variant in 'Kind','Assessments','Reference','FakeModel','NoInstallation','FutureSoftware') {
+    $text=if ($variant -eq 'NoInstallation') { $coverageOnly } else { $json }
+    $item=ConvertFrom-Json -InputObject $text
+    $review=$item.Remediation
+    $file=$review.Inputs[1]
+    switch ($variant) {
+        'Kind' {
+            $file.Kind='Software'
+            $file.Rows=$file.SoftwareRows
+            $file.Layout='PRIVATE-TEXT'
+            $file|Add-Member NoteProperty LoggedOnUsers 'PRIVATE-NAME'
+        }
+        'Assessments' { $review.Inputs[0]|Add-Member NoteProperty Layout 'PRIVATE-TEXT' }
+        'Reference' { $review.Reference|Add-Member NoteProperty LoggedOnUsers 'PRIVATE-NAME' }
+        'FakeModel' { $review.Reference.EpssModel='fake' }
+        'NoInstallation' {
+            $file.MatchedDeviceRows=0
+            $file.DeviceUserRows=0
+            $file.SoftwareRows=1
+            $file.InventoryRows=1
+            $review.Summary.SoftwareRows=1
+        }
+        'FutureSoftware' {
+            $file.Rows++
+            $file.InventoryRows++
+            $file.SoftwareRows++
+            $review.Summary.SoftwareRows++
+            $review.Summary.FutureSoftware++
+        }
+    }
+    $modified=New-LocalRows 'relabelled.json' (ConvertTo-Json -InputObject $item -Compress -Depth 20)
+    foreach ($format in 'xlsx','html') {
+        $target=Join-Path $dir "denied-$variant.$format"
+        $rejected=$false
+        try {
+            if ($format -eq 'xlsx') { Export-MsDefenderWorkbook -ReportPath $modified -OutputPath $target|Out-Null }
+            else { Export-MsDefenderDashboard -ReportPath $modified -OutputPath $target|Out-Null }
+        } catch { $rejected=$_.Exception.Message -like '*Invalid remediation*' }
+        Check-SavedRows ($rejected -and !(Test-Path -LiteralPath $target)) "reject $variant before writing $format"
+    }
+}
+Copy-Item -LiteralPath $countsOnly.JsonReport -Destination (Join-Path $OutputRoot 'saved-counts.json') -Force
+$padded=New-LocalRows 'saved-union.json' @'
+{"schema":[{"name":"RecordType","type":"String"},{"name":"CveId","type":"String"},{"name":"DeviceId","type":"String"},{"name":"SoftwareName","type":"String"},{"name":"SoftwareVendor","type":"String"},{"name":"SoftwareVersion","type":"String"},{"name":"ProductCodeCpe","type":"String"},{"name":"EndOfSupportDate","type":"DateTime"},{"name":"LoggedOnUsers","type":"Dynamic"},{"name":"Timestamp","type":"DateTime"},{"name":"LastModifiedTime","type":"DateTime"}],"results":[
+{"RecordType":"Cve","CveId":"CVE-2099-0011","DeviceId":null,"SoftwareName":null,"LoggedOnUsers":null,"Timestamp":"2026-03-02"},
+{"RecordType":"DeviceUsers","CveId":null,"DeviceId":"d1","SoftwareName":null,"LoggedOnUsers":null,"Timestamp":"2026-03-01T22:30:00-03:00"},
+{"RecordType":"Inventory","CveId":null,"DeviceId":"d2","SoftwareName":"App","SoftwareVendor":"V","SoftwareVersion":"2","LoggedOnUsers":null,"EndOfSupportDate":"2024-02-01","Timestamp":"2026-03-02","LastModifiedTime":"2026-02-01"},
+{"CveId":null,"DeviceId":"d2","SoftwareName":"App","SoftwareVendor":"V","SoftwareVersion":"2","LoggedOnUsers":null,"ProductCodeCpe":"PRIVATE-ID","EndOfSupportDate":null},
+{"RecordType":"Inventory","CveId":null,"DeviceId":"d1","SoftwareName":"Suite","SoftwareVendor":"V","SoftwareVersion":"1","LoggedOnUsers":null,"EndOfSupportDate":"2026-02-01","Timestamp":"2026-03-02T00:01:00+01:00"}]}
+'@
+$paddedFiles=Import-MsDefenderRemediation @options -HuntingPath $padded
+$combined=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($paddedFiles.JsonReport))).Remediation
+$coverage=$combined.Inputs[-1]
+Check-SavedRows ($coverage.Rows -eq 5 -and $coverage.LaterInventory -eq 1 -and $coverage.LaterAdvisories -eq 1 -and
+    $coverage.LaterDeviceRows -eq 1 -and !$coverage.MatchedDeviceRows -and !$coverage.MatchedAdvisories) 'null-padded results use the latest observed UTC day'
+Check-SavedRows ($coverage.EmptyInventory -eq 1 -and $coverage.SoftwareRows -eq 1 -and !$coverage.UndatedInventory -and
+    $combined.Summary.Installations -eq 1 -and $combined.Summary.EndedInstallations -eq 1) 'an identifier alone cannot add an installation'
+$null=Export-MsDefenderDashboard -ReportPath $paddedFiles.JsonReport -OutputPath (Join-Path $dir 'padded.html')
 $alias=New-LocalRows 'aliases.jsonl' @'
 {"DeviceId":"d1","SoftwareVendor":"V","SoftwareName":"Suite","SoftwareVersion":"1","CveId":"CVE-2099-0011","FirstSeenTimestamp":"2026-02-01","LastSeenTimestamp":"2026-03-01"}
 {"DeviceId":"d1","SoftwareVendor":"V","SoftwareName":"SUITE","SoftwareVersion":"1","CveId":"CVE-2099-0011","FirstSeenTimestamp":"2026-02-01","LastSeenTimestamp":"2026-03-01"}
@@ -131,6 +192,21 @@ $collision=Import-MsDefenderRemediation @alternative -HuntingPath $join
 $ambiguous=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($collision.JsonReport))).Remediation
 Check-SavedRows (!$ambiguous.Summary.SoftwareRows -and $ambiguous.Inputs[1].AmbiguousInventory -eq 1 -and
     $ambiguous.Inputs[1].UnmatchedInventory -eq 1) 'case-folded ambiguity and delimiter collisions do not join'
+$incomplete=New-LocalRows 'incomplete.jsonl' @'
+{"DeviceId":"d1","SoftwareVendor":"V","SoftwareName":"Suite","CveId":"CVE-2099-0011","FirstSeenTimestamp":"2026-02-01","LastSeenTimestamp":"2026-03-01"}
+{"DeviceId":"d2","SoftwareName":"App","SoftwareVersion":"2","CveId":"CVE-2099-0012","FirstSeenTimestamp":"2026-03-01","LastSeenTimestamp":"2026-03-01"}
+'@
+$incompleteInventory=New-LocalRows 'incomplete-products.jsonl' @'
+{"DeviceId":"d1","SoftwareVendor":"V","SoftwareName":"Suite","SoftwareVersion":" ","EndOfSupportDate":"2025-01-02"}
+{"DeviceId":"d2","SoftwareVendor":null,"SoftwareName":"App","SoftwareVersion":"2","EndOfSupportDate":"2025-01-02"}
+'@
+$alternative.Path=$incomplete
+$missing=Import-MsDefenderRemediation @alternative -HuntingPath $incompleteInventory
+$excluded=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($missing.JsonReport))).Remediation
+Check-SavedRows (!$excluded.Summary.SoftwareRows -and $excluded.Inputs[1].UnmatchedInventory -eq 2) 'partial identities stay unmatched'
+Reject-HuntingRows '{"DeviceId":"d1","SoftwareName":"Suite","@odata.deltaLink":"PRIVATE"}' 'complete saved' 'single delta row'
+Reject-HuntingRows '[{"DeviceId":"d1","LoggedOnUsers":[],"@odata.deltaLink":"PRIVATE"}]' 'complete saved' 'array delta row'
+Reject-HuntingRows '{"RecordType":"Cve","CveId":"CVE-2099-0011","Timestamp":"invalid"}' 'date' 'invalid observation date'
 Copy-Item -LiteralPath $result.HtmlReport -Destination (Join-Path $OutputRoot 'saved-hunting.html') -Force
 Copy-Item -LiteralPath $result.JsonReport -Destination (Join-Path $OutputRoot 'saved-hunting.json') -Force
 Write-Host "[PASS] $checks saved hunting checks."

@@ -52,6 +52,7 @@ namespace DefenderEvidence
             foreach (var observation in readings) {
                 if (observation.Device.Identity!="DeviceId") continue;
                 var app=observation.App;
+                if (app.Vendor==null || app.Version==null) continue;
                 string key=MatchKey(observation.Device,app.Vendor,app.Software,app.Version);
                 long id=InstallKey(observation.Device,app),old;
                 if (assessedKeys.TryGetValue(key,out old)) {
@@ -65,19 +66,21 @@ namespace DefenderEvidence
             if (++sourceRows>MaxRows) throw new InvalidDataException("Review exceeds the combined record limit.");
             if (row.ContainsKey("EventTimestamp") || row.ContainsKey("EventType") || row.ContainsKey("results") ||
                 row.ContainsKey("value") || row.ContainsKey("@odata.nextLink") || row.ContainsKey("nextLink") ||
-                row.ContainsKey("error") || row.ContainsKey("errors"))
+                row.Value("@odata.deltaLink")!=null || row.ContainsKey("error") || row.ContainsKey("errors"))
                 throw new InvalidDataException("Expected a complete saved hunting record.");
             string kind=Clean(row.Text("RecordType"),40);
             string id=Clean(row.Text("DeviceId"),512),name=Clean(row.Text("SoftwareName"),512);
             string cve=Clean(row.Text("CveId"),512);
-            bool user=row.ContainsKey("LoggedOnUsers");
+            // Tabular results can pad unrelated columns with null. A null
+            // account list is meaningful only on a device-only record.
+            bool user=row.ContainsKey("LoggedOnUsers") && (row.Value("LoggedOnUsers")!=null || (name==null && cve==null));
             string inferred=cve!=null && id==null && name==null && !user?"Cve":
                 id!=null && cve==null && name==null && user?"DeviceUsers":
                 id!=null && cve==null && name!=null && !user?"Inventory":null;
             if (inferred==null || (kind!=null && !String.Equals(kind,inferred,StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Unknown or ambiguous saved hunting record.");
             var counts=LastHunting;
-            int day=OptionalDate(row,"LastModifiedTime");
+            int day=Math.Max(OptionalDate(row,"LastModifiedTime"),OptionalDate(row,"Timestamp"));
             if (inferred=="Cve") {
                 if (!CvePattern.IsMatch(cve.ToUpperInvariant())) throw new InvalidDataException("Expected an advisory identifier.");
                 counts.AdvisoryRows++;
@@ -97,12 +100,12 @@ namespace DefenderEvidence
             string vendor=Clean(row.Text("SoftwareVendor"),512),version=Clean(row.Text("SoftwareVersion"),512);
             var support=Support(row,true);
             if (Math.Max(day,support.First)>today) {counts.LaterInventory++;return;}
-            if (support.Status==null && support.End==0 && Clean(row.Text("ProductCodeCpe"),2048)==null) {
+            if (support.Status==null && support.End==0) {
                 counts.EmptyInventory++;
                 return;
             }
             long link;
-            if (!matched || !assessedKeys.TryGetValue(MatchKey(asset,vendor,name,version),out link)) {
+            if (!matched || vendor==null || version==null || !assessedKeys.TryGetValue(MatchKey(asset,vendor,name,version),out link)) {
                 counts.UnmatchedInventory++;
                 return;
             }

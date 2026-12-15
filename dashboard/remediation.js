@@ -88,7 +88,7 @@
         s.Priorities<=s.Comparison&&s.High+s.Critical<=s.Priorities&&s.Known<=s.Priorities&&s.ExploitReported<=s.Priorities&&
         s.Ended<=s.Priorities&&s.EndedInstallations<=s.Installations&&s.Actions<=s.Comparison&&s.Carried+s.Spanning<=s.Comparison);
       const supplied=new Map();
-      let extra=0;
+      let extra=0,applied=0;
       for(const f of r.Inputs) {
         test(['Assessments','Machines','Software','Hunting','CISA KEV','FIRST EPSS'].includes(f.Kind)&&count(f.Bytes,Number.MAX_SAFE_INTEGER)&&
           typeof f.Sha256==='string'&&/^[A-F0-9]{64}$/.test(f.Sha256));
@@ -102,17 +102,28 @@
             f.MatchedDeviceRows+f.LaterDeviceRows<=f.DeviceUserRows&&
             (s.AssessmentRows>s.FutureRows||f.SoftwareRows+f.MatchedAdvisories+f.MatchedDeviceRows===0));
           extra+=f.Rows-f.SoftwareRows;
-          supplied.set('Software',(supplied.get('Software')||0)+f.SoftwareRows);
+          applied+=f.SoftwareRows;
           continue;
         }
-        if(['Assessments','Machines','Software'].includes(f.Kind)) test(count(f.Rows));
-        else test(!supplied.has(f.Kind)&&f.Rows===undefined);
+        if(['Assessments','Machines','Software'].includes(f.Kind)) test(Object.keys(f).length===4&&count(f.Rows));
+        else test(Object.keys(f).length===3&&!supplied.has(f.Kind));
         supplied.set(f.Kind,(supplied.get(f.Kind)||0)+(f.Rows||0));
       }
-      test(s.AssessmentRows+s.MachineRows+s.SoftwareRows+extra<=2000000);
+      const used=s.AssessmentRows+s.MachineRows+s.SoftwareRows;
+      test(used>0&&used+extra<=2000000&&s.FutureSoftware<=(supplied.get('Software')||0)&&
+        (s.Installations>0)===(s.SoftwareRows>s.FutureSoftware));
+      const ref=r.Reference;
       test(supplied.get('Assessments')===s.AssessmentRows&&(supplied.get('Machines')||0)===s.MachineRows&&
-        (supplied.get('Software')||0)===s.SoftwareRows&&r.Reference.KevSupplied===supplied.has('CISA KEV')&&
-        r.Reference.EpssSupplied===supplied.has('FIRST EPSS')&&optional(r.Reference.EpssDate));
+        (supplied.get('Software')||0)+applied===s.SoftwareRows&&Object.keys(ref).length===6&&
+        ref.KevSupplied===supplied.has('CISA KEV')&&ref.EpssSupplied===supplied.has('FIRST EPSS'));
+      if(ref.KevSupplied){
+        const date=ref.KevReleased;
+        test(string(ref.KevVersion,48)&&/^[\p{L}\p{Mn}\p{Nd}\p{Pc}.-]+$/u.test(ref.KevVersion)&&
+          string(date,28)&&day(date.slice(0,10))&&(date.length===10||
+          /T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{7}Z$/.test(date)));
+      }else test(ref.KevVersion===null&&ref.KevReleased===null);
+      test((ref.EpssModel===null&&ref.EpssDate===null)||
+        (ref.EpssSupplied&&day(ref.EpssDate)&&string(ref.EpssModel,48)&&/^[A-Za-z0-9._-]+$/.test(ref.EpssModel)));
       test(r.Scores===(!r.Reference.EpssSupplied?'Not supplied':!r.Reference.EpssDate?'Undated scores withheld':
         r.Reference.EpssDate>r.AsOf?'Later scores withheld':'Dated reference'));
       const d0=r.Days[0],end=r.Days.at(-1);
