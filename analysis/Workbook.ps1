@@ -86,6 +86,12 @@ function Write-DefenderWorkbookData {
         BreakdownThreads=@('ScanId','ThreadId','CallerIdToken','ScannedProcessId','ScannedProcessIdPath','Type','Flags','ResourceType')
         BreakdownActivities=@('Id','ScanId','Position','Kind','ScanType','Path','ProcessPath','Name','Message','StartFileTime','EndFileTime','Ticks')
         BreakdownMessages=@('ActivityId','Position','Text')
+        DeveloperPlan=@('Machine','Os','PowerShell','Runtime','ProcessBits','IsAdmin','Volume','Iterations','Warmups','Paced','SizeBytes','Frequency','TotalQpc')
+        DeveloperProcessors=@('Socket','Model','Cores','LogicalProcessors','Threads','MaximumMHz')
+        DeveloperStatus=@('Point','AtUnixMs','Platform','Engine','Intelligence','RealTime','OnAccess','Behavior','Antivirus','Antispyware','IOAV','Tamper')
+        DeveloperAssemblies=@('Name','Identity')
+        DeveloperSummary=@('Operation','Count','FirstNs','RepeatP50Ns','MinNs','MeanNs','P50Ns','P95Ns','P99Ns','MaxNs','MadNs')
+        DeveloperSamples=@('Ordinal','Operation','Cycle','Warmup','OffsetQpc','ElapsedQpc','ElapsedNs','AlreadyLoaded','ExitCode')
         BreakdownScope=@('Format','FileName','Sha256','Sections','Bytes','TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs')
         BreakdownQueries=@('Name','DuplicateStartWarnings')
         BreakdownOverview=@('StartFileTime','EndFileTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount','RealTimeTicks','OnDemandTicks','FileTicks','ProcessTicks','MaxScanTicks','MedianScanTicks')
@@ -277,6 +283,12 @@ function Write-DefenderWorkbookData {
         BreakdownThreads='ScanBreakdown.Provider.Rows'
         BreakdownActivities='ScanBreakdown.Provider.Activities'
         BreakdownMessages='ScanBreakdown.Provider.Messages'
+        DeveloperPlan='DeveloperBaseline.Plan'
+        DeveloperProcessors='DeveloperBaseline.Processors'
+        DeveloperStatus='DeveloperBaseline.Status'
+        DeveloperAssemblies='DeveloperBaseline.Assemblies'
+        DeveloperSummary='DeveloperBaseline.Summary'
+        DeveloperSamples='DeveloperBaseline.Samples'
         BreakdownScope='ScanBreakdown.Scope'
         BreakdownQueries='ScanBreakdown.Queries'
         BreakdownOverview='ScanBreakdown.Overview'

@@ -40,6 +40,7 @@ try {
     .\tests\Test-ScanBatch.ps1
     .\tests\Test-RecordingPicker.ps1
     .\tests\Test-ScanBreakdown.ps1
+    .\tests\Test-DeveloperBaseline.ps1
     .\tests\Test-ProviderDetails.ps1
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1

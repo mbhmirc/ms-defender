@@ -44,7 +44,8 @@ namespace DefenderEvidence
                     {
                         var number=(JsonNumber)value;
                         if (t==typeof(int)) value=(int)number.Unsigned(field.Name=="AgeDays"?3652059:2000000);
-                        else if (t==typeof(long)) value=number.Unsigned(breakdown || typeof(T)==typeof(BatchRecording)?4294967295L:2147483648L);
+                        else if (t==typeof(long)) value=number.Unsigned(field.IsDefined(typeof(MeasurementCounterAttribute),false)?
+                            9007199254740991L:(breakdown || typeof(T)==typeof(BatchRecording)?4294967295L:2147483648L));
                         else if (t==typeof(double)) value=number.Real(1);
                         else throw Invalid();
                     }
