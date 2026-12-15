@@ -56,7 +56,9 @@
 .PARAMETER StrictCAB
     Generate and bind the report to one fresh MpSupportFiles.cab snapshot for
     this run. If a fresh CAB cannot be produced, the script stops instead of
-    silently falling back to an older CAB.
+    silently falling back to an older CAB. Only a CAB in Defender's support
+    folder or SupportLogLocation owned by SYSTEM, Administrators or the
+    Defender service is used; a CAB in TEMP never is.
 
 .PARAMETER ValidateLoad
     Generate synthetic file/process workload during the recording period to
@@ -74,6 +76,9 @@
 .PARAMETER ValidateExclusions
     Add a temporary test exclusion and verify each discovery method can find it,
     then clean up. Tests the reliability of the exclusion discovery pipeline.
+    The test path is random, inside a new folder under ProgramData that only
+    SYSTEM and Administrators can change. Removal also runs after an error or
+    Ctrl+C. Test exclusions left by earlier runs are reported, not removed.
 
 .PARAMETER VerboseCAB
     Extract and display full diagnostic details from the MpSupportFiles.cab,
@@ -325,6 +330,39 @@ function Stop-BackgroundJob {
     return $output
 }
 
+# MpCmdRun -GetFiles writes MpSupportFiles.cab to Defender's support folder,
+# or to SupportLogLocation when that is set. The elevated user's TEMP is
+# writable by their unelevated processes, so a CAB there is never used.
+function Get-MpSupportCabCandidates {
+    $candidates = @(Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows Defender\Support\MpSupportFiles.cab')
+    try {
+        $location = Get-Prop (Get-MpPreference -ErrorAction Stop) 'SupportLogLocation'
+        if ($location -is [string] -and -not [string]::IsNullOrWhiteSpace($location) -and [System.IO.Path]::IsPathRooted($location)) {
+            $candidates += [System.IO.Path]::Combine($location, 'MpSupportFiles.cab')
+        }
+    }
+    catch { }
+    return @($candidates | Select-Object -Unique)
+}
+
+# A CAB counts only if it is a plain file that SYSTEM, Administrators,
+# TrustedInstaller or the Defender service owns. A file a standard user
+# planted is owned by that user.
+function Get-DefenderOwnedSupportCab([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $null }
+    try { $owner = (Get-Acl -LiteralPath $item.FullName -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+    catch { return $null }
+    $trusted = 'S-1-5-18', 'S-1-5-32-544',
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+        'S-1-5-80-1913148863-3492339771-4165695881-2087618961-4109116736'
+    if ($trusted -notcontains $owner) { return $null }
+    # A timestamp well in the future is not evidence of any run.
+    if ($item.LastWriteTime -gt (Get-Date).AddMinutes(2)) { return $null }
+    return $item
+}
+
 function Get-MpSupportCabPath {
     param(
         [datetime]$NewerThan = [datetime]::MinValue,
@@ -332,19 +370,14 @@ function Get-MpSupportCabPath {
         [switch]$AllowStaleFallback = $true
     )
 
-    $candidatePaths = @(
-        "$env:ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab",
-        (Join-Path $env:TEMP 'MpSupportFiles.cab')
-    ) | Select-Object -Unique
+    $candidatePaths = @(Get-MpSupportCabCandidates)
 
     $timeoutSeconds = [Math]::Max(0, $TimeoutSeconds)
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
 
     do {
         foreach ($candidate in $candidatePaths) {
-            if (-not (Test-Path -LiteralPath $candidate)) { continue }
-
-            $item = Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue
+            $item = Get-DefenderOwnedSupportCab $candidate
             if ($item -and $item.LastWriteTime -ge $NewerThan) {
                 return $item.FullName
             }
@@ -356,9 +389,8 @@ function Get-MpSupportCabPath {
 
     if ($AllowStaleFallback) {
         foreach ($candidate in $candidatePaths) {
-            if (Test-Path -LiteralPath $candidate) {
-                return (Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue).FullName
-            }
+            $item = Get-DefenderOwnedSupportCab $candidate
+            if ($item) { return $item.FullName }
         }
     }
 
@@ -592,37 +624,53 @@ $exclusionValidationDetails = New-ExclusionValidationDetails $requestedValidateE
 if ($ValidateExclusions) {
     Write-Section "1b - Validating Exclusion Discovery Methods"
 
-    # Use a unique, obviously-test path that cannot conflict with real exclusions
-    $testExclRoot = if (-not [string]::IsNullOrWhiteSpace($env:SystemDrive)) {
-        $env:SystemDrive
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
-        [System.IO.Path]::GetPathRoot($env:SystemRoot).TrimEnd('\')
-    }
-    else {
-        [System.IO.Path]::GetPathRoot((Get-Location).Path).TrimEnd('\')
-    }
-    $testExclPath = Join-Path $testExclRoot "DefenderPerfTest_$([guid]::NewGuid().ToString('N').Substring(0,8))"
-    $exclusionValidationDetails['TemporaryPath'] = $testExclPath
-    Write-Info "Test exclusion path: $testExclPath"
-
-    # Add a temporary path exclusion
+    # A killed earlier run can leave its test exclusion behind. Report it for
+    # review without naming it. Never remove it here: a name is not proof.
+    $knownExclusionPaths = @()
+    if ($prefs) { $knownExclusionPaths += @(Get-Prop $prefs 'ExclusionPath') }
     try {
-        Add-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
-        Write-OK "Test exclusion added successfully"
+        $knownExclusionPaths += @((Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths' -ErrorAction Stop).GetValueNames())
     }
-    catch {
-        Write-Bad "Failed to add test exclusion: $_"
-        Write-Warn "Exclusion validation skipped -- Tamper Protection may be blocking changes"
-        $exclusionValidationDetails['SkippedReason'] = "Failed to add temporary exclusion: $($_.Exception.Message)"
-        $ValidateExclusions = $false
+    catch { }
+    $staleTestExclusions = @(Find-StaleValidationExclusion $knownExclusionPaths)
+    $exclusionValidationDetails['StaleTestExclusions'] = $staleTestExclusions.Count
+    if ($staleTestExclusions.Count) {
+        Write-Warn "$($staleTestExclusions.Count) test exclusion(s) from an earlier validation run are still present. Review them, then remove them in an elevated PowerShell:"
+        Write-Warn "  $(Get-StaleValidationCleanupCommand)"
     }
 
-    if ($ValidateExclusions) {
-        $exclusionValidationDetails['Executed'] = $true
-        $m1Found = $m2Found = $false
-        $removalFailed = $false
+    # The test path is random and sits inside a new folder that only SYSTEM and
+    # Administrators can change, so no other user can create the excluded path.
+    # Its name stays out of the console and transcript.
+    $testExclDir = $null
+    $testExclPath = $null
+    $exclusionRequested = $false
+    $exclusionAdded = $false
+    $exclusionRemoved = $false
+    $removalFailed = $false
+    $m1Found = $m2Found = $false
+    $cleanup = $null
+    try {
         try {
+            $testExclDir = New-ValidationProtectedDirectory ([Environment]::GetFolderPath('CommonApplicationData'))
+            $testExclPath = Join-Path $testExclDir "DefenderPerfTest_$([guid]::NewGuid().ToString('N'))"
+            $exclusionValidationDetails['TemporaryPath'] = $testExclPath
+            Write-Info "Test exclusion: a random path in a new folder only SYSTEM and Administrators can change"
+            # Set before the call, so a partial add is still removed below.
+            $exclusionRequested = $true
+            Add-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
+            $exclusionAdded = $true
+            Write-OK "Test exclusion added successfully"
+        }
+        catch {
+            Write-Bad "Failed to add test exclusion: $($_.Exception.Message)"
+            Write-Warn "Exclusion validation skipped -- Tamper Protection may be blocking changes"
+            $exclusionValidationDetails['SkippedReason'] = "Failed to add temporary exclusion: $($_.Exception.Message)"
+            $ValidateExclusions = $false
+        }
+
+        if ($ValidateExclusions) {
+            $exclusionValidationDetails['Executed'] = $true
             Start-Sleep -Seconds 2  # Allow propagation
 
             $validationStates = [ordered]@{}
@@ -739,17 +787,26 @@ if ($ValidateExclusions) {
             elseif ($method3Evidence['SkipReason']) { Write-Warn "Method 3 (CAB MpRegistry.txt)  : SKIPPED ($($method3Evidence['SkipReason']))" }
             else          { Write-Warn "Method 3 (CAB MpRegistry.txt)  : NOT VISIBLE (may need fresh CAB)" }
         }
-        finally {
+    }
+    finally {
+        # Runs after errors and Ctrl+C too. Once an add was attempted, always
+        # ask for removal; a failure only counts if the add had succeeded.
+        if ($exclusionRequested) {
             try {
                 Remove-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
-                Write-OK "Test exclusion removal requested"
+                $exclusionRemoved = $true
+                if ($exclusionAdded) { Write-OK "Test exclusion removal requested" }
             }
             catch {
-                $removalFailed = $true
-                Write-Bad "Manual cleanup required for '$testExclPath'. Removal failed. $_"
+                if ($exclusionAdded) {
+                    $removalFailed = $true
+                    Write-Bad "Manual cleanup required for '$testExclPath'. Removal failed. $($_.Exception.Message)"
+                }
             }
         }
+    }
 
+    if ($ValidateExclusions) {
         # Policy refresh can lag removal: retry with backoff, then fail closed.
         # Each probe failure is reported once, not on every retry.
         $cleanupWarned = @{}
@@ -805,6 +862,17 @@ if ($ValidateExclusions) {
         else {
             Write-Bad "Exclusion validation: NO discovery methods could detect the test exclusion"
             Write-Warn "All exclusion data in this report may be incomplete"
+        }
+    }
+
+    # Delete the folder only when no exclusion can still point into it. While
+    # it exists, nobody but SYSTEM and Administrators can create the test path.
+    if ($testExclDir) {
+        if (-not $exclusionRequested -or (-not $exclusionAdded -and $exclusionRemoved) -or ($cleanup -and $cleanup.Verified -eq $true)) {
+            Remove-Item -LiteralPath $testExclDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        else {
+            Write-Warn "Keeping the administrator-only folder '$testExclDir' until the test exclusion is confirmed gone. Delete it afterwards."
         }
     }
 }
