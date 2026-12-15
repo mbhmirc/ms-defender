@@ -304,6 +304,39 @@ Confirm-Batch ($complete.Volumes[0].Count -eq 1) 'omitted source maps to retaine
 [IO.File]::WriteAllText((Join-Path $OutputRoot 'scan-batch-tail.json'),$text)
 Refuse-Batch $text.Replace('"Drive":"D:"','"Drive":"E:"') 'omitted source cannot land on a different drive'
 Refuse-Batch $text.Replace('"Mapped":1','"Mapped":0').Replace(('"Volumes":'+(ConvertTo-Json -InputObject $smallSource.Volumes -Compress)),'"Volumes":[]') 'undocumented mapping'
+foreach($variation in 'folder','root','reserved') {
+    $map=[Collections.Generic.Dictionary[string,string]]::new()
+    $map.Add('\Device\HarddiskVolume2','D:')
+    $map.Add('\Device\HarddiskVolume1','C:')
+    $small=[DefenderEvidence.ScanBatchCollector]::new($map)
+    $observer=$small.Observer()
+    if ($variation -eq 'reserved') {
+        $observer.Invoke('D:\a','one.exe',$base,30L)
+        $observer.Invoke('C:\b','one.exe',$base+50,29L)
+        $observer.Invoke('\Device\HarddiskVolume1\b','one.exe',$base+100,20L)
+        $observer.Invoke('\Device\HarddiskVolume2\a','one.exe',$base+150,5L)
+        $n=4
+    } else {
+        $parent=if ($variation -eq 'folder') { '\src\' } else { '\' }
+        $observer.Invoke(('D:'+$parent+'alpha.cs'),'one.exe',$base,30L)
+        $observer.Invoke(('\Device\HarddiskVolume2'+$parent+'beta.cs'),'one.exe',$base+50,10L)
+        $n=2
+    }
+    $record=[DefenderEvidence.BatchRecording]@{
+        InputIndex=1;FileName='partial.etl';Sha256=('C'*64);Bytes=64L
+        Starts=$n;Stops=$n;Pairs=$n;Records=2*$n
+    }
+    $smallSource=$small.Complete($record,1)
+    $all.ScanBatch=[pscustomobject]@{
+        Top=1;LocalDrives=$true;Recordings=@($smallSource.Recording);Groups=$smallSource.Groups
+        Rankings=$smallSource.Rankings;Volumes=$smallSource.Volumes
+    }
+    $text=ConvertTo-Json -InputObject $all -Depth 15 -Compress
+    $complete=[DefenderEvidence.ScanBatchReport]::Validate($text)
+    Confirm-Batch ($complete.Volumes.Count -ge 1) "valid $variation drive evidence"
+    [IO.File]::WriteAllText((Join-Path $OutputRoot "scan-batch-$variation.json"),$text)
+    Refuse-Batch $text.Replace('"Drive":"D:"','"Drive":"E:"') "wrong drive against $variation evidence"
+}
 $text=$keptText
 Refuse-Batch $text.Replace('"Rank":1','"Rank":2') 'rank gaps'
 Refuse-Batch $text.Replace('"Mapped":0','"Mapped":1') 'unexpected drive mappings'

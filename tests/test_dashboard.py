@@ -1472,6 +1472,15 @@ def insights(page, root):
     batch_tabs.get_by_role("button", name="Volumes", exact=True).click()
     expect(translations).to_contain_text("D:")
     page.reload()
+    for name in ("folder", "root", "reserved"):
+        evidence = (root / f"scan-batch-{name}.json").read_text(encoding="utf-8-sig")
+        assert '"Drive":"D:"' in evidence
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":evidence.replace('"Drive":"D:"','"Drive":"E:"').encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+        page.locator("#files").set_input_files(root / f"scan-batch-{name}.json")
+        expect(page.get_by_label("Active report", exact=True)).to_be_visible()
+        page.reload()
     alternate = json.loads(raw_batch)
     alternate["ScanBatch"]["Recordings"][2]["Sha256"] = "F" * 64
     for row in alternate["ScanBatch"]["Rankings"]:

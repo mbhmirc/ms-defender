@@ -31,50 +31,58 @@
         drives.set(vol,d);devices.set(d,vol);remaining[i-1].set(d,row.Count);
         prior=i;lastDrive=d;
       }
-      const translate=row=>{
+      const translate=(row,consume)=>{
         const m=/^\\Device\\HarddiskVolume([0-9]{1,10})(?=\\)/i.exec(row.Key);
         const drive=m&&drives.get('\\Device\\HarddiskVolume'+m[1]);
         if(!drive)return row.Key;
-        const left=remaining[row.InputIndex-1],n=left.get(drive)-row.Count;
+        const left=remaining[row.InputIndex-1],n=left.get(drive)-(consume?row.Count:0);
         check(n>=0);
         left.set(drive,n);
         return drive+row.Key.slice(m[0].length);
       };
       const outstanding=index=>Array.from(remaining[index].values()).reduce((a,r)=>a+r,0);
-      const checkMapping=(from,to,present)=>{
-        const left=remaining[from.InputIndex-1],raw=from.OtherCount-outstanding(from.InputIndex-1);
+      const checkMapping=(from,to,present,empty)=>{
+        const left=remaining[from.InputIndex-1],raw=from.OtherCount-empty-outstanding(from.InputIndex-1);
         const kinds=Array.from(left.values()).filter(n=>n>0).length+(raw>0?1:0);
         check(raw>=0&&kinds<=from.Keys-from.rows.length);
         const fixed=new Set(from.rows.map(r=>r.Key)),space=new Map(),required=new Map();
-        let spare=from.OtherCount,rawSpace=0;
+        const hidden=new Set(present.keys());
+        let spare=from.OtherCount-empty,rawSpace=0;
         for(const row of to.rows){
           const k=row.Key,m=/^\\Device\\HarddiskVolume([0-9]{1,10})(?=\\)/i.exec(k);
           check(!m||!drives.has('\\Device\\HarddiskVolume'+m[1]));
+          hidden.delete(k);
           const n=row.Count-(present.get(k)?.n||0);
           check(n>=0);
           if(!n)continue;
           spare-=n;
-          const free=!fixed.has(k),drive=k[2]==='\\'?k.slice(0,2):'';
+          const free=to.Dimension!=='File'||!fixed.has(k),drive=k[2]==='\\'?k.slice(0,2):'';
           if(free)rawSpace+=n;
           if(!left.has(drive)){check(free);continue;}
           space.set(drive,(space.get(drive)||0)+n);
           if(!free)required.set(drive,(required.get(drive)||0)+n);
         }
-        let omitted=0;
+        const open=to.Keys-to.rows.length-hidden.size,destinations=new Set();
+        let omitted=0,rawHidden=open>0;
+        for(const k of hidden){
+          if(k[2]==='\\')destinations.add(k.slice(0,2));
+          if(to.Dimension!=='File'||!fixed.has(k))rawHidden=true;
+        }
+        check(rawHidden||raw<=rawSpace);
         spare-=Math.max(0,raw-rawSpace);
         for(const [drive,n] of left){
           const capacity=space.get(drive)||0;
           check(n>=(required.get(drive)||0));
-          if(n>capacity){spare-=n-capacity;omitted++;}
+          if(n>capacity){spare-=n-capacity;if(!destinations.has(drive))omitted++;}
         }
-        check(spare>=0&&omitted<=to.Keys-to.rows.length);
+        check(spare>=0&&omitted<=open);
       };
-      const project=(from,to)=>{
+      const project=(from,to,map=false)=>{
         const present=new Map();
         let missing=from.Missing,unlabelled=ticks(from.MissingTicks);
         for(const row of from.rows){
-          const k=row.Key,slash=Math.max(k.lastIndexOf('/'),k.lastIndexOf('\\')),dot=k.lastIndexOf('.');
-          const key=to.Dimension==='File'?translate(row):to.Dimension==='Process'?k.slice(slash+1):
+          const k=map?translate(row,to.Dimension==='File'):row.Key,slash=Math.max(k.lastIndexOf('/'),k.lastIndexOf('\\')),dot=k.lastIndexOf('.');
+          const key=to.Dimension==='File'?k:to.Dimension==='Process'?k.slice(slash+1):
             to.Dimension==='Folder'?slash<0?'':k.slice(0,slash+(slash===0||slash===2&&k[1]===':'?1:0)):
               dot<=slash||dot===k.length-1?'':k.slice(dot);
           if(!key){missing+=row.Count;unlabelled+=ticks(row.Ticks);continue;}
@@ -83,7 +91,7 @@
           if(a.max<ticks(row.MaxTicks))a.max=ticks(row.MaxTicks);
           present.set(key,a);
         }
-        if(to.Dimension==='File')checkMapping(from,to,present);
+        if(map&&to.Dimension!=='Extension')checkMapping(from,to,present,to.Missing-missing);
         const unseen=from.Keys-from.rows.length,other=to.Keys-to.rows.length;
         check(present.size<=to.Keys&&to.Keys<=present.size+unseen&&missing<=to.Missing&&unlabelled<=ticks(to.MissingTicks)&&
           ticks(to.MissingTicks)-unlabelled<=BigInt(to.Missing-missing)*day);
@@ -176,7 +184,11 @@
         check(x.Keys>=y.Keys&&x.Missing===y.Missing&&x.MissingTicks===y.MissingTicks&&f.Mapped<=n-y.Missing);
         if(!f.Mapped)check(x.Keys===y.Keys&&x.OtherCount===y.OtherCount&&x.OtherTicks===y.OtherTicks&&
           x.rows.every((r,i)=>['Key','Ordinal','Count','Ticks','MaxTicks'].every(k=>r[k]===y.rows[i][k])));
-        if(volumes.length)project(x,y);
+        if(volumes.length){
+          project(x,y,true);
+          project(x,dims.Folder,true);
+          project(x,dims.Extension,true);
+        }
         project(dims.Executable,dims.Process);
         project(y,dims.Folder);
         project(y,dims.Extension);
