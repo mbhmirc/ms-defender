@@ -13,7 +13,9 @@ function Import-MsDefenderTrialTrace {
     .DESCRIPTION
         Reads an existing ETL, or a saved raw TopScans and Overview JSON
         file. Checks the ordered trial log and clips intervals to each trial.
-        Counts only exact target, caller or containing-folder matches. Keeps
+        Links exact target or caller matches and strict descendants of the
+        declared workload folder. That folder can be separate from the
+        executable, for example an archive unpack directory. Keeps
         measured, skipped and unknown intervals separate. Never runs the
         application, opens embedded paths or changes protection settings.
     .PARAMETER TrialPath

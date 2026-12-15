@@ -136,13 +136,21 @@ namespace DefenderEvidence
         }
         // Only accept drive-qualified, unambiguous text. Never resolve a
         // device, alias, environment variable or a path read from a report.
-        static void TrialPath(string value)
+        static bool TrialPath(string value)
         {
-            TrialText(value,32767);
-            Check(value.Length>3 && ((value[0]>='A' && value[0]<='Z') || (value[0]>='a' && value[0]<='z')) &&
-                value[1]==':' && value[2]=='\\' && value.IndexOfAny(new[]{':','/','*','?','<','>','"','|'},2)<0);
+            if (String.IsNullOrEmpty(value) || value.Length<4 || value.Length>32767 ||
+                !((value[0]>='A' && value[0]<='Z') || (value[0]>='a' && value[0]<='z')) ||
+                value[1]!=':' || value[2]!='\\' || value.IndexOfAny(new[]{':','/','*','?','<','>','"','|'},2)>=0) return false;
+            foreach(char c in value) if (Char.IsControl(c)) return false;
             foreach(string part in value.Substring(3).Split('\\'))
-                Check(part.Length>0 && part.Length<=255 && part[part.Length-1]!='.' && part[part.Length-1]!=' ');
+            {
+                if (part.Length<1 || part.Length>255 || part[part.Length-1]=='.' || part[part.Length-1]==' ') return false;
+                string prefix=part.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+                if (prefix=="CON" || prefix=="NUL" || prefix=="PRN" || prefix=="AUX" ||
+                    (prefix.Length==4 && (prefix.StartsWith("COM",StringComparison.Ordinal) ||
+                     prefix.StartsWith("LPT",StringComparison.Ordinal)) && prefix[3]>='0' && prefix[3]<='9')) return false;
+            }
+            return true;
         }
 
         static long RankTicks(List<long> values,int percentile)
@@ -207,14 +215,14 @@ namespace DefenderEvidence
                 row=new TrialWindow {Ordinal=t.Ordinal,WallTicks=wall,CounterTicks=ticks,CoveredTicks=covered,
                     Coverage=skew?"Clock mismatch":covered==0?"Outside":covered<wall?"Partial":"Covered"};
             }
-            internal void Observe(BreakdownScan scan,long first,long last,List<TrialHit> links)
+            internal void Observe(BreakdownScan scan,long first,long last,bool qualified,List<TrialHit> links)
             {
                 if (row.Coverage=="Clock mismatch") return;
                 long left=Math.Max(first,Start),right=Math.Min(last,Stop);
                 if (right<=left) return;
                 row.AllRequests++;
                 bool target=scan.Path==source.Target,caller=scan.ProcessPath==source.Target;
-                bool folder=scan.Path!=null && scan.Path.Length>source.Folder.Length+1 &&
+                bool folder=qualified && scan.Path.Length>source.Folder.Length+1 &&
                     scan.Path[source.Folder.Length]=='\\' && scan.Path.StartsWith(source.Folder,StringComparison.Ordinal);
                 if (!(target || caller || folder)) return;
                 links.Add(new TrialHit {Ordinal=row.Ordinal,ScanId=scan.Id,Target=target,Caller=caller,Folder=folder,OverlapTicks=right-left});
@@ -262,21 +270,34 @@ namespace DefenderEvidence
             long?[] counts={Overview.RealTimeScans,Overview.FileScans,Overview.ProcessScans,Overview.OnDemandScans};
             string[] types={"RealTimeScan","FileScan","ProcessScan","OnDemandScan"};
             int[] provided=new int[4];
-            int known=0;
+            string[] durations={Overview.RealTimeTicks,Overview.FileTicks,Overview.ProcessTicks,Overview.OnDemandTicks};
+            int known=0,skipped=0,measured=0;
             long total=0;
             bool extra=false,shortList=false;
             foreach(var scan in Scans)
             {
+                if (scan.State=="Skipped") skipped++;
+                if (scan.State=="Measured") measured++;
                 int i=Array.IndexOf(types,scan.ScanType);
                 if (i<0 || !counts[i].HasValue) extra=true;
                 else provided[i]++;
             }
             for (int i=0;i<counts.Length;i++)
             {
-                if (!counts[i].HasValue) continue;
+                if (!counts[i].HasValue)
+                {
+                    if (durations[i]!=null && TickValue(durations[i])>0) extra=true;
+                    continue;
+                }
                 total+=counts[i].Value;
                 known++;
                 if (provided[i]<counts[i].Value) shortList=true;
+            }
+            if (Overview.SkipScanCount.HasValue)
+            {
+                long n=Overview.SkipScanCount.Value;
+                Check(n>=skipped && (known<4 || n<=total-measured));
+                if (n!=skipped) shortList=true;
             }
             string state=shortList?"Partial":extra || known==0?"Unknown":"Reported counts match";
             if (restore) Check(source.Listed==Scans.Length && source.ReportedCount==total &&
@@ -310,8 +331,7 @@ namespace DefenderEvidence
                 var s=b.Series[i];
                 TrialText(s.Label,256);
                 Check(s.Id==i+1 && names.Add(s.Label) && (s.Sha256==null || Digest(s.Sha256)));
-                TrialPath(s.Target);
-                TrialPath(s.Folder);
+                Check(TrialPath(s.Target) && TrialPath(s.Folder));
                 Check((chars+=s.Label.Length+s.Target.Length+s.Folder.Length)<=1048576);
                 per[i]=new TrialTotals();
             }
@@ -338,6 +358,7 @@ namespace DefenderEvidence
             {
                 long first=TimeValue(scan.StartFileTime),stop=TimeValue(scan.EndFileTime);
                 if (stop==first) continue;
+                bool qualified=TrialPath(scan.Path);
                 int a=0,z=spans.Length;
                 while (a<z)
                 {
@@ -349,7 +370,7 @@ namespace DefenderEvidence
                     Check(++intersections<=100000);
                     compared+=(scan.Path==null?0:scan.Path.Length)+(scan.ProcessPath==null?0:scan.ProcessPath.Length);
                     Check(compared<=67108864L);
-                    spans[a].Observe(scan,first,stop,links);
+                    spans[a].Observe(scan,first,stop,qualified,links);
                 }
             }
             links.Sort((a,d)=>a.Ordinal==d.Ordinal?a.ScanId.CompareTo(d.ScanId):a.Ordinal.CompareTo(d.Ordinal));

@@ -105,6 +105,34 @@ if ($env:OS -eq 'Windows_NT') {
     Reject-Trial { Import-MsDefenderTrialTrace -Path $raw -TrialPath $trial -OutputPath $PSScriptRoot } 'blocked'
     Reject-Trial { Import-MsDefenderTrialTrace -Path $raw -TrialPath '\\server\name' -OutputPath $dir } 'local'
 }
+foreach($suffix in '..\\outside.bin','lib\\\\data.bin','src\\.\\file.cs','trailing.\\probe.txt','one*','build\\app.dll:meta') {
+    $alt=Join-Path $dir 'ambiguous.json'
+    [IO.File]::WriteAllText($alt,$trace.Replace('C:\\app2\\hello.exe',('C:\\app\\'+$suffix)))
+    $blocked=Import-MsDefenderTrialTrace -Path $alt -TrialPath $trial -OutputPath $dir
+    $time=[IO.File]::ReadAllText($blocked.JsonReport)|ConvertFrom-Json
+    Confirm-Trial ($time.ScanBreakdown.TrialLink.Windows[0].Related -eq 4) 'ambiguous suffix ignored'
+}
+# An external tool (e.g. an archive expander) can be the target while its
+# output tree is on a different drive. Preserve these scopes independently.
+$toolRun=Join-Path $dir 'tool.json'
+[IO.File]::WriteAllText($toolRun,$body.Replace('"Folder":"C:\\app"','"Folder":"D:\\build"'))
+$tool=Import-MsDefenderTrialTrace -Path $raw -TrialPath $toolRun -OutputPath $dir
+$trialView=([IO.File]::ReadAllText($tool.JsonReport)|ConvertFrom-Json).ScanBreakdown.TrialLink
+Confirm-Trial ($trialView.Windows[0].FolderHits -eq 0 -and $trialView.Windows[0].TargetHits -eq 2 -and $trialView.Windows[0].CallerHits -eq 2) 'a separate folder does not change exact target matches'
+function New-TrialCoverage([string]$Overview) {
+    $alt=Join-Path $dir 'alternate.json'
+    [IO.File]::WriteAllText($alt,$trace.Replace('"SkipScanCount":1',$Overview))
+    Import-MsDefenderTrialTrace -Path $alt -TrialPath $trial -OutputPath $dir
+}
+$zero='"FileScans":0,"OnDemandScans":0,"ProcessScans":0,'
+Reject-Trial {New-TrialCoverage ($zero+'"SkipScanCount":5')} 'trial'
+Reject-Trial {New-TrialCoverage ($zero+'"SkipScanCount":3')} 'trial'
+$possible=New-TrialCoverage ($zero+'"SkipScanCount":2')
+Confirm-Trial (([IO.File]::ReadAllText($possible.JsonReport)|ConvertFrom-Json).ScanBreakdown.TrialLink.Source.CountCheck -ceq 'Partial') 'one skip unconfirmed'
+$unseen=New-TrialCoverage '"SkipScanCount":1,"FileScansDuration":3000'
+Confirm-Trial (([IO.File]::ReadAllText($unseen.JsonReport)|ConvertFrom-Json).ScanBreakdown.TrialLink.Source.CountCheck -ceq 'Unknown') 'duration in an uncounted family'
+$unresolved=New-TrialCoverage '"SkipScanCount":5'
+Confirm-Trial (([IO.File]::ReadAllText($unresolved.JsonReport)|ConvertFrom-Json).ScanBreakdown.TrialLink.Source.CountCheck -ceq 'Partial') 'incomplete family counts cannot confirm skipped total'
 function Refuse-Series($change,$case) {
     if ($change -ceq $body){throw "Unchanged workload test $case"}
     $f=Join-Path $dir 'malformed.json'
