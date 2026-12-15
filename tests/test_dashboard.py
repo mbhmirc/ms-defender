@@ -1358,6 +1358,110 @@ def insights(page, root):
     page.keyboard.press("Escape")
     expect(page.locator("main")).to_contain_text("2 chart points")
     expect(page.locator("main")).not_to_contain_text("weight each populated bucket equally")
+    page.goto((root / "scan-batch.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Recording comparison")
+    batch_table = page.get_by_role("table", name="Recording summary", exact=True)
+    expect(batch_table.locator("tbody tr")).to_have_count(4)
+    expect(batch_table).to_contain_text("Unreadable")
+    expect(batch_table).to_contain_text("No pairs")
+    expect(page.locator("main")).to_contain_text("same SHA-256")
+    batch_table.get_by_role("button", name="=demo;one.etl", exact=True).click()
+    expect(page.get_by_role("dialog")).to_contain_text("0.5")
+    expect(page.get_by_role("dialog")).to_contain_text("SHA-256")
+    page.keyboard.press("Escape")
+    page.get_by_label("Recording state", exact=True).select_option("Read")
+    expect(batch_table.locator("tbody tr")).to_have_count(2)
+    batch_tabs = page.get_by_role("group", name="Recording views")
+    batch_tabs.get_by_role("button", name="Rankings", exact=True).click()
+    batch_ranks = page.get_by_role("table", name="Ranked scan work", exact=True)
+    expect(batch_ranks.locator("tbody tr")).to_have_count(4)
+    expect(batch_ranks).to_contain_text("worker.exe")
+    page.get_by_label("Ranking dimension", exact=True).select_option("Executable")
+    expect(batch_ranks).to_contain_text("D:\\other\\worker.exe")
+    page.get_by_label("Ranking dimension", exact=True).select_option("File")
+    expect(batch_ranks).to_contain_text("alpha.cs")
+    page.get_by_label("Ranking dimension", exact=True).select_option("")
+    expect(page.locator("main")).to_contain_text("of 24")
+    batch_tabs.get_by_role("button", name="Compare", exact=True).click()
+    differences = page.get_by_role("table", name="Rank comparison", exact=True)
+    expect(differences).to_contain_text("worker.exe")
+    expect(differences).to_contain_text("Seen in both")
+    expect(page.locator("main")).to_contain_text("same recording")
+    page.get_by_label("Comparison recording", exact=True).select_option("4")
+    expect(page.locator("main")).to_contain_text("No paired requests")
+    page.get_by_label("Comparison recording", exact=True).select_option("3")
+    page.get_by_label("Compare dimension", exact=True).select_option("Extension")
+    expect(differences).to_contain_text(".cs")
+    batch_tabs.get_by_role("button", name="Coverage", exact=True).click()
+    coverage = page.get_by_role("table", name="Ranking coverage", exact=True)
+    expect(coverage).to_contain_text("Process")
+    expect(coverage).to_contain_text("NativeFile")
+    batch_tabs.get_by_role("button", name="Recordings", exact=True).click()
+    page.get_by_label("Chart measure", exact=True).select_option("P95Ticks")
+    expect(page.get_by_role("group", name="Recorded scan measures")).to_contain_text("4 s")
+    page.locator("#files").set_input_files(root / "scan-batch.json")
+    expect(page.get_by_label("Active report", exact=True)).to_be_visible()
+    raw_batch = (root / "scan-batch.json").read_text(encoding="utf-8-sig")
+    for previous, modified in [
+        ('"Rank":1','"Rank":2'),
+        ('"Peak":2','"Peak":1'),
+        ('"Peak":2','"Peak":3'),
+        ('"P95Ticks":"40000000"','"P95Ticks":"39000000"'),
+        ('"Starts":7','"Starts":8'),
+        ('"Stops":7','"Stops":8'),
+        ('"Ordinal":1','"Ordinal":0'),
+        ('"Top":2','"Top":2,"Top":2'),
+        ('"State":"No pairs"','"State":"Unreadable"'),
+        ('"OrphanStops":1','"OrphanStops":2'),
+        ('"Dimension":"Folder"','"Dimension":"File"'),
+        ('"InputIndex":1','"InputIndex":3'),
+        ('"Ticks":"91000000"','"Ticks":"91000001"'),
+        ('"Ticks":"91000000"','"Ticks":91000000'),
+        ('"Mapped":0','"Mapped":1'),
+        ('"SpanTicks":"76000000"','"SpanTicks":"76000001"'),
+        ('"OtherTicks":"10000000"','"OtherTicks":"0"'),
+        ('"OverlapTicks":"25000000"','"OverlapTicks":"25000001"'),
+        ('"SchemaVersion":3','"schemaVersion":3'),
+        ('"ScanBatch":','"scanBatch":'),
+    ]:
+        assert previous in raw_batch
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":raw_batch.replace(previous, modified).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    complete_batch = (root / "scan-batch-all.json").read_text(encoding="utf-8-sig")
+    for previous, modified in [
+        ('"Key":"worker.exe"','"Key":"unrelated.exe"'),
+        ('"Key":"D:\\\\src"','"Key":"D:\\\\other"'),
+        ('"Key":".cs"','"Key":".html"'),
+    ]:
+        assert previous in complete_batch
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":complete_batch.replace(previous, modified).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    alternate = json.loads(raw_batch)
+    alternate["ScanBatch"]["Recordings"][2]["Sha256"] = "F" * 64
+    for row in alternate["ScanBatch"]["Rankings"]:
+        if row["InputIndex"] == 3 and row["Dimension"] in ("Executable", "Process"):
+            row["Key"] = row["Key"].replace("worker.exe", "new.exe")
+    page.locator("#files").set_input_files({"name":"more.json","mimeType":"application/json","buffer":json.dumps(alternate).encode()})
+    expect(page.get_by_label("Active report", exact=True)).to_be_visible()
+    batch_tabs.get_by_role("button", name="Compare", exact=True).click()
+    expect(differences).to_contain_text("new.exe")
+    expect(differences).to_contain_text("Outside retained detail")
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="CSV", exact=True).click()
+    with downloaded.value.path().open(encoding="utf-8-sig", newline="") as file:
+        changed = list(csv.DictReader(file))
+    assert {row["Label"] for row in changed if row["Match"] == "Outside retained detail"} == {"new.exe", "worker.exe"}
+    assert all(row["Change (s)"] == ("0.0000000" if row["Match"] == "Seen in both" else "") for row in changed)
+    page.get_by_label("Comparison recording", exact=True).select_option("2")
+    expect(page.locator("main")).to_contain_text("A selected input is unavailable")
+    page.reload()
+    page.set_viewport_size({"width":390,"height":844})
+    for section in ["Recordings","Rankings","Compare","Coverage"]:
+        batch_tabs.get_by_role("button", name=section, exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    page.set_viewport_size({"width":1440,"height":920})
     page.goto((root / "response.html").as_uri())
     expect(page.locator("h1")).to_have_text("Response history")
     expect(page.locator("main")).not_to_contain_text("private-source")
