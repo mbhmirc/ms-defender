@@ -129,6 +129,6 @@ The default wait is 75 seconds.  For a separate on-demand control, `.\tests\Test
 
 Capture results stay under `tests\results\capture_<GUID>` by default.  Open the full HTML locally and check **Generated workload**.  Detailed endpoint and support reports show **Defender detections and responses** when records are available.  Full reports, transcripts, AI exports, recordings, CABs and EVTX files may contain sensitive host data.  Share only verdicts and aggregate counts.  Keep failures and inconclusive results visible in any comparison.
 
-The older `defender-test.ps1` and `defender-validation-loop.ps1` can change exclusions.  They are outside this procedure.
+The older `defender-test.ps1` and `defender-validation-loop.ps1`, their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`, and any `-ValidateExclusions` run can change exclusions.  The module commands ask for confirmation first.  They are outside this procedure.
 
 In a lab run with `-StrictCAB`, record which account owns the fresh `MpSupportFiles.cab`, for example with `(Get-Acl $cab).GetOwner([Security.Principal.SecurityIdentifier]).Value`.  The audit accepts only SYSTEM, Administrators, TrustedInstaller or the Defender service as owner.  When it refuses a CAB it reports the owner SID, so a run that says no fresh CAB was produced shows whether the owner check caused it.  Test this on a host with UAC enabled and on one with it disabled.

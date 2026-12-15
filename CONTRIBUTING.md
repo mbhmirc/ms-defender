@@ -32,4 +32,4 @@ python tests/test_dashboard.py --fixtures tests/results/ci
 
 Follow [the Windows validation guide](docs/windows-validation.md) and state which machine ran the tests.  Report generator activity, timed file attribution, custom scan completion and detection response separately.
 
-The EICAR test is opt-in and can raise real alerts.  `defender-test.ps1`, `defender-validation-loop.ps1` and `-ValidateExclusions` temporarily change Defender exclusions.  Run them only in an approved lab.  They are not part of the read-only checks.
+The EICAR test is opt-in and can raise real alerts.  `defender-test.ps1`, `defender-validation-loop.ps1`, their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`, and `-ValidateExclusions` temporarily change Defender exclusions.  Run them only in an approved lab.  They are not part of the read-only checks.
