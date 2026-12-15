@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -17,6 +17,24 @@ function Read-DefenderReport {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Report not found at $Path" }
     $text = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw -ErrorAction Stop
     ConvertFrom-DefenderReportJson $text $Path
+}
+
+# Decide from parsed properties. Escaped names and partial profiles still
+# carry the reader's identity fields, even if the source was removed.
+function Test-PlatformReplayFields($Report) {
+    $direct=Get-Prop $Report SourceInfo
+    $linked=Get-Prop $Report TraceLink
+    if (($direct -and ($direct.PSObject.Properties['Reader'] -or $direct.PSObject.Properties['ReaderSha256'] -or
+            $direct.PSObject.Properties['ReaderVersion'])) -or
+        ($linked -and ($linked.PSObject.Properties['ReplaySource'] -or $linked.PSObject.Properties['ReplayTopN']))) { return $true }
+    $profile=Get-Prop $Report ScanProfile
+    if (!$profile -or !$profile.PSObject.Properties['Rows']) { return $false }
+    foreach ($row in $profile.Rows) {
+        if ($null -eq $row) {continue}
+        $keys=$row.PSObject.Properties
+        if ($keys['PidSource'] -or $keys['CallerIdToken'] -or $keys['ScannedProcessId'] -or $keys['ThreadId']) {return $true}
+    }
+    $false
 }
 
 function ConvertFrom-DefenderReportJson {
@@ -33,12 +51,7 @@ function ConvertFrom-DefenderReportJson {
         -not ($fields['PerformanceImpactTable'] -or $fields['ExtensionHotspots'] -or $fields['TopScanContexts'])) {
         throw "Expected a full DefenderPerf audit JSON file at $Path"
     }
-    $direct=Get-Prop $report SourceInfo
-    $linked=Get-Prop $report TraceLink
-    if (($direct -and ($direct.PSObject.Properties['Reader'] -or $direct.PSObject.Properties['ReaderSha256'] -or
-            $direct.PSObject.Properties['ReaderVersion'])) -or
-        ($linked -and ($linked.PSObject.Properties['ReplaySource'] -or $linked.PSObject.Properties['ReplayTopN'])) -or
-        ($fields['ScanProfile'] -and $text -match '"PidSource"\s*:')) {
+    if (Test-PlatformReplayFields $report) {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
         try {

@@ -82,9 +82,22 @@ namespace DefenderEvidence
             }
         }
 
-        static void VerifyReplayContexts(PSObject report,ReplayPoint[] rows,int rank)
+        static long RankedStart(ReplayProfile profile,ReplayPoint row)
+        {
+            return profile.StartUnixMs+(profile.StartRemainderTicks+RequestTicks(row.OffsetMs))/10000L;
+        }
+
+        static bool StartMatches(PSObject ctx,ReplayProfile profile,ReplayPoint row)
+        {
+            object start=IO.Get(ctx,"StartUnixMs");
+            if (start==null) return profile.StartUnixMs==-11644473600000L && profile.StartRemainderTicks==0 && row.OffsetMs==0;
+            return (start is int || start is long) && Convert.ToInt64(start)==RankedStart(profile,row);
+        }
+
+        static void VerifyReplayContexts(PSObject report,ReplayProfile profile,int rank)
         {
             var contexts=IO.ArrayOf(report,"TopScanContexts",rank);
+            var rows=profile.Rows;
             Check(contexts.Length==Math.Min(rows.Length,rank));
             for(int i=0;i<contexts.Length;i++)
             {
@@ -98,10 +111,94 @@ namespace DefenderEvidence
                 }
                 Check(ReplayText(ctx,"ScanType",false)==q.Type && ReplayText(ctx,"SkipReason",false)==q.Skip &&
                     ReplayText(ctx,"TargetPath",false)==(q.Target??"<unresolved scan target>") &&
-                    IO.Real(ctx,"DurationMs",false)==q.DurationMs);
+                    IO.Real(ctx,"DurationMs",false)==q.DurationMs && StartMatches(ctx,profile,q) &&
+                    ReplayText(ctx,"ScanState",false)==ScanStatus(q.Type,q.Skip) && ReplayText(ctx,"Reason",false)==q.Reason);
                 string path=ReplayText(ctx,"ProcessPath",true);
-                if (!String.IsNullOrEmpty(path)) Check(q.Process==path);
+                Check(q.Process==(String.IsNullOrEmpty(path)?(String.IsNullOrEmpty(image)?null:image):path));
             }
+        }
+
+        static bool ReplayHash(string text)
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(text,@"\A[0-9A-F]{64}\z");
+        }
+
+        static double? RecordedNumber(PSObject obj,string key)
+        {
+            if (obj==null || obj.Properties[key]==null) return null;
+            object n=IO.Get(obj,key);
+            if (!(n is int || n is long || n is double || n is decimal)) return null;
+            double v=Convert.ToDouble(n);
+            return Double.IsNaN(v) || Double.IsInfinity(v)?null:(double?)v;
+        }
+
+        static void VerifyLinkClock(PSObject report,PSObject meta,PSObject link,ReplayProfile p)
+        {
+            double at=RecordedNumber(meta,"RecordingStartUnixMs").GetValueOrDefault();
+            double seconds=RecordedNumber(meta,"RecordDuration").GetValueOrDefault();
+            Check(p.StartUnixMs>0 && p.SpanMs>0 && at>0 && at==Math.Round(at) && seconds>0);
+            double f=p.StartRemainderTicks/10000.0;
+            double left=at-p.StartUnixMs-f,right=left+1000.0*seconds;
+            Check(left<p.SpanMs && right>0 && RecordedNumber(link,"RequestedStartMs")==left &&
+                RecordedNumber(link,"RequestedEndMs")==right);
+            var load=report.Properties["LoadEvidence"]==null?null:IO.Get(report,"LoadEvidence") as PSObject;
+            double? from=RecordedNumber(load,"StartMs"),to=RecordedNumber(load,"EndMs");
+            if (from.HasValue && to>from)
+            {
+                Check(RecordedNumber(link,"WorkloadStartMs")==from-p.StartUnixMs-f &&
+                    RecordedNumber(link,"WorkloadEndMs")==to-p.StartUnixMs-f);
+            }
+            else Check(IO.Get(link,"WorkloadStartMs")==null && IO.Get(link,"WorkloadEndMs")==null);
+            int inside=0,outside=0;
+            if (report.Properties["ResourceSamples"]!=null && IO.Get(report,"ResourceSamples")!=null)
+            {
+                foreach(object item in IO.ArrayOf(report,"ResourceSamples",Int32.MaxValue))
+                {
+                    double? sample=RecordedNumber(item as PSObject,"AtMs")-p.StartUnixMs;
+                    if (sample>=f && sample-f<p.SpanMs) inside++; else outside++;
+                }
+            }
+            Check(IO.Integer(link,"SamplesInTrace",Int32.MaxValue)==inside &&
+                IO.Integer(link,"SamplesOutside",Int32.MaxValue)==outside);
+        }
+
+        static void VerifyReplayLink(PSObject report,PSObject meta,PSObject link,ReplayProfile p,
+            int rank,int threshold,string digest,string name)
+        {
+            Check(IO.Integer(link,"ReplayScanLimit",100000)==p.RequestedLimit &&
+                IO.Real(link,"TraceSpanMs",false)==p.SpanMs && ReplayText(link,"RecordingSha256",false)==digest &&
+                ReplayHash(ReplayText(link,"AuditSha256",false)) && ReplayHash(ReplayText(link,"ReplaySha256",false)));
+            VerifyLinkClock(report,meta,link,p);
+            string method=ReplayText(link,"Method",false);
+            if (method=="Recording SHA-256")
+            {
+                Check(IO.Get(link,"MatchedRanks")==null && String.Equals(ReplayText(meta,"RecordingSha256",false),digest,
+                    StringComparison.OrdinalIgnoreCase));
+                return;
+            }
+            Check(method=="Ranked scan match" && (meta.Properties["RecordingSha256"]==null || IO.Get(meta,"RecordingSha256")==null));
+            string file=ReplayText(meta,"RecordingFile",false);
+            string leaf=file.Substring(Math.Max(file.LastIndexOf('/'),file.LastIndexOf('\\'))+1);
+            Check(String.Equals(leaf,name,StringComparison.OrdinalIgnoreCase) && IO.Integer(meta,"MinDurationMs",900000)==threshold);
+            var old=IO.ArrayOf(report,"TopScanContexts",rank);
+            Check(old.Length>=3 && old.Length<=p.Rows.Length && IO.Integer(link,"MatchedRanks",rank)==old.Length);
+            var starts=new HashSet<long>();
+            bool rounded=meta.Properties["RankedDurationDecimals"]==null || IO.Get(meta,"RankedDurationDecimals")==null;
+            for(int i=0;i<old.Length;i++)
+            {
+                var ctx=IO.Obj(old[i]);
+                var q=p.Rows[i];
+                double time=IO.Real(ctx,"DurationMs",false).Value;
+                string path=ReplayText(ctx,"ProcessPath",true);
+                Check(StartMatches(ctx,p,q) && ReplayText(ctx,"TargetPath",false)==(q.Target??"<unresolved scan target>") &&
+                    (String.IsNullOrEmpty(path)?(String.IsNullOrEmpty(q.Process) || (ctx.Properties["ProcessImage"]!=null &&
+                        ReplayText(ctx,"ProcessImage",true)==q.Process)):path==q.Process) &&
+                    ReplayText(ctx,"ScanType",false)==q.Type && ReplayText(ctx,"SkipReason",false)==q.Skip &&
+                    (time==q.DurationMs || (rounded && time==Math.Round(time,2) && Math.Abs(RequestTicks(time)-RequestTicks(q.DurationMs))<=50)));
+                long start=RankedStart(p,q);
+                if (!String.IsNullOrEmpty(q.Target) && time>0 && start>=p.StartUnixMs && start-p.StartUnixMs<p.SpanMs) starts.Add(start);
+            }
+            Check(starts.Count>=3);
         }
 
         public static void ValidateReplayReport(PSObject report)
@@ -116,8 +213,8 @@ namespace DefenderEvidence
             string digest=ReplayText(source,"Sha256",false);
             Check(name.EndsWith(".etl",StringComparison.OrdinalIgnoreCase) && name.IndexOfAny(new[]{'/', '\\', ':'})<0 &&
                 ReplayText(source,"Reader",false)=="Platform" && ReplayText(source,"Format",false)=="ETL" &&
-                System.Text.RegularExpressions.Regex.IsMatch(digest,@"\A[0-9A-F]{64}\z") &&
-                System.Text.RegularExpressions.Regex.IsMatch(ReplayText(source,"ReaderSha256",false),@"\A[0-9A-F]{64}\z") &&
+                ReplayHash(digest) &&
+                ReplayHash(ReplayText(source,"ReaderSha256",false)) &&
                 System.Text.RegularExpressions.Regex.IsMatch(ReplayText(source,"ReaderVersion",false),@"\A[0-9]{1,5}(\.[0-9]{1,5}){3}\z"));
             int rank=(int)IO.Integer(link??meta,joined?"ReplayTopN":"TopN",1000);
             int threshold=(int)IO.Integer(link??meta,joined?"ReplayMinDurationMs":"MinDurationMs",900000);
@@ -132,18 +229,11 @@ namespace DefenderEvidence
             var header=ReadReplayHeader(IO.Obj(IO.Get(source,"Overview")));
             var rebuilt=MeasureReplay(header,rows,limit,threshold);
             CompareProfile(p,rebuilt);
-            if (joined)
-            {
-                Check(IO.Integer(link,"ReplayScanLimit",100000)==limit &&
-                    IO.Real(link,"TraceSpanMs",false)==rebuilt.SpanMs && ReplayText(link,"RecordingSha256",false)==digest);
-                string method=ReplayText(link,"Method",false);
-                Check(method=="Recording SHA-256"?String.Equals(ReplayText(meta,"RecordingSha256",false),digest,
-                    StringComparison.OrdinalIgnoreCase):method=="Ranked scan match");
-            }
+            if (joined) VerifyReplayLink(report,meta,link,rebuilt,rank,threshold,digest,name);
             else
             {
                 Check(report.Properties["TraceLink"]==null && ReplayText(meta,"RecordingFile",false)==name);
-                VerifyReplayContexts(report,rows,rank);
+                VerifyReplayContexts(report,rebuilt,rank);
             }
         }
     }

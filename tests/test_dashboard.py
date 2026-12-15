@@ -1175,6 +1175,48 @@ def insights(page, root):
     page.locator("#files").set_input_files({"name":"ambiguous.json","mimeType":"application/json","buffer":replay_key.encode()})
     expect(page.locator("#message")).to_contain_text("Invalid platform replay keys")
     expect(page.locator("#run option")).to_have_count(0)
+    for file_name, edits in (
+        ("platform-replay.json", [
+            ("TopScanContexts.0.StartUnixMs", 0), ("TopScanContexts.0.ScanState", "Skipped"),
+            ("TopScanContexts.0.Reason", "changed"), ("TopScanContexts.0.ProcessPath", None)]),
+        ("platform-link.json", [
+            ("TraceLink.Method", "Ranked scan match"), ("TraceLink.MatchedRanks", 3),
+            ("TraceLink.AuditSha256", "Z"*64), ("TraceLink.ReplaySha256", "0"*63),
+            ("TraceLink.RequestedStartMs", 25), ("TraceLink.RequestedEndMs", 2),
+            ("TraceLink.SamplesInTrace", 3), ("TraceLink.WorkloadStartMs", 0)]),
+        ("platform-legacy.json", [
+            ("TraceLink.MatchedRanks", 2), ("ReportMetadata.RecordingFile", "x.etl"), ("ReportMetadata.MinDurationMs", 3),
+            ("TopScanContexts.1.StartUnixMs", 0), ("TopScanContexts.1.DurationMs", 0.3),
+            ("TopScanContexts.1.ProcessPath", "another.exe"), ("TopScanContexts.1.TargetPath", "other.cs"),
+            ("TopScanContexts.1.SkipReason", "Excluded")])
+    ):
+        for path_replay, value in edits:
+            replay_body = json.loads((root / file_name).read_text(encoding="utf-8-sig"))
+            fields_replay = path_replay.split(".")
+            item_replay = replay_body
+            for key in fields_replay[:-1]:
+                item_replay = item_replay[int(key) if key.isdigit() else key]
+            assert item_replay[fields_replay[-1]] != value
+            item_replay[fields_replay[-1]] = value
+            page.locator("#files").set_input_files({"name":"changed-link.json","mimeType":"application/json",
+                                                    "buffer":json.dumps(replay_body).encode()})
+            expect(page.locator("#message")).to_be_visible()
+            expect(page.locator("#message")).to_contain_text("Invalid platform replay")
+            expect(page.locator("#run option")).to_have_count(0)
+    for partial_key in ("PidSource", "CallerIdToken", "ThreadId", "ScannedProcessId"):
+        replay_body = json.loads((root / "platform-replay.json").read_text(encoding="utf-8-sig"))
+        del replay_body["SourceInfo"]
+        for scan_replay in replay_body["ScanProfile"]["Rows"]:
+            for key in ("PidSource", "CallerIdToken", "ThreadId", "ScannedProcessId"):
+                del scan_replay[key]
+        scan_replay[partial_key.lower()] = 42
+        page.locator("#files").set_input_files({"name":"incomplete.json","mimeType":"application/json",
+                                                "buffer":json.dumps(replay_body).encode()})
+        expect(page.locator("#message")).to_be_visible()
+        expect(page.locator("#message")).to_contain_text("Invalid platform replay")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files([root / f"platform-{kind}.json" for kind in ("legacy", "carry", "unspecified")])
+    expect(page.locator("#run option")).to_have_count(4)
     page.goto((root / "scan-profile.html").as_uri())
     page.locator("nav").get_by_text("Scan timing", exact=True).click()
     timing = page.get_by_role("region", name="Scan timing summary")

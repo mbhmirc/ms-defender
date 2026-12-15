@@ -4,7 +4,7 @@
     const m=report.ReportMetadata,p=report.ScanProfile,link=report.TraceLink,direct=report.SourceInfo;
     const marker=(obj,keys)=>obj&&typeof obj==='object'&&Object.keys(obj).some(k=>keys.includes(k.toLowerCase()));
     if(!marker(direct,['reader','readersha256','readerversion'])&&!marker(link,['replaysource','replaytopn'])&&
-      !arr(p?.Rows).some(r=>r&&Object.hasOwn(r,'PidSource')))return;
+      !arr(p?.Rows).some(r=>marker(r,['pidsource','calleridtoken','scannedprocessid','threadid'])))return;
     const insist=ok=>{if(!ok)throw Error('Invalid platform replay.');};
     const int=(x,max=4294967295)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
     const str=x=>typeof x==='string'&&x.length<=32767&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(x);
@@ -85,13 +85,53 @@
       Measured:measured.length,Timed:measured.length,Untimed:0,TotalMs:stats.total,BusyMs:stats.busy,OverlapMs:stats.overlap,
       PeakParallel:stats.peak,P50Ms:stats.p50,P95Ms:stats.p95,P99Ms:stats.p99};
     insist(Object.keys(expected).every(key=>p[key]===expected[key]));
-    if(joined)return;
+    function rankedStart(q) {
+      const file=start+BigInt(ticks(q.OffsetMs));
+      return file===0n?null:Number(file/10000n)-11644473600000;
+    }
     const contexts=report.TopScanContexts;
+    if(joined){
+      insist(digest(link.AuditSha256)&&digest(link.ReplaySha256)&&p.StartUnixMs>0&&p.SpanMs>0);
+      insist(Number.isSafeInteger(m.RecordingStartUnixMs)&&m.RecordingStartUnixMs>0&&number(m.RecordDuration)>0);
+      const f=p.StartRemainderTicks/10000,from=m.RecordingStartUnixMs-p.StartUnixMs-f,to=from+m.RecordDuration*1000;
+      insist(from<p.SpanMs&&to>0&&link.RequestedStartMs===from&&link.RequestedEndMs===to);
+      const a=number(report.LoadEvidence?.StartMs),b=number(report.LoadEvidence?.EndMs);
+      if(a!=null&&b!=null&&b>a){
+        insist(link.WorkloadStartMs===a-p.StartUnixMs-f&&link.WorkloadEndMs===b-p.StartUnixMs-f);
+      }else insist(link.WorkloadStartMs===null&&link.WorkloadEndMs===null);
+      const samples=arr(report.ResourceSamples);
+      let count=0;
+      for(const row of samples){
+        const at=number(row?.AtMs);
+        if(at!=null&&at-p.StartUnixMs>=f&&at-p.StartUnixMs-f<p.SpanMs)count++;
+      }
+      insist(link.SamplesInTrace===count&&link.SamplesOutside===samples.length-count);
+      if(link.Method==='Recording SHA-256'){
+        insist(link.MatchedRanks===null);
+        return;
+      }
+      insist(m.RecordingSha256==null&&str(m.RecordingFile)&&m.RecordingFile.split(/[\\/]/).at(-1).toUpperCase()===src.Name.toUpperCase());
+      insist(m.MinDurationMs===threshold&&Array.isArray(contexts)&&contexts.length===link.MatchedRanks&&
+        contexts.length>=3&&contexts.length<=top&&contexts.length<=p.Rows.length);
+      const distinct=new Set();
+      for(const [i,c] of contexts.entries()){
+        const q=p.Rows[i],at=rankedStart(q);
+        insist(c.StartUnixMs===at&&c.TargetPath===(q.Target??'<unresolved scan target>')&&c.ScanType===q.Type&&c.SkipReason===q.Skip);
+        insist((c.ProcessPath===null||str(c.ProcessPath))&&(c.ProcessPath?c.ProcessPath===q.Process:!q.Process||c.ProcessImage===q.Process));
+        insist(c.DurationMs===q.DurationMs||(m.RankedDurationDecimals==null&&ticks(c.DurationMs)%100===0&&
+          Math.abs(ticks(c.DurationMs)-ticks(q.DurationMs))<=50));
+        if(q.Target&&c.DurationMs>0&&at>=p.StartUnixMs&&at-p.StartUnixMs<p.SpanMs)distinct.add(at);
+      }
+      insist(distinct.size>=3);
+      return;
+    }
     insist(Array.isArray(contexts)&&contexts.length===Math.min(top,p.Rows.length));
     for(const [i,c] of contexts.entries()){
       const q=p.Rows[i];
+      const state=q.State==='Unknown'&&!q.Skip.trim()?'Unspecified':q.State;
+      insist(c.StartUnixMs===rankedStart(q)&&c.ScanState===state&&c.Reason===q.Reason);
       insist(c.ScanType===q.Type&&c.SkipReason===q.Skip&&c.TargetPath===(q.Target??'<unresolved scan target>')&&c.DurationMs===q.DurationMs);
-      insist((c.ProcessPath===null||str(c.ProcessPath))&&(!c.ProcessPath||q.Process===c.ProcessPath));
+      insist((c.ProcessPath===null||str(c.ProcessPath))&&q.Process===(c.ProcessPath||c.ProcessImage||null));
       insist((c.ProcessImage===null||str(c.ProcessImage))&&(c.ProcessName===null||
         (q.PidSource==='Caller'&&c.ProcessImage&&c.ProcessName===c.ProcessImage+' ('+q.CallerIdToken+')')));
     }

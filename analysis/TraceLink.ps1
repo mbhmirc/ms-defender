@@ -132,5 +132,9 @@ function Join-MsDefenderTrace {
     $a | Add-Member NoteProperty ReplayDuplicateStartWarnings (Get-ReportNumber (Get-Prop $b DuplicateStartWarnings)) -Force
     $audit | Add-Member NoteProperty TraceLink $link -Force
     $audit | Add-Member NoteProperty ScanProfile $p -Force
+    if ($platform) {
+        try { [DefenderEvidence.ScanBreakdown]::ValidateReplayReport($audit) }
+        catch { throw 'Inconsistent platform replay link. Review the audit clock and original ranked requests.' }
+    }
     Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation' -PrivateOutput:$platform -Compact:$platform
 }

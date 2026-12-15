@@ -182,6 +182,30 @@ $null=Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath $joi
 $joinedMasked=[IO.File]::ReadAllText($joinedView)
 Confirm-Summary (!$joinedMasked.Contains('4.18.10000.100') -and !$joinedMasked.Contains('example.etl') -and !$joinedMasked.Contains($sourceHash)) 'redacted join omits both source identities'
 $noRows=Open-Example ($empty.Replace('RealTimeScans:0','RealTimeScans:9')) 0 2 20 100
+# Older links require evidence of a match at every audited rank and at
+# least three distinct starts. Include one rounded duration from a legacy run.
+$later=$other.Replace('000002999','000012999').Replace('000005001','000015001')
+$latest=$undetermined.Replace('000002999','000022999').Replace('000005000','000025000')
+$past=Open-Example ($document.Replace($other,$later).Replace($undetermined,$latest)) 0 4
+$baseline=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($past.JsonReport))
+$pastAudit=Join-Path $dir 'legacy-audit.json'
+$sample.ReportMetadata.Remove('RecordingSha256')
+$sample.ReportMetadata.RecordingFile='C:\synthetic\example.etl'
+$sample.ReportMetadata.MinDurationMs=0
+$sample.ReportMetadata.TopN=3
+$sample.TopScanContexts=@($baseline.TopScanContexts[0..2])
+$sample.TopScanContexts[2].DurationMs=0.2
+[IO.File]::WriteAllText($pastAudit,(ConvertTo-Json -InputObject $sample -Depth 20))
+$legacy=Join-MsDefenderTrace -AuditPath $pastAudit -ReplayPath $past.JsonReport -OutputPath $dir -MatchLegacyScans
+$admitted=& $module { param($file) Read-DefenderReport $file } $legacy.JsonReport
+Confirm-Summary ($admitted.TraceLink.Method -ceq 'Ranked scan match' -and $admitted.TraceLink.MatchedRanks -eq 3) 'round-tripped legacy match'
+$noSkip=Open-Example ($document.Replace('SkipReason:"Not skipped",',''))
+$unstated=& $module {param($file) Read-DefenderReport $file} $noSkip.JsonReport
+Confirm-Summary ($unstated.TopScanContexts[0].ScanState -ceq 'Unspecified' -and $unstated.ScanProfile.Rows[0].State -ceq 'Unknown') 'retain implicit skip state in the context'
+$carry=$document.Replace('000000001,EndTime:133828416000003001','000010000,EndTime:133828416000013000').Replace('000000011','000010011').Replace('000000101','000010101').Replace('000000031','000010031').Replace('000000071','000010071')
+$fraction=Open-Example $carry
+$carried=& $module {param($file) Read-DefenderReport $file} $fraction.JsonReport
+Confirm-Summary ($carried.TopScanContexts[0].StartUnixMs -eq $carried.ScanProfile.StartUnixMs+1 -and $carried.ScanProfile.Rows[0].OffsetMs -eq 0.9999) 'carry a single FILETIME tick across a millisecond'
 $corrupt=Join-Path $dir 'changed.json'
 function Reject-Edit([string]$Report,[scriptblock]$Edit,[string]$Case) {
     $changed=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Report))
@@ -222,6 +246,36 @@ Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplayTopN=0} 'invalid li
 Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplayScanLimit=1} 'changed linked limit'
 Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.TraceSpanMs=100} 'changed linked span'
 Reject-Edit $joined.JsonReport {param($c) $c.ScanProfile.Rows[3].Pid=15} 'changed linked target'
+Reject-Edit $r.JsonReport {param($c) $c.TopScanContexts[0].StartUnixMs+=1000} 'shifted context start'
+Reject-Edit $r.JsonReport {param($c) $c.TopScanContexts[0].ScanState='Skipped'} 'shifted scan disposition'
+Reject-Edit $r.JsonReport {param($c) $c.TopScanContexts[0].Reason='Different'} 'changed scan purpose'
+Reject-Edit $r.JsonReport {param($c) $c.TopScanContexts[0].ProcessPath=$null} 'removed caller path'
+Reject-Edit $r.JsonReport {param($c) $c.SourceInfo=$null;foreach($q in $c.ScanProfile.Rows){$q.PSObject.Properties.Remove('PidSource')}} 'partial provenance'
+foreach($key in 'PidSource','ThreadId','CallerIdToken','ScannedProcessId') {
+    Reject-Edit $r.JsonReport {
+        param($c) $c.SourceInfo=$null
+        foreach($q in $c.ScanProfile.Rows){foreach($n in 'PidSource','ThreadId','CallerIdToken','ScannedProcessId'){$q.PSObject.Properties.Remove($n)}}
+        $c.ScanProfile.Rows[3] | Add-Member NoteProperty $key.ToLowerInvariant() 4
+    } "partial platform alias $key on last row"
+}
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.RequestedStartMs=25} 'different requested start'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.RequestedEndMs=2} 'different requested end'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.SamplesInTrace=3} 'inconsistent sample window'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.WorkloadStartMs=0} 'missing workload source'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.Method='Ranked scan match'} 'legacy link with recording digest'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.MatchedRanks=3} 'ranks claimed for digest join'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.AuditSha256='Z'*64} 'audit digest syntax'
+Reject-Edit $joined.JsonReport {param($c) $c.TraceLink.ReplaySha256='0'*63} 'replay digest syntax'
+Reject-Edit $legacy.JsonReport {param($c) $c.ReportMetadata | Add-Member NoteProperty RecordingSha256 ('A'*64)} 'conflicting audit digest in legacy join'
+Reject-Edit $legacy.JsonReport {param($c) $c.TraceLink.MatchedRanks=2} 'too few legacy matches'
+Reject-Edit $legacy.JsonReport {param($c) $c.ReportMetadata.RecordingFile='other.etl'} 'different legacy name'
+Reject-Edit $legacy.JsonReport {param($c) $c.ReportMetadata.MinDurationMs=3} 'different legacy filter'
+Reject-Edit $legacy.JsonReport {param($c) $c.TopScanContexts[1].StartUnixMs+=1} 'different legacy start'
+Reject-Edit $legacy.JsonReport {param($c) $c.TopScanContexts[1].DurationMs=0.3} 'different legacy duration'
+Reject-Edit $legacy.JsonReport {param($c) $c.TopScanContexts[1].ProcessPath='other.exe'} 'different legacy caller'
+Reject-Edit $legacy.JsonReport {param($c) $c.TopScanContexts[1].TargetPath='other.cs'} 'different legacy file'
+Reject-Edit $legacy.JsonReport {param($c) $c.TopScanContexts[1].SkipReason='Excluded'} 'different legacy disposition'
+Reject-Edit $legacy.JsonReport {param($c) $c.ScanProfile.Rows[1].OffsetMs=0.2998;$c.TopScanContexts[1].StartUnixMs--} 'three matches without three distinct starts'
 $duplicate=[IO.File]::ReadAllText($r.JsonReport).Replace('"PidSource":"Caller"','"Pid\u0053ource":"Target","PidSource":"Caller"')
 Confirm-Summary ($duplicate.Contains('Pid\u0053ource')) 'duplicate key fixture'
 [IO.File]::WriteAllText($corrupt,$duplicate)
@@ -261,6 +315,9 @@ Confirm-Summary ([IO.Directory]::GetFiles($combined,'*.json').Length -eq 1 -and 
 $fleet=Invoke-MsDefenderFleet -ReportPath $r.JsonReport,$joined.JsonReport -OutputPath (Join-Path $dir 'local-fleet') -IncludeWorkbook
 Confirm-Summary ($fleet.Received -eq 2 -and !$fleet.Failed -and [IO.File]::Exists($fleet.Manifest) -and [IO.File]::Exists($fleet.HtmlReport) -and [IO.File]::Exists($fleet.Workbook)) 'local fleet produces all files'
 $null=[IO.Directory]::CreateDirectory($OutputRoot)
+Copy-Item -LiteralPath $legacy.JsonReport -Destination (Join-Path $OutputRoot 'platform-legacy.json') -Force
+Copy-Item -LiteralPath $fraction.JsonReport -Destination (Join-Path $OutputRoot 'platform-carry.json') -Force
+Copy-Item -LiteralPath $noSkip.JsonReport -Destination (Join-Path $OutputRoot 'platform-unspecified.json') -Force
 Copy-Item -LiteralPath $joined.HtmlReport -Destination (Join-Path $OutputRoot 'platform-link.html') -Force
 Copy-Item -LiteralPath $joined.JsonReport -Destination (Join-Path $OutputRoot 'platform-link.json') -Force
 Copy-Item -LiteralPath $noRows.HtmlReport -Destination (Join-Path $OutputRoot 'platform-empty.html') -Force
