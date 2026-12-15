@@ -22,7 +22,8 @@ if (-not $OutputRoot) {
             $full = [IO.Path]::GetFullPath($old)
             if ((Split-Path -Leaf $full) -match '^offline_\d{8}_\d{6}$' -and $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
                 -not ([IO.File]::GetAttributes($full) -band [IO.FileAttributes]::ReparsePoint)) {
-                [IO.Directory]::Delete($full, $true)
+                try { [IO.Directory]::Delete($full, $true) }
+                catch { Write-Warning "Could not remove earlier run ${full}: $($_.Exception.Message)" }
             }
         }
     }

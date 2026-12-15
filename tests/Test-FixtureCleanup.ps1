@@ -22,7 +22,7 @@ function New-Folder([string]$Relative) {
 }
 function Invoke-Copy([string[]]$Extra) {
     $ErrorActionPreference='Continue'
-    $null=& $hostPath -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy @Extra 2>&1
+    $script:copyOutput=@(& $hostPath -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $copy @Extra 2>&1) -join "`n"
     $LASTEXITCODE
 }
 function Get-Runs { @([IO.Directory]::GetDirectories($results,'offline_*') | ForEach-Object {Split-Path -Leaf $_} | Sort-Object) }
@@ -49,12 +49,20 @@ try {
     Confirm-Cleanup ($runs -contains 'offline_keep' -and [IO.Directory]::Exists((Join-Path $results 'ci'))) 'other folders are kept'
     if ($linked) {
         Confirm-Cleanup ([IO.File]::Exists((Join-Path $outside 'synthetic.txt'))) 'linked folder target is never removed'
+        # Deleting a junction never follows it, so only the kept link shows the skip.
+        Confirm-Cleanup ($runs -contains 'offline_20200101_000002') 'linked run folder is kept'
     }
     $null=New-Folder 'tests\results\offline_20200101_000003'
     $before=@(Get-Runs)
     $code=Invoke-Copy @('-OutputRoot',(Join-Path $sandbox 'chosen'))
     Confirm-Cleanup ($code -ne 0 -and [IO.Directory]::Exists((Join-Path $sandbox 'chosen'))) 'explicit output folder is used'
     Confirm-Cleanup ((@(Get-Runs) -join ',') -ceq ($before -join ',')) 'explicit output folder removes nothing'
+    # Cleanup is best effort: a locked file in an older run only warns.
+    $locked=New-Folder 'tests\results\offline_20200101_000004'
+    $lock=[IO.File]::Open((Join-Path $locked 'synthetic.txt'),'Open','Read','None')
+    try {$code=Invoke-Copy @()}
+    finally {$lock.Dispose()}
+    Confirm-Cleanup ($code -ne 0 -and $copyOutput -like '*offline_20200101_000004*' -and $copyOutput -like '*defender-report-lib.ps1*') 'locked older run does not stop the run'
 }
 finally {
     $junction=Join-Path $sandbox 'tests\results\offline_20200101_000002'
