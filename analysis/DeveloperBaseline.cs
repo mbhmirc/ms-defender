@@ -14,6 +14,7 @@ namespace DefenderEvidence
         public bool Paced;
         public int SizeBytes;
         [MeasurementCounter] public long Frequency,TotalQpc;
+        public string ClockCheck;
     }
     public sealed class DeveloperProcessor
     {
@@ -194,6 +195,12 @@ namespace DefenderEvidence
         void Evaluate(bool restore)
         {
             ValidateContext();
+            // The status reads bracket the workload. Coarse wall clocks can
+            // disagree at the edges. Preserve monotonic counter observations
+            // when the bracket reverses or falls short by more than 32 ms.
+            long ms=Status[1].AtUnixMs-Status[0].AtUnixMs;
+            string clock=ms<0?"Reversed":(ms+32m)*Plan.Frequency<Plan.TotalQpc*1000m?"Short interval":"Consistent";
+            if (restore) Check(Plan.ClockCheck==clock); else Plan.ClockCheck=clock;
             int n=Plan.Iterations+Plan.Warmups;
             Check(Samples!=null && Samples.Length==9*n);
             var series=new List<long>[Operations.Length];
@@ -208,6 +215,7 @@ namespace DefenderEvidence
                 Check(s.AlreadyLoaded.HasValue==binding && (!binding || cycle==1 || s.AlreadyLoaded==true));
                 Check(k==8?s.ExitCode==0:!s.ExitCode.HasValue);
                 Check(s.OffsetQpc>=end && s.ElapsedQpc>=0 && s.ElapsedQpc<=Plan.TotalQpc-s.OffsetQpc);
+                if (k==1 || k==2) Check(s.OffsetQpc==end);
                 end=s.OffsetQpc+s.ElapsedQpc;
                 long nano=DeveloperSummary.Nano(s.ElapsedQpc,Plan.Frequency);
                 if (restore) Check(s.ElapsedNs==nano); else s.ElapsedNs=nano;

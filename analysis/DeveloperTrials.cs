@@ -15,6 +15,27 @@ namespace DefenderEvidence
         static string Token(string name)
         {return name=="System.Configuration"?"b03f5f7f11d50a3a":"b77a5c561934e089";}
 
+        // Only a Process returned by this invocation is ever passed here.
+        // Disposal closes a handle, it cannot stop a stalled process.
+        static void WaitForProbe(Func<int,bool> wait,Func<bool> exited,Action stop)
+        {
+            bool complete=false;
+            try
+            {
+                complete=wait(5000);
+                if (!complete) throw new TimeoutException("Process did not finish in five seconds.");
+            }
+            finally
+            {
+                if (!complete && !exited())
+                {
+                    try {stop();}
+                    catch {if (!exited()) throw;}
+                    if (!wait(5000)) throw new TimeoutException("Could not confirm process cleanup.");
+                }
+            }
+        }
+
         sealed class Trials
         {
             readonly DeveloperPlan plan;
@@ -145,7 +166,7 @@ namespace DefenderEvidence
                             FileName=file,WorkingDirectory=system,Arguments="/d /q /c echo test",
                             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
                         if (!proc.Start()) throw new IOException("Process did not start.");
-                        if (!proc.WaitForExit(5000)) throw new TimeoutException("Process did not finish in five seconds.");
+                        WaitForProbe(proc.WaitForExit,delegate{return proc.HasExited;},proc.Kill);
                         long end=Stopwatch.GetTimestamp();
                         if (proc.ExitCode!=0 || proc.StandardOutput.ReadToEnd().TrimEnd('\r','\n')!="test" ||
                             proc.StandardError.ReadToEnd().Length!=0) throw new IOException("Unexpected process result.");

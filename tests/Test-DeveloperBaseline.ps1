@@ -21,16 +21,36 @@ function Reject-Dev([scriptblock]$Run,[string]$Token) {
 }
 $command=Get-Command Measure-MsDefenderDeveloperBaseline -ErrorAction SilentlyContinue
 Confirm-Dev ($null -ne $command) 'public command'
-if ($env:OS -eq 'Windows_NT') {
-    Reject-Dev {Measure-MsDefenderDeveloperBaseline -OutputPath $OutputRoot} 'blocked'
-    Reject-Dev {Measure-MsDefenderDeveloperBaseline -OutputPath '\\server\examples'} 'local'
+function Test-DevGuard([string]$Path,[int]$Iterations=3,[int]$Warmup=0) {
+    & $module {
+        param($Name,$Repeat,$Extra)
+        function Get-DeveloperHost {throw 'Expected early argument rejection.'}
+        function Get-DeveloperProcessors {throw 'Unexpected inventory request.'}
+        function Get-DeveloperStatus {throw 'Unexpected status request.'}
+        function Invoke-DeveloperTrials {throw 'Unexpected probe request.'}
+        Measure-MsDefenderDeveloperBaseline -OutputPath $Name -Iterations $Repeat -Warmup $Extra
+    } $Path $Iterations $Warmup
 }
-Reject-Dev {Measure-MsDefenderDeveloperBaseline -OutputPath $dir -Iterations 2} 'Iterations'
-Reject-Dev {Measure-MsDefenderDeveloperBaseline -OutputPath $dir -Warmup 11} 'Warmup'
+if ($env:OS -eq 'Windows_NT') {
+    Reject-Dev {Test-DevGuard $PSScriptRoot} 'blocked'
+    Reject-Dev {Test-DevGuard '\\server\examples'} 'local'
+}
+Reject-Dev {Test-DevGuard $dir -Iterations 2} 'Iterations'
+Reject-Dev {Test-DevGuard $dir -Warmup 11} 'Warmup'
 function Test-DevRun([string]$Case='Normal') {
     & $module {
         param($Folder,$Case)
         Initialize-DefenderJsonReader
+        $originalStatus=${function:Get-DeveloperStatus}
+        function Get-DeveloperStatus($Point) {
+            $s=& $originalStatus $Point
+            $s.AtUnixMs=1791000000000L
+            if ($time.End) {
+                if ($Case -eq 'Reverse') { $s.AtUnixMs-- }
+                elseif ($Case -ne 'Short') { $s.AtUnixMs+=1000 }
+            }
+            $s
+        }
         function Get-DeveloperHost {
             param($Volume)
             $plan=[DefenderEvidence.DeveloperPlan]::new()
@@ -83,7 +103,8 @@ function Test-DevRun([string]$Case='Normal') {
                         $s.Warmup=$i -le $Plan.Warmups
                         $s.OffsetQpc=$at
                         $s.ElapsedQpc=@(120000,3000,500,700,400,0)[$i-1]
-                        $at+=$s.ElapsedQpc+200
+                        $at+=$s.ElapsedQpc
+                        if ($op -notin 'CreateWrite','Read') { $at+=200 }
                         if ($op -eq 'Process') { $s.ExitCode=0 }
                         if ($op -like 'System*') { $s.AlreadyLoaded=$i -gt 1 }
                         $s
@@ -136,6 +157,40 @@ foreach($case in 'Normal','Missing','Update') {
 $prior=@(Get-ChildItem -LiteralPath $dir).Count
 Reject-Dev {Test-DevRun Failed} 'Operation failed'
 Confirm-Dev (@(Get-ChildItem -LiteralPath $dir).Count -eq $prior) 'no partial report after failure'
+foreach ($case in 'Reverse','Short') {
+    $probe=Test-DevRun $case
+    $clocked=[IO.File]::ReadAllText($probe.JsonReport)|ConvertFrom-Json
+    $reason=if ($case -eq 'Reverse') { 'Reversed' } else { 'Short interval' }
+    Confirm-Dev ($clocked.DeveloperBaseline.Plan.ClockCheck -ceq $reason) "wall clock $case"
+}
+# The wait strategy can be exercised with delegates. No process is started.
+$owner=[DefenderEvidence.DeveloperBaseline].GetMethod('WaitForProbe',[Reflection.BindingFlags]'Static,NonPublic')
+Confirm-Dev ($null -ne $owner) 'owned process wait'
+foreach($mode in 'Done','Timeout','Exited','Race','WaitError','Stuck') {
+    $observed=@{Calls=0;Stops=0;Done=$false;Delay=0}
+    $wait=[Func[int,bool]]{
+        param($Timeout)
+        $observed.Calls++
+        $observed.Delay+=$Timeout
+        if ($mode -eq 'WaitError' -and $observed.Calls -eq 1) {throw 'Wait failed.'}
+        $observed.Done=($mode -in 'Done','Exited' -or ($observed.Stops -and $mode -ne 'Stuck'))
+        return $mode -eq 'Done' -or ($observed.Stops -and $observed.Done)
+    }
+    $ended=[Func[bool]]{return $observed.Done}
+    $stop=[Action]{
+        $observed.Stops++
+        if ($mode -eq 'Race') {
+            $observed.Done=$true
+            throw [InvalidOperationException]::new('Already exited.')
+        }
+    }
+    $errorText=$null
+    try { $null=$owner.Invoke($null,[object[]]@($wait,$ended,$stop)) } catch {$errorText=$_.Exception.ToString()}
+    $expected=if ($mode -in 'Done','Exited') {0} else {1}
+    Confirm-Dev ($observed.Stops -eq $expected -and $observed.Delay -le 10000 -and
+        $observed.Calls -eq (1+$expected) -and (($null -eq $errorText) -eq ($mode -eq 'Done'))) "cleanup $mode"
+    if ($mode -eq 'Stuck') { Confirm-Dev ($errorText -match 'cleanup') 'bounded shutdown warning' }
+}
 function Refuse-Dev([string]$Body,[string]$Case) {
     if ($Body -ceq $text){ throw "Invalid fixture unchanged for $Case" }
     $bad=Join-Path $dir 'bad.json'
@@ -161,7 +216,7 @@ Refuse-Dev $text.Replace('"Cycle":2,','"Cycle":3,') '12 Cycle'
 Refuse-Dev $text.Replace('"ExitCode":0','"ExitCode":9') '13 ExitCode'
 Refuse-Dev $text.Replace('"AlreadyLoaded":true','"AlreadyLoaded":false') '14 AlreadyLoaded'
 Refuse-Dev $text.Replace('"ElapsedNs":12000000','"ElapsedNs":11999999') '15 ElapsedNs'
-Refuse-Dev $text.Replace('"OffsetQpc":120200','"OffsetQpc":1') '16 OffsetQpc'
+Refuse-Dev $text.Replace('"OffsetQpc":120000','"OffsetQpc":1') '16 OffsetQpc'
 Refuse-Dev $text.Replace('"ElapsedQpc":3000','"ElapsedQpc":3001') '17 ElapsedQpc'
 Refuse-Dev $text.Replace('"ElapsedQpc":0,','"ElapsedQpc":0.0,') '18 ElapsedQpc'
 Refuse-Dev $text.Replace('"Count":25','"Count":24') '19 Count'
@@ -174,6 +229,9 @@ Refuse-Dev $text.Replace('b03f5f7f11d50a3a','b77a5c561934e089') '25 token'
 Refuse-Dev $text.Replace('"Operation":"Read"','"Operation":"Write"') '26 Operation'
 Refuse-Dev $text.Replace('"MeanNs":92000','"MeanNs":92001') '27 MeanNs'
 Refuse-Dev $text.Replace('"SizeBytes":10240','"SizeBytes":10240,"SizeBytes":10240') '28 SizeBytes'
+Refuse-Dev $text.Replace('"OffsetQpc":120000,','"OffsetQpc":120001,') 'altered OffsetQpc'
+Refuse-Dev $text.Replace('"AtUnixMs":1791000001000','"AtUnixMs":1790999999999') 'altered AtUnixMs'
+Refuse-Dev $text.Replace('"ClockCheck":"Consistent"','"ClockCheck":"Reversed"') 'altered ClockCheck'
 Reject-Dev {Export-MsDefenderWorkbook -ReportPath $export.JsonReport -OutputPath (Join-Path $dir 'redacted.xlsx') -Redact} 'restricted data'
 $book=Export-MsDefenderWorkbook -ReportPath $export.JsonReport -OutputPath (Join-Path $dir 'developer.xlsx')
 Confirm-Dev ($book.Length -gt 0) 'open workbook'

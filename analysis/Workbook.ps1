@@ -86,7 +86,7 @@ function Write-DefenderWorkbookData {
         BreakdownThreads=@('ScanId','ThreadId','CallerIdToken','ScannedProcessId','ScannedProcessIdPath','Type','Flags','ResourceType')
         BreakdownActivities=@('Id','ScanId','Position','Kind','ScanType','Path','ProcessPath','Name','Message','StartFileTime','EndFileTime','Ticks')
         BreakdownMessages=@('ActivityId','Position','Text')
-        DeveloperPlan=@('Machine','Os','PowerShell','Runtime','ProcessBits','IsAdmin','Volume','Iterations','Warmups','Paced','SizeBytes','Frequency','TotalQpc')
+        DeveloperPlan=@('Machine','Os','PowerShell','Runtime','ProcessBits','IsAdmin','Volume','Iterations','Warmups','Paced','SizeBytes','Frequency','TotalQpc','ClockCheck')
         DeveloperProcessors=@('Socket','Model','Cores','LogicalProcessors','Threads','MaximumMHz')
         DeveloperStatus=@('Point','AtUnixMs','Platform','Engine','Intelligence','RealTime','OnAccess','Behavior','Antivirus','Antispyware','IOAV','Tamper')
         DeveloperAssemblies=@('Name','Identity')
