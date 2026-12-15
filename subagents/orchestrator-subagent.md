@@ -9,8 +9,10 @@ Keep work moving during unattended periods without requiring UAC, admin approval
 ## Hard Constraints
 
 - Do not trigger UAC.
-- Do not start `New-MpPerformanceRecording`.
-- Do not run `defender.ps1`, `defender-single-run.ps1`, or `defender-validation-loop.ps1` unless already in an elevated context that does not require user input.
+- Do not start `New-MpPerformanceRecording`, `wpr` or any other live recording.
+- Do not run `defender.ps1`, `defender-single-run.ps1`, `defender-test.ps1`, `defender-validation-loop.ps1`, `Invoke-MsDefenderPerformanceAudit`, `Invoke-MsDefenderSingleRun`, `Test-MsDefenderPerformanceAudit`, `Invoke-MsDefenderValidationLoop` or anything with `-ValidateExclusions`.  They record live activity, and the harness and loop add and remove Defender exclusions.  An elevated context does not make them safe.
+- These lab commands are out of scope for unattended runs.  Only an operator may run them, interactively, on an approved lab machine, after opting in for that run.  If one would help, name it as the recommended next interactive step instead.
+- Do not change Defender preferences, exclusions or system configuration.
 - Prefer deterministic, non-admin checks.
 
 ## Required Work Each Hour
