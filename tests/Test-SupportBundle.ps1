@@ -11,6 +11,28 @@ function Check([bool]$Test,[string]$Label) {
     if (-not $Test) { throw "Support check failed for $Label" }
     $checks.Add($Label)
 }
+$fixtureHeaders=@(& (Get-Module MSDefender) {
+    $time=[datetime]::SpecifyKind([datetime]::new(2026,1,1,12,30,45),[DateTimeKind]::Utc)
+    foreach($suffix in 'Operational','WHC','PrivateChannel') {
+        $event=[pscustomobject]@{
+            LogName='Microsoft-Windows-Windows Defender/'+$suffix;TimeCreated=$time;Level=4
+            ProviderName='Microsoft-Windows-Windows Defender';Id=2000;RecordId=68
+        }
+        ConvertTo-DefenderEventHeader $event 'saved.evtx'
+    }
+})
+Check ($fixtureHeaders.Count -eq 3 -and $fixtureHeaders[0].Channel -ceq 'Microsoft-Windows-Windows Defender/Operational' -and
+    $fixtureHeaders[1].Channel -ceq 'Microsoft-Windows-Windows Defender/WHC' -and $null -eq $fixtureHeaders[2].Channel -and
+    $fixtureHeaders[0].Timestamp -ceq '2026-01-01 12:30:45Z') 'original Defender channels separate from archive name'
+$sampleIndex=[pscustomobject]@{
+    ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Support';ComputerName='Example';BundleType='EVTX';GeneratedAt='2026-01-01 12:30:45'}
+    PerformanceImpactTable=@()
+    SupportBundle=[pscustomobject]@{Files=@();Events=$fixtureHeaders}
+}
+$headers=Join-Path $dir 'headers.json'
+[IO.File]::WriteAllText($headers,(ConvertTo-Json -InputObject $sampleIndex -Depth 10))
+$null=Export-MsDefenderDashboard -ReportPath $headers -OutputPath (Join-Path $dir 'headers.html')
+Copy-Item -LiteralPath (Join-Path $dir 'headers.html') -Destination (Join-Path $OutputRoot 'event-headers.html') -Force
 function New-TestArchive($Members) {
     $path=Join-Path $dir ([guid]::NewGuid().ToString('N')+'.zip')
     $zip=[IO.Compression.ZipArchive]::new([IO.File]::Create($path),[IO.Compression.ZipArchiveMode]::Create)

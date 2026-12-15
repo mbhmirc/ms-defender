@@ -1,5 +1,18 @@
 . (Join-Path $PSScriptRoot 'AnalyzerConnectivity.ps1')
 
+function ConvertTo-DefenderEventHeader($Event,[string]$Log) {
+    # The archive name can differ from the original channel. Retain the
+    # supported Defender channel names only, without private channel labels.
+    $source=$Event.LogName
+    [pscustomobject]@{
+        Log=$Log
+        Channel=if ($source -in 'Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC') { $source } else { $null }
+        Provider=$Event.ProviderName;Id=$Event.Id
+        Timestamp=if ($Event.TimeCreated) { $Event.TimeCreated.ToUniversalTime().ToString('u') } else { $null }
+        Level=$Event.Level;Record=$Event.RecordId
+    }
+}
+
 function Read-ClientAnalyzerXml([string]$Path) {
     $settings=[Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
@@ -161,9 +174,7 @@ function Get-SupportBundleDetails {
                         while ($event=$log.ReadEvent()) {
                             try {
                                 if (++$n -gt 500 -or $events.Count -ge 3000) { $row.Status='Truncated';break }
-                                $events.Add([pscustomobject]@{Log=$row.File;Provider=$event.ProviderName;Id=$event.Id
-                                    Timestamp=if ($event.TimeCreated) { $event.TimeCreated.ToUniversalTime().ToString('u') } else { $null }
-                                    Level=$event.Level;Record=$event.RecordId})
+                                $events.Add((ConvertTo-DefenderEventHeader $event $row.File))
                             } finally { $event.Dispose() }
                         }
                     } finally { $log.Dispose() }

@@ -611,7 +611,11 @@
     if(arr(s.Components).length) main.append(grid('Component health',s.Components,[col('Area','Section'),col('Setting','Setting'),col('Value','Value'),col('Alert','Alert'),col('Source','SourceFile')],{filters:[['Areas',r=>r.Section],['Alerts',r=>r.Alert]]}));
     if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Counts include recorded method failures, certificate warnings and explicit diagnostic lines. Unstructured text is omitted.'}));
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));
-    if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[col('Log','Log'),col('Provider','Provider'),col('ID','Id'),col('UTC','Timestamp'),col('Level','Level'),col('Record','Record')],{filters:[['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels.'}));
+    if(arr(s.Events).length) main.append(grid('Event log index',s.Events,[
+      col('Log','Log'),col('Defender channel','Channel'),col('Provider','Provider'),col('ID','Id'),
+      col('UTC','Timestamp'),col('Level','Level'),col('Record','Record')
+    ],{filters:[['Defender channels',r=>r.Channel],['Providers',r=>r.Provider],['Event IDs',r=>r.Id]],
+      sub:'Event metadata only. Up to 500 records per file and 3,000 across all channels. The original channel is shown for Defender Operational and WHC records when available.'}));
     if(arr(s.Software).length) main.append(grid('Installed software',s.Software,[col('Product','Product'),col('Version','Version'),col('Publisher','Publisher'),col('Installed','Installed'),col('Source','Source')],{filters:[['Sources',r=>r.Source]]}));
     if(arr(s.Packages).length) main.append(grid('App packages',s.Packages,[
       col('Name','Name'),col('Version','Version'),col('Architecture','Architecture'),col('Status','Status'),col('Signature','SignatureKind'),col('Source','SourceFile')],

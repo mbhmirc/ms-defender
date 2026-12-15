@@ -1702,6 +1702,24 @@ def insights(page, root):
     coverage = page.get_by_role("table", name="Event collection")
     expect(coverage).to_contain_text("Intelligence updates")
     expect(coverage).to_contain_text("Limited")
+    page.goto((root / "event-headers.html").as_uri())
+    page.locator("nav").get_by_text("Support bundle",exact=True).click()
+    headers = page.get_by_role("table", name="Event log index", exact=True)
+    expect(headers.locator("tbody tr")).to_have_count(3)
+    expect(headers).not_to_contain_text("PrivateChannel")
+    channels=page.get_by_label("Defender channels",exact=True)
+    channels.select_option("Microsoft-Windows-Windows Defender/WHC")
+    expect(headers.locator("tbody tr")).to_have_count(1)
+    expect(headers).to_contain_text("saved.evtx")
+    with page.expect_download() as downloaded:
+        headers.locator("xpath=ancestor::section[1]").get_by_role("button", name="CSV", exact=True).click()
+    with downloaded.value.path().open(encoding="utf-8-sig", newline="") as stream:
+        channel_rows=list(csv.DictReader(stream))
+    downloaded.value.delete()
+    assert len(channel_rows)==1 and channel_rows[0]["Defender channel"]=="Microsoft-Windows-Windows Defender/WHC"
+    channels.select_option("Microsoft-Windows-Windows Defender/Operational")
+    expect(headers.locator("tbody tr")).to_have_count(1)
+    expect(headers).to_contain_text("/Operational")
     if (root / "skipped-events.html").is_file():
         page.goto((root / "skipped-events.html").as_uri())
         page.locator("nav").get_by_text("Event review", exact=True).click()

@@ -131,7 +131,7 @@ function New-SampleResponse {
     }
     $headers=@($records | ForEach-Object {
         [pscustomobject]@{Provider='Microsoft-Windows-Windows Defender';Id=$_.Id;Record=$_.Record;Log=$_.Log
-            Timestamp=([datetimeoffset]$_.Timestamp).UtcDateTime.ToString('u')}
+            Channel='Microsoft-Windows-Windows Defender/Operational';Timestamp=([datetimeoffset]$_.Timestamp).UtcDateTime.ToString('u')}
     })
     [pscustomobject]@{
         ReportMetadata=[pscustomobject]@{BundleType='EVTX';SourceSha256='a'*64}
@@ -168,6 +168,8 @@ foreach ($alter in @(
     {$s.Detections[1].ActionId='9'},
     {$s.Detections[1].ErrorCode='0x80000001'},
     {$s.Detections[1].Timestamp='2026-03-05T05:30:24Z'},
+    {$s.Events[0].Channel='Microsoft-Windows-Windows Defender/WHC'},
+    {$s.Events[1].Channel=$null},
     {$s.Events[1].Provider='Unrelated'},
     {$s.Events[1].Record=99},
     {$s.Events+=@($s.Events[0])},

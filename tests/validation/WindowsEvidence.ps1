@@ -415,7 +415,8 @@ function Get-ValidationResponse($Report,[string]$SourceHash) {
     for ($i=0;$i -lt 2;$i++) {
         $r=$rows[$i]
         $event=$events[$i]
-        if ($event.Provider -ne 'Microsoft-Windows-Windows Defender' -or $event.Record -ne $r.Record -or
+        if ($event.Channel -ne 'Microsoft-Windows-Windows Defender/Operational' -or
+            $event.Provider -ne 'Microsoft-Windows-Windows Defender' -or $event.Record -ne $r.Record -or
             $event.Id -ne $r.Id -or $r.Id -ne (1116+$i) -or $r.DetectionId -ne $link.Link -or
             $r.Area -cne 'Detection' -or $event.Log -cne $link.Log -or $r.Log -cne $link.Log -or $r.Stream -cne $link.Stream -or
             $event.Timestamp -cne $times[$i].ToString('u',[cultureinfo]::InvariantCulture) -or

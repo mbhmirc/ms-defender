@@ -42,6 +42,7 @@ $report=[ordered]@{
         ExclusionEvidence=@(@{Type='Paths';Value='private-path';ListConfiguredBy='List provider';EntryConfiguredBy='Other provider'})
     }
     SupportBundle=@{
+        Events=@(@{Log='saved.evtx';Channel='Microsoft-Windows-Windows Defender/WHC';Id=1116;Record=200;Timestamp='2026-01-02 04:05:06Z'})
         Files=@(@{File='settings.json';Parser='Settings';Scenario='Settings';Sha256=('1'*64)})
         Options=@(@{Option='-a';Coverage='Processed';Members=@('first.etl','second.txt')})
         Findings=@(@{Check='=4+4';Category='private-check';CheckResult='Displayed only'})
@@ -58,8 +59,9 @@ $archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($out.FullName),[IO
 try {
     $names=@((Read-WorkbookXml 'xl/workbook.xml').workbook.sheets.sheet.name)
     Confirm-Book ($names[0] -eq 'Runs' -and @($names | Where-Object { $_ -in 'Exposure','ResourceSummary','PerformanceImpactTable','ResourceSamples','ScanRecords','LinkedEvents' }).Count -eq 0) 'only populated tables'
-    $expected='RuntimeChecks','Services','RuleCoverage','RuleExceptions','GlobalASRExceptions','ControlledFolders','LoadEvidence','LoadMatches','SupportFindings','SupportMembers','Settings','ExclusionOrigins','AnalyzerFiles','AnalyzerOptions','AnalyzerFindings','RecordedPerformance','Packages','Reviews'
+    $expected='RuntimeChecks','Services','RuleCoverage','RuleExceptions','GlobalASRExceptions','ControlledFolders','LoadEvidence','LoadMatches','SupportFindings','SupportMembers','Settings','ExclusionOrigins','EventHeaders','AnalyzerFiles','AnalyzerOptions','AnalyzerFindings','RecordedPerformance','Packages','Reviews'
     Confirm-Book (@($expected | Where-Object { $_ -notin $names }).Count -eq 0) 'endpoint, acquisition, support, review and Analyzer evidence'
+    Confirm-Book ((Read-Sheet EventHeaders).InnerText -match 'saved.evtx.*Microsoft-Windows-Windows Defender/WHC') 'channel and archive are separate'
     $style=Read-WorkbookXml 'xl/styles.xml'
     Confirm-Book ($style.styleSheet.cellXfs.xf.Count -ge 2) 'styles for the header and data'
     foreach ($n in $names) {

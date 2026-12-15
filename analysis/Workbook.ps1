@@ -190,6 +190,7 @@ function Write-DefenderWorkbookData {
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('HeaderHint','File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
         TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit','ReplayTopN')
+        EventHeaders=@('Log','Channel','Provider','Id','Timestamp','Level','Record')
         LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
         OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream','IntelligenceIndex','UpdateTypeIndex','SourceIndex','StateIndex')
         MitigationEvents=@('Timestamp','Channel','Id','Version','Record','Mitigation','Outcome','Image','Log')
@@ -405,6 +406,7 @@ function Write-DefenderWorkbookData {
         ProcessEstimates='CABIntelligence.MPLogHighlights.ImpactRecords'
         SupportFindings='CABIntelligence.Findings'
         SupportMembers='CABIntelligence.Manifest.Files'
+        EventHeaders='SupportBundle.Events'
         LinkedEvents='@Evidence.Activity.Incidents'
         OperationalEvents='@Evidence.Activity.Events'
         MitigationEvents='@Evidence.MitigationActivity.Rows'
