@@ -24,7 +24,10 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $scriptDir  = Split-Path $MyInvocation.MyCommand.Path -Parent
-$OutputRoot = if ($OutputRoot) { $OutputRoot } else { $scriptDir }
+. (Join-Path $scriptDir 'analysis/LocalOutput.ps1')
+# Live results list exclusions and host paths. Keep them out of the checkout and OneDrive.
+if (-not $OutputRoot) { $OutputRoot = Get-DefenderPrivateOutputRoot 'runs' }
+$OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 $runId      = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile    = Join-Path $OutputRoot "test_run_$runId.log"
 $reportDir  = Join-Path $OutputRoot "test_reports_$runId"
@@ -42,8 +45,7 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 $PSDefaultParameterValues['Tee-Object:Encoding'] = 'utf8'
 
-New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
-New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+$reportDir = New-PrivateOutputDirectory -Path $reportDir -Repository $scriptDir
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  TIMER + PROGRESS

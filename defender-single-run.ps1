@@ -51,6 +51,7 @@ $defenderScript = Join-Path $scriptDir 'defender.ps1'
 
 . (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
+. (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
 
 function Get-LatestFilePath {
     param(
@@ -71,11 +72,12 @@ if (-not (Test-Path -LiteralPath $defenderScript)) {
     throw "Main script not found: $defenderScript"
 }
 
+# Reports, logs and transcripts list exclusions. Keep them out of the checkout and OneDrive.
 if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("single_run_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("single_run_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
 }
 
-$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+$OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
 $startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
 $startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
 try {
@@ -148,7 +150,7 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 $PSDefaultParameterValues['Tee-Object:Encoding'] = 'utf8'
 
-New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Join-Path $OutputRoot "single_run_$runId.log"

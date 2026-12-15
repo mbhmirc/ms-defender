@@ -42,7 +42,9 @@ function Invoke-MsDefenderFleet {
                 $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:TEMP))
                 if ($drive.AvailableFreeSpace -lt 1GB) { throw 'Insufficient space' }
                 $stage='Capture'
-                $folder=Join-Path $env:TEMP ('DefenderAudit_'+[guid]::NewGuid().ToString('N'))
+                # defender.ps1 refuses 8.3 names such as ADMINI~1. Use the long form of TEMP.
+                $temp=(Get-Item -LiteralPath $env:TEMP).FullName
+                $folder=Join-Path $temp ('DefenderAudit_'+[guid]::NewGuid().ToString('N'))
                 $LASTEXITCODE=0
                 $options=@{}
                 if ($Families) { $options.IncludeProcesses=$true }
@@ -74,7 +76,7 @@ function Invoke-MsDefenderFleet {
     }
     # A failure entry can include the original name even if the corresponding
     # input could not be opened. Check the manifest before creating any files.
-    $privateEvidence=$privateEvidence -or $failures.Count -gt 0 -or (Test-PrivateEvidenceOutput $success.ToArray())
+    $privateEvidence=$privateEvidence -or $failures.Count -gt 0 -or (Test-PrivateEvidenceOutput $success.ToArray() -IgnoreExclusionLists:$Redact)
     $outsideCheckout=Test-CheckoutRestrictedEvidence $success.ToArray()
     if ($outsideCheckout) { $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot }
     elseif ($privateEvidence) { $OutputPath=Resolve-LocalEvidencePath -Path $OutputPath }

@@ -11,12 +11,16 @@ Set-StrictMode -Version Latest
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $scriptDir 'analysis/CabFindings.ps1')
 . (Join-Path $scriptDir 'analysis/Bundle.ps1')
+. (Join-Path $scriptDir 'analysis/LocalOutput.ps1')
 $ownedTemp = $null
 $tempDir = Join-Path $env:TEMP "MpSupportFiles_Extract_$([guid]::NewGuid().ToString('N'))"
-$logPath = if ($LogPath) { $LogPath } else { Join-Path $scriptDir 'cab_contents.log' }
-
-$logPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($logPath)
-New-Item -ItemType Directory -Path (Split-Path -Parent $logPath) -Force | Out-Null
+# The log previews CAB members, including exclusions. Keep it out of the checkout and OneDrive.
+if (-not $LogPath) { $LogPath = Join-Path (Get-DefenderPrivateOutputRoot 'cab') 'cab_contents.log' }
+$logBlocked = @($scriptDir,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+# The log is a file. An existing log from an earlier run is replaced.
+$logPath = Resolve-LocalEvidencePath -Path $LogPath -OutputFile -Blocked $logBlocked
+$logFolder = New-PrivateOutputDirectory -Path ([IO.Path]::GetDirectoryName($logPath)) -Repository $scriptDir
+$logPath = Resolve-LocalEvidencePath -Path (Join-Path $logFolder ([IO.Path]::GetFileName($logPath))) -OutputFile -Blocked $logBlocked
 
 # Start capturing output
 $output = [System.Text.StringBuilder]::new()

@@ -45,12 +45,14 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $selfPath = $MyInvocation.MyCommand.Path
 $testHarness = Join-Path $scriptDir 'defender-test.ps1'
 
-if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("validation_loop_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
-}
-
 . (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
+. (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
+
+# Cycle reports list exclusions. Keep them out of the checkout and OneDrive.
+if (-not $OutputRoot) {
+    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("validation_loop_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+}
 
 function Wait-UntilScheduledStart {
     param(
@@ -121,7 +123,7 @@ function Save-LoopSummary {
     $payload | ConvertTo-Json -Depth 8 | Out-File -FilePath $Path -Encoding UTF8 -Force
 }
 
-$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+$OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
 $startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
 $startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
 try {
@@ -184,7 +186,7 @@ if (-not (Test-IsAdministrator)) {
     exit $elevatedExitCode
 }
 
-New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
 $summaryFile = Join-Path $OutputRoot 'loop_summary.json'
 $settings = [ordered]@{
@@ -217,7 +219,7 @@ if ($scheduleRequest) {
 for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
     $cycleStartedAt = Get-Date
     $cycleDir = Join-Path $OutputRoot ("cycle_{0:00}_{1}" -f $iteration, $cycleStartedAt.ToString('yyyyMMdd_HHmmss'))
-    New-Item -ItemType Directory -Path $cycleDir -Force | Out-Null
+    $cycleDir = New-PrivateOutputDirectory -Path $cycleDir -Repository $scriptDir
 
     Write-Stage -Stage 'CYCLE' -Message "Starting cycle $iteration of $Iterations" -Color Yellow
 

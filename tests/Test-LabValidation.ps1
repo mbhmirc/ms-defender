@@ -17,9 +17,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not $ValidateExclusions) { throw 'This lab test needs explicit temporary exclusion validation.' }
-if (-not $OutputRoot) { $OutputRoot = Join-Path $PSScriptRoot 'results' }
-$path = Join-Path $OutputRoot ('lab_' + [guid]::NewGuid().ToString('N'))
-$dir = (New-Item -ItemType Directory -Path $path).FullName
+. (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+# Live reports list exclusions and CAB settings. Keep them out of the checkout and OneDrive.
+$repo = Split-Path -Parent $PSScriptRoot
+if (-not $OutputRoot) { $OutputRoot = Get-DefenderPrivateOutputRoot 'runs' }
+$path = Join-Path (Resolve-ValidationOutput $OutputRoot $repo) ('lab_' + [guid]::NewGuid().ToString('N'))
+if ([IO.Directory]::Exists($path)) { throw 'Lab output folder already exists.' }
+$dir = New-PrivateOutputDirectory -Path $path -Repository $repo
 $scriptPath = Join-Path $PSScriptRoot '..\defender-validation-loop.ps1'
 $log = Join-Path $dir 'validation.log'
 $before = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
