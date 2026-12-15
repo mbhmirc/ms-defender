@@ -279,8 +279,8 @@ try {
         }
         else {
             $miniScript = @"
-    `$objDir = '$($childObjDir -replace "'", "''")'
-    `$cacheDir = '$($childCacheDir -replace "'", "''")'
+    `$objDir = '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($childObjDir))'
+    `$cacheDir = '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($childCacheDir))'
     1..6 | ForEach-Object {
         `$pdbPath = Join-Path `$objDir ('symbols_${procCount}_' + `$_ + '.pdb')
         `$jsonPath = Join-Path `$cacheDir ('restore_${procCount}_' + `$_ + '.json')

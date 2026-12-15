@@ -537,7 +537,7 @@ $exclusionGuidance = [ordered]@{
         'Prefer exact process paths and contextual file or folder exclusions over broad folder or extension exclusions when the platform supports them.'
         'When the issue is limited to one file type in one directory, prefer a file-pattern path exclusion such as C:\App\Logs\*.log over excluding the whole folder.'
         'Folder and extension exclusions are broad and can affect real-time, scheduled, and on-demand scanning.'
-        'Process exclusions only affect files opened by that process during real-time scanning; the process binary itself is still scanned, and scheduled or on-demand scans can still inspect those files.'
+        'Process exclusions cover every file the process opens in any folder, and attack surface reduction rules and network protection also stop inspecting that process; the process binary itself is still scanned.'
         'Microsoft Defender Antivirus exclusions do not automatically replace separate controls such as ASR, CFA, or Defender for Endpoint indicators.'
         'Defender for Endpoint automated investigation can still inspect items in Microsoft Defender Antivirus exclusions, so exclusions are not a substitute for investigation or containment controls.'
         'Protect excluded folders with restrictive NTFS ACLs and change control so only the intended trusted processes can write there.'

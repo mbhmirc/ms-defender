@@ -344,9 +344,20 @@ function Format-ContextualExclusionPath([string]$Path, [string]$PathType, [strin
     return "{0}\:{{PathType:{1},ScanTrigger:{2},Process:""{3}""}}" -f $cleanPath, $PathType, $ScanTrigger, $escapedProcess
 }
 
+# PowerShell also ends a single-quoted string at U+2018-U+201B, so escape with
+# the engine's own rules rather than doubling only the ASCII apostrophe.
+function ConvertTo-SingleQuotedArgument([string]$Value) {
+    return "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
+}
+
+function Format-ExclusionPathCommand([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    return "Add-MpPreference -ExclusionPath $(ConvertTo-SingleQuotedArgument $Path)"
+}
+
 function Format-ExclusionProcessCommand([string]$ProcessPath) {
     if ([string]::IsNullOrWhiteSpace($ProcessPath)) { return $null }
-    return "Add-MpPreference -ExclusionProcess '$($ProcessPath -replace "'", "''")'"
+    return "Add-MpPreference -ExclusionProcess $(ConvertTo-SingleQuotedArgument $ProcessPath)"
 }
 
 function New-RankedFallback {
@@ -396,6 +407,27 @@ function Test-PathStartsWithAnyPrefix([string]$Path, [string[]]$Prefixes) {
     return $false
 }
 
+# Typographic quotes end PowerShell strings; ';' and the backtick are statement
+# and escape characters. Paths containing them are never turned into commands.
+# Built from code points so this file stays ASCII (U+2018 to U+201F).
+$script:UnsafeCommandCharacters = '[{0}-{1};`]' -f [char]0x2018, [char]0x201F
+
+# Writable landing zones that Microsoft lists as exclusions to avoid. Matched by
+# shape so the result never depends on how %TEMP% is spelled on the reviewer's host.
+function Test-UserWritableLocation([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $p = $Path.TrimEnd('\')
+    return ($p -match '(?i)^[a-z]:$' -or
+        $p -match '(?i)^[a-z]:\\(Users|ProgramData)$' -or
+        $p -match '(?i)^[a-z]:\\Users\\[^\\]+$' -or
+        $p -match '(?i)^[a-z]:\\Users\\Public(\\|$)' -or
+        $p -match '(?i)^[a-z]:\\Users\\[^\\]+\\AppData(\\(Local|LocalLow|Roaming))?$' -or
+        $p -match '(?i)^[a-z]:\\Users\\[^\\]+\\AppData\\(Local|LocalLow|Roaming)\\Temp(\\|$)' -or
+        $p -match '(?i)^[a-z]:\\Users\\[^\\]+\\(Downloads|Desktop)(\\|$)' -or
+        $p -match '(?i)^[a-z]:\\Temp(\\|$)' -or
+        $p -match '(?i)^[a-z]:\\\$Recycle\.Bin(\\|$)')
+}
+
 function Test-SafeSuggestedFolderPath {
     param(
         [string]$Path,
@@ -403,18 +435,48 @@ function Test-SafeSuggestedFolderPath {
     )
 
     if ($Path -notmatch '^[A-Za-z]:\\[^\\]' -or $Path -match '(^|\\)\.{1,2}(\\|$)|[*/?"<>|%]|[. ]($|\\)|[\x00-\x1f]' -or
+        $Path -match $script:UnsafeCommandCharacters -or
         $Path.Substring(2).Contains(':') -or $Path -match '(?i)^[A-Z]:\\(Windows|Users|Program Files( \(x86\))?|ProgramData)$|\\DefenderWorkload_') { return $false }
+    # Application install folders are on Microsoft's avoid list as folder targets.
+    if ($Path -match '(?i)^[A-Z]:\\Program Files( \(x86\))?\\' -or (Test-UserWritableLocation $Path)) { return $false }
     return (-not (Test-PathStartsWithAnyPrefix -Path $Path -Prefixes $DangerousPathPrefixes))
 }
 
 function Test-SafeSuggestedProcessPath {
     param(
         [string]$Path,
-        [string[]]$SystemProcessPathPrefixes
+        [string[]]$SystemProcessPathPrefixes,
+        [string[]]$DangerousPathPrefixes
     )
 
-    if ($Path -match '(^|\\)\.{1,2}(\\|$)|[*/?"<>|%]|[. ](\\|$)|[\x00-\x1f]') { return $false }
+    if ($Path -match '(^|\\)\.{1,2}(\\|$)|[*/?"<>|%]|[. ](\\|$)|[\x00-\x1f]' -or $Path -match $script:UnsafeCommandCharacters) { return $false }
+    # An image that any user can drop or replace is not a trusted process.
+    if (Test-UserWritableLocation (Get-PathDirectory $Path)) { return $false }
+    if (Test-PathStartsWithAnyPrefix -Path $Path -Prefixes $DangerousPathPrefixes) { return $false }
     return (-not (Test-PathStartsWithAnyPrefix -Path $Path -Prefixes $SystemProcessPathPrefixes))
+}
+
+function Test-ProcessNameListed([string]$Name, [object[]]$Lists) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    $lower = $Name.ToLowerInvariant()
+    foreach ($list in $Lists) { if (@($list) -contains $lower) { return $true } }
+    return $false
+}
+
+# Long-name form of a configured folder, so an 8.3 %TEMP% still matches the
+# long paths that Defender reports. Missing folders keep their given spelling.
+function Get-LongPathForms([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return @() }
+    $forms = [System.Collections.Generic.List[string]]::new()
+    $forms.Add($Path.TrimEnd('\'))
+    try {
+        if (Test-Path -LiteralPath $Path -PathType Container) {
+            $long = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+            if (-not $forms.Contains($long)) { $forms.Add($long) }
+        }
+    }
+    catch { }
+    return @($forms)
 }
 
 function Test-EligibleProcessPath {
@@ -445,32 +507,54 @@ function Get-DefenderRiskCatalog {
         [string]$TmpPath = $env:TMP
     )
 
+    # Extensions and processes follow Microsoft's "exclusions to avoid" list
+    # (Defender for Endpoint exclusions guidance), plus executable containers,
+    # macro-enabled documents and content handlers that open untrusted files.
     return [ordered]@{
         BlockedExtensions = @(
             'exe', 'dll', 'ps1', 'bat', 'cmd', 'vbs', 'js', 'wsf', 'msi', 'scr',
             'com', 'hta', 'inf', 'reg', 'sys', 'cpl', 'lnk', 'pif', 'ocx', 'drv',
             'psm1', 'psd1', 'vbe', 'jse', 'wsh', 'msp', 'msix', 'py', 'pyc', 'pyo',
-            'rb', 'class', 'so', 'wasm', 'whl', 'egg', 'gem'
+            'rb', 'class', 'so', 'wasm', 'whl', 'egg', 'gem',
+            '7z', 'bin', 'cab', 'gz', 'tar', 'tmp', 'zip', 'rar', 'jar', 'java',
+            'fla', 'gif', 'jpg', 'jpeg', 'png', 'job', 'url', 'ko',
+            'iso', 'img', 'vhd', 'vhdx', 'one', 'docm', 'xlsm', 'pptm'
         )
         CautionExtensions = @(
-            'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'pptm',
-            'pdf', 'rtf', 'html', 'htm', 'xml', 'svg', 'zip', 'rar', '7z', 'cab',
-            'iso', 'img', 'vhd', 'vhdx', 'tar', 'gz', 'bz2', 'jar',
+            'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+            'pdf', 'rtf', 'html', 'htm', 'xml', 'svg', 'bz2',
             'txt', 'csv', 'json', 'yaml', 'yml', 'ini', 'cfg', 'conf', 'log',
-            'tmp', 'bak', 'dat', 'bin', 'db', 'cache'
+            'bak', 'dat', 'db', 'cache', 'nupkg', 'crate'
         )
         SafeExtensions = @(
-            'java', 'go', 'rs',
+            'go', 'rs',
             'cs', 'cpp', 'c', 'h', 'hpp', 'ts', 'tsx', 'jsx', 'vue', 'svelte',
             'css', 'scss', 'less', 'sass', 'md', 'rst', 'lock', 'sum',
-            'o', 'obj', 'lib', 'a', 'pdb', 'idb', 'map',
-            'nupkg', 'crate'
+            'o', 'obj', 'lib', 'a', 'pdb', 'idb', 'map'
         )
+        # Never a process exclusion, a contextual process qualifier or a folder target owner.
         DangerousProcesses = @(
-            'cmd.exe', 'powershell.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe',
+            'cmd.exe', 'powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe',
             'mshta.exe', 'regsvr32.exe', 'rundll32.exe', 'msiexec.exe',
             'svchost.exe', 'explorer.exe', 'taskhostw.exe', 'conhost.exe',
-            'dllhost.exe', 'wmic.exe', 'certutil.exe', 'bitsadmin.exe'
+            'dllhost.exe', 'wmic.exe', 'certutil.exe', 'bitsadmin.exe',
+            'schtasks.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe', 'msxsl.exe',
+            'cmstp.exe', 'odbcconf.exe', 'mavinject.exe', 'msdt.exe',
+            'addinprocess.exe', 'addinprocess32.exe', 'addinutil.exe',
+            'bash.exe', 'sh.exe', 'wsl.exe', 'wslhost.exe', 'bginfo.exe',
+            'csi.exe', 'rcsi.exe', 'fsi.exe', 'fsianycpu.exe',
+            'cdb.exe', 'kd.exe', 'ntkd.exe', 'ntsd.exe', 'windbg.exe', 'windbgx.exe', 'dbghost.exe', 'dbgsvc.exe',
+            'psexec.exe', 'psexec64.exe', 'psexesvc.exe',
+            'excel.exe', 'winword.exe', 'powerpnt.exe', 'outlook.exe', 'olk.exe', 'msaccess.exe',
+            'onenote.exe', 'mspub.exe', 'visio.exe', 'teams.exe', 'ms-teams.exe',
+            'acrord32.exe', 'acrobat.exe', 'iexplore.exe', 'msedge.exe', 'chrome.exe',
+            'firefox.exe', 'brave.exe', 'opera.exe', 'thunderbird.exe'
+        )
+        # Build hosts and interpreters run arbitrary code. They may qualify a
+        # Tier 1 contextual file pattern, but never a process or folder exclusion.
+        RestrictedProcesses = @(
+            'dotnet.exe', 'dnx.exe', 'msbuild.exe', 'node.exe', 'python.exe', 'pythonw.exe', 'py.exe',
+            'java.exe', 'javaw.exe', 'ruby.exe', 'perl.exe', 'php.exe', 'deno.exe', 'bun.exe'
         )
         ValidationOnlyProcesses = @(
             'defender-workload-helper.exe'
@@ -479,10 +563,10 @@ function Get-DefenderRiskCatalog {
             $SystemRoot,
             "$SystemRoot\System32",
             "$SystemRoot\SysWOW64",
-            "$SystemRoot\Temp",
-            $TempPath,
-            $TmpPath
-        ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+            "$SystemRoot\Temp"
+            Get-LongPathForms $TempPath
+            Get-LongPathForms $TmpPath
+        ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
         SystemProcessPathPrefixes = @(
             $SystemRoot,
             "$SystemRoot\System32",
@@ -776,14 +860,14 @@ function Get-DefenderRecommendationResult {
                 (Get-RecommendationEvidenceSource $scanPath $procPath) -ne 'Observed') { continue }
             $procName = (Get-ReportLeaf $procPath)
             if (-not $procName) { $procName = $procPath }
-            if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
-            if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
+            # A folder-wide contextual exclusion is too broad for a code host.
+            if (Test-ProcessNameListed $procName $riskCatalog.DangerousProcesses,$riskCatalog.RestrictedProcesses) { continue }
+            if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
 
             $target = Get-PathDirectory $scanPath
             if (-not $target) { continue }
             if (-not (Test-SafeSuggestedFolderPath -Path $target -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
             if ($riskCatalog.ValidationOnlyProcesses -contains $procName) { continue }
-            if (Test-PathStartsWithAnyPrefix -Path $procPath -Prefixes $riskCatalog.DangerousPathPrefixes) { continue }
             $targetExtension = Normalize-Extension (Get-SafePathExtension $scanPath)
             if (-not $targetExtension -or $riskCatalog.BlockedExtensions -contains $targetExtension) { continue }
             if ($existingExtsLower -contains $targetExtension -or $existingPathsLower -contains $scanPath) { continue }
@@ -807,10 +891,10 @@ function Get-DefenderRecommendationResult {
                     Value    = "$target <= $procName"
                     Reason   = "On-access scans in this folder by $procName consumed $(Format-Duration $ms)"
                     Impact   = Get-ImpactLevel -DurationMs $ms -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
-                    Command  = "Add-MpPreference -ExclusionPath '$($contextualPath -replace "'", "''")'"
+                    Command  = Format-ExclusionPathCommand $contextualPath
                     Risk     = 'CAUTION'
-                    Advisory = 'Start with this process-scoped folder exclusion before considering a broader process exclusion.'
-                    Scope    = 'MDAV on-access only for this folder and exact process path'
+                    Advisory = 'Start with this process-scoped folder exclusion before considering a broader process exclusion. The exclusion also covers every subfolder. Protect the folder with restrictive ACLs.'
+                    Scope    = 'MDAV on-access only for this folder and all its subfolders, for the exact process path'
                     Preference = 'Tier 2 - Contextual folder recommendation'
                     TierOrder = 2
                     Fallbacks = @($processFallback | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
@@ -859,10 +943,9 @@ function Get-DefenderRecommendationResult {
                 })
                 continue
             }
-            if ($riskCatalog.DangerousProcesses -contains $procName.ToLowerInvariant()) { continue }
-            if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) { continue }
+            if (Test-ProcessNameListed $procName $riskCatalog.DangerousProcesses,$riskCatalog.RestrictedProcesses) { continue }
+            if (-not (Test-SafeSuggestedProcessPath -Path $procPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
             if ($ValidateLoad -or (Get-RecommendationEvidenceSource -ProcessPath $procPath) -ne 'Observed') { continue }
-            if (-not (Test-SafeSuggestedFolderPath -Path (Get-PathDirectory $procPath) -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
             if ($existingProcsLower -contains $procPath.ToLowerInvariant()) { continue }
             if (-not $suggestedProcesses.Add($procPath)) { continue }
             $onAccess=Get-ProcessScanEvidence $processEntry $procPath -RawTicks:$RawTicks
@@ -881,7 +964,7 @@ function Get-DefenderRecommendationResult {
                     Impact   = Get-ImpactLevel -DurationMs $onAccess -HighThresholdMs $HighThresholdMs -MediumThresholdMs $MediumThresholdMs
                     Command  = Format-ExclusionProcessCommand -ProcessPath $procPath
                     Risk     = 'CAUTION'
-                    Advisory = 'Fallback only after narrower contextual or file-pattern options have been ruled out. The process image itself is still scanned and scheduled or on-demand scans can still inspect those files.'
+                    Advisory = 'Fallback only after narrower contextual or file-pattern options have been ruled out. A process exclusion covers every file the process opens in any folder, and attack surface reduction rules and network protection also stop inspecting this process. The process image itself is still scanned.'
                     Scope    = 'MDAV real-time opened-file exclusion for this process'
                     Preference = 'Tier 4 - Exact process fallback recommendation'
                     TierOrder = 4
@@ -962,14 +1045,16 @@ function Get-DefenderRecommendationResult {
                 if ($recommendedFolder.TopProcessPath -match 'defender-workload-helper\.exe$') { continue }
                 $shareText = if ($recommendedFolder.ShareOfObservedDuration) { "$($recommendedFolder.ShareOfObservedDuration)% of observed hotspot duration" } else { 'the heaviest observed hotspot activity' }
 
+                # When the dominant process is untrusted, a pattern for every process
+                # would be broader than the evidence, so the hotspot is withheld.
+                $topProcessName = if ($recommendedFolder.TopProcessPath) { Get-ReportLeaf $recommendedFolder.TopProcessPath } else { [string]$recommendedFolder.TopProcessImage }
+                if (Test-ProcessNameListed $topProcessName $riskCatalog.DangerousProcesses) { continue }
+                $qualifierOnly = $false
                 if ($recommendedFolder.TopProcessPath -and
-                    (Test-EligibleProcessPath -Path $recommendedFolder.TopProcessPath -RequireExistingPath:$RequireExistingProcessPath) -and
-                    -not (Test-PathStartsWithAnyPrefix -Path $recommendedFolder.TopProcessPath -Prefixes $riskCatalog.DangerousPathPrefixes) -and
-                    (Test-SafeSuggestedProcessPath -Path $recommendedFolder.TopProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
-                    $topProcessName = (Get-ReportLeaf $recommendedFolder.TopProcessPath)
-                    if ($topProcessName -and ($riskCatalog.DangerousProcesses -notcontains $topProcessName.ToLowerInvariant())) {
-                        $contextualProcessPath = $recommendedFolder.TopProcessPath
-                    }
+                    (Test-EligibleProcessPath -Path $recommendedFolder.TopProcessPath -RequireExistingPath:$RequireExistingProcessPath)) {
+                    if (-not (Test-SafeSuggestedProcessPath -Path $recommendedFolder.TopProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes -DangerousPathPrefixes $riskCatalog.DangerousPathPrefixes)) { continue }
+                    $contextualProcessPath = $recommendedFolder.TopProcessPath
+                    $qualifierOnly = Test-ProcessNameListed $topProcessName $riskCatalog.RestrictedProcesses
                 }
 
                 $processText = if ($contextualProcessPath) {
@@ -991,19 +1076,20 @@ function Get-DefenderRecommendationResult {
                 $relatedProcessPath = $contextualProcessPath
                 $concentrationPercent = if ($recommendedFolder.ShareOfObservedDuration) { [double]$recommendedFolder.ShareOfObservedDuration } else { $null }
                 $concentrationBasis = 'of observed folder-attributed duration for this extension'
-                $processFallbackCommand = Format-ExclusionProcessCommand -ProcessPath $contextualProcessPath
-                $contextualFolderFallbackCommand = if ($contextualProcessPath) {
-                    "Add-MpPreference -ExclusionPath '$((Format-ContextualExclusionPath -Path $folderPath -PathType 'folder' -ScanTrigger 'OnAccess' -ProcessPath $contextualProcessPath) -replace "'", "''")'"
+                # A build host or interpreter only ever qualifies the file pattern.
+                $processFallbackCommand = if ($qualifierOnly) { $null } else { Format-ExclusionProcessCommand -ProcessPath $contextualProcessPath }
+                $contextualFolderFallbackCommand = if ($contextualProcessPath -and -not $qualifierOnly) {
+                    Format-ExclusionPathCommand (Format-ContextualExclusionPath -Path $folderPath -PathType 'folder' -ScanTrigger 'OnAccess' -ProcessPath $contextualProcessPath)
                 }
                 else {
                     $null
                 }
-                $patternFallbackCommand = "Add-MpPreference -ExclusionPath '$($patternPath -replace "'", "''")'"
+                $patternFallbackCommand = Format-ExclusionPathCommand $patternPath
 
                 if ($ContextualExclusionsSupported -and $contextualProcessPath) {
                     $contextualPattern = Format-ContextualExclusionPath -Path $patternPath -PathType 'file' -ScanTrigger 'OnAccess' -ProcessPath $contextualProcessPath
                     if ($existingPathsLower -contains $contextualPattern) { continue }
-                    $command = "Add-MpPreference -ExclusionPath '$($contextualPattern -replace "'", "''")'"
+                    $command = Format-ExclusionPathCommand $contextualPattern
                     $scope = "MDAV on-access only for $extensionDisplay files in this folder and exact process path"
                     $preference = 'Tier 1 - Preferred contextual file-pattern recommendation'
                     $tierOrder = 1
@@ -1037,15 +1123,14 @@ function Get-DefenderRecommendationResult {
 
                 if ($ContextualExclusionsSupported -and
                     $hotspot[0].DominantProcessPath -and
-                    ($riskCatalog.DangerousProcesses -notcontains (Get-ReportLeaf $hotspot[0].DominantProcessPath)) -and
+                    -not (Test-ProcessNameListed (Get-ReportLeaf $hotspot[0].DominantProcessPath) $riskCatalog.DangerousProcesses) -and
                     (Test-EligibleProcessPath -Path $hotspot[0].DominantProcessPath) -and
                     (Test-SafeSuggestedProcessPath -Path $hotspot[0].DominantProcessPath -SystemProcessPathPrefixes $riskCatalog.SystemProcessPathPrefixes)) {
                     $suppressedCommands = @(
                         $allObservedFolders |
                         Select-Object -First 3 |
                         ForEach-Object {
-                            $contextualSyntheticPattern = Format-ContextualExclusionPath -Path (Join-PatternPath $_.FolderPath "*$extensionDisplay") -PathType 'file' -ScanTrigger 'OnAccess' -ProcessPath $hotspot[0].DominantProcessPath
-                            "Add-MpPreference -ExclusionPath '$($contextualSyntheticPattern -replace "'", "''")'"
+                            Format-ExclusionPathCommand (Format-ContextualExclusionPath -Path (Join-PatternPath $_.FolderPath "*$extensionDisplay") -PathType 'file' -ScanTrigger 'OnAccess' -ProcessPath $hotspot[0].DominantProcessPath)
                         }
                     )
                     $suppressedType = 'ValidationOnlyContextualPattern'
@@ -1054,7 +1139,7 @@ function Get-DefenderRecommendationResult {
                     $suppressedBecause = 'Validation-only evidence: this contextual file-pattern candidate came from the synthetic workload, so it was captured for proof but not promoted into a live recommendation.'
                 }
                 else {
-                    $suppressedCommands = @($allObservedPatternExamples | ForEach-Object { "Add-MpPreference -ExclusionPath '$($_ -replace "'", "''")'" })
+                    $suppressedCommands = @($allObservedPatternExamples | ForEach-Object { Format-ExclusionPathCommand $_ })
                 }
 
                 $suppressedCandidates.Add([PSCustomObject]@{
@@ -1116,6 +1201,7 @@ function Get-DefenderRecommendationResult {
         foreach ($suggestion in @($suggestions)) {
             if ($suggestion.Type -eq 'Process') { continue }
             if ([string]::IsNullOrWhiteSpace([string]$suggestion.RelatedProcessPath)) { continue }
+            if (Test-ProcessNameListed (Get-ReportLeaf $suggestion.RelatedProcessPath) $riskCatalog.DangerousProcesses,$riskCatalog.RestrictedProcesses) { continue }
 
             $processFallback = New-RankedFallback -TierOrder 4 -Label 'Exact process fallback' -Command (Format-ExclusionProcessCommand -ProcessPath $suggestion.RelatedProcessPath)
             if ([string]::IsNullOrWhiteSpace($processFallback)) { continue }

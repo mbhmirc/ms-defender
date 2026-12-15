@@ -159,7 +159,7 @@ if ($defenderSource) {
     Add-Test "Portable exclusion validation path" $(if ($defenderSource -notmatch 'C:\\DefenderPerfTest_') { "PASS" } else { "FAIL" }) ""
 
     $catalog = & { . (Join-Path $scriptDir 'defender-report-lib.ps1'); Get-DefenderRiskCatalog }
-    $guarded = ($catalog.CautionExtensions -contains 'jar') -and ($catalog.SafeExtensions -notcontains 'jar') -and
+    $guarded = ($catalog.BlockedExtensions -contains 'jar') -and ($catalog.SafeExtensions -notcontains 'jar') -and
         ($catalog.BlockedExtensions -contains 'py') -and ($catalog.BlockedExtensions -contains 'exe')
     Add-Test "Extension tier guardrails" $(if ($guarded) { "PASS" } else { "FAIL" }) "Shared risk catalog"
 }
