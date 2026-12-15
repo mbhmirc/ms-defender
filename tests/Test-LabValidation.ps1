@@ -18,6 +18,16 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $ValidateExclusions) { throw 'This lab test needs explicit temporary exclusion validation.' }
 . (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+. (Join-Path $PSScriptRoot '..\analysis\ExclusionValidation.ps1')
+# A test exclusion left by an earlier run would hide whether this run cleans
+# up. Refuse to start and print the cleanup command. Never remove it here.
+$before = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
+$stale = @(Find-StaleValidationExclusion $before)
+if ($stale.Count) {
+    Write-Warning "$($stale.Count) test exclusion(s) from an earlier run are still present. Review them, then remove them in an elevated PowerShell:"
+    Write-Warning (Get-StaleValidationCleanupCommand)
+    throw 'Remove the earlier test exclusions before running the lab test.'
+}
 # Live reports list exclusions and CAB settings. Keep them out of the checkout and OneDrive.
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutputRoot) { $OutputRoot = Get-DefenderPrivateOutputRoot 'runs' }
@@ -26,7 +36,6 @@ if ([IO.Directory]::Exists($path)) { throw 'Lab output folder already exists.' }
 $dir = New-PrivateOutputDirectory -Path $path -Repository $repo
 $scriptPath = Join-Path $PSScriptRoot '..\defender-validation-loop.ps1'
 $log = Join-Path $dir 'validation.log'
-$before = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
 $LASTEXITCODE = 0
 try {
     & $scriptPath -OutputRoot $dir -RecordingSeconds 20 -TopN 25 -MinDurationMs 0 -StrictCAB -AIMode -Iterations 1 -WaitMinutes 0 -SyntheticWorkloadMode $Mode *> $log
@@ -34,8 +43,8 @@ try {
 }
 finally {
     $after = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
-    $residual = @($after | Where-Object { $_ -match '\\DefenderPerfTest_[a-f0-9]+$' -and $_ -notin $before })
-    if ($residual.Count) { throw 'A new test exclusion remains. Check the local validation log and verify cleanup.' }
+    $residual = @(Find-StaleValidationExclusion $after)
+    if ($residual.Count) { throw "$($residual.Count) test exclusion(s) remain. Check the local validation log, then run: $(Get-StaleValidationCleanupCommand)" }
 }
 
 $results = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter 'test_result_*.json')

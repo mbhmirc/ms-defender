@@ -60,7 +60,9 @@
 .PARAMETER StrictCAB
     Generate and bind the report to one fresh MpSupportFiles.cab snapshot for
     this run. If a fresh CAB cannot be produced, the script stops instead of
-    silently falling back to an older CAB.
+    silently falling back to an older CAB. Only a CAB in Defender's support
+    folder or SupportLogLocation owned by SYSTEM, Administrators or the
+    Defender service is used; a CAB in TEMP never is.
 
 .PARAMETER ValidateLoad
     Generate synthetic file/process workload during the recording period to
@@ -78,6 +80,9 @@
 .PARAMETER ValidateExclusions
     Add a temporary test exclusion and verify each discovery method can find it,
     then clean up. Tests the reliability of the exclusion discovery pipeline.
+    The test path is random, inside a new folder under ProgramData that only
+    SYSTEM and Administrators can change. Removal also runs after an error or
+    Ctrl+C. Test exclusions left by earlier runs are reported, not removed.
 
 .PARAMETER VerboseCAB
     Extract and display full diagnostic details from the MpSupportFiles.cab,
@@ -326,26 +331,69 @@ function Stop-BackgroundJob {
     return $output
 }
 
+# MpCmdRun -GetFiles writes MpSupportFiles.cab to Defender's support folder,
+# or to SupportLogLocation when that is set. The elevated user's TEMP is
+# writable by their unelevated processes, so a CAB there is never used.
+function Get-MpSupportCabCandidates {
+    $candidates = @(Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows Defender\Support\MpSupportFiles.cab')
+    try {
+        $location = Get-Prop (Get-MpPreference -ErrorAction Stop) 'SupportLogLocation'
+        if ($location -is [string] -and -not [string]::IsNullOrWhiteSpace($location) -and [System.IO.Path]::IsPathRooted($location)) {
+            $candidates += [System.IO.Path]::Combine($location, 'MpSupportFiles.cab')
+        }
+    }
+    catch { }
+    return @($candidates | Select-Object -Unique)
+}
+
+# A CAB counts only if it is a plain file that SYSTEM, Administrators,
+# TrustedInstaller or the Defender service owns. A file a standard user
+# planted is owned by that user. A rejection reason goes into $Diagnostics, so
+# a legitimate CAB with an unexpected owner can be diagnosed.
+function Get-DefenderOwnedSupportCab([string]$Path, [hashtable]$Diagnostics = @{}) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $Diagnostics['Rejected'] = "$Path is not a plain file"
+        return $null
+    }
+    try { $owner = (Get-Acl -LiteralPath $item.FullName -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+    catch {
+        $Diagnostics['Rejected'] = "the owner of $Path could not be read: $($_.Exception.Message)"
+        return $null
+    }
+    $trusted = 'S-1-5-18', 'S-1-5-32-544',
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+        'S-1-5-80-1913148863-3492339771-4165695881-2087618961-4109116736'
+    if ($trusted -notcontains $owner) {
+        $Diagnostics['Rejected'] = "$Path is owned by $owner, not SYSTEM, Administrators, TrustedInstaller or the Defender service"
+        return $null
+    }
+    # A timestamp well in the future is not evidence of any run.
+    if ($item.LastWriteTime -gt (Get-Date).AddMinutes(2)) {
+        $Diagnostics['Rejected'] = "$Path has a future timestamp"
+        return $null
+    }
+    return $item
+}
+
 function Get-MpSupportCabPath {
     param(
         [datetime]$NewerThan = [datetime]::MinValue,
         [int]$TimeoutSeconds = 15,
-        [switch]$AllowStaleFallback = $true
+        [switch]$AllowStaleFallback = $true,
+        # Receives 'Rejected' with the last reason a CAB was refused.
+        [hashtable]$Diagnostics = @{}
     )
 
-    $candidatePaths = @(
-        "$env:ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab",
-        (Join-Path $env:TEMP 'MpSupportFiles.cab')
-    ) | Select-Object -Unique
+    $candidatePaths = @(Get-MpSupportCabCandidates)
 
     $timeoutSeconds = [Math]::Max(0, $TimeoutSeconds)
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
 
     do {
         foreach ($candidate in $candidatePaths) {
-            if (-not (Test-Path -LiteralPath $candidate)) { continue }
-
-            $item = Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue
+            $item = Get-DefenderOwnedSupportCab $candidate $Diagnostics
             if ($item -and $item.LastWriteTime -ge $NewerThan) {
                 return $item.FullName
             }
@@ -357,9 +405,8 @@ function Get-MpSupportCabPath {
 
     if ($AllowStaleFallback) {
         foreach ($candidate in $candidatePaths) {
-            if (Test-Path -LiteralPath $candidate) {
-                return (Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue).FullName
-            }
+            $item = Get-DefenderOwnedSupportCab $candidate $Diagnostics
+            if ($item) { return $item.FullName }
         }
     }
 
@@ -425,11 +472,13 @@ function New-ReportCabSnapshot {
         }
     }
 
-    $cabPath = Get-MpSupportCabPath -NewerThan $requestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:(-not $Strict)
+    $cabDiagnostics = @{}
+    $cabPath = Get-MpSupportCabPath -NewerThan $requestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:(-not $Strict) -Diagnostics $cabDiagnostics
     if (-not $cabPath) {
-        $snapshot['Error'] = if ($Strict) { 'No fresh CAB snapshot found' } else { 'No CAB snapshot found' }
+        $rejected = if ($cabDiagnostics['Rejected']) { " Rejected: $($cabDiagnostics['Rejected'])." } else { '' }
+        $snapshot['Error'] = $(if ($Strict) { 'No fresh CAB snapshot found' } else { 'No CAB snapshot found' }) + $rejected
         if ($Strict) {
-            throw "StrictCAB is enabled and no fresh MpSupportFiles.cab snapshot was produced for this run."
+            throw "StrictCAB is enabled and no fresh MpSupportFiles.cab snapshot was produced for this run.$rejected"
         }
 
         return [PSCustomObject]$snapshot
@@ -593,219 +642,287 @@ $exclusionValidationDetails = New-ExclusionValidationDetails $requestedValidateE
 if ($ValidateExclusions) {
     Write-Section "1b - Validating Exclusion Discovery Methods"
 
-    # Use a unique, obviously-test path that cannot conflict with real exclusions
-    $testExclRoot = if (-not [string]::IsNullOrWhiteSpace($env:SystemDrive)) {
-        $env:SystemDrive
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
-        [System.IO.Path]::GetPathRoot($env:SystemRoot).TrimEnd('\')
-    }
-    else {
-        [System.IO.Path]::GetPathRoot((Get-Location).Path).TrimEnd('\')
-    }
-    $testExclPath = Join-Path $testExclRoot "DefenderPerfTest_$([guid]::NewGuid().ToString('N').Substring(0,8))"
-    $exclusionValidationDetails['TemporaryPath'] = $testExclPath
-    Write-Info "Test exclusion path: $testExclPath"
-
-    # Add a temporary path exclusion
+    # A killed earlier run can leave its test exclusion behind. Report it for
+    # review without naming it. Never remove it here: a name is not proof.
+    $knownExclusionPaths = @()
+    if ($prefs) { $knownExclusionPaths += @(Get-Prop $prefs 'ExclusionPath') }
     try {
-        Add-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
-        Write-OK "Test exclusion added successfully"
+        $knownExclusionPaths += @((Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths' -ErrorAction Stop).GetValueNames())
     }
-    catch {
-        Write-Bad "Failed to add test exclusion: $_"
-        Write-Warn "Exclusion validation skipped -- Tamper Protection may be blocking changes"
-        $exclusionValidationDetails['SkippedReason'] = "Failed to add temporary exclusion: $($_.Exception.Message)"
-        $ValidateExclusions = $false
+    catch { }
+    $staleTestExclusions = @(Find-StaleValidationExclusion $knownExclusionPaths)
+    $exclusionValidationDetails['StaleTestExclusions'] = $staleTestExclusions.Count
+    if ($staleTestExclusions.Count) {
+        Write-Warn "$($staleTestExclusions.Count) test exclusion(s) from an earlier validation run are still present. Review them, then remove them in an elevated PowerShell:"
+        Write-Warn "  $(Get-StaleValidationCleanupCommand)"
+    }
+    # A killed or blocked run can also leave its administrator-only folder.
+    $staleTestDirectories = @(Find-StaleValidationDirectory ([Environment]::GetFolderPath('CommonApplicationData')))
+    $exclusionValidationDetails['StaleTestDirectories'] = $staleTestDirectories.Count
+    if ($staleTestDirectories.Count) {
+        Write-Warn "$($staleTestDirectories.Count) administrator-only folder(s) from an earlier validation run remain in ProgramData. Once no test exclusion remains, delete them in an elevated PowerShell:"
+        Write-Warn "  $(Get-StaleValidationDirectoryCleanupCommand)"
     }
 
-    if ($ValidateExclusions) {
-        $exclusionValidationDetails['Executed'] = $true
-        $m1Found = $m2Found = $false
-        $removalFailed = $false
+    # The test path is random and sits inside a new folder that only SYSTEM and
+    # Administrators can change, so no other user can create the excluded path.
+    # Its name stays out of the console and transcript.
+    $testExclDir = $null
+    $testExclPath = $null
+    $exclusionRequested = $false
+    $exclusionAdded = $false
+    $exclusionRemoved = $false
+    $removalFailed = $false
+    $m1Found = $m2Found = $false
+    $cleanup = $null
+    try {
         try {
-            Start-Sleep -Seconds 2  # Allow propagation
-
-            $validationStates = [ordered]@{}
-            $validationElapsed = [ordered]@{}
-            $validationEvidence = [ordered]@{}
-
-            # Method 1: Get-MpPreference
-            Write-Info "Testing Method 1: Get-MpPreference..."
-            $m1Found = $false
-            $methodTimer = [Diagnostics.Stopwatch]::StartNew()
             try {
-                $m1Prefs = Get-MpPreference -ErrorAction Stop
-                $m1Paths = @($m1Prefs.ExclusionPath | Where-Object { $_ })
-                $m1Found = $m1Paths -contains $testExclPath
-            }
-            catch { }
-            $validationElapsed['Get-MpPreference'] = $methodTimer.ElapsedMilliseconds
-            $validationStates['Get-MpPreference'] = if ($m1Found) { 'Found' } else { 'NotFound' }
-            if ($m1Found) { Write-OK  "Method 1 (Get-MpPreference)    : FOUND" }
-            else          { Write-Warn "Method 1 (Get-MpPreference)    : NOT VISIBLE (likely hidden)" }
-
-            # Method 2: Direct registry read
-            Write-Info "Testing Method 2: Registry direct read..."
-            $m2Found = $false
-            $methodTimer = [Diagnostics.Stopwatch]::StartNew()
-            try {
-                $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
-                $regProps = (Get-ItemProperty "$regBase\Paths" -ErrorAction Stop).PSObject.Properties |
-                    Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                    ForEach-Object { $_.Name }
-                $m2Found = $regProps -contains $testExclPath
-            }
-            catch { }
-            $validationElapsed['Registry'] = $methodTimer.ElapsedMilliseconds
-            $validationStates['Registry'] = if ($m2Found) { 'Found' } else { 'NotFound' }
-            if ($m2Found) { Write-OK  "Method 2 (Registry)            : FOUND" }
-            else          { Write-Warn "Method 2 (Registry)            : NOT VISIBLE (access blocked)" }
-
-            # Method 2b: Group Policy registry
-            Write-Info "Testing Method 2b: GP registry..."
-            $m2bFound = $false
-            $methodTimer = [Diagnostics.Stopwatch]::StartNew()
-            try {
-                $gpBase = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
-                $gpProps = (Get-ItemProperty "$gpBase\Paths" -ErrorAction Stop).PSObject.Properties |
-                    Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                    ForEach-Object { $_.Name }
-                $m2bFound = $gpProps -contains $testExclPath
-            }
-            catch { }
-            # A local Add-MpPreference entry never appears under Policies, so a
-            # miss here does not count against discovery.
-            $validationElapsed['GroupPolicy-Registry'] = $methodTimer.ElapsedMilliseconds
-            $validationStates['GroupPolicy-Registry'] = if ($m2bFound) { 'Found' } else { 'NotApplicable' }
-            if ($m2bFound) { Write-OK  "Method 2b (GP Registry)        : FOUND" }
-            else          { Write-Info "Method 2b (GP Registry)        : NOT APPLICABLE (local test entry is not GP-managed)" }
-
-            # Method 3: CAB extraction (expensive, so just test if MpCmdRun works)
-            Write-Info "Testing Method 3: MpCmdRun CAB extraction..."
-            $m3Found = $false
-            $method3Evidence = [ordered]@{
-                GetFilesExitCode = $null
-                CabPath          = $null
-                CabLastWriteTime = $null
-                RegistryFileFound = $false
-                ExtractionStatus = 'CabUnavailable'
-                SectionStatus    = $null
-                MatchFound       = $false
-                Error            = $null
-                SkipReason       = $null
-            }
-            $methodTimer = [Diagnostics.Stopwatch]::StartNew()
-            $mpCmdRun = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-            if (-not (Test-Path $mpCmdRun)) { $mpCmdRun = "${env:ProgramW6432}\Windows Defender\MpCmdRun.exe" }
-            if (-not (Test-Path $mpCmdRun)) { $method3Evidence['SkipReason'] = 'MpCmdRun.exe not found' }
-            else {
-                try {
-                    $cabRequestedAt = Get-Date
-                    $getFilesResult = Invoke-ExternalTool -FilePath $mpCmdRun -ArgumentList @('-GetFiles') -IgnoreExitCode
-                    $method3Evidence['GetFilesExitCode'] = $getFilesResult.ExitCode
-                    $cabPath = Get-MpSupportCabPath -NewerThan $cabRequestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:$false
-                    if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
-                        $cabItem = Get-Item -LiteralPath $cabPath -ErrorAction SilentlyContinue
-                        $method3Evidence['CabPath'] = $cabPath
-                        $method3Evidence['CabLastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
-                        $method3Evidence['CabSha256'] = Get-FileSha256Hex $cabPath
-                        $method3Evidence['FreshCab'] = [bool]($cabItem -and $cabItem.LastWriteTime -ge $cabRequestedAt.AddSeconds(-1))
-                        $extractDir = Join-Path $env:TEMP "DefenderCAB_Validate_$([guid]::NewGuid().ToString('N'))"
-                        New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
-                        try {
-                            # Same validated extraction and parser as discovery. No substring match.
-                            $cabRegistry = Read-DefenderCabRegistry $cabPath $extractDir
-                            $method3Evidence['ExtractionStatus'] = $cabRegistry.Status
-                            $method3Evidence['SectionStatus'] = $cabRegistry.SectionStatus
-                            if ($cabRegistry.Error) { $method3Evidence['Error'] = $cabRegistry.Error }
-                            if ($cabRegistry.Status -in 'Parsed','Unreadable') { $method3Evidence['RegistryFileFound'] = $true }
-                            if (Test-DefenderCabExclusion $cabRegistry.Exclusions 'Paths' $testExclPath) {
-                                $m3Found = $true
-                                $method3Evidence['MatchFound'] = $true
-                            }
-                        }
-                        finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
-                    }
-                }
-                catch {
-                    $method3Evidence['Error'] = $_.Exception.Message
-                }
-                if (-not $method3Evidence['CabPath']) { $method3Evidence['SkipReason'] = 'No fresh support CAB was generated' }
-            }
-            $validationElapsed['CAB-MpRegistry'] = $methodTimer.ElapsedMilliseconds
-            $validationStates['CAB-MpRegistry'] = if ($m3Found) { 'Found' } elseif ($method3Evidence['SkipReason']) { 'Skipped' } else { 'NotFound' }
-            $validationEvidence['CAB-MpRegistry'] = $method3Evidence
-            if ($m3Found) { Write-OK  "Method 3 (CAB MpRegistry.txt)  : FOUND" }
-            elseif ($method3Evidence['SkipReason']) { Write-Warn "Method 3 (CAB MpRegistry.txt)  : SKIPPED ($($method3Evidence['SkipReason']))" }
-            else          { Write-Warn "Method 3 (CAB MpRegistry.txt)  : NOT VISIBLE (may need fresh CAB)" }
-        }
-        finally {
-            try {
-                Remove-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
-                Write-OK "Test exclusion removal requested"
+                $testExclDir = New-ValidationProtectedDirectory ([Environment]::GetFolderPath('CommonApplicationData'))
+                $testExclPath = Join-Path $testExclDir "DefenderPerfTest_$([guid]::NewGuid().ToString('N'))"
+                $exclusionValidationDetails['TemporaryPath'] = $testExclPath
             }
             catch {
-                $removalFailed = $true
-                Write-Bad "Manual cleanup required for '$testExclPath'. Removal failed. $_"
+                Write-Bad "Could not create the protected test folder: $($_.Exception.Message)"
+                Write-Warn "Exclusion validation skipped -- no exclusion was added"
+                $exclusionValidationDetails['SkippedReason'] = "Failed to create the protected test folder: $($_.Exception.Message)"
+                $ValidateExclusions = $false
             }
-        }
-
-        # Policy refresh can lag removal: retry with backoff, then fail closed.
-        # Each probe failure is reported once, not on every retry.
-        $cleanupWarned = @{}
-        $cleanupProbe = {
-            if ($m1Found) {
+            if ($ValidateExclusions) {
                 try {
-                    $postPrefs = Get-MpPreference -ErrorAction Stop
-                    if ($postPrefs -and $postPrefs.PSObject.Properties['ExclusionPath']) {
-                        @($postPrefs.ExclusionPath) -notcontains $testExclPath
+                    Write-Info "Test exclusion: a random path in a new folder only SYSTEM and Administrators can change"
+                    # Set before the call, so a partial add is still removed below.
+                    $exclusionRequested = $true
+                    Add-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
+                    $exclusionAdded = $true
+                    Write-OK "Test exclusion added successfully"
+                }
+                catch {
+                    Write-Bad "Failed to add test exclusion: $($_.Exception.Message)"
+                    Write-Warn "Exclusion validation skipped -- Tamper Protection may be blocking changes"
+                    $exclusionValidationDetails['SkippedReason'] = "Failed to add temporary exclusion: $($_.Exception.Message)"
+                    $ValidateExclusions = $false
+                }
+            }
+
+            if ($ValidateExclusions) {
+                $exclusionValidationDetails['Executed'] = $true
+                Start-Sleep -Seconds 2  # Allow propagation
+
+                $validationStates = [ordered]@{}
+                $validationElapsed = [ordered]@{}
+                $validationEvidence = [ordered]@{}
+
+                # Method 1: Get-MpPreference
+                Write-Info "Testing Method 1: Get-MpPreference..."
+                $m1Found = $false
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $m1Prefs = Get-MpPreference -ErrorAction Stop
+                    $m1Paths = @($m1Prefs.ExclusionPath | Where-Object { $_ })
+                    $m1Found = $m1Paths -contains $testExclPath
+                }
+                catch { }
+                $validationElapsed['Get-MpPreference'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['Get-MpPreference'] = if ($m1Found) { 'Found' } else { 'NotFound' }
+                if ($m1Found) { Write-OK  "Method 1 (Get-MpPreference)    : FOUND" }
+                else          { Write-Warn "Method 1 (Get-MpPreference)    : NOT VISIBLE (likely hidden)" }
+
+                # Method 2: Direct registry read
+                Write-Info "Testing Method 2: Registry direct read..."
+                $m2Found = $false
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
+                    $regProps = (Get-ItemProperty "$regBase\Paths" -ErrorAction Stop).PSObject.Properties |
+                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                        ForEach-Object { $_.Name }
+                    $m2Found = $regProps -contains $testExclPath
+                }
+                catch { }
+                $validationElapsed['Registry'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['Registry'] = if ($m2Found) { 'Found' } else { 'NotFound' }
+                if ($m2Found) { Write-OK  "Method 2 (Registry)            : FOUND" }
+                else          { Write-Warn "Method 2 (Registry)            : NOT VISIBLE (access blocked)" }
+
+                # Method 2b: Group Policy registry
+                Write-Info "Testing Method 2b: GP registry..."
+                $m2bFound = $false
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $gpBase = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
+                    $gpProps = (Get-ItemProperty "$gpBase\Paths" -ErrorAction Stop).PSObject.Properties |
+                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                        ForEach-Object { $_.Name }
+                    $m2bFound = $gpProps -contains $testExclPath
+                }
+                catch { }
+                # A local Add-MpPreference entry never appears under Policies, so a
+                # miss here does not count against discovery.
+                $validationElapsed['GroupPolicy-Registry'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['GroupPolicy-Registry'] = if ($m2bFound) { 'Found' } else { 'NotApplicable' }
+                if ($m2bFound) { Write-OK  "Method 2b (GP Registry)        : FOUND" }
+                else          { Write-Info "Method 2b (GP Registry)        : NOT APPLICABLE (local test entry is not GP-managed)" }
+
+                # Method 3: CAB extraction (expensive, so just test if MpCmdRun works)
+                Write-Info "Testing Method 3: MpCmdRun CAB extraction..."
+                $m3Found = $false
+                $method3Evidence = [ordered]@{
+                    GetFilesExitCode = $null
+                    CabPath          = $null
+                    CabLastWriteTime = $null
+                    RegistryFileFound = $false
+                    ExtractionStatus = 'CabUnavailable'
+                    SectionStatus    = $null
+                    MatchFound       = $false
+                    Error            = $null
+                    SkipReason       = $null
+                }
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                $mpCmdRun = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+                if (-not (Test-Path $mpCmdRun)) { $mpCmdRun = "${env:ProgramW6432}\Windows Defender\MpCmdRun.exe" }
+                if (-not (Test-Path $mpCmdRun)) { $method3Evidence['SkipReason'] = 'MpCmdRun.exe not found' }
+                else {
+                    $cabDiagnostics = @{}
+                    try {
+                        $cabRequestedAt = Get-Date
+                        $getFilesResult = Invoke-ExternalTool -FilePath $mpCmdRun -ArgumentList @('-GetFiles') -IgnoreExitCode
+                        $method3Evidence['GetFilesExitCode'] = $getFilesResult.ExitCode
+                        $cabPath = Get-MpSupportCabPath -NewerThan $cabRequestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:$false -Diagnostics $cabDiagnostics
+                        if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
+                            $cabItem = Get-Item -LiteralPath $cabPath -ErrorAction SilentlyContinue
+                            $method3Evidence['CabPath'] = $cabPath
+                            $method3Evidence['CabLastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
+                            $method3Evidence['CabSha256'] = Get-FileSha256Hex $cabPath
+                            $method3Evidence['FreshCab'] = [bool]($cabItem -and $cabItem.LastWriteTime -ge $cabRequestedAt.AddSeconds(-1))
+                            $extractDir = Join-Path $env:TEMP "DefenderCAB_Validate_$([guid]::NewGuid().ToString('N'))"
+                            New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
+                            try {
+                                # Same validated extraction and parser as discovery. No substring match.
+                                $cabRegistry = Read-DefenderCabRegistry $cabPath $extractDir
+                                $method3Evidence['ExtractionStatus'] = $cabRegistry.Status
+                                $method3Evidence['SectionStatus'] = $cabRegistry.SectionStatus
+                                if ($cabRegistry.Error) { $method3Evidence['Error'] = $cabRegistry.Error }
+                                if ($cabRegistry.Status -in 'Parsed','Unreadable') { $method3Evidence['RegistryFileFound'] = $true }
+                                if (Test-DefenderCabExclusion $cabRegistry.Exclusions 'Paths' $testExclPath) {
+                                    $m3Found = $true
+                                    $method3Evidence['MatchFound'] = $true
+                                }
+                            }
+                            finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
+                        }
+                    }
+                    catch {
+                        $method3Evidence['Error'] = $_.Exception.Message
+                    }
+                    if (-not $method3Evidence['CabPath']) {
+                        $method3Evidence['SkipReason'] = 'No fresh support CAB was generated'
+                        if ($cabDiagnostics['Rejected']) { $method3Evidence['SkipReason'] += ". Rejected: $($cabDiagnostics['Rejected'])" }
                     }
                 }
-                catch { if (-not $cleanupWarned['Preference']) { $cleanupWarned['Preference'] = $true; Write-Warn "Preference verification unavailable. $_" } }
+                $validationElapsed['CAB-MpRegistry'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['CAB-MpRegistry'] = if ($m3Found) { 'Found' } elseif ($method3Evidence['SkipReason']) { 'Skipped' } else { 'NotFound' }
+                $validationEvidence['CAB-MpRegistry'] = $method3Evidence
+                if ($m3Found) { Write-OK  "Method 3 (CAB MpRegistry.txt)  : FOUND" }
+                elseif ($method3Evidence['SkipReason']) { Write-Warn "Method 3 (CAB MpRegistry.txt)  : SKIPPED ($($method3Evidence['SkipReason']))" }
+                else          { Write-Warn "Method 3 (CAB MpRegistry.txt)  : NOT VISIBLE (may need fresh CAB)" }
             }
-            if ($m2Found) {
+        }
+        finally {
+            # Runs after errors and Ctrl+C too. Once an add was attempted, always
+            # ask for removal; a failure only counts if the add had succeeded.
+            if ($exclusionRequested) {
                 try {
-                    $postKey = Get-Item -LiteralPath "$regBase\Paths" -ErrorAction Stop
-                    $postKey.GetValueNames() -notcontains $testExclPath
+                    Remove-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
+                    $exclusionRemoved = $true
+                    if ($exclusionAdded) { Write-OK "Test exclusion removal requested" }
                 }
-                catch { if (-not $cleanupWarned['Registry']) { $cleanupWarned['Registry'] = $true; Write-Warn "Registry verification unavailable. $_" } }
+                catch {
+                    if ($exclusionAdded) {
+                        $removalFailed = $true
+                        Write-Bad "Manual cleanup required for '$testExclPath'. Removal failed. $($_.Exception.Message)"
+                    }
+                }
             }
-        }
-        $cleanup = if ($removalFailed) { [pscustomobject]@{ Verified = $false; Attempts = 0; WaitMs = 0 } }
-                   else { Invoke-ExclusionCleanupCheck -Probe $cleanupProbe }
-        $exclusionValidationDetails['CleanupVerificationAttempts'] = $cleanup.Attempts
-        $exclusionValidationDetails['CleanupVerificationWaitMs'] = $cleanup.WaitMs
-        if ($cleanup.Verified -eq $false) {
-            $exclusionValidationDetails.CleanupVerified = $false
-            Write-Bad "Verify removal of '$testExclPath' before continuing ($($cleanup.Attempts) check(s) over $($cleanup.WaitMs) ms)."
-            Exit-Script 1
-        }
-        elseif ($cleanup.Verified) {
-            $exclusionValidationDetails.CleanupVerified = $true
-            Write-OK "The test exclusion is no longer visible (check $($cleanup.Attempts), $($cleanup.WaitMs) ms)."
-        }
-        else {
-            Write-Warn "Could not verify removal of '$testExclPath'. Check managed policy."
         }
 
-        # Summary: score only the methods that apply and could run.
-        $score = Update-ExclusionValidationDetails -Details $exclusionValidationDetails -States $validationStates -ElapsedMs $validationElapsed
-        $exclusionValidationDetails['Evidence'] = $validationEvidence
-        $workingMethods = $score.WorkingMethods
-        $totalMethods = $score.TotalMethods
-        foreach ($entry in $validationElapsed.GetEnumerator()) {
-            Write-Info ("{0,-21}: {1} ({2} ms)" -f $entry.Key, $validationStates[$entry.Key], $entry.Value)
+        if ($ValidateExclusions) {
+            # Policy refresh can lag removal: retry with backoff, then fail closed.
+            # Each probe failure is reported once, not on every retry.
+            $cleanupWarned = @{}
+            $cleanupProbe = {
+                if ($m1Found) {
+                    try {
+                        $postPrefs = Get-MpPreference -ErrorAction Stop
+                        if ($postPrefs -and $postPrefs.PSObject.Properties['ExclusionPath']) {
+                            @($postPrefs.ExclusionPath) -notcontains $testExclPath
+                        }
+                    }
+                    catch { if (-not $cleanupWarned['Preference']) { $cleanupWarned['Preference'] = $true; Write-Warn "Preference verification unavailable. $_" } }
+                }
+                if ($m2Found) {
+                    try {
+                        $postKey = Get-Item -LiteralPath "$regBase\Paths" -ErrorAction Stop
+                        $postKey.GetValueNames() -notcontains $testExclPath
+                    }
+                    catch { if (-not $cleanupWarned['Registry']) { $cleanupWarned['Registry'] = $true; Write-Warn "Registry verification unavailable. $_" } }
+                }
+            }
+            $cleanup = if ($removalFailed) { [pscustomobject]@{ Verified = $false; Attempts = 0; WaitMs = 0 } }
+                       else { Invoke-ExclusionCleanupCheck -Probe $cleanupProbe }
+            $exclusionValidationDetails['CleanupVerificationAttempts'] = $cleanup.Attempts
+            $exclusionValidationDetails['CleanupVerificationWaitMs'] = $cleanup.WaitMs
+            if ($cleanup.Verified -eq $false) {
+                $exclusionValidationDetails.CleanupVerified = $false
+                Write-Bad "Verify removal of '$testExclPath' before continuing ($($cleanup.Attempts) check(s) over $($cleanup.WaitMs) ms)."
+                Exit-Script 1
+            }
+            elseif ($cleanup.Verified) {
+                $exclusionValidationDetails.CleanupVerified = $true
+                Write-OK "The test exclusion is no longer visible (check $($cleanup.Attempts), $($cleanup.WaitMs) ms)."
+            }
+            else {
+                Write-Warn "Could not verify removal of '$testExclPath'. Check managed policy."
+            }
+
+            # Summary: score only the methods that apply and could run.
+            $score = Update-ExclusionValidationDetails -Details $exclusionValidationDetails -States $validationStates -ElapsedMs $validationElapsed
+            $exclusionValidationDetails['Evidence'] = $validationEvidence
+            $workingMethods = $score.WorkingMethods
+            $totalMethods = $score.TotalMethods
+            foreach ($entry in $validationElapsed.GetEnumerator()) {
+                Write-Info ("{0,-21}: {1} ({2} ms)" -f $entry.Key, $validationStates[$entry.Key], $entry.Value)
+            }
+            Write-Host ""
+            if ($workingMethods -gt 0) {
+                Write-OK  "Exclusion validation: $workingMethods/$totalMethods discovery methods can detect exclusions"
+                $bestMethod = $score.BestMethod
+                Write-Info "Best working method: $bestMethod"
+            }
+            else {
+                Write-Bad "Exclusion validation: NO discovery methods could detect the test exclusion"
+                Write-Warn "All exclusion data in this report may be incomplete"
+            }
         }
-        Write-Host ""
-        if ($workingMethods -gt 0) {
-            Write-OK  "Exclusion validation: $workingMethods/$totalMethods discovery methods can detect exclusions"
-            $bestMethod = $score.BestMethod
-            Write-Info "Best working method: $bestMethod"
-        }
-        else {
-            Write-Bad "Exclusion validation: NO discovery methods could detect the test exclusion"
-            Write-Warn "All exclusion data in this report may be incomplete"
+    }
+    finally {
+        # Delete the folder only when no exclusion can still point into it. While
+        # it exists, nobody but SYSTEM and Administrators can create the test path.
+        # Runs after errors, Ctrl+C and Exit-Script too.
+        if ($testExclDir) {
+            $folderFree = -not $exclusionRequested -or (-not $exclusionAdded -and $exclusionRemoved) -or ($cleanup -and $cleanup.Verified -eq $true)
+            if (-not $folderFree -and -not $exclusionAdded) {
+                # The add was refused and so was the removal. Delete the folder
+                # unless the exclusion list shows the add applied after all.
+                try { $folderFree = @((Get-MpPreference -ErrorAction Stop).ExclusionPath) -notcontains $testExclPath }
+                catch { $folderFree = $false }
+            }
+            if ($folderFree) {
+                Remove-Item -LiteralPath $testExclDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            else {
+                Write-Warn "Keeping the administrator-only folder '$testExclDir' until the test exclusion is confirmed gone. Delete it afterwards."
+            }
         }
     }
 }

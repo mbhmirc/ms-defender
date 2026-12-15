@@ -125,6 +125,7 @@ try {
     .\tests\Test-RecommendationApi.ps1
     .\tests\Test-CpuGate.ps1
     .\tests\Test-InvariantCulture.ps1
+    .\tests\Test-ValidationSafety.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
     # Tests start children that fail on purpose. Report success to a session.
