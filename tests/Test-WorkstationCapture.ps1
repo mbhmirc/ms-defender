@@ -33,6 +33,7 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
             # Consecutive memory readings at .005 and .995 in one second.
             $tick+=1400000L-($step*100000L); $timer-=50000L*$step
         }
+        if ($script:fixtureScenario -eq 'Fraction') { $tick+=19571L*$step }
         if ($script:fixtureScenario -eq 'ClockDrift') { $tick+=15000L*$step }
         # Memory and process providers disagree by a full timezone offset.
         # Only the performance timer from each object defines sample alignment.
@@ -133,10 +134,69 @@ Confirm-StationCapture ($timing.Frames[0].ProcessPerformanceMs -eq 1000 -and
     $timing.HistorySha256 -ceq (Get-FileHash -LiteralPath $full.HistoryJson).Hash) 'independent interval clocks and report identities'
 Confirm-StationCapture ([IO.File]::Exists($full.CombinedHtml) -and [IO.File]::Exists($full.Workbook) -and
     $null -eq $basic.Workbook) 'paired review and optional workbook'
+Confirm-StationCapture ($resource.ReportMetadata.Kind -ceq 'WorkstationHistory' -and
+    $resource.StationTiming.Version -eq 1 -and $resource.StationTiming.MemorySha256 -ceq $station.Sources[0].Sha256 -and
+    $resource.StationTiming.Frames[2].ProcessAtMs -eq $timing.Frames[2].ProcessAtMs -and $resource.StationTiming.ProcessDetails -and
+    !(ConvertFrom-Json -InputObject $baseHistory).StationTiming.ProcessDetails) 'independent private capture marker and clock receipt'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$file=[IO.Compression.ZipFile]::OpenRead($full.Workbook)
+try {
+    $stream=[IO.StreamReader]::new($file.GetEntry('xl/workbook.xml').Open())
+    try {$sheets=[xml]$stream.ReadToEnd()} finally {$stream.Dispose()}
+    foreach ($item in @(@('StationCapture',1),@('StationIntervals',3),@('StationFamilies',12))) {
+        $sheet=@($sheets.workbook.sheets.sheet|Where-Object name -eq $item[0])
+        Confirm-StationCapture ($sheet.Count -eq 1) "worksheet $($item[0])"
+        $stream=[IO.StreamReader]::new($file.GetEntry("xl/worksheets/sheet$($sheet[0].sheetId).xml").Open())
+        try {$xml=[xml]$stream.ReadToEnd()} finally {$stream.Dispose()}
+        Confirm-StationCapture ($xml.worksheet.sheetData.row.Count -eq ($item[1]+1)) "$($item[0]) row count"
+        if ($item[0] -eq 'StationFamilies') {
+            Confirm-StationCapture ($xml.OuterXml.Contains('test-snapshot-name') -and !$xml.SelectNodes("//*[local-name()='f']").Count) 'family values remain text'
+        }
+    }
+} finally {$file.Dispose()}
+$original=[IO.File]::ReadAllText($full.HistoryJson)
+function Reject-StationHistory([string]$Text,[string]$Label) {
+    $why=$false
+    try { & $module { param($value) ConvertFrom-DefenderReportJson $value 'workstation history' } $Text|Out-Null }
+    catch { $why=$_.Exception.Message -like '*workstation history*' -or $_.Exception.Message -like '*evidence field casing*' }
+    Confirm-StationCapture $why "refuse $Label"
+}
+foreach ($key in '"PrivateOutput":true,','"StationTiming":{','"Kind":"WorkstationHistory"','"Frames":[') {
+    Reject-StationHistory ($original.Replace($key,('"x'+$key.Substring(1)))) "missing field $key"
+}
+Reject-StationHistory ($original.Replace('"PrivateOutput":true','"PrivateOutput":false')) 'removed privacy'
+Reject-StationHistory ($original.Replace('"StationTiming"', '"stationTiming"')) 'timing case'
+Reject-StationHistory ($original.Replace('"Record":2','"Record":1')) 'frame order'
+Reject-StationHistory ($original.Replace('"MemoryLeadMs":125','"MemoryLeadMs":5')) 'timer skew'
+Reject-StationHistory ($original.Replace('"ProcessClockDriftMs":0','"ProcessClockDriftMs":1')) 'timer drift'
+Reject-StationHistory ($original.Replace('"MemoryOffsetMinutes":','"MemoryOffsetMinutes":1440,"extra":')) 'time zone offset'
+Reject-StationHistory ($original.Replace('"ProcessDetails":true','"ProcessDetails":false')) 'unexpected process detail'
+Reject-StationHistory ($original.Replace('"MemorySha256":"','"MemorySha256":"0')) 'invalid source digest'
+Reject-StationHistory ($original.Replace('"ProcessAtMs":','"ProcessAtMs":0,"ProcessAtMs":')) 'duplicate clock field'
+if ($env:OS -eq 'Windows_NT') {
+    $unsafe=Join-Path $dir 'drive'
+    try {
+        $env:OneDrive=$unsafe
+        foreach ($type in 'html','xlsx') {
+            $blocked=$false
+            try {
+                if ($type -eq 'html') { Export-MsDefenderDashboard -ReportPath $full.HistoryJson -OutputPath (Join-Path $unsafe 'x.html')|Out-Null }
+                else { Export-MsDefenderWorkbook -ReportPath $full.HistoryJson -OutputPath (Join-Path $unsafe 'x.xlsx')|Out-Null }
+            } catch { $blocked=$_.Exception.Message -like '*blocked*' }
+            Confirm-StationCapture ($blocked -and ![IO.Directory]::Exists($unsafe)) "standalone history keeps $type private"
+        }
+    } finally { $env:OneDrive=$prior }
+}
+$masked=Export-MsDefenderDashboard -ReportPath $full.HistoryJson -OutputPath (Join-Path $dir 'redacted.html') -Redact
+$doc=[IO.File]::ReadAllText($masked.FullName)
+Confirm-StationCapture (!$doc.Contains($station.Sources[0].Sha256) -and !$doc.Contains('test-snapshot-name')) 'redaction leaves out absolute clocks, digest and names'
 $short=Read-FixtureCapture 'ShortTick'
 $shortRows=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($short.JsonReport))).Workstation
 Confirm-StationCapture ($shortRows.Sources[0].Segments -eq 1 -and $shortRows.Readings[0].Values[0].EndsWith('.005') -and
     $shortRows.Readings[1].Values[0].EndsWith('.995')) 'closely spaced samples preserve milliseconds within a second'
+$fractional=Read-FixtureCapture 'Fraction'
+$ticks=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fractional.TimingJson))
+Confirm-StationCapture ($ticks.Frames[1].ProcessElapsedMs -eq 1001.9571 -and $ticks.Frames[1].ProcessClockDriftMs -eq 1.9571) 'exact FILETIME ticks survive a non-binary decimal'
 $shifted=Read-FixtureCapture 'ClockDrift'
 $receipt=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shifted.TimingJson))
 Confirm-StationCapture ($receipt.Frames[1].ProcessPerformanceMs -eq 1000 -and $receipt.Frames[1].ProcessClockDriftMs -eq 1.5 -and
@@ -171,6 +231,7 @@ $null=[IO.Directory]::CreateDirectory($OutputRoot)
 Copy-Item -LiteralPath $full.CombinedHtml -Destination (Join-Path $OutputRoot 'station-combined.html') -Force
 Copy-Item -LiteralPath $full.JsonReport -Destination (Join-Path $OutputRoot 'station-live.json') -Force
 Copy-Item -LiteralPath $full.HtmlReport -Destination (Join-Path $OutputRoot 'station-live.html') -Force
+Copy-Item -LiteralPath $full.HistoryJson -Destination (Join-Path $OutputRoot 'station-history.json') -Force
 Copy-Item -LiteralPath $full.HistoryHtml -Destination (Join-Path $OutputRoot 'station-history.html') -Force
 Remove-Module MSDefender
 Import-Module (Join-Path $repo 'MSDefender/MSDefender.psd1') -Force

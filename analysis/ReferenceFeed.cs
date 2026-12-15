@@ -149,6 +149,11 @@ namespace DefenderEvidence
                 return units;
             }
         }
+        public long SignedUnits(int places,long limit)
+        {
+            return token.Length>0 && token[0]=='-'?
+                -new JsonNumber(token.Substring(1)).ExactUnits(places,limit):ExactUnits(places,limit);
+        }
         public long ExactUnits(int places,long limit)
         {
             int e=token.IndexOfAny(new[] {'e','E'});

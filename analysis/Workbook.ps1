@@ -75,6 +75,9 @@ function Write-DefenderWorkbookData {
         BuildMembers=@('Kind','Row','FirstRow','Item','DurationMs','Scans','ExactFile')
         BuildOmissions=@('Kind','Row','Reason','DurationMs','Item','Scans','Rank','SharePct')
         ImportContext=@('Application','Description','OS','Version','ReportedAt')
+        StationCapture=@('Version','MemorySha256','ProcessDetails')
+        StationIntervals=@('Record','ProcessAtMs','ProcessElapsedMs','ProcessPerformanceMs','ProcessClockDriftMs','MemoryAtMs','MemoryOffsetMinutes','MemoryElapsedMs','MemoryLeadBeforeMs','MemoryLeadMs','MemoryClockOffsetMs')
+        StationFamilies=@('Record','AtMs','Name','Group','Count','Cpu','MiB','PrivateMiB','IoMiBs')
         ResourceSamples=@('AtMs','HostCpu','HostRam','DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','DefenderCpuPeak','Readings','DefenderCpuSamples','LastAtMs','CounterSource','CounterElapsedMs','ProcessPairs','ProcessGaps','ObserverCpu','DefenderPrivateMiB','CpuConflict','UnassignedCpu','InstanceStarts','InstanceStops','ReusedIds','CpuResets','IoResets')
         ResourceActivity=@('FirstMs','LastMs','PeakAtMs','Threshold','Readings','CpuReadings','AboveCount','CpuP50','CpuP95','Sessions','Gaps','OutOfOrder','MissingCpu','Malformed','UnknownCadence','WindowCount','RepeatedWindows','OmittedWindows')
         CpuWindows=@('StartMs','EndMs','SpanMs','Readings','MeanCpu','PeakCpu','PeakAtMs','HostAtPeak','EngineAtPeak','MiBAtPeak','IoAtPeak')
@@ -305,6 +308,8 @@ function Write-DefenderWorkbookData {
         MdatpSyscallRows='Mdatp.SyscallRows'
         MdatpSources='Mdatp.Groups'
         MdatpRecords='Mdatp.Rows'
+        StationCapture='StationTiming'
+        StationIntervals='StationTiming.Frames'
         CpuWindows='ResourceActivity.Windows'
         WorkloadGroups='ResourceActivity.Groups'
         ASR='Endpoint.ASR'
@@ -456,6 +461,7 @@ function Write-DefenderWorkbookData {
     # Derived sheets have explicit prerequisites. A report property bearing
     # their name must never be treated as a precomputed result.
     $derived=@{
+        StationFamilies='StationDetails'
         StationMemory='Workstation';StationResponse='Workstation';StationDesktop='Workstation';StationCpu='Workstation'
         StationPool='Workstation';StationProcesses='Workstation';StationEvents='Workstation'
         PreferenceSamples='Preferences';PreferenceFields='Preferences';PreferenceChanges='Preferences'
@@ -498,6 +504,7 @@ function Write-DefenderWorkbookData {
             HasPolicy=$null -ne $endpoint -or $null -ne $cab
             Benchmark=$windowsByInput.ContainsKey($pos+1);Timed=$null -ne (Get-Prop $report WorkloadMeasurement)
             Workstation=$null -ne (Get-Prop $report Workstation)
+            StationDetails=(Get-Prop (Get-Prop $report StationTiming) ProcessDetails) -eq $true
             Watch=$null -ne (Get-Prop $report WatchHistory);Fleet=$null -ne $Profile
         }
     })
@@ -608,6 +615,16 @@ function Write-DefenderWorkbookData {
                 foreach ($time in (Get-Prop (Get-Prop $Report WorkloadMeasurement) ElapsedMs)) {
                     $iteration++
                     [pscustomobject]@{Iteration=$iteration;ElapsedMs=Get-ReportNumber $time}
+                }
+            }
+            StationFamilies {
+                $record=0
+                foreach ($sample in $Report.ResourceSamples) {
+                    $record++
+                    foreach ($family in $sample.Processes) {
+                        @{Record=$record;AtMs=$sample.AtMs;Name=$family.Name;Group=$family.Group;Count=$family.Count
+                            Cpu=$family.Cpu;MiB=$family.MiB;PrivateMiB=$family.PrivateMiB;IoMiBs=$family.IoMiBs}
+                    }
                 }
             }
             { $_ -in 'StationMemory','StationResponse','StationDesktop','StationCpu','StationPool','StationProcesses','StationEvents' } {

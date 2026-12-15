@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','DeveloperBaseline')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -104,6 +104,12 @@ function ConvertFrom-DefenderReportJson {
         . (Join-Path $PSScriptRoot '../analysis/MdatpValidation.ps1')
         try { Assert-MdatpReport $report }
         catch { throw 'Invalid mdatp report. Check row values, totals and rankings.' }
+    }
+    if ($fields['StationTiming'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'WorkstationHistory') {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+        try { [DefenderEvidence.WorkstationStudy]::CheckIntervals($Text) }
+        catch { throw 'Invalid workstation history. Check private capture metadata, sample order and counter intervals.' }
     }
     if ($fields['Workstation'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Workstation') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
@@ -550,6 +556,7 @@ function Test-CheckoutRestrictedEvidence($Reports) {
         if ((Get-Prop (Get-Prop $report ReportMetadata) PrivateOutput) -or (Test-PlatformReplaySource $report) -or
             (Get-Prop $report PreferenceHistory) -or (Get-Prop $report Remediation) -or (Get-Prop $report ResponseHistory) -or
             (Get-Prop $report ScanBatch) -or (Get-Prop $report ScanBreakdown) -or (Get-Prop $report DeveloperBaseline) -or
+            (Get-Prop $report StationTiming) -or (Get-Prop (Get-Prop $report ReportMetadata) Kind) -eq 'WorkstationHistory' -or
             (Get-Prop $report BuildTimings) -or (Get-Prop $report Workstation)) { return $true }
     }
     return $false
@@ -629,7 +636,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','DeveloperBaseline','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','BuildTimings','Workstation','StationTiming','DeveloperBaseline','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view

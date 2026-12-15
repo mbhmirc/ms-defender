@@ -48,6 +48,10 @@
   }
 
   function resources(r,opts={}) {
+    if((r.StationTiming||r.ReportMetadata.Kind==='WorkstationHistory')&&!validStationTiming(r)){
+      main.append(notice('Invalid workstation history. Check sample order and counter intervals.','bad'));
+      return;
+    }
     const m=r.ReportMetadata,s=r.ResourceSummary||{},pressure=r.ResourcePressure;
     const all=arr(r.ResourceSamples).filter(p=>number(p.AtMs)!=null && Math.abs(p.AtMs)<=8640000000000000).sort((a,b)=>a.AtMs-b.AtMs);
     const stamp=t=>number(t)==null||Math.abs(t)>8640000000000000?'—':
@@ -103,6 +107,19 @@
       el('div','plot-tools',segments('Metric',modes,mode,v=>{mode=v;draw();}),legend),holder,cursor,value,
       hint(scans.length?'Amber ticks mark measured scan starts on the same clock. Coincidence alone cannot establish cause.':'No timed scan contexts available for this window.'),
       all[0].Readings?hint(r.ResourceActivity||m.OriginalReadingSummary?'Points show averages within chart buckets. The cards use the original readings.':'This older report uses bucket averages for summary means. The peak card uses individual readings.'):null)),captured,table);
+    if(r.StationTiming)stationAlignment(r,at=>{
+      if(!points.some(p=>p.AtMs===at)){
+        const windowPicker=main.querySelector('select[aria-label="Time window"]');
+        if(windowPicker)windowPicker.value='0';
+        minutes=0;draw();
+      }
+      const i=points.findIndex(p=>p.AtMs===at);
+      if(i<0)return;
+      cursor.value=i;
+      cursor.oninput();
+      cursor.focus({preventScroll:true});
+      cursor.scrollIntoView({block:'center'});
+    });
     function draw() {
       const end=all.at(-1).AtMs,start=end-minutes*60000;
       points=all.filter(p=>!minutes||p.AtMs>=start);

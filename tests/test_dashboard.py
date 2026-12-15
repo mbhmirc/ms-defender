@@ -1068,6 +1068,51 @@ def insights(page, root):
     page.get_by_label("Active report", exact=True).select_option("1")
     expect(page.locator("h1")).to_have_text("Workstation")
     expect(page.locator("main")).to_contain_text("Low available memory")
+    # Matched frames are linked by the memory digest, ordinal and recorded local clock.
+    page.get_by_label("Active report", exact=True).select_option("0")
+    aligned = page.get_by_role("table", name="Counter alignment", exact=True)
+    expect(aligned.locator("tbody tr")).to_have_count(3)
+    expect(aligned).to_contain_text("724")
+    expect(aligned).to_contain_text("90")
+    aligned.get_by_role("button", name="#2", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("Memory lead")
+    expect(page.locator("dialog")).to_contain_text("125")
+    expect(page.locator("dialog")).to_contain_text("3,600,000")
+    expect(page.locator("dialog")).to_contain_text("Low available memory")
+    page.get_by_role("button", name="Inspect this sample", exact=True).click()
+    expect(page.get_by_label("Inspect sample", exact=True)).to_have_value("1")
+    expect(page.get_by_role("table", name="Process families at selected time")).to_contain_text("test-snapshot-name")
+    page.goto((root / "station-history.html").as_uri())
+    expect(aligned).not_to_contain_text("724")
+    expect(page.locator("main")).to_contain_text("Open the matching workstation report")
+    history_source = (root / "station-history.json").read_text(encoding="utf-8-sig")
+    for route, replacement in (("ReportMetadata.PrivateOutput", False), ("ReportMetadata.Kind", "History"),
+                               ("StationTiming.Version", 2), ("StationTiming.MemorySha256", "incorrect"),
+                               ("StationTiming.Frames.0.Record", 2), ("StationTiming.Frames.0.MemoryLeadMs", 0),
+                               ("StationTiming.Frames.0.ProcessClockDriftMs", -1), ("StationTiming.Frames.1.MemoryLeadBeforeMs", 0),
+                               ("StationTiming.Frames.1.MemoryAtMs", 0), ("StationTiming.Frames.2.ProcessPerformanceMs", 0),
+                               ("StationTiming.Frames.2.MemoryOffsetMinutes", 1440),
+                               ("StationTiming.ProcessDetails", False), ("ResourceSamples.2.AtMs", 1)):
+        altered_history = json.loads(history_source)
+        node = altered_history
+        keys = route.split(".")
+        for piece in keys[:-1]:
+            node = node[int(piece) if piece.isdigit() else piece]
+        node[keys[-1]] = replacement
+        page.locator("#files").set_input_files({"name":"altered.json","mimeType":"application/json",
+                                               "buffer":json.dumps(altered_history).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid workstation history")
+        expect(page.locator("#run option")).to_have_count(0)
+    page.locator("#files").set_input_files([root / "station-live.json", root / "station-history.json"])
+    expect(page.locator("#run option")).to_have_count(3)
+    expect(aligned).to_contain_text("724")
+    other_history = json.loads(history_source)
+    other_history["StationTiming"]["MemorySha256"] = "D" * 64
+    page.locator("#files").set_input_files({"name":"other.json","mimeType":"application/json",
+                                           "buffer":json.dumps(other_history).encode()})
+    expect(page.locator("#run option")).to_have_count(4)
+    expect(aligned).not_to_contain_text("724")
+    expect(page.locator("main")).to_contain_text("Open the matching workstation report")
     page.goto((root / "workstation.html").as_uri())
     expect(page.get_by_role("heading", level=1)).to_have_text("Workstation")
     station_data = (root / "workstation.json").read_text(encoding="utf-8-sig")

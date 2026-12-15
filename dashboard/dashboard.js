@@ -892,7 +892,7 @@
   function validate(report) {
     const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
     const tables=['PerformanceImpactTable','TopScanContexts','ExtensionHotspots'];
-    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','BuildTimings','Workstation'];
+    const headers=['ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','ScanProfile','SourceInfo','TraceLink','Mdatp','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation','ResponseHistory','ScanBatch','ScanBreakdown','DeveloperBaseline','BuildTimings','Workstation','StationTiming'];
     if(record(report)&&Object.keys(report).some(k=>headers.some(h=>h!==k&&h.toLowerCase()===k.toLowerCase())))
       throw Error('Invalid Defender evidence field casing.');
     if(!record(report?.ReportMetadata)||report.ReportMetadata.Redacted||report.HandoffVersion||
@@ -984,6 +984,8 @@
     check(report.Endpoint,'Endpoint',['ASR','ControlledFolders','Services','Firewall','FirewallRules','FirewallLog']);
     check(report.Endpoint?.ASRReview,'Endpoint.ASRReview',['Rules','RuleExceptions','Reported']);
     check(report.Endpoint?.Readiness,'Endpoint.Readiness',['Checks']);
+    if((Object.hasOwn(report,'StationTiming')||String(report.ReportMetadata.Kind).toLowerCase()==='workstationhistory')&&
+      !validStationTiming(report))throw Error('Invalid workstation history. Check private capture metadata, sample order and counter intervals.');
     if((Object.hasOwn(report,'Workstation')||String(report.ReportMetadata.Kind).toLowerCase()==='workstation')&&
       !validWorkstation(report))throw Error('Invalid workstation report. Check original readings, order, segments and totals.');
     if((Object.hasOwn(report,'BuildTimings')||String(report.ReportMetadata.Kind).toLowerCase()==='buildtimings')&&
@@ -1017,6 +1019,7 @@
         if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
            !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
         if(platformReplay(report)&&!uniquePreferenceKeys(source,true))throw Error('Invalid platform replay keys.');
+        if(report.StationTiming&&!uniquePreferenceKeys(source,true))throw Error('Invalid workstation history keys.');
         if(report.Workstation&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid workstation keys or numbers.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');
         if(report.DeveloperBaseline&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid developer baseline keys or numbers.');
@@ -1033,7 +1036,7 @@
         baseline=reports.length;
         reports.push(...added);
         const last=added.at(-1);
-        if(last.Workstation||reports[current].Workstation||last.BuildTimings||reports[current].BuildTimings||last.DeveloperBaseline||reports[current].DeveloperBaseline||last.ScanBreakdown||reports[current].ScanBreakdown||last.ScanBatch||reports[current].ScanBatch||last.ResponseHistory||reports[current].ResponseHistory||last.Remediation||reports[current].Remediation||last.PreferenceHistory||reports[current].PreferenceHistory||last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
+        if(last.StationTiming||reports[current].StationTiming||last.Workstation||reports[current].Workstation||last.BuildTimings||reports[current].BuildTimings||last.DeveloperBaseline||reports[current].DeveloperBaseline||last.ScanBreakdown||reports[current].ScanBreakdown||last.ScanBatch||reports[current].ScanBatch||last.ResponseHistory||reports[current].ResponseHistory||last.Remediation||reports[current].Remediation||last.PreferenceHistory||reports[current].PreferenceHistory||last.WatchHistory||reports[current].WatchHistory||last.IoTrace||reports[current].IoTrace||last.Mdatp||reports[current].Mdatp||last.FirewallLog||reports[current].FirewallLog||last.SupportBundle||last.TraceStream||reports[current].TraceStream||last.Exposure||last.ReportMetadata.Kind==='Diagnostics'||reports[current].Exposure) {
           current=reports.length-1;
           baseline=previous.current;
           go(startPage(last));

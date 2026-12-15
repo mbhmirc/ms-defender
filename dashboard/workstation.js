@@ -274,6 +274,94 @@
     } catch {return false;}
   }
 
+  function validStationTiming(r) {
+    try {
+      const t=r.StationTiming,m=r.ReportMetadata,samples=r.ResourceSamples;
+      const check=v=>{if(!v)throw Error('Station interval');};
+      const integer=(n,max,min=0)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+      const ticks=(n,limit=36000000000,min=0)=>{
+        const v=Math.round(10000*n);
+        check(integer(v,limit,min)&&v/10000===n);
+        return v;
+      };
+      check(m.Kind==='WorkstationHistory'&&m.SchemaVersion===3&&m.PrivateOutput===true&&integer(m.LogicalProcessors,4096,1)&&
+        integer(m.SampleIntervalSeconds,300,1)&&Array.isArray(r.PerformanceImpactTable)&&!r.PerformanceImpactTable.length);
+      check(t.Version===1&&typeof t.MemorySha256==='string'&&/^[A-F0-9]{64}$/.test(t.MemorySha256)&&typeof t.ProcessDetails==='boolean');
+      check(Array.isArray(t.Frames)&&integer(t.Frames.length,600,2)&&Array.isArray(samples)&&samples.length===t.Frames.length);
+      let total=0;
+      t.Frames.forEach((f,i)=>{
+        const p=t.Frames[i-1],s=samples[i],end=f.ProcessAtMs;
+        const span=ticks(f.ProcessElapsedMs),period=ticks(f.ProcessPerformanceMs),memory=ticks(f.MemoryElapsedMs);
+        const lead=ticks(f.MemoryLeadMs,50000000),before=ticks(f.MemoryLeadBeforeMs,50000000);
+        const drift=ticks(f.ProcessClockDriftMs,36000000000,-36000000000);
+        if(f.MemoryClockOffsetMs!==null)ticks(f.MemoryClockOffsetMs,Number.MAX_SAFE_INTEGER,-Number.MAX_SAFE_INTEGER);
+        check(integer(end,253402300799999)&&integer(f.MemoryAtMs,253402300799999)&&integer(f.MemoryOffsetMinutes,840,-840));
+        check(f.Record===i+1&&s.AtMs===end&&s.CounterSource==='Windows process deltas'&&s.Cores===m.LogicalProcessors&&
+          ticks(s.CounterElapsedMs)===span&&span>=10000&&memory>=10000&&period>lead&&
+          Math.abs((end-f.MemoryAtMs)*10000-lead)<10000&&span-period===drift&&Math.abs(drift)<=Math.max(20000,span/100)+1&&
+          Math.abs(period-memory+before-lead)<=2);
+        check(i?before===ticks(p.MemoryLeadMs)&&p.ProcessAtMs<end&&Math.abs((end-p.ProcessAtMs)*10000-span)<10000:
+          end===m.RecordingStartUnixMs);
+        check(Object.hasOwn(s,'Processes')===t.ProcessDetails);
+        if(t.ProcessDetails){
+          check(Array.isArray(s.Processes)&&s.Processes.length>0&&(total+=s.Processes.length)<=100000);
+          for(const row of s.Processes)check(typeof row.Name==='string'&&row.Name.trim()&&typeof row.Group==='string'&&row.Group.trim()&&
+            integer(row.Count,2147483647,1)&&['Cpu','MiB','IoMiBs','PrivateMiB'].every(k=>Object.hasOwn(row,k)));
+        }
+      });
+      return true;
+    } catch {return false;}
+  }
+
+  function stationAlignment(report,selectSample) {
+    const t=report.StationTiming;
+    const matches=[];
+    const stamp=at=>new Date(at).toISOString().replace('T',' ').slice(0,23);
+    for(const other of reports) {
+      const w=other.Workstation;
+      if(!w||w.LogicalProcessors!==report.ReportMetadata.LogicalProcessors)continue;
+      const source=arr(w.Sources).find(s=>s.Format==='Memory'&&s.Sha256===t.MemorySha256&&s.Records===t.Frames.length);
+      if(!source||!validWorkstation(other))continue;
+      const values=w.Readings.filter(r=>r.SourceId===source.Id);
+      if(t.Frames.every((f,i)=>values[i]?.Record===f.Record&&values[i].Values[0]===stamp(f.MemoryAtMs+60000*f.MemoryOffsetMinutes)))
+        matches.push(values);
+    }
+    const memory=matches.length===1?matches[0]:null;
+    const rows=t.Frames.map((f,i)=>({f,s:report.ResourceSamples[i],row:memory?.[i]}));
+    const ms=n=>number(n)==null?'—':fmt(n,4)+' ms';
+    const value=(r,i)=>r.row?.Values[i]||'—';
+    const inspect=({f,s,row})=>{
+      const at=stamp(f.ProcessAtMs)+' UTC';
+      detail('Counter pair #'+f.Record,
+        group('Process counters',descriptions([
+          ['Recorded at',at],['CPU interval',ms(f.ProcessElapsedMs)],['Performance timer',ms(f.ProcessPerformanceMs)],
+          ['Clock difference',ms(f.ProcessClockDriftMs)],['Process pairs',fmt(s.ProcessPairs)],['Unmatched',fmt(s.ProcessGaps)]
+        ])),
+        group('Memory counters',descriptions([
+          ['Aligned at',stamp(f.MemoryAtMs)+' UTC'],['Memory interval',ms(f.MemoryElapsedMs)],
+          ['Memory lead',ms(f.MemoryLeadMs)],['Previous lead',ms(f.MemoryLeadBeforeMs)],['Provider clock offset',ms(f.MemoryClockOffsetMs)],
+          ['CSV record',fmt(f.Record)],['Memory SHA-256',t.MemorySha256]
+        ])),
+        row?group('Pressure at this reading',descriptions([
+          ['Source time',row.Values[0]],['Available MiB',row.Values[11]],['Commit %',row.Values[26]||'—'],
+          ['Headroom MiB',row.Values[27]||'—'],['Pages in/s',row.Values[23]],['Pages out/s',row.Values[24]],['Review',row.Review||'No flags']
+        ])):null,
+        hint('The performance timer locates the memory sample relative to the process clock. The recorded provider offset is kept for comparison only.'),
+        button('Inspect this sample',()=>{dialog.close();selectSample(f.ProcessAtMs);},'','activity'));
+    };
+    const columns=[openCol('Sample',r=>'#'+r.f.Record,inspect),col('Process UTC',r=>stamp(r.f.ProcessAtMs)),
+      numCol('Host CPU %',r=>r.s.HostCpu),numCol('Defender CPU %',r=>r.s.DefenderCpu)];
+    if(memory)columns.push(col('Available MiB',r=>value(r,11),null,true),col('Commit %',r=>value(r,26),null,true),col('Review',r=>r.row.Review));
+    columns.push(numCol('Memory lead ms',r=>r.f.MemoryLeadMs),numCol('Clock difference ms',r=>r.f.ProcessClockDriftMs),
+      col('Memory UTC',r=>stamp(r.f.MemoryAtMs)),numCol('Memory interval ms',r=>r.f.MemoryElapsedMs),
+      numCol('Process interval ms',r=>r.f.ProcessElapsedMs),numCol('Process timer ms',r=>r.f.ProcessPerformanceMs),
+      numCol('Previous lead ms',r=>r.f.MemoryLeadBeforeMs),numCol('Provider offset ms',r=>r.f.MemoryClockOffsetMs));
+    main.append(grid('Counter alignment',rows,columns,{size:6,sub:memory?
+      'Matched by memory CSV digest, record and local clock. Each pair covers overlapping intervals. Timing alone cannot establish cause.':
+      matches.length?'Multiple matching sources. Open one workstation report with this history.':
+      'Open the matching workstation report with this history to see memory pressure alongside CPU.'}));
+  }
+
   function showWorkstation(report) {
     if(!validWorkstation(report)){
       main.append(notice('Invalid workstation report. Check original values, segment boundaries and calculated totals.','bad'));

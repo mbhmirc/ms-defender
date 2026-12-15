@@ -251,11 +251,16 @@ function Measure-MsDefenderWorkstation {
         }
         $files.memory.Add((Get-StationMemoryLine $systemInfo $before $after $stamp $elapsed))
         if ($IncludeDesktop) {Add-StationDesktop $files $identities $systemInfo $before $after $stamp $sample}
+        # Use the original 100 ns ticks. Casting a binary duration to decimal
+        # can retain additional digits and invalidate an otherwise exact pair.
+        $sample.CounterElapsedMs=([decimal]$after.Processes[0].Timestamp_Sys100NS-
+            [decimal]$before.Processes[0].Timestamp_Sys100NS)/10000
         $history.Add($sample)
         $procMs=1000*([decimal]$after.Processes[0].Timestamp_PerfTime-[decimal]$before.Processes[0].Timestamp_PerfTime)/$hz
         $frames.Add([pscustomobject]@{
             Record=$i;ProcessAtMs=$sample.AtMs;ProcessElapsedMs=$sample.CounterElapsedMs
             MemoryAtMs=([datetimeoffset]$stamp.MemoryTime).ToUnixTimeMilliseconds()
+            MemoryOffsetMinutes=[int][TimeZoneInfo]::Local.GetUtcOffset($stamp.MemoryTime).TotalMinutes
             MemoryElapsedMs=[math]::Round($elapsed*1000,4)
             ProcessPerformanceMs=[math]::Round($procMs,4)
             ProcessClockDriftMs=[math]::Round(([decimal]$sample.CounterElapsedMs-$procMs),4)
@@ -272,6 +277,7 @@ function Measure-MsDefenderWorkstation {
     }
     if ($IncludeDesktop -and $files.Count -eq 1) {Write-Warning 'No stable desktop process clock was available.'}
     $resource=New-ResourceReport $history.ToArray() 'Local workstation' $IntervalSeconds
+    $resource.ReportMetadata.Kind='WorkstationHistory'
     $resource.ReportMetadata|Add-Member NoteProperty PrivateOutput $true
     $resource.ReportMetadata|Add-Member NoteProperty LogicalProcessors $systemInfo.Cores
     $output=Resolve-ValidationOutput (Join-Path $folder ('station_'+[guid]::NewGuid().ToString('N'))) $script:RepositoryRoot
@@ -281,6 +287,12 @@ function Measure-MsDefenderWorkstation {
         Write-StationText (Join-Path $output ($key+'.csv')) $body
     })
     $main=Import-MsDefenderWorkstation -Path $sources -LogicalProcessors $systemInfo.Cores -OutputPath $output -AvailableWarningMiB $AvailableWarningMiB -CommitWarningPercent $CommitWarningPercent
+    $memoryHash=(Get-FileHash -LiteralPath $sources[0] -Algorithm SHA256).Hash
+    $workstation=Read-DefenderReport $main.JsonReport
+    if ($workstation.Workstation.Sources[0].Sha256 -cne $memoryHash) {throw 'Memory CSV changed during import.'}
+    $resource|Add-Member NoteProperty StationTiming ([pscustomobject]@{
+        Version=1;MemorySha256=$memoryHash;ProcessDetails=[bool]$IncludeProcesses;Frames=$frames.ToArray()
+    })
     $run=Save-DefenderReport $resource $output 'DefenderPerf_Resources' -Compact -PrivateOutput
     $both=@($run.JsonReport,$main.JsonReport)
     $combined=Export-MsDefenderDashboard -ReportPath $both -OutputPath (Join-Path $output 'workstation.html')
@@ -289,7 +301,7 @@ function Measure-MsDefenderWorkstation {
         $book=Export-MsDefenderWorkbook -ReportPath $both -OutputPath (Join-Path $output 'workstation.xlsx')
     }
     $timing=[ordered]@{
-        Version=1;IntervalSeconds=$IntervalSeconds;LogicalProcessors=$systemInfo.Cores
+        Version=1;IntervalSeconds=$IntervalSeconds;LogicalProcessors=$systemInfo.Cores;MemorySha256=$memoryHash
         WorkstationSha256=(Get-FileHash -LiteralPath $main.JsonReport -Algorithm SHA256).Hash
         HistorySha256=(Get-FileHash -LiteralPath $run.JsonReport -Algorithm SHA256).Hash
         Frames=$frames.ToArray()
