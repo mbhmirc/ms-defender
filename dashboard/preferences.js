@@ -1,7 +1,7 @@
   // A JSON parser keeps only the last copy of a key. Check original names,
   // including escaped aliases, before treating a dropped file as evidence.
-  function uniquePreferenceKeys(source,review=false) {
-    if(source.length>(review?67108864:8388608))return false;
+  function uniquePreferenceKeys(source,review=false,large=false) {
+    if(source.length>(review||large?67108864:8388608))return false;
     const stack=[];
     for(const m of source.matchAll(/[{}[\]]|"(?:[^"\\]|\\.)*"|-?[0-9][0-9eE+.\-]*/g)) {
       const t=m[0];

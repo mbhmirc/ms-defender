@@ -327,6 +327,15 @@ details p,details li {margin:9px 0}
 
 .review-nav,.review-target,.review-evidence{min-width:0}
 .review-nav .segments{width:fit-content;flex-wrap:wrap}
+.response-key{display:grid;justify-items:start;gap:3px}
+.response-key small{font-variant-numeric:tabular-nums}
+.response-timeline{padding:0;margin:10px 0;list-style:none}
+.response-timeline li{position:relative;display:grid;gap:4px;padding:3px 4px 18px 20px;margin-left:5px;border-left:1px solid var(--border);overflow-wrap:anywhere}
+.response-timeline li:before{content:"";position:absolute;top:7px;left:-5px;width:9px;height:9px;border-radius:50%;background:var(--c1)}
+.response-timeline li.issue:before{background:var(--c4)}
+.response-timeline li:last-child{border-left-color:transparent;padding-bottom:0}
+.response-timeline time{font-variant-numeric:tabular-nums}
+.response-timeline li span,.response-timeline time{font-size:12px}
 .review-nav{margin-bottom:-7px}
 .review-nav button{padding:7px 14px;font-size:13px}
 .review-evidence{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}

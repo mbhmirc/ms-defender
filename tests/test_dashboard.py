@@ -1358,6 +1358,82 @@ def insights(page, root):
     page.keyboard.press("Escape")
     expect(page.locator("main")).to_contain_text("2 chart points")
     expect(page.locator("main")).not_to_contain_text("weight each populated bucket equally")
+    page.goto((root / "response.html").as_uri())
+    expect(page.locator("h1")).to_have_text("Response history")
+    expect(page.locator("main")).not_to_contain_text("private-source")
+    expect(page.locator("main")).to_contain_text("Success with error")
+    case_table = page.get_by_role("table", name="Detection cases", exact=True)
+    expect(case_table.locator("tbody tr")).to_have_count(10)
+    filters = page.get_by_label("Assessment", exact=True)
+    filters.select_option("Conflicting results")
+    expect(case_table.locator("tbody tr")).to_have_count(1)
+    case_table.get_by_role("button", name="Inspect", exact=True).click()
+    expect(page.get_by_role("dialog")).to_contain_text("0x80508023")
+    expect(page.get_by_role("dialog")).to_contain_text("Threat not found")
+    expect(page.get_by_role("dialog")).to_contain_text("Blocked")
+    page.keyboard.press("Escape")
+    filters.select_option("Corroborated")
+    expect(case_table.locator("tbody tr")).to_have_count(1)
+    case_table.get_by_role("button", name="Inspect", exact=True).click()
+    expect(page.get_by_role("dialog")).to_contain_text("9007199254740995")
+    expect(page.get_by_role("dialog")).to_contain_text("9007199254740996")
+    page.keyboard.press("Escape")
+    response_tabs = page.get_by_role("group", name="Response views")
+    response_tabs.get_by_role("button", name="Service records", exact=True).click()
+    service = page.get_by_role("table", name="Individual detections", exact=True)
+    expect(service).to_contain_text("0x80508023")
+    page.get_by_label("Execution state", exact=True).select_option("Executing")
+    expect(service.locator("tbody tr")).to_have_count(1)
+    response_tabs.get_by_role("button", name="Events", exact=True).click()
+    action_events = page.get_by_role("table", name="Response events", exact=True)
+    page.get_by_label("Event type", exact=True).select_option("1119")
+    expect(action_events.locator("tbody tr")).to_have_count(1)
+    expect(action_events).to_contain_text("Action error")
+    response_tabs.get_by_role("button", name="Threat summaries", exact=True).click()
+    expect(page.get_by_role("table", name="Threat summaries", exact=True).locator("tbody tr")).to_have_count(2)
+    expect(page.locator("main")).to_contain_text("threat as a whole")
+    response_tabs.get_by_role("button", name="Sources", exact=True).click()
+    expect(page.get_by_role("table", name="Source coverage", exact=True).locator("tbody tr")).to_have_count(3)
+    expect(page.locator("main")).to_contain_text("Get-MpThreatDetection")
+    page.goto((root / "response-error.html").as_uri())
+    expect(case_table).to_contain_text("Detection error")
+    expect(page.locator("main")).to_contain_text("1 detection event with an error")
+    page.get_by_label("Event label", exact=True).select_option("EICAR label")
+    expect(case_table.locator("tbody tr")).to_have_count(1)
+    page.get_by_role("button", name="Inspect", exact=True).click()
+    expect(page.get_by_role("dialog")).to_contain_text("Detection errors")
+    page.keyboard.press("Escape")
+    page.goto((root / "response-partial.html").as_uri())
+    expect(page.locator("main")).to_contain_text("Unavailable")
+    expect(page.locator("main")).to_contain_text("Active flags")
+    page.locator("#files").set_input_files(root / "response.json")
+    expect(case_table.locator("tbody tr")).to_have_count(10)
+    raw_response = (root / "response.json").read_text(encoding="utf-8-sig")
+    for previous, modified in [
+        ('"Corroborated":1', '"Corroborated":2'),
+        ('"DelayMs":"1250.0000"', '"DelayMs":"1250.0001"'),
+        ('"Additional":', '"Additional":null,"Additional":'),
+        ('"Additional":', '"Extra":"private","Additional":'),
+        ('"Events":"Available"', '"Events":"Unavailable"'),
+        ('"Label":"EICAR label"', '"Label":"private"'),
+        ('"Record":"9007199254740996"', '"Record":"9007199254740995"'),
+        ('"ThreatId":"9007199254740993"', '"ThreatId":"18446744073709551616"'),
+        ('"Assessment":"Conflicting results"', '"Assessment":"Corroborated"'),
+        ('"DetectedUtc":"2026-01-01', '"DetectedUtc":"2026-02-31'),
+        ('"Active":false', '"Active":true'),
+        ('"Kind":"Response"', '"Kind":"Performance"'),
+        ('"ExecutionId":1', '"ExecutionId":1e0'),
+    ]:
+        assert previous in raw_response
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":raw_response.replace(previous, modified).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
+    page.goto((root / "response.html").as_uri())
+    page.set_viewport_size({"width":390,"height":844})
+    for section in ["Cases","Service records","Events","Threat summaries","Sources"]:
+        response_tabs.get_by_role("button", name=section, exact=True).click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    page.set_viewport_size({"width":1440,"height":920})
     page.goto((root / "remediation.html").as_uri())
     expect(page.locator("h1")).to_have_text("Remediation review")
     queue = page.get_by_role("table", name="Finding worklist", exact=True)

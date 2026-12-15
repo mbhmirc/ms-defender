@@ -464,6 +464,31 @@ As a separate option, `Get-MsDefenderVersionReference -FromMicrosoft` sends one 
 
 **Published version comparison** and the `VersionReference` worksheet compare the last covered reading or the single snapshot with each published number. **Older** and **Newer** indicate numeric order only. A missing first reading still permits a covered end reading for this comparison. The observation remains incomplete. An absent end, an invalid time window or conflicting values give **Unknown**. Release channels and rollout dates can differ. The page supplies no time zone for its release time. The separate read time records when the command read the file or response. The SHA-256 digest identifies those bytes. It cannot authenticate a saved page or an edited report. Redaction omits the version details, and endpoint-only reports remain private.
 
+## Response history
+
+On Windows, compare individual service records with the Defender Operational channel. This read-only command queries the local service and channel separately. It leaves protection, quarantine and event retention alone.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\Responses'
+$review = Get-MsDefenderResponseReview -OutputPath $out
+$review.HtmlReport
+$report = Get-Content -LiteralPath $review.JsonReport -Raw | ConvertFrom-Json
+$report.ResponseHistory.Summary
+$report.ResponseHistory.Cases | Where-Object Assessment -ne 'Corroborated'
+$book = [IO.Path]::ChangeExtension($review.JsonReport,'xlsx')
+Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath $book
+```
+
+Open **Cases** and select **Inspect**. A case groups records by a nonempty detection GUID. The interval runs from the last 1116 to the last later 1117, 1118 or 1119 under that GUID. Ordering, clock and identity conflicts suppress unreliable intervals. Inspect the event sequence, including repeated detections and earlier failures. This interval measures log timing. It cannot establish when a file became inaccessible.
+
+**Corroborated** requires one individual service record, compatible protective action and status codes, explicit success, no reported action error, no outstanding action flags and a blocked or non-executing state. The detection and event queries must both be available without truncation. This label describes agreement within retained evidence. Verify cleanup independently in Windows Security under Protection History. A nonzero status error deserves review even when the success flag is true. Microsoft lists error `0x80508023` as [threat not found](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus).
+
+Use **Service records** for [individual detection state](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/defender/msft-mpthreatdetection). **Threat summaries** retains [threat-wide flags](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/defender/msft-mpthreat) separately. A threat-wide execution flag cannot show whether a particular file ran. The numeric service status is retained because failure labels can differ between WMI and the [Win32 status enumeration](https://learn.microsoft.com/en-us/windows/win32/lwef/mpthreat-status). Action codes are a [separate enumeration](https://learn.microsoft.com/en-us/windows/win32/lwef/mpthreat-action).
+
+**Sources** distinguishes a successful empty read from unavailable, interrupted, partial and limited queries. The default limit is 1,000 per source. Set `-Limit` from 1 to 10,000. Events arrive newest first. Service records use provider order. Skipped rows count against the limit. Missing or malformed detection IDs remain in source tables without a case link. The queries cover retained history and take place at different instants.
+
+The reports omit paths, accounts, raw descriptions, process names and original threat names. An EICAR label is only a filter. Use the [separate validation procedure](windows-validation.md) for proof of a new test. Identifiers and timestamps remain sensitive. Store JSON, HTML, CSV and workbook output locally outside synced folders. Import CSV identifiers as text or use the workbook to preserve long identifiers.
+
 ## Preference history
 
 Use two local observations to see which Defender preferences appeared, disappeared or changed. The capture reads the local Windows providers and the file hashing values under two registry branches. It does not write settings, start scans or install a watcher.
