@@ -163,10 +163,11 @@ namespace DefenderEvidence
         }
 
         // Parsed as wall-clock labels, never converted through the reader's zone.
-        static void Clock(string label)
+        static void Clock(string label,bool allowMilliseconds=false)
         {
             DateTime stamp;
-            if (!DateTime.TryParseExact(label,"yyyy-MM-dd HH:mm:ss",Culture,DateTimeStyles.None,out stamp))
+            string pattern=allowMilliseconds && label.Length==23?"yyyy-MM-dd HH:mm:ss.fff":"yyyy-MM-dd HH:mm:ss";
+            if (!DateTime.TryParseExact(label,pattern,Culture,DateTimeStyles.None,out stamp))
                 throw Bad("Invalid local time label.");
         }
 
@@ -281,7 +282,7 @@ namespace DefenderEvidence
             if (form.Name=="Desktop" && (v[1]!=old[1] || n[2]<lastDesktopHours)) return "Desktop process changed";
             if ((form.Name=="Desktop" && n[3]<lastOsHours) ||
                 ((form.Name=="Pool" || form.Name=="Memory") && n[1]<lastOsHours)) return "Uptime decreased";
-            int time=String.CompareOrdinal(v[0],old[0]);
+            int time=String.CompareOrdinal(v[0].Length==19?v[0]+".000":v[0],old[0].Length==19?old[0]+".000":old[0]);
             if (time<0 || time==0 && form.Name!="Pool") return "Clock did not advance";
             return null;
         }
@@ -476,7 +477,7 @@ namespace DefenderEvidence
                 if (form.Units[i]=="count" && n[i].HasValue) Required(n[i],99999999999999m);
             }
             RequireSourceSize(v,raw.Count,marker);
-            if (form.Timed) Clock(v[0]);
+            if (form.Timed) Clock(v[0],true);
             var row=new StationReading {SourceId=source.Id,Record=++source.Records,Values=v,Width=raw.Count,Marker=marker};
             string boundary=Boundary(row,n);
             if (boundary!=null) {

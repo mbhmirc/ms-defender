@@ -200,7 +200,7 @@ $older=Join-Path $dir 'earlier.csv'
 $oldLines=$csv.Desktop.Trim() -split '\r?\n'
 $oldLines[0]=$oldLines[0].Replace(',gdi_objects,user_objects','')
 $oldLines[1]=$oldLines[1].Replace(',190,258','')
-$oldLines[2]=$oldLines[2].Replace('10:01:00','10:00:00')
+$oldLines[2]=$oldLines[2].Replace('10:01:00','10:00:00.000')
 [IO.File]::WriteAllText($older,($oldLines -join [char]10),[Text.Encoding]::Unicode)
 $another=Join-Path $dir 'additional.csv'
 [IO.File]::WriteAllText($another,$csv.Cpu.Replace(',3.25,16,12,',',3.25,-1.00,12,'),$encoding)

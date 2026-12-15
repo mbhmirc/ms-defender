@@ -84,7 +84,7 @@ function Get-StationMemoryLine($System,$Before,$After,$Stamp,[decimal]$Elapsed) 
     $culture=[cultureinfo]::InvariantCulture
     $time=$Stamp.MemoryTime
     $values=@(
-        $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',$culture)
+        $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss.fff',$culture)
         Format-StationNumber ($time-$System.Boot).TotalHours
         $System.Boot.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',$culture)
         $System.Build
@@ -109,19 +109,32 @@ function Get-StationMemoryLine($System,$Before,$After,$Stamp,[decimal]$Elapsed) 
     $values -join ','
 }
 
-function Add-StationDesktop($Files,$System,$Before,$After,$Stamp,$Sample) {
+function Get-StationDesktopRows($Rows) {
+    # The reserved idle instance identifies the provider format. An underscore
+    # and digits can also be part of a program name on a default provider.
+    $pidLabels=$null -ne ($Rows|Where-Object {$_.IDProcess -eq 0 -and $_.Name -eq 'Idle_0'}|Select-Object -First 1)
+    foreach ($row in $Rows) {
+        if (!$row.IDProcess) {continue}
+        if ($pidLabels) {
+            if ($row.Name -eq ('dwm_'+$row.IDProcess)) {$row}
+        } elseif ($row.Name -match '\Adwm(?:#[0-9]+)?\z') { $row }
+    }
+}
+
+function Add-StationDesktop($Files,$Identities,$System,$Before,$After,$Stamp,$Sample) {
     $culture=[cultureinfo]::InvariantCulture
     $time=$Stamp.ProcessTime
-    foreach ($row in $After.Processes) {
-        if ($row.IDProcess -eq 0 -or $row.Name -notmatch '\Adwm(?:#[0-9]+|_[0-9]+)?\z') { continue }
+    $previous=@{}
+    foreach ($item in (Get-StationDesktopRows $Before.Processes)) { $previous[[uint32]$item.IDProcess]=$item }
+    foreach ($row in (Get-StationDesktopRows $After.Processes)) {
         $id=[uint32]$row.IDProcess
         $start=[long]$row.ElapsedTime
         if ($start -le 0 -or $start -gt $time.ToFileTimeUtc()) {continue}
         $birth=[datetime]::FromFileTimeUtc($start)
         if ($birth -lt $System.Boot.AddSeconds(-1)) {continue}
         $cpu='na'
-        $old=$Before.Processes|Where-Object {$_.IDProcess -eq $id}|Select-Object -First 1
-        if ($old -and $old.ElapsedTime -eq $start -and $old.Name -match '\Adwm(?:#[0-9]+|_[0-9]+)?\z' -and
+        $old=$previous[$id]
+        if ($old -and $old.ElapsedTime -eq $start -and
             $null -ne $old.PercentProcessorTime -and $null -ne $row.PercentProcessorTime) {
             $delta=[decimal]$row.PercentProcessorTime-[decimal]$old.PercentProcessorTime
             $interval=[decimal]$row.Timestamp_Sys100NS-[decimal]$old.Timestamp_Sys100NS
@@ -129,15 +142,20 @@ function Add-StationDesktop($Files,$System,$Before,$After,$Stamp,$Sample) {
                 $cpu=Format-StationNumber (100*$delta) $interval
             }
         }
-        $key='desktop-'+$id
-        if (!$Files.Contains($key)) {
-            if ($Files.Count -ge 32) {throw 'Too many distinct desktop process IDs.'}
+        $lifetime=[string]$id+'-'+[string]$start
+        if (!$Identities.ContainsKey($lifetime)) {
+            if ($Files.Count -ge 32) {throw 'Too many desktop process lifetimes.'}
+            # Keep raw birth ticks in memory only. Rounded uptime cannot
+            # distinguish quick restarts where the new uptime is greater.
+            $key='desktop-'+$id+'-'+$Files.Count
+            $Identities[$lifetime]=$key
             $Files[$key]=[Collections.Generic.List[string]]::new()
             $Files[$key].Add([DefenderEvidence.WorkstationStudy]::Header('Desktop'))
         }
+        $key=$Identities[$lifetime]
         # The sampler reads no windows or GPU engines. Leave those cells empty.
         $values=@(
-            $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',$culture)
+            $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss.fff',$culture)
             [string]$id
             Format-StationNumber ($time-$birth).TotalHours
             Format-StationNumber ($time-$System.Boot).TotalHours
@@ -208,6 +226,7 @@ function Measure-MsDefenderWorkstation {
     $previousClock=Get-StationClock $before
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $detailRows=0
+    $identities=@{}
     for ($i=1;$i -le $Samples;$i++) {
         Wait-StationInterval $timer $IntervalSeconds
         $after=Read-StationFrame
@@ -217,6 +236,9 @@ function Measure-MsDefenderWorkstation {
         $elapsed=([decimal]$m.Timestamp_PerfTime-[decimal]$before.Memory.Timestamp_PerfTime)/$hz
         if ($hz -ne [decimal]$before.Memory.Frequency_PerfTime -or $elapsed -lt 0.001 -or $elapsed -gt 3600) {
             throw 'Memory clock did not advance coherently.'
+        }
+        if ($m.Timestamp_PerfTime -le $before.Processes[0].Timestamp_PerfTime) {
+            throw 'Memory and process clock intervals did not overlap. Increase the interval.'
         }
         $memory=@{
             TotalVisibleMemorySize=$systemInfo.PhysicalKiB
@@ -228,7 +250,7 @@ function Measure-MsDefenderWorkstation {
             if ($detailRows -gt 100000) {throw 'Process history exceeds 100,000 rows. Use fewer samples or omit process detail.'}
         }
         $files.memory.Add((Get-StationMemoryLine $systemInfo $before $after $stamp $elapsed))
-        if ($IncludeDesktop) {Add-StationDesktop $files $systemInfo $before $after $stamp $sample}
+        if ($IncludeDesktop) {Add-StationDesktop $files $identities $systemInfo $before $after $stamp $sample}
         $history.Add($sample)
         $procMs=1000*([decimal]$after.Processes[0].Timestamp_PerfTime-[decimal]$before.Processes[0].Timestamp_PerfTime)/$hz
         $frames.Add([pscustomobject]@{

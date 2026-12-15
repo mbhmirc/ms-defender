@@ -39,9 +39,11 @@
       const notAvailable=s=>s===''||s==='na';
       const textOk=(s,width,lines=false)=>check(typeof s==='string'&&s.length<=width&&
         !/[\p{Cc}\p{Cs}]/u.test(lines?s.replace(/[\n\r\t]/g,''):s));
-      const validClock=s=>{
-        check(typeof s==='string'&&s.length===19&&/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/.test(s)&&!s.startsWith('0000'));
-        const stamp=s.replace(' ','T')+'.000Z';
+      const fixedTime=s=>s.length===19?s+'.000':s;
+      const validClock=(s,fractions=false)=>{
+        check(typeof s==='string'&&(s.length===19||fractions&&s.length===23)&&
+          /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?$/.test(s)&&!s.startsWith('0000'));
+        const stamp=fixedTime(s).replace(' ','T')+'Z';
         check(new Date(stamp).toISOString()===stamp);
       };
       const scale=1000000n,pct=100n*scale;
@@ -107,7 +109,7 @@
             n[i]=read(v[i],type==='Cpu'&&(i===3||i===4||i>=13));
             if(units[i]==='count'&&n[i]!==null)integer(n[i],99999999999999n*scale);
           }
-          if(timed)validClock(v[0]);
+          if(timed)validClock(v[0],true);
           if(r.Marker!==null){
             check(type==='Cpu'&&typeof r.Marker==='string');
             const started=/^# start ([0-9-]{10}T[0-9:]{8})  interval [1-9][0-9]{0,5}s$/.exec(r.Marker);
@@ -128,7 +130,7 @@
             (type==='Memory'&&v[3]!==old[3])||(type==='Pool'&&v[2]!==old[2])?'Build changed':
             type==='Desktop'&&(v[1]!==old[1]||less(n[2],desktopHours))?'Desktop process changed':
             (type==='Desktop'&&less(n[3],osHours))||(['Pool','Memory'].includes(type)&&less(n[1],osHours))?'Uptime decreased':
-            v[0]<old[0]||(v[0]===old[0]&&type!=='Pool')?'Clock did not advance':null;
+            fixedTime(v[0])<fixedTime(old[0])||(fixedTime(v[0])===fixedTime(old[0])&&type!=='Pool')?'Clock did not advance':null;
           if(reason){
             series.clear();summaries.clear();segment++;osHours=desktopHours=null;
             window={SourceId:s.Id,Segment:segment,Boundary:reason,FirstRecord:record,FirstLabel:timed?v[0]:null,Flagged:0};

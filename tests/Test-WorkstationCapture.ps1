@@ -29,6 +29,10 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
         $step=$script:fixtureCalls++
         $tick=133545600000000000L+($step*10000000L)
         $timer=5000000000L+($step*5000000L)
+        if ($script:fixtureScenario -eq 'ShortTick') {
+            # Consecutive memory readings at .005 and .995 in one second.
+            $tick+=1400000L-($step*100000L); $timer-=50000L*$step
+        }
         if ($script:fixtureScenario -eq 'ClockDrift') { $tick+=15000L*$step }
         # Memory and process providers disagree by a full timezone offset.
         # Only the performance timer from each object defines sample alignment.
@@ -46,6 +50,8 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
             $read.PoolPagedResidentBytes=$null
         }
         if ($script:fixtureScenario -eq 'Stale' -and $step -eq 1) { $read.Timestamp_PerfTime-=5000000L }
+        if ($script:fixtureScenario -eq 'NoOverlap') { $read.Timestamp_PerfTime-=4375000L }
+        if ($script:fixtureScenario -eq 'OldSample') { $read.Timestamp_PerfTime-=19000000L }
         if ($script:fixtureScenario -eq 'Skew') { $read.Timestamp_PerfTime-=600000000L }
         $items=@(
             @('_Total',0,0,40000000,4000,0),@('Idle',0,0,20000000,0,0),
@@ -55,8 +61,15 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
         $processes=@(foreach($row in $items) {
             $start=133545564000000000L+$row[2]
             if ($script:fixtureScenario -eq 'Restart' -and $row[1] -eq 45 -and $step -ge 2) { $start=133545600014000000L }
+            if ($script:fixtureScenario -eq 'FastReuse' -and $row[1] -eq 45) {
+                $start=if ($step -eq 0) {133545564000000002L} elseif ($step -eq 1) {133545600009000000L} else {133545600012000000L}
+            }
+            $name=$row[0]
+            if ($script:fixtureScenario -eq 'PidLabels' -and $name -ne '_Total') { $name+="_$($row[1])" }
+            if ($script:fixtureScenario -eq 'Lookalike' -and $row[1] -eq 45) { $name='dwm_135' }
+            if ($script:fixtureScenario -eq 'OldLookalike' -and $row[1] -eq 45 -and !$step) { $name='dwm_135' }
             [pscustomobject]@{
-                Name=$row[0];IDProcess=[uint32]$row[1];ElapsedTime=[uint64]$start
+                Name=$name;IDProcess=[uint32]$row[1];ElapsedTime=[uint64]$start
                 Timestamp_Sys100NS=[uint64]$tick;Timestamp_PerfTime=[uint64]$timer;Frequency_PerfTime=[uint64]5000000
                 PercentProcessorTime=[uint64](9007199254740993L+($step*$row[3]))
                 WorkingSet=[uint64]($row[4]*1MB);WorkingSetPrivate=[uint64]($row[4]*512KB)
@@ -108,7 +121,7 @@ Confirm-StationCapture ($first.Values[4] -ceq '211' -and $first.Values[11] -ceq 
     $first.Values[23] -ceq '12' -and $first.Values[24] -ceq '4' -and $first.Values[25] -ceq 'C=2048' -and
     $first.Values[26] -ceq '90' -and $first.Values[27] -ceq '1024' -and $first.Values[28] -ceq '0' -and
     $first.Review -ceq 'Low available memory, High commit') 'MiB, page rates, gauges and flags'
-Confirm-StationCapture ($first.Values[0] -ceq [datetime]::FromFileTimeUtc(133545600008750000L).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture) -and
+Confirm-StationCapture ($first.Values[0] -ceq [datetime]::FromFileTimeUtc(133545600008750000L).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss.fff',[cultureinfo]::InvariantCulture) -and
     $first.Values[2] -ceq [datetime]::FromFileTimeUtc(133545564000000000L).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture)) 'memory clock tied to the performance timer'
 Confirm-StationCapture ($timing.Frames.Count -eq 3 -and $timing.Frames[0].MemoryLeadMs -eq 125 -and
     $timing.Frames[0].MemoryClockOffsetMs -eq 3600000 -and $timing.Frames[0].MemoryElapsedMs -eq 1000 -and
@@ -120,6 +133,10 @@ Confirm-StationCapture ($timing.Frames[0].ProcessPerformanceMs -eq 1000 -and
     $timing.HistorySha256 -ceq (Get-FileHash -LiteralPath $full.HistoryJson).Hash) 'independent interval clocks and report identities'
 Confirm-StationCapture ([IO.File]::Exists($full.CombinedHtml) -and [IO.File]::Exists($full.Workbook) -and
     $null -eq $basic.Workbook) 'paired review and optional workbook'
+$short=Read-FixtureCapture 'ShortTick'
+$shortRows=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($short.JsonReport))).Workstation
+Confirm-StationCapture ($shortRows.Sources[0].Segments -eq 1 -and $shortRows.Readings[0].Values[0].EndsWith('.005') -and
+    $shortRows.Readings[1].Values[0].EndsWith('.995')) 'closely spaced samples preserve milliseconds within a second'
 $shifted=Read-FixtureCapture 'ClockDrift'
 $receipt=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shifted.TimingJson))
 Confirm-StationCapture ($receipt.Frames[1].ProcessPerformanceMs -eq 1000 -and $receipt.Frames[1].ProcessClockDriftMs -eq 1.5 -and
@@ -132,8 +149,20 @@ $r=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($edge.JsonReport))).Wo
 Confirm-StationCapture ($r.Values[24] -ceq 'na' -and $r.Values[6] -ceq 'na' -and $r.Values[23] -ceq '12') 'a reset removes one rate only'
 $changed=Read-FixtureCapture 'Restart'
 $after=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($changed.JsonReport))).Workstation
-Confirm-StationCapture ($after.Sources[1].Segments -eq 2 -and $after.Readings[4].Values[4] -ceq 'na') 'do not reuse a desktop PID across restarts'
-foreach ($case in 'Stale','Skew') {
+Confirm-StationCapture ($after.Sources.Count -eq 3 -and $after.Readings[4].Values[4] -ceq 'na') 'do not reuse a desktop PID across restarts'
+$fast=Read-FixtureCapture 'FastReuse'
+$repeat=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fast.JsonReport))).Workstation
+Confirm-StationCapture ($repeat.Sources.Count -eq 3 -and $repeat.Sources[1].Records -eq 1 -and $repeat.Sources[2].Records -eq 2 -and
+    $repeat.Readings[4].Values[4] -ceq 'na' -and $repeat.Readings[5].Values[4] -ceq '20' -and
+    $repeat.Sources[2].FileName -notlike '*133545*') 'one desktop series per lifetime even when replacement uptime is greater'
+$label=Read-FixtureCapture 'PidLabels'
+Confirm-StationCapture ($label.Sources.Count -eq 2) 'recognise desktop on a provider with process-ID labels'
+$other=Read-FixtureCapture 'Lookalike'
+Confirm-StationCapture ($other.Sources.Count -eq 1) 'do not treat a numeric process name suffix as desktop on the default provider'
+$lookalike=Read-FixtureCapture 'OldLookalike'
+$prev=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($lookalike.JsonReport))).Workstation
+Confirm-StationCapture ($prev.Readings[3].Values[4] -ceq 'na') 'do not calculate a delta against a different desktop name'
+foreach ($case in 'Stale','Skew','NoOverlap','OldSample') {
     $refused=$false
     try { Read-FixtureCapture $case|Out-Null } catch { $refused=$_.Exception.Message -like '*clock*' }
     Confirm-StationCapture $refused "invalid $case timers"
