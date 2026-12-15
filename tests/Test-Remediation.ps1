@@ -249,4 +249,36 @@ Refuse-Report $body.Replace('"AtComparison":true','"AtComparison":false') 'state
 Refuse-Report $body.Replace('"Support":"Ended"','"Support":"Unknown"') 'support status'
 Refuse-Report $body.Replace('"Active":4','"Active":432') 'daily counts'
 Refuse-Report $body.Replace('"Comparison":5','"Comparison":6') 'review count'
+$episodeA=$valid.Replace('2024-02-28','2024-02-01').Replace('2024-04-29','2024-03-01')
+$episodeB=$valid.Replace('2024-02-28','2024-02-29').Replace('2024-04-29','2024-03-10')
+$overlap=Save-Period 'merged.json' ('['+$episodeA+','+$episodeB+']')
+$together=Import-MsDefenderRemediation @q -Path $overlap
+$firstDate=([IO.File]::ReadAllText($together.JsonReport)|ConvertFrom-Json).Remediation.Findings[0]
+Check-Period ($firstDate.First -eq '2024-02-01' -and $firstDate.Last -eq '2024-03-10' -and $firstDate.Evidence -eq 'Within interval') 'merged baseline interval'
+$opened=Export-MsDefenderWorkbook -ReportPath $together.JsonReport -OutputPath (Join-Path $dir 'overlap.xlsx')
+Check-Period ($opened.Length -gt 0) 'open merged review'
+Copy-Item -LiteralPath $together.JsonReport -Destination (Join-Path $OutputRoot 'remediation-overlap.json') -Force
+function Alter-Assessment([scriptblock]$Edit,[string]$Case) {
+    $copy=$body|ConvertFrom-Json
+    & $Edit $copy.Remediation
+    Refuse-Report (ConvertTo-Json -InputObject $copy -Depth 20 -Compress) $Case
+}
+Alter-Assessment {param($copy) $copy.Findings[0].Device='Beta'} 'mismatched device metadata'
+Alter-Assessment {param($copy) $copy.Actions[0].Known=0} 'action membership totals'
+Alter-Assessment {param($copy) $copy.Actions[0].MaxEpss=0.99} 'action score provenance'
+Alter-Assessment {param($copy) $copy.Actions[0].High=0} 'action severity'
+Alter-Assessment {param($copy) $copy.Actions[0].Carried=1} 'action evidence'
+Alter-Assessment {param($copy) ($copy.Findings|Where-Object State -eq 'No follow-up').LatestObservation='2024-04-28'} 'absent within grace'
+Alter-Assessment {param($copy) $copy.Findings[1].First='2024-02-29';$copy.Findings[1].AgeDays=60} 'opening at baseline'
+$short=[IO.File]::ReadAllText($brief.JsonReport)
+Refuse-Report $short.Replace('"MaxEpss":null','"MaxEpss":0.99') 'limited action score provenance'
+$zip=[IO.Compression.ZipFile]::OpenRead($book.FullName)
+try {
+    $index=[array]::IndexOf($tabs,'ReviewInputs')+1
+    $reader=[IO.StreamReader]::new($zip.GetEntry("xl/worksheets/sheet$index.xml").Open())
+    try { $sheet=([xml]$reader.ReadToEnd()).worksheet.sheetData.row } finally { $reader.Dispose() }
+    Check-Period ($sheet[0].c[2].InnerText -eq 'SourceInput' -and [int]$sheet[2].c[2].v -eq 2) 'hash joins use per-report source indices'
+} finally { $zip.Dispose() }
+$softwareOnly=Import-MsDefenderRemediation @q -Path $empty -SoftwarePath $blank
+Copy-Item -LiteralPath $softwareOnly.HtmlReport -Destination (Join-Path $OutputRoot 'remediation-inventory.html') -Force
 Write-Host "[PASS] $checks remediation history and device coverage checks."

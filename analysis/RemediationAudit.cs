@@ -211,6 +211,8 @@ namespace DefenderEvidence
             int activity=Day(f.Activity),known=Day(f.KnownDate);
             bool opening=f.State=="Newly observed" || f.State=="Reappeared";
             bool absent=f.State=="Later activity" || f.State=="No follow-up";
+            RequireReview((!opening || first>baseline) && (f.State!="No follow-up" || latest+window<today) &&
+                (f.State!="Reappeared" || f.Records>1) && (last>=when || activity<=last));
             RequireReview((opening || absent || f.State=="Continuing") && f.AtBaseline==!opening && f.AtComparison==!absent &&
                 first>0 && first<=when && first<=last && last<=latest && f.AgeDays==when-first &&
                 f.DaysSinceSeen==Math.Max(0,when-last) && f.DaysSinceSeen<=window &&
@@ -241,14 +243,67 @@ namespace DefenderEvidence
             };
         }
 
+        sealed class AssetLinks
+        {
+            readonly Dictionary<string,ReviewDeviceFields> labels=new Dictionary<string,ReviewDeviceFields>(StringComparer.OrdinalIgnoreCase);
+            readonly Dictionary<string,int> ids=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+            internal int Check(ReviewDeviceFields d)
+            {
+                string key=DeviceKey(d);
+                ReviewDeviceFields prior;
+                if (labels.TryGetValue(key,out prior))
+                {
+                    RequireReview(d.Identity==prior.Identity && d.DeviceId==prior.DeviceId && d.Device==prior.Device &&
+                        d.Activity==prior.Activity && d.Machine==prior.Machine && d.Group==prior.Group &&
+                        d.Platform==prior.Platform && d.DeviceConflict==prior.DeviceConflict &&
+                        String.Join("\u001f",d.Tags)==String.Join("\u001f",prior.Tags));
+                }
+                else
+                {
+                    labels.Add(key,d);
+                    ids.Add(key,ids.Count);
+                }
+                return ids[key];
+            }
+        }
+
+        static void CheckAction(ReviewAction observed,ReviewAction group,int fewer)
+        {
+            int missing=group.Findings-observed.Findings;
+            RequireReview(missing>=0 && missing<=fewer &&
+                Match(observed.Assets.Count,group.Devices,missing) && Match(observed.Issues.Count,group.Cves,missing) &&
+                Match(observed.Known,group.Known,missing) && Match(observed.ExploitReported,group.ExploitReported,missing) &&
+                Match(observed.High,group.High,missing) && Match(observed.Critical,group.Critical,missing) &&
+                Match(observed.Priorities,group.Priorities,missing) && Match(observed.Carried,group.Carried,missing) &&
+                Match(observed.Ended,group.Ended,missing) && (missing==0?observed.MaxEpss==group.MaxEpss:
+                (!observed.MaxEpss.HasValue || group.MaxEpss>=observed.MaxEpss)));
+        }
+
+        static void ObserveAction(ReviewAction group,ReviewFinding f,int device)
+        {
+            group.Assets.Add(device);
+            group.Issues.Add(f.CVE);
+            group.Findings++;
+            if (f.Priority) group.Priorities++;
+            if (f.Known==true) group.Known++;
+            if (f.ExploitReported==true) group.ExploitReported++;
+            if (f.Support=="Ended") group.Ended++;
+            if (f.Severity=="Critical") group.Critical++;
+            if (f.Severity=="High") group.High++;
+            if (f.DaysSinceSeen>0) group.Carried++;
+            if (f.Epss.HasValue && (!group.MaxEpss.HasValue || f.Epss>group.MaxEpss)) group.MaxEpss=f.Epss;
+        }
+
         void CheckDetail(ReviewResult r,int[] lengths,bool dated)
         {
             var s=r.Summary;
+            var links=new AssetLinks();
             var devices=new Dictionary<string,ReviewDevice>(StringComparer.OrdinalIgnoreCase);
             int before=0,now=0,onlyBefore=0,onlyNow=0;
             foreach (var d in r.Devices)
             {
                 CheckDevice(d);
+                links.Check(d);
                 devices.Add(DeviceKey(d),d);
                 RequireReview(d.Baseline<=d.AssessmentRows && d.Comparison<=d.AssessmentRows &&
                     d.Carried<=d.Comparison && d.Ended<=d.Installed);
@@ -265,6 +320,7 @@ namespace DefenderEvidence
             foreach (var p in r.Inventory)
             {
                 CheckProduct(p);
+                links.Check(p);
                 RequireReview(installed.Add(ProductKey(p)));
                 string key=DeviceKey(p);
                 RequireReview(devices.ContainsKey(key) || s.OmittedDevices>0);
@@ -272,10 +328,11 @@ namespace DefenderEvidence
                 retained[key][0]++;
                 if (p.Support=="Ended") retained[key][1]++;
             }
-            var linked=new int[r.Actions.Length];
+            var linked=new ReviewAction[r.Actions.Length];
+            for (int i=0;i<linked.Length;i++) linked[i]=new ReviewAction();
             int index=0;
             foreach (var a in r.Actions)
-                RequireReview(a.Action==++index && a.Findings>0 && a.Findings<=s.Comparison &&
+                RequireReview((dated || !a.MaxEpss.HasValue) && a.Action==++index && a.Findings>0 && a.Findings<=s.Comparison &&
                     a.Devices>0 && a.Devices<=a.Findings && a.Cves>0 && a.Cves<=a.Findings &&
                     a.Priorities<=a.Findings && a.Critical+a.High<=a.Priorities && a.Known<=a.Priorities &&
                     a.ExploitReported<=a.Priorities && a.Ended<=a.Priorities && a.Carried<=a.Findings);
@@ -286,6 +343,7 @@ namespace DefenderEvidence
                 string key=DeviceKey(f);
                 RequireReview(seen.Add(ProductKey(f)+"\u001f"+f.CVE) && (dated || f.Epss==null) &&
                     (devices.ContainsKey(key) || s.OmittedDevices>0));
+                int asset=links.Check(f);
                 var choice=CheckFinding(f,r.Actions,lengths,s);
                 RequireReview(previous==null || CompareChoice(previous,choice)<0);
                 previous=choice;
@@ -303,7 +361,7 @@ namespace DefenderEvidence
                     if (f.Support=="Ended") expected.Ended++;
                     if (f.Severity=="Critical") expected.Critical++;
                     if (f.Severity=="High") expected.High++;
-                    if (f.Action>0 && f.Action<=linked.Length) linked[f.Action-1]++;
+                    if (f.Action>0 && f.Action<=linked.Length) ObserveAction(linked[f.Action-1],f,asset);
                 }
                 if (f.State=="Continuing") expected.Continuing++;
                 if (f.State=="Later activity") expected.LaterActivity++;
@@ -319,7 +377,7 @@ namespace DefenderEvidence
                 Match(expected.Critical,s.Critical,fewer) && Match(expected.High,s.High,fewer) &&
                 Match(expected.Ended,s.Ended,fewer) && Match(expected.ExploitReported,s.ExploitReported,fewer) &&
                 Match(expected.Priorities,s.Priorities,fewer) && Match(expected.Carried,s.Carried,fewer));
-            for (int i=0;i<linked.Length;i++) RequireReview(Match(linked[i],r.Actions[i].Findings,fewer));
+            for (int i=0;i<linked.Length;i++) CheckAction(linked[i],r.Actions[i],fewer);
             foreach (var entry in devices)
             {
                 int[] v;

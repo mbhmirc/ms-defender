@@ -1468,9 +1468,49 @@ def insights(page, root):
     page.goto((root / "remediation-limited.html").as_uri())
     expect(page.locator("main")).to_contain_text("5 findings omitted")
     expect(queue.locator("tbody tr")).to_have_count(2)
+    for issue in ["actions", "late", "early", "metadata", "score"]:
+        review_case = json.loads((root / "remediation.json").read_text(encoding="utf-8-sig"))
+        obj = review_case["Remediation"]
+        if issue == "actions":
+            obj["Actions"][0]["Known"] = 0
+        elif issue == "late":
+            next(f for f in obj["Findings"] if f["State"] == "No follow-up")["LatestObservation"] = "2024-04-28"
+        elif issue == "early":
+            obj["Findings"][1].update(First="2024-02-29", AgeDays=60)
+        elif issue == "metadata":
+            obj["Findings"][0]["Device"] = "Beta"
+        elif issue == "score":
+            obj = page.evaluate("JSON.parse(document.querySelector('#report-data').textContent).Reports[0]")
+            obj["Remediation"]["Actions"][0]["MaxEpss"] = 0.99
+            review_case = obj
+        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(review_case).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid")
+        page.reload()
     page.locator("#files").set_input_files(str(root / "remediation.json"))
     expect(queue.locator("tbody tr")).to_have_count(5)
     expect(page.locator("#message")).to_be_hidden()
+    page.locator("#files").set_input_files(str(root / "remediation-overlap.json"))
+    expect(page.locator("main")).to_contain_text("0 at review")
+    expect(page.locator("#message")).to_be_hidden()
+    page.goto((root / "remediation.html").as_uri())
+    page.get_by_role("group", name="Remediation views").get_by_role("button", name="Compare scope").click()
+    scope = page.get_by_role("table", name="Scoped findings", exact=True)
+    expect(scope.locator("tbody tr")).to_have_count(5)
+    page.get_by_label("Scope by group", exact=True).select_option(["Blue","Red"])
+    expect(scope.locator("tbody tr")).to_have_count(2)
+    expect(page.locator(".review-cohort")).to_contain_text("1 later activity")
+    page.get_by_label("Scope by tag", exact=True).select_option("Canary")
+    expect(scope.locator("tbody tr")).to_have_count(1)
+    page.get_by_role("button", name="Reset scope").click()
+    page.get_by_label("Only ended support", exact=True).check()
+    expect(scope.locator("tbody tr")).to_have_count(1)
+    page.get_by_label("Queue signal", exact=True).select_option("Exploit reported")
+    expect(scope.locator("tbody tr")).to_have_count(0)
+    page.get_by_label("Only ended support", exact=True).uncheck()
+    expect(scope.locator("tbody tr")).to_have_count(1)
+    expect(scope).to_contain_text("Reads")
+    page.goto((root / "remediation-inventory.html").as_uri())
+    expect(page.locator("main")).to_contain_text("1 without assessment rows")
     page.goto((root / "nvd.html").as_uri())
     expect(page.locator("h1")).to_have_text("Exposure")
     advisories = page.get_by_role("table", name="NVD advisories", exact=True)

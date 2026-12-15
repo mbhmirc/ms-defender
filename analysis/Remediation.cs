@@ -289,7 +289,7 @@ namespace DefenderEvidence
                 Severity=choice.Severity, CVE=row.CVE, First=AssessmentDate.Label(choice.First), Last=AssessmentDate.Label(row.Last),
                 LatestObservation=AssessmentDate.Label(choice.Latest),
                 AgeDays=on-choice.First, DaysSinceSeen=Math.Max(0,on-row.Last),
-                Evidence=on>row.Last?"Grace period":on==row.Last?"Last seen":on==row.First?"First seen":"Within interval",
+                Evidence=on>row.Last?"Grace period":on==row.Last?"Last seen":on==choice.First?"First seen":"Within interval",
                 Known=choice.Known, KnownDate=AssessmentDate.Label(choice.KnownDay), Epss=choice.Score,
                 ExploitReported=choice.Exploit, Records=choice.Records, Conflict=choice.Conflict, Input=row.Source, Row=row.Row
             };

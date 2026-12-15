@@ -331,6 +331,20 @@ details p,details li {margin:9px 0}
 .review-nav button{padding:7px 14px;font-size:13px}
 .review-evidence{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .review-steps{display:grid;gap:4px;margin-bottom:12px}
+.review-sets{display:grid;grid-template-columns:1.55fr 1fr 1fr 1fr .9fr;gap:14px}
+.review-sets label{min-width:0;font-size:12px;font-weight:600}
+.review-sets select{display:block;width:100%;margin-top:5px;padding:4px 5px}
+.review-sets option{padding:4px 6px;border-radius:4px}
+.review-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin-top:18px;border-top:1px solid var(--border);padding:16px 0}
+.review-totals strong,.review-totals span{display:block}
+.review-totals strong{font-size:21px;font-variant-numeric:tabular-nums}
+.review-totals span{color:var(--muted);font-size:12px}
+.review-badges{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.review-flags{margin-top:12px}
+.review-flags input[type=checkbox]{accent-color:var(--accent)}
+.review-target [aria-label="Scoped findings"] td:first-child .link{white-space:nowrap}
+@media(max-width:980px){.review-sets,.review-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.review-sets label:first-child{grid-column:span 2}}
+@media print{.review-sets{display:none}.review-totals{grid-template-columns:repeat(4,minmax(0,1fr))}.review-cohort{break-inside:avoid}}
 .review-state{display:grid;grid-template-columns:minmax(106px,1.3fr) minmax(36px,1fr) minmax(26px,auto) 16px;justify-items:stretch;text-align:left;gap:10px;width:100%;padding:7px;border-color:transparent;font-size:13px}
 .review-state strong{text-align:right;font-variant-numeric:tabular-nums}
 .review-state .track{width:100%;min-width:0;align-self:center}

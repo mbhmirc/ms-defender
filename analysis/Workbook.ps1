@@ -89,7 +89,7 @@ function Write-DefenderWorkbookData {
         ReviewDevices=@('DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','Baseline','Comparison','Carried','AssessmentRows','Installed','Ended')
         InstalledSoftware=@('DeviceId','Identity','Device','Group','Platform','Tags','Machine','Activity','DeviceConflict','Vendor','Software','Version','Support','SupportStatus','SupportEnd')
         UpdateCoverage=@('Action','Vendor','Software','Version','Update','UpdateId','Available','Findings','Devices','Cves','Critical','High','Known','ExploitReported','Ended','Carried','Priorities','MaxEpss')
-        ReviewInputs=@('Kind','Rows','Bytes','Sha256')
+        ReviewInputs=@('SourceInput','Kind','Rows','Bytes','Sha256')
         ReviewReferences=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         Exposure=@('Device','DeviceId','CVE','Severity','Vendor','Software','Version','OS','Score','Update','FirstSeen','LastSeen','UpdateId','Available','Kev','KevAdded','Epss','Percentile','Identity','Group','NvdState','NvdScore','NvdSeverity')
         NvdSummary=@('Files','Records','Matched','Missing','Scored','Rejected','Unscored','Duplicates','Revisions','Conflicts','MetricConflicts','TextConflicts','DisputedRows','AfterSnapshot','ScoreDifferences','TextIncluded')
@@ -642,7 +642,9 @@ function Write-DefenderWorkbookData {
                     }
                     if ($null -eq $rows) { continue }
                     $identity=$context.Identity
+                    $sourceNumber=0
                     foreach ($item in $rows) {
+                        $sourceNumber++
                         if ($null -eq $item) { continue }
                         if (-not $xml) {
                             # Defer the ZIP entry and relationship until there is actual data.
@@ -663,7 +665,9 @@ function Write-DefenderWorkbookData {
                         }
                         for ($f=0;$f -lt $fields.Count;$f++) {
                             $field=$fields[$f]
-                            if ($field -eq 'SourceInput' -and $name -eq 'FindingQueue') {
+                            if ($field -eq 'SourceInput' -and $name -eq 'ReviewInputs') {
+                                $cells[$f+2]=$sourceNumber
+                            } elseif ($field -eq 'SourceInput' -and $name -eq 'FindingQueue') {
                                 $cells[$f+2]=Get-Prop $item Input
                             } elseif ($field -eq 'AsOf' -and $name -in 'Runs','ExposureSummary') {
                                 $cells[$f+2]=Get-Prop (Get-Prop $report Exposure) AsOf
