@@ -41,3 +41,12 @@ ArcLogs.zip
 *.pcap
 *.pcapng
 *.npcap
+# Review outputs from the documented examples
+*.xlsx
+MitigationPolicies-*.xml
+review*.html
+versions.html
+comparison/
+DefenderPerf_Diagnostics_*
+single_run_*/
+lab_*/
