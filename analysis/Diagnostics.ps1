@@ -7,13 +7,16 @@ function Get-ReportedPreferenceList($Preferences,[string]$Name) {
     $items=Get-ConfigurationSection $Preferences $Name
     if ($null -eq $items) { return $null }
     foreach ($value in $items) {
-        if ($value -isnot [string] -or -not $value.Trim()) { return $null }
+        # An 'N/A: ...' placeholder means the list is hidden, not listed.
+        if ($value -isnot [string] -or -not $value.Trim() -or $value -match '^\s*N/A:') { return $null }
     }
     return ,@($items)
 }
 
-function Get-DefenderExclusionDiscovery([string]$Source,$Lists,$Preferences,$CabSections) {
+function Get-DefenderExclusionDiscovery([string]$Source,$Lists,$Preferences,$CabSections,$Evidence) {
     $result=[ordered]@{Source=$Source;ListSources=[ordered]@{}}
+    # Hidden preference lists, CAB extraction status and per-list CAB status.
+    if ($Evidence -and $Evidence.Count) { $result.Evidence=$Evidence }
     $preference=@{Paths='ExclusionPath';Processes='ExclusionProcess';Extensions='ExclusionExtension';IpAddresses='ExclusionIpAddress'}
     foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
         $origin=$Source

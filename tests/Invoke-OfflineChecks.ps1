@@ -100,6 +100,7 @@ try {
     .\tests\Test-ResourceActivity.ps1
     .\tests\Test-EvidenceScope.ps1
     .\tests\Test-RecommendationSafety.ps1
+    .\tests\Test-CabExclusions.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
 }

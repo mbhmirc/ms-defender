@@ -81,9 +81,24 @@ function Get-ExclusionCategory([string]$Label) {
     }
 }
 
+function Add-CabExclusionSection($Sections,$Stores,[string]$Name,[string]$Store) {
+    if (-not $Sections.ContainsKey($Name)) {
+        $Sections[$Name]=[pscustomobject]@{Status='Reported';Stores=$null}
+        $Stores[$Name]=@{}
+    }
+    if ($Store) {
+        $Stores[$Name][$Store]=$true
+        $Sections[$Name].Stores=($Stores[$Name].Keys|Sort-Object) -join ' + '
+    }
+    $Sections[$Name]
+}
+
 function Get-DefenderCabExclusions {
-    # MpRegistry.txt can contain bracketed .reg headers and reg query output.
-    # A new key always ends the preceding section, even without a blank line.
+    # MpRegistry.txt can contain bracketed .reg headers and reg query output
+    # with absolute keys, or relative keys such as [Exclusions\Paths] inside
+    # 'Current configuration options for location' blocks. Real CABs have not
+    # been checked for which layout they use, so read both. A new key or
+    # location always ends the preceding section, even without a blank line.
     param([AllowEmptyString()][string]$Content)
     $found = @{
         IpAddresses = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -91,38 +106,65 @@ function Get-DefenderCabExclusions {
         Processes = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         Extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     }
+    # Only system policy and preferences map to one registry key. The other
+    # locations keep their own label and never claim a registry store.
+    $locations = @{'effective policy'='Effective policy';'system policy'='Policy registry';'mdm policy'='MDM policy';'preferences'='Local registry';'scc'='SCC'}
     $records = [Collections.Generic.List[object]]::new()
     $sections = @{}
     $stores = @{}
     $section = $null
     $store = $null
+    $location = $null
     $lineNo = 0
     foreach ($line in ($Content -split '\r?\n')) {
         $lineNo++
         $entry = $line.Trim()
+        $indented = $line -match '^\s'
+        if ($entry -match '^(?:Current configuration|Windows Setup keys from )') {
+            $section = $null
+            $location = $null
+            if (-not $indented -and $entry -match '^Current configuration options for location "(?<name>[^"]{1,32})"$') {
+                $location = $locations[$Matches['name']]
+            }
+            continue
+        }
         if ($entry -match '^(?:\[|HKLM[:\\]|HKEY_LOCAL_MACHINE\\)') {
+            if ($section -and $location -and $indented) { $sections[$section].Status='Partial' }
             $section = $null
             if ($entry -match '^\[?(?:HKLM:?|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(?<policy>Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(?<section>Paths|Processes|Extensions|IpAddresses)\]?$') {
                 $section = Get-ExclusionCategory $Matches['section']
                 $store = if ($Matches['policy']) { 'Policy registry' } else { 'Local registry' }
-                if (-not $sections.ContainsKey($section)) {
-                    $sections[$section]=[pscustomobject]@{Status='Reported';Stores=$null}
-                    $stores[$section]=@{}
-                }
-                $stores[$section][$store]=$true
-                $sections[$section].Stores=($stores[$section].Keys|Sort-Object) -join ' + '
+                $null = Add-CabExclusionSection $sections $stores $section $store
+                continue
             }
-            continue
+            if ($entry -notmatch '^\[Exclusions\\(?<section>Paths|Processes|Extensions|IpAddresses)\](?<rest>.*)$') { continue }
+            $name = Get-ExclusionCategory $Matches['section']
+            $rest = $Matches['rest'].Trim()
+            if ($indented -or -not $location) {
+                # An indented key or one outside a known location cannot be
+                # attributed. Record that the list was seen but not read.
+                (Add-CabExclusionSection $sections $stores $name $null).Status='Partial'
+                continue
+            }
+            $section = $name
+            $store = $location
+            $null = Add-CabExclusionSection $sections $stores $section $store
+            if (-not $rest) { continue }
+            $entry = $rest
         }
         if (-not $section) { continue }
-        if ($entry -match '^(.+?)\s+REG_DWORD\s+(?:0x)?0+$') {
+        # An entry is a DWORD 0, or the REG_SZ "0" that Group Policy writes.
+        if ($entry -match '^(.+?)\s+REG_DWORD\s+(?:0x)?0+$' -or $entry -match '^(.+?)\s+REG_SZ\s+0$') {
             $value = $Matches[1].Trim()
         }
-        elseif ($entry -match '^"(.+)"\s*=\s*dword:0+$') {
+        elseif ($entry -match '^"(.+)"\s*=\s*(?:dword:0+|"0")$') {
             $value = $Matches[1].Replace('\\','\').Replace('\"','"')
         }
-        elseif (-not $entry -or $entry -match '^(?:;|#|\(Default\)\s)' -or
-            $entry -match '^.+?\s+REG_DWORD\s+(?:0x)?[0-9a-f]+$|^".+"\s*=\s*dword:[0-9a-f]+$') { continue }
+        elseif ($entry -match '^(.+?)\s+\[REG_DWORD\]\s*:\s*(?:0+(?:\s*\(0x0+\))?|0x0+)$' -or $entry -match '^(.+?)\s+\[REG_SZ\]\s*:\s*0$') {
+            $value = $Matches[1].Trim()
+        }
+        elseif (-not $entry -or $entry -match '^(?:;|#|\(Default\)\s)') { continue }
+        # Non-zero, inconsistent or unknown data was seen but not read, so the list is not Empty.
         else { $sections[$section].Status='Partial';continue }
         if (-not $value -or $value -eq '(Default)') { continue }
         if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
@@ -139,6 +181,68 @@ function Get-DefenderCabExclusions {
         Processes = @($found.Processes | Sort-Object)
         Extensions = @($found.Extensions | Sort-Object)
     }
+}
+
+function Get-DefenderCabSectionStatus($Entries) {
+    # Keep an unrecognised layout distinct from a list that is truly empty.
+    $status = [ordered]@{}
+    $sections = Get-Prop $Entries 'Sections'
+    foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
+        $section = Get-Prop $sections $key
+        $status[$key] = if (-not $section) { 'NotFound' } elseif ($section.Status -ne 'Reported') { 'Partial' }
+            elseif (@(Get-Prop $Entries $key).Count) { 'Reported' } else { 'Empty' }
+    }
+    $status
+}
+
+function Test-DefenderCabExclusion($Entries,[string]$Type,[string]$Value) {
+    # Exact entry match on the parsed lists, so validation agrees with discovery.
+    if ($null -eq $Entries -or [string]::IsNullOrWhiteSpace($Value)) { return $false }
+    if ($Type -eq 'Extensions') { $Value = Normalize-Extension $Value }
+    foreach ($item in @(Get-Prop $Entries $Type)) {
+        if ([string]::Equals([string]$item,$Value,[StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Read-DefenderCabRegistry {
+    # Status is InvalidCabinet, ExtractFailed, MissingMember, Unreadable or Parsed.
+    param([string]$CabPath,[string]$Destination)
+    $result = [ordered]@{Status=$null;Error=$null;SectionStatus=$null;Exclusions=$null}
+    $extracted = Invoke-DefenderCabExtraction $CabPath $Destination
+    $result.Status = $extracted.Status
+    $result.Error = $extracted.Error
+    if ($extracted.Status -eq 'Extracted') {
+        $file = Get-ChildItem -LiteralPath $Destination -Filter 'MpRegistry.txt' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $file) { $result.Status = 'MissingMember' }
+        else {
+            try {
+                $entries = Get-DefenderCabExclusions (Read-NormalizedTextFile $file.FullName)
+                $result.SectionStatus = Get-DefenderCabSectionStatus $entries
+                $result.Exclusions = $entries
+                $result.Status = 'Parsed'
+            }
+            catch { $result.Status = 'Unreadable';$result.Error = $_.Exception.Message }
+        }
+    }
+    [pscustomobject]$result
+}
+
+function Test-DefenderHiddenExclusion($Value) {
+    # Get-MpPreference reports a hidden list with a placeholder such as
+    # 'N/A: Must be an administrator to view exclusions'. The wording varies.
+    return ($Value -is [string] -and $Value -match '^\s*N/A:')
+}
+
+function Get-DefenderVisibleExclusionList($Values) {
+    $hidden = $false
+    $list = [Collections.Generic.List[object]]::new()
+    foreach ($value in @($Values)) {
+        if ($null -eq $value -or -not ([string]$value).Trim()) { continue }
+        if (Test-DefenderHiddenExclusion $value) { $hidden = $true;continue }
+        $list.Add($value)
+    }
+    [pscustomobject]@{Values=$list.ToArray();Hidden=$hidden}
 }
 
 function Convert-DisabledFlagToEnabled($Value) {

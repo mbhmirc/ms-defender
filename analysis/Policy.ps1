@@ -275,6 +275,12 @@ function Get-SupportPolicyEvidence {
     foreach ($reg in ($CabFiles | Where-Object Name -eq 'MPRegistry.txt')) {
         $items=Get-DefenderCabExclusions (Read-NormalizedTextFile $reg.FullName)
         foreach ($item in $items.Evidence) {
+            # Effective, MDM and SCC location blocks do not name a registry key.
+            # They are left out of ExclusionEvidence on purpose: every row there
+            # is rebuilt from trail rows (ExclusionTrail.cs, exclusions.js), and
+            # the trail has no non-registry store kind. An exclusion seen only in
+            # an MDM, SCC or effective policy block is therefore not listed.
+            if ($item.Source -notin 'Local registry','Policy registry') { continue }
             Add-Observation $item.Type $item.Value Stores $item.Source $reg.SourceMember
             Add-ExclusionLocation $Trail $item.Type $item.Value 'Registry value' $reg.SourceMember $reg.MemberHash $item.Line $item.Source
         }

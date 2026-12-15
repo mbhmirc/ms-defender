@@ -13,38 +13,40 @@ function Test-BundleName([string]$Name) {
 function Expand-DefenderCab {
     # Validate the cabinet member table before handing a single local cabinet
     # to the Windows decompressor. No spanned cabinets or external references.
+    # Member table faults are InvalidDataException so callers can tell an
+    # invalid cabinet from a failed extraction.
     param([string]$Path,[string]$Destination,[long]$Budget,[long]$FileLimit)
     $source=[IO.File]::Open($Path,'Open','Read','Read')
     $reader=[IO.BinaryReader]::new($source)
     $members=[Collections.Generic.Dictionary[string,long]]::new([StringComparer]::OrdinalIgnoreCase)
     try {
-        if ($source.Length -lt 36 -or $reader.ReadUInt32() -ne 0x4643534D) { throw 'Invalid cabinet header.' }
+        if ($source.Length -lt 36 -or $reader.ReadUInt32() -ne 0x4643534D) { throw [IO.InvalidDataException]'Invalid cabinet header.' }
         $source.Position=8
-        if ($reader.ReadUInt32() -gt $source.Length) { throw 'Truncated cabinet.' }
+        if ($reader.ReadUInt32() -gt $source.Length) { throw [IO.InvalidDataException]'Truncated cabinet.' }
         $source.Position=16
         $pos=$reader.ReadUInt32()
         $source.Position=26
         $folders=$reader.ReadUInt16()
         $count=$reader.ReadUInt16()
         if (($reader.ReadUInt16() -band 3) -or $pos -lt 36 -or $pos -ge $source.Length -or $count -gt 4096 -or -not $count) {
-            throw 'Invalid or multi-part cabinet.'
+            throw [IO.InvalidDataException]'Invalid or multi-part cabinet.'
         }
         $source.Position=$pos
         $total=0L
         for ($i=0;$i -lt $count;$i++) {
             $length=[long]$reader.ReadUInt32()
             $total+=$length
-            if ($total -gt $Budget -or $length -gt $FileLimit) { throw 'Cabinet exceeds extraction budget.' }
+            if ($total -gt $Budget -or $length -gt $FileLimit) { throw [IO.InvalidDataException]'Cabinet exceeds extraction budget.' }
             [void]$reader.ReadUInt32()
-            if ($reader.ReadUInt16() -ge $folders) { throw 'Invalid or multi-part cabinet member.' }
+            if ($reader.ReadUInt16() -ge $folders) { throw [IO.InvalidDataException]'Invalid or multi-part cabinet member.' }
             $source.Position+=6
             $leaf=''
             while (($byte=$reader.ReadByte()) -ne 0) {
-                if ($leaf.Length -ge 240 -or $byte -gt 127) { throw 'Unsupported cabinet member name.' }
+                if ($leaf.Length -ge 240 -or $byte -gt 127) { throw [IO.InvalidDataException]'Unsupported cabinet member name.' }
                 $leaf+=[char]$byte
             }
             $key=$leaf.Replace('\','/')
-            if (-not (Test-BundleName $leaf) -or $members.ContainsKey($key)) { throw 'Unsafe or duplicate cabinet member.' }
+            if (-not (Test-BundleName $leaf) -or $members.ContainsKey($key)) { throw [IO.InvalidDataException]'Unsafe or duplicate cabinet member.' }
             $members.Add($key,$length)
         }
         if ($env:OS -ne 'Windows_NT') { throw 'Native cabinet extraction requires Windows.' }
@@ -61,11 +63,24 @@ function Expand-DefenderCab {
         if ($LASTEXITCODE) { throw 'Windows could not expand the cabinet.' }
         $out=@(Read-BundleDirectory $Destination)
         if ($out.Count -ne $count) { throw 'Incomplete cabinet expansion.' }
+        # Compare against the expanded form. TEMP is often an 8.3 short path.
+        $root=(Get-Item -LiteralPath $Destination -Force).FullName.TrimEnd('\','/')
         foreach ($f in $out) {
-            $key=$f.FullName.Substring($Destination.Length+1).Replace('\','/')
+            $key=$f.FullName.Substring($root.Length+1).Replace('\','/')
             if (-not $members.ContainsKey($key) -or $members[$key] -ne $f.Length) { throw 'Unexpected cabinet output.' }
         }
     } finally { $reader.Dispose();$source.Dispose() }
+}
+
+function Invoke-DefenderCabExtraction {
+    # expand.exe exits 0 for an empty or non-cabinet file and copies it
+    # unchanged, so an exit code alone never proves extraction.
+    param([string]$Path,[string]$Destination,[long]$Budget=4GB,[long]$FileLimit=2GB)
+    $result=[pscustomobject]@{Status='Extracted';Error=$null}
+    try { Expand-DefenderCab $Path $Destination $Budget $FileLimit }
+    catch [IO.InvalidDataException],[IO.EndOfStreamException] { $result.Status='InvalidCabinet';$result.Error=$_.Exception.Message }
+    catch { $result.Status='ExtractFailed';$result.Error=$_.Exception.Message }
+    $result
 }
 
 function Copy-BundleStream($Stream,[string]$Path,[long]$Length) {

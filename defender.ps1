@@ -139,6 +139,7 @@ if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requir
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
+. (Join-Path $PSScriptRoot 'analysis/Bundle.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
 . (Join-Path $PSScriptRoot 'analysis/TraceProfile.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
@@ -688,6 +689,8 @@ if ($ValidateExclusions) {
                 CabPath          = $null
                 CabLastWriteTime = $null
                 RegistryFileFound = $false
+                ExtractionStatus = 'CabUnavailable'
+                SectionStatus    = $null
                 MatchFound       = $false
                 Error            = $null
             }
@@ -708,16 +711,15 @@ if ($ValidateExclusions) {
                         $extractDir = Join-Path $env:TEMP "DefenderCAB_Validate_$([guid]::NewGuid().ToString('N'))"
                         New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
                         try {
-                            Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $extractDir) | Out-Null
-
-                            $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                            if ($mpRegFile) {
-                                $method3Evidence['RegistryFileFound'] = $true
-                                $regContent = Get-Content -LiteralPath $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
-                                if ($regContent -match [regex]::Escape($testExclPath)) {
-                                    $m3Found = $true
-                                    $method3Evidence['MatchFound'] = $true
-                                }
+                            # Same validated extraction and parser as discovery. No substring match.
+                            $cabRegistry = Read-DefenderCabRegistry $cabPath $extractDir
+                            $method3Evidence['ExtractionStatus'] = $cabRegistry.Status
+                            $method3Evidence['SectionStatus'] = $cabRegistry.SectionStatus
+                            if ($cabRegistry.Error) { $method3Evidence['Error'] = $cabRegistry.Error }
+                            if ($cabRegistry.Status -in 'Parsed','Unreadable') { $method3Evidence['RegistryFileFound'] = $true }
+                            if (Test-DefenderCabExclusion $cabRegistry.Exclusions 'Paths' $testExclPath) {
+                                $m3Found = $true
+                                $method3Evidence['MatchFound'] = $true
                             }
                         }
                         finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
@@ -836,6 +838,7 @@ Write-Section "2b - Discovering Exclusions (Hidden-Exclusion Aware)"
 
 $exclusionSource = 'none'
 $cabListCoverage = $null
+$discoveryEvidence = [ordered]@{}
 $discoveredExcl = [ordered]@{
     Paths      = @()
     Processes  = @()
@@ -845,11 +848,24 @@ $discoveredExcl = [ordered]@{
 # Method 1: Get-MpPreference (fastest, but may be hidden)
 Write-Info "Trying Get-MpPreference..."
 if ($prefs) {
-    $mpPaths = @(Get-Prop $prefs 'ExclusionPath' | Where-Object { $_ })
-    $mpProcs = @(Get-Prop $prefs 'ExclusionProcess' | Where-Object { $_ })
-    $mpExts = @(Get-Prop $prefs 'ExclusionExtension' | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ } | Select-Object -Unique)
+    # An 'N/A: ...' placeholder marks a hidden list. It is never an exclusion.
+    $mpVisible = [ordered]@{}
+    foreach ($name in 'ExclusionPath','ExclusionProcess','ExclusionExtension') {
+        $mpVisible[$name] = Get-DefenderVisibleExclusionList (Get-Prop $prefs $name)
+    }
+    $hiddenLists = @($mpVisible.Keys | Where-Object { $mpVisible[$_].Hidden })
+    if ($hiddenLists.Count) { $discoveryEvidence['HiddenPreferenceLists'] = $hiddenLists }
+    $mpPaths = @($mpVisible.ExclusionPath.Values)
+    $mpProcs = @($mpVisible.ExclusionProcess.Values)
+    $mpExts = @($mpVisible.ExclusionExtension.Values | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ } | Select-Object -Unique)
 
-    if (($mpPaths.Count + $mpProcs.Count + $mpExts.Count) -gt 0) {
+    # Each later source replaces all lists and labels them as one source, so a
+    # partly hidden result is not mixed in. HideExclusionsFromLocalAdmins hides
+    # every list together, so visible values are rarely discarded.
+    if ($hiddenLists.Count) {
+        Write-Warn "Get-MpPreference hides $($hiddenLists -join ', ') (N/A placeholder). Trying other sources."
+    }
+    elseif (($mpPaths.Count + $mpProcs.Count + $mpExts.Count) -gt 0) {
         $discoveredExcl.Paths = $mpPaths
         $discoveredExcl.Processes = $mpProcs
         $discoveredExcl.Extensions = $mpExts
@@ -937,18 +953,22 @@ if ($exclusionSource -eq 'none') {
             $extractDir = Join-Path $env:TEMP "DefenderCAB_$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
             try {
-                Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $extractDir) | Out-Null
-                Write-Info "Extracted CAB to: $extractDir"
+                # Validated extraction. expand.exe alone reports success for a non-cabinet file.
+                $cabRegistry = Read-DefenderCabRegistry $cabPath $extractDir
+                $discoveryEvidence['CabExtractionStatus'] = $cabRegistry.Status
+                $discoveryEvidence['CabSectionStatus'] = $cabRegistry.SectionStatus
+                if ($cabRegistry.Error) { $discoveryEvidence['CabError'] = $cabRegistry.Error }
 
-                # Parse MpRegistry.txt for exclusion entries
-                $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-
-                if ($mpRegFile) {
-                    Write-OK  "Found MpRegistry.txt -- parsing exclusions..."
-                    $regContent = Get-Content -LiteralPath $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
-
-                    $entries = Get-DefenderCabExclusions -Content $regContent
+                if ($cabRegistry.Status -in 'InvalidCabinet','ExtractFailed','Unreadable') {
+                    Write-Warn "CAB exclusion discovery: $($cabRegistry.Status). $($cabRegistry.Error)"
+                }
+                elseif ($cabRegistry.Status -eq 'Parsed') {
+                    $entries = $cabRegistry.Exclusions
+                    $sectionText = @($cabRegistry.SectionStatus.Keys | ForEach-Object { "$_=$($cabRegistry.SectionStatus[$_])" }) -join ', '
+                    Write-OK  "Parsed MpRegistry.txt from CAB ($sectionText)"
+                    if (@($cabRegistry.SectionStatus.Values) -contains 'Partial') {
+                        Write-Warn "Some MpRegistry.txt exclusion lines were not recognised. Partial lists are not treated as complete."
+                    }
                     if (($entries.Paths.Count + $entries.Processes.Count + $entries.Extensions.Count) -gt 0) {
                         $discoveredExcl.Paths = $entries.Paths
                         $discoveredExcl.Processes = $entries.Processes
@@ -957,13 +977,11 @@ if ($exclusionSource -eq 'none') {
                         $exclusionSource = 'CAB-MpRegistry.txt'
                         Write-OK  "Extracted exclusions from CAB ($($entries.Paths.Count) paths, $($entries.Processes.Count) procs, $($entries.Extensions.Count) exts)"
                     }
+                    elseif ($requestedValidateExclusions -and $exclusionValidationDetails.Results['CAB-MpRegistry']) {
+                        Write-Info "No exclusion entries were read from this CAB snapshot ($sectionText). CAB discovery was validated earlier with the temporary test exclusion."
+                    }
                     else {
-                        if ($requestedValidateExclusions -and $exclusionValidationDetails.Results['CAB-MpRegistry']) {
-                            Write-Info "MpRegistry.txt parsed successfully but this fresh CAB snapshot contains no persistent exclusions. CAB discovery itself was already validated earlier with the temporary test exclusion."
-                        }
-                        else {
-                            Write-Info "MpRegistry.txt parsed successfully but contains no persistent exclusion entries in this CAB snapshot"
-                        }
+                        Write-Info "No exclusion entries were read from this CAB snapshot ($sectionText). NotFound or Partial lists are not evidence of an empty list."
                     }
                 }
                 else {
@@ -995,10 +1013,13 @@ if ($exclusionSource -eq 'none') {
             finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
         catch {
+            if (-not $discoveryEvidence.Contains('CabExtractionStatus')) { $discoveryEvidence['CabExtractionStatus'] = 'ExtractFailed' }
+            $discoveryEvidence['CabError'] = $_.Exception.Message
             Write-Warn "CAB extraction failed: $_"
         }
     }
     else {
+        $discoveryEvidence['CabExtractionStatus'] = 'CabUnavailable'
         Write-Warn "No report CAB snapshot is available for CAB-based exclusion discovery"
     }
 }
@@ -1051,7 +1072,8 @@ if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
     New-Item -ItemType Directory -Path $cabExtractDir -ErrorAction Stop | Out-Null
 
     try {
-        Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $cabExtractDir) | Out-Null
+        $intelExtraction = Invoke-DefenderCabExtraction $cabPath $cabExtractDir
+        if ($intelExtraction.Status -ne 'Extracted') { throw "$($intelExtraction.Status). $($intelExtraction.Error)" }
         Write-OK "CAB extracted for intelligence gathering"
 
         $cabIntel = Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $cabExtractDir
@@ -1277,7 +1299,7 @@ $jsonData = [ordered]@{
         DisableLocalAdminMerge = $disableLocalAdminMerge
     }
     ExclusionValidationDetails = $exclusionValidationDetails
-    ExclusionDiscovery = Get-DefenderExclusionDiscovery $exclusionSource $discoveredExcl $prefs $cabListCoverage
+    ExclusionDiscovery = Get-DefenderExclusionDiscovery $exclusionSource $discoveredExcl $prefs $cabListCoverage $discoveryEvidence
     ExclusionGuidance  = $exclusionGuidance
     CABIntelligence    = $cabIntel
     TopFiles           = $perfReport.TopFiles
