@@ -145,7 +145,7 @@ function Write-ValidationManifest([string]$Directory) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
 }
 
-function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
+function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256,[switch]$RecheckEvidence) {
     $Directory=Resolve-LocalEvidencePath -Path $Directory -InputEntry
     $files=@(Get-ValidationFileList $Directory)
     $path=Join-Path $Directory 'integrity.json'
@@ -173,7 +173,15 @@ function Test-ValidationManifest([string]$Directory,[string]$ExpectedSha256) {
         }
         [void]$lookup.Remove($entry.File)
     }
-    [pscustomobject]@{Matched=$true;Files=$files.Count;AnchorChecked=[bool]$ExpectedSha256;ManifestSha256=$digest}
+    $proof=[pscustomobject]@{Matched=$true;Files=$files.Count;AnchorChecked=[bool]$ExpectedSha256;ManifestSha256=$digest}
+    if ($RecheckEvidence) {
+        $checked=Get-SavedValidationEvidence $Directory $files
+        # The source recheck can take time. Require the exact same bytes
+        # and directory membership at its end as at its start.
+        $null=Test-ValidationManifest $Directory $digest
+        $proof | Add-Member NoteProperty Evidence $checked
+    }
+    $proof
 }
 
 # Match records by identity, not position. A deeper replay can reorder ties.

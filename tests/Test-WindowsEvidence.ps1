@@ -372,6 +372,141 @@ Check-Window ($script.Parameters.ContainsKey('IncludeCustomScan') -and $script.P
 $gates=Get-Content -LiteralPath $entry -Raw -Encoding UTF8
 Check-Window ($gates -notmatch '\b(Add|Remove|Set)-MpPreference\b|ValidateExclusions|defender-test\.ps1|validation-loop') 'no policy mutation or exclusion tests'
 Check-Window ($gates -match 'if \(\$Eicar\)' -and $gates -notmatch '\$Eicar\s*=\s*\$true') 'live test requires opt-in'
+# Saved event fields reconstructed from the control archive. These checks
+# must never read a live log or follow a project path from an event.
+. (Join-Path $PSScriptRoot 'validation/ReplayEvidence.ps1')
+function New-ReplayExample {
+    $id='72475ee6-49ae-47e7-b921-d18fbc584132'
+    $folder='DefenderWorkload_'+('f'*32)
+    $start=[datetimeoffset]::FromUnixTimeMilliseconds(1772725200300L).UtcDateTime
+    $control=@(foreach($i in 0,1) {
+        [pscustomobject]@{
+            Record=27+$i;Id=1000+$i;Link=$id;HostName='machine.example';When=$start.AddTicks(9932895L*$i)
+            Resource=if (!$i) { "file:_D:\Demo\$folder\project\" } else { '' }
+        }
+    })
+    $activity=[pscustomobject]@{
+        StartRecord=27;EndRecord=28;StartId=1000;EndId=1001;Link=$id
+        Kind='Scan';Outcome='Completed';ElapsedMs=993.2895000000001
+    }
+    $load=[pscustomobject]@{StartMs=1772725200000L;EndMs=1772725202000L;Folder=$folder;CustomScan=$true}
+    [pscustomobject]@{Records=$control;Scan=$activity;Load=$load;Computer='MACHINE';Parent="D:\Demo\$folder"}
+}
+$sampleControl=New-ReplayExample
+Check-Window ((Get-ValidationControl $sampleControl.Records $sampleControl.Scan $sampleControl.Load $sampleControl.Computer $sampleControl.Parent) -eq 993.2895) 'custom scan completed for generated project at original tick precision'
+foreach ($edit in @(
+    { $c.Records[0].Resource='C:\other\project' }
+    { $c.Records[0].Resource+='subdir' }
+    { $c.Records[0].Resource=$c.Records[0].Resource.Replace('D:\Demo','D:\Other') }
+    { $c.Records[0].Resource='another:_'+$c.Parent+'\project' }
+    { $c.Parent='' }
+    { $c.Records[1].Link=[guid]::NewGuid().ToString() }
+    { $c.Scan.Link=[guid]::NewGuid().ToString() }
+    { $c.Records[1].Record=$c.Records[0].Record }
+    { $c.Records[0].Record=26 }
+    { $c.Records[1].Id=1002 }
+    { $c.Scan.Outcome='Cancelled' }
+    { $c.Records[0].When=$c.Records[0].When.AddSeconds(-1) }
+    { $c.Records[1].When=$c.Records[1].When.AddTicks(1) }
+    { $c.Records[1].HostName='machine.other' }
+    { $c.Computer='another-machine' }
+    { $c.Load.CustomScan=$false }
+    { $c.Load.EndMs=$c.Load.StartMs+100 }
+    { $c.Scan.ElapsedMs='993.2895' }
+    { $c.Records=@($c.Records[0]) }
+)) {
+    $c=New-ReplayExample
+    . $edit
+    Expect-Rejected { Get-ValidationControl $c.Records $c.Scan $c.Load $c.Computer $c.Parent } 'reject unrelated or inconsistent scan control'
+}
+function New-ReplayRun {
+    $health=[pscustomobject]@{
+        Checked=121;Differences=0;StatusMatched=$true;ActiveBoth=$true;LogWindow=$true
+        Changes=0;EventCounts=@();Verified=$true
+    }
+    $summary=[pscustomobject]@{
+        SchemaVersion=1;Status='Passed';Failures=@();Protection=$health
+        StartedUtc='2026-03-05T13:00:00.0000000Z';FinishedUtc='2026-03-05T13:05:00.0000000Z'
+        Eicar=$null;ResponseSource='Not requested'
+        Captures=@(
+            [pscustomobject]@{Mode='Mixed';CustomScan=$false;RecordingSha256='a'*64}
+            [pscustomobject]@{Mode='Mixed';CustomScan=$true;RecordingSha256='b'*64}
+        )
+    }
+    $members=@(
+        [pscustomobject]@{File='ordinary/selected.evtx';Sha256='c'*64}
+        [pscustomobject]@{File='temp/DefenderPerf_100.etl';Sha256='a'*64}
+        [pscustomobject]@{File='temp/DefenderPerf_200.etl';Sha256='b'*64}
+        [pscustomobject]@{File='run-02/control.evtx';Sha256='d'*64}
+        foreach ($i in 1,2) {
+            foreach ($name in 'DefenderPerf_Replay_3.json','DefenderPerf_Investigation_4.json','capture_123/DefenderPerf_42.json','capture_123/replay/DefenderPerf_Replay_5.json') {
+                [pscustomobject]@{File="run-0$i/$name";Sha256='e'*64}
+            }
+        }
+    )
+    [pscustomobject]@{Saved=$summary;Files=$members}
+}
+$case=New-ReplayRun
+Assert-ValidationRunLayout $case.Saved $case.Files
+$case.Saved.Status='Review required'
+$case.Saved.Protection.Changes=3
+$case.Saved.Protection.Verified=$false
+$case.Saved.Protection.EventCounts=@([pscustomobject]@{Id=5007;Count=3})
+Assert-ValidationRunLayout $case.Saved $case.Files
+$case.Saved.Captures=@()
+$case.Files=@($case.Files[0],[pscustomobject]@{File='eicar/pair.evtx';Sha256='b'*64})
+$case.Saved.ResponseSource='Saved replay'
+$case.Saved.Eicar=[pscustomobject]@{SourceSha256='b'*64}
+Assert-ValidationRunLayout $case.Saved $case.Files
+$case.Saved.ResponseSource='Fresh test'
+$times=[pscustomobject]@{StartUtc='2026-03-05T13:00:00.0000000Z';EndUtc='2026-03-05T13:05:00.0000000Z'}
+Check-Window (Test-ValidationResponseWindow $case.Saved $times) 'allow exact fresh test boundaries'
+$times.StartUtc='2026-03-05T12:59:59.9999999Z'
+Expect-Rejected { Test-ValidationResponseWindow $case.Saved $times } 'a prior detection is not a fresh test'
+$case.Saved.ResponseSource='Saved replay'
+Check-Window (!(Test-ValidationResponseWindow $case.Saved $times)) 'replaying a prior response is expected'
+foreach ($edit in @(
+    { $c.Saved.Captures[1].Mode='PowerShell' }
+    { $c.Saved.Captures[0].Mode='Unknown' }
+    { $c.Saved.Captures[0].CustomScan=$true }
+    { $c.Saved.Captures[1].CustomScan=$false }
+    { $c.Saved.Captures[1].RecordingSha256='a'*64 }
+    { $c.Files[1].Sha256='d'*64 }
+    { $c.Files[3].File='run-01/control.evtx' }
+    { $c.Files[4].File='run-02/DefenderPerf_Replay_77.json' }
+    { $c.Files+=[pscustomobject]@{File='run-03/other.log'} }
+    { $c.Files+=[pscustomobject]@{File='temp/other.ETL'} }
+    { $c.Files+=[pscustomobject]@{File='ordinary/another.evtx'} }
+    { $c.Files+=[pscustomobject]@{File='eicar/pair.evtx'} }
+    { $c.Saved.StartedUtc=$c.Saved.FinishedUtc }
+    { $c.Saved.FinishedUtc='2026-03-05T13:05:00.0000000' }
+    { $c.Saved.Status='Review required' }
+    { $c.Saved.Protection.Verified='true' }
+    { $c.Saved.Protection.Differences=1 }
+    { $c.Saved.Protection.ActiveBoth=1 }
+    { $c.Saved.Protection.LogWindow=$false }
+    { $c.Saved.Protection.EventCounts=@([pscustomobject]@{Id=5007;Count=1}) }
+    { $c.Saved.ResponseSource='Fresh test' }
+    { $c.Saved.SchemaVersion='1' }
+    { $c.Saved.Failures=@('response issue') }
+)) {
+    $c=New-ReplayRun
+    . $edit
+    Expect-Rejected { Assert-ValidationRunLayout $c.Saved $c.Files } 'reject missing or unrelated evidence or an inconsistent summary'
+}
+$values=[pscustomobject]@{Mode='Mixed';ElapsedMs=993.2895000000001;Count=2;Active=$true;Unknown=$null}
+$recomputed=[pscustomobject]@{Mode='Mixed';ElapsedMs=993.2895;Count=2L;Active=$true;Unknown=$null}
+Assert-ValidationSummary $values $recomputed
+foreach($edit in @(
+    { $x.Count='2' },{ $x.Count=3 },{ $x.Active=1 },{ $x.Mode='PowerShell' },
+    { $x.ElapsedMs+=0.0001 },{ $x.ElapsedMs+='1' },{ $x.Unknown=0 },
+    { $x.ElapsedMs=[double]::NaN },{ $x.PSObject.Properties.Remove('Count') }
+)) {
+    $x=$values.PSObject.Copy()
+    . $edit
+    Expect-Rejected { Assert-ValidationSummary $x $recomputed } 'saved values have exact types, counts and timing'
+}
 $review=Join-Path $PSScriptRoot 'Test-ValidationDirectory.ps1'
+Check-Window ((Get-Command $review).Parameters.ContainsKey('RecheckEvidence')) 'separate source verification without a live detector'
 Expect-Rejected { & $review -Path $area -ExpectedSha256 $anchor } 'verify directory command rejects modified evidence'
 Write-Host "[PASS] $($checks.Count) protection, capture, response, local integrity and validation page checks."
