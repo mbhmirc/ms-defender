@@ -112,6 +112,19 @@ For saved [Defender Watch history](docs/field-guide.md#reopen-defender-watch-his
 
 Check whether Defender changed during a recording and [compare the platform, engine and intelligence versions](docs/field-guide.md#check-defender-versions) against a saved release page. Version checks are read-only and can run offline.
 
+### Check memory pressure and CPU together
+
+Use the [workstation sampler](docs/field-guide.md#check-workstation-pressure) for a short Windows recording without a trace or policy change. Open a sample in **Counter alignment** under **Resources** to inspect both clocks. The optional workbook includes both views.
+
+```powershell
+Import-Module .\MSDefender\MSDefender.psd1 -Force
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
+$run = Measure-MsDefenderWorkstation -OutputPath $out -Samples 15 -IntervalSeconds 2 -IncludeWorkbook
+Invoke-Item -LiteralPath $run.CombinedHtml
+```
+
+Add `-IncludeProcesses` only if you want to keep process names locally. `Import-MsDefenderWorkstation` also reads [seven existing CSV layouts](docs/peer-review.md#workstation-pressure-and-counter-alignment) from memory and foreground response to pool tags and event exports. Keep those files and their reports private.
+
 ## Capture a real workload
 
 Use an elevated PowerShell session on a Windows machine with Microsoft Defender Antivirus, `New-MpPerformanceRecording` and `Get-MpPerformanceReport` available.  Keep the `dashboard` folder, module and supporting scripts in their original locations.  Run from the repository root and use an access-controlled output directory.

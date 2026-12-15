@@ -373,6 +373,36 @@ Select an operation to chart its cycles. CSVs use whole nanoseconds rounded from
 
 The private report contains the computer name, CPU details and protection observations. It keeps the drive letter without the workload directory. No exclusion, service or policy change is required.
 
+## Check workstation pressure
+
+On Windows you can record a short memory series alongside host and Defender CPU, memory and I/O. Use a private, local output directory outside the checkout and sync folders. This command reads Windows counters. It leaves tasks, services, Defender settings and windows alone.
+
+```powershell
+$sample = Measure-MsDefenderWorkstation -OutputPath $out -Samples 15 -IntervalSeconds 2 -IncludeWorkbook
+Invoke-Item -LiteralPath $sample.CombinedHtml
+```
+
+Open **Workstation** to check available memory, commit, pools and paging. The default flags are below 1,024 MiB available and at least 90% committed. Set `-AvailableWarningMiB` and `-CommitWarningPercent` to change the thresholds in the report. A flag is a starting point for investigation. It cannot identify the cause of a slowdown.
+
+Switch **Active report** to **Resources**. In **Counter alignment**, open a sample number and choose **Inspect this sample**. Check host and Defender CPU, the interval length, unmatched processes and any available sampler overhead. The coverage estimate includes the primer interval and any overrun beyond the requested cadence. A reading missing from the CPU series contributes no coverage. The 70% gate uses the unrounded fraction. The memory reading can precede the process reading. The report uses the shared performance counter and the process provider's UTC clock to locate it. It keeps the original memory clock offset for review. The pairing requires overlapping intervals, matching timer frequencies and a lead of up to five seconds. The browser checks the memory CSV's recorded digest, processor capacity, record count, order and local labels when displaying memory from a companion report. Keep the original CSVs to verify file hashes.
+
+- The default is six samples at two-second intervals after a primer. Choose 2–600 samples and 1–300 seconds. A slow query can extend an interval. Review actual timings in `TimingJson`, including both report hashes.
+- Add `-IncludeProcesses` for names and totals by process family, with a limit of 100,000 family rows. Names can be sensitive and do not verify the identity of an executable.
+- Add `-IncludeDesktop` for a separate file per observed desktop process lifetime. Blank columns cover counters the sampler did not measure, including window response and GPU activity. Add `-IncludePagefiles` for page file drive letters and capacities.
+- The standalone JSON and HTML for each view are also available. Reopen `HistoryJson` and `JsonReport` together for the linked view. The optional workbook includes both reports, clock pairs and any requested process families. Keep the complete directory local. Workstation CSVs may contain personal data, untrusted text and identifiers. Use the workbook for spreadsheet analysis.
+
+### Read existing workstation CSVs
+
+```powershell
+$inputs = @('.\memory.csv', '.\desktop.csv', '.\events.csv')
+$review = Import-MsDefenderWorkstation -Path $inputs -LogicalProcessors 8 -OutputPath $out
+Export-MsDefenderWorkbook -ReportPath $review.JsonReport -OutputPath (Join-Path $out 'workstation-review.xlsx')
+```
+
+Use the **recorded machine's** logical processor count. Omit it if unknown. The reader accepts seven [tested CSV layouts](peer-review.md#workstation-pressure-and-counter-alignment) in their original column order. Supply explicit filenames, up to 32 files in UTF-8 or BOM-marked UTF-16LE. Limits include 8 MiB per file, 16 MiB combined, 50,000 rows, 750,000 cells and 64 MiB per saved JSON report. Split larger exports at complete record boundaries and keep the header.
+
+Source labels stay in their original clocks. A new boot, a build change, a decrease in uptime or a repeated clock can separate trends. Pool tags can share a timestamp. Empty fields and `na` remain unknown. Inspect **Sources** for hashes and column order, **Segments** for boundaries and **Readings** for measured and calculated values. An older preview that grouped mixed foreground observations differently may require reimporting the original CSVs.
+
 ## Compare build steps
 
 Compare ordered work such as restore, build and test. Use a private local directory. Timing files can contain full command lines, project names, package names, source hashes and precise dates. Keep the CSV, JSON, HTML, workbook and any recordings together. These reports do not offer a redacted export.
