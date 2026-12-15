@@ -153,6 +153,46 @@ if ($env:OS -eq 'Windows_NT') {
     try { Invoke-ResponseFixture $fixture 1 $PSScriptRoot|Out-Null } catch { $rejected=$_.Exception.Message -like '*blocked directories*' }
     Confirm-Response $rejected 'no live output to repository'
 }
+# A corrupt log item cannot erase an independent service record. Keep the
+# other valid items even when a log query fails after returning usable data.
+$basic=@{Fail=@();Detections=@($rows[0]);Threats=@($threat);Events=@($events[2],$events[1],$events[0])}
+$time=$events[0].TimeCreated
+foreach ($badTime in @($null,[datetime]::SpecifyKind($time,[DateTimeKind]::Unspecified))) {
+    $events[0].TimeCreated=$badTime
+    $f=Get-ResponseFixture (Invoke-ResponseFixture $basic)
+    Confirm-Response ($f.Coverage.Events -eq 'Partial' -and $f.Coverage.SkippedEvents -eq 1 -and $f.Summary.Events -eq 2) 'partial time'
+    Confirm-Response ($f.Summary.Detections -eq 1 -and $f.Summary.Threats -eq 1 -and $f.Summary.Corroborated -eq 0) 'other evidence intact'
+}
+$events[0].TimeCreated=$time
+$number=$events[0].RecordId
+foreach ($badNumber in @($null,0,$events[1].RecordId,$events[2].RecordId)) {
+    $events[0].RecordId=$badNumber
+    $f=Get-ResponseFixture (Invoke-ResponseFixture $basic)
+    Confirm-Response ($f.Coverage.Events -eq 'Partial' -and $f.Summary.Events -eq 2 -and $f.Summary.Corroborated -eq 0) 'invalid or repeated record'
+}
+$events[0].RecordId=$number
+$xml=$events[0].Xml
+$events[0].Xml='<invalid>'
+$f=Get-ResponseFixture (Invoke-ResponseFixture $basic)
+Confirm-Response ($f.Coverage.Events -in 'Partial','Interrupted' -and $f.Summary.Events -eq 2 -and $f.Summary.Corroborated -eq 0) 'provider stops midstream'
+$events[0].Xml=$xml
+$stamp=$rows[0].InitialDetectionTime
+$rows[0].InitialDetectionTime=$stamp.AddDays(1)
+$f=Get-ResponseFixture (Invoke-ResponseFixture $basic)
+Confirm-Response ($f.Cases[0].ClockConflict -and $f.Summary.ClockConflicts -eq 1 -and $f.Summary.Corroborated -eq 0) 'service remediation before detection'
+$rows[0].InitialDetectionTime=$stamp
+$eventTime=$events[2].TimeCreated
+$events[2].TimeCreated=[datetime]::UtcNow.AddDays(2)
+$f=Get-ResponseFixture (Invoke-ResponseFixture $basic)
+Confirm-Response ($f.Cases[0].ClockConflict -and $f.Summary.Corroborated -eq 0 -and $null -eq $f.Cases[0].DelayMs) 'log after capture'
+$events[2].TimeCreated=$eventTime
+$xml=$events[1].Xml
+$events[1].Xml=$xml.Replace('0x00000000','0x80508023')
+$disputed=Invoke-ResponseFixture $basic
+$f=Get-ResponseFixture $disputed
+Confirm-Response ($f.Summary.DetectionErrors -eq 1 -and $f.Summary.EventErrors -eq 0 -and $f.Cases[0].DetectionErrors -eq 1 -and $f.Summary.Corroborated -eq 0) 'detection-side error'
+Copy-Item -LiteralPath $disputed.HtmlReport -Destination (Join-Path $OutputRoot 'response-error.html') -Force
+$events[1].Xml=$xml
 $text=[IO.File]::ReadAllText($result.JsonReport)
 function Refuse-Response([string]$Body,[string]$Case) {
     if ($text -ceq $Body) { throw "Response test failed to change $Case" }
@@ -164,6 +204,8 @@ function Refuse-Response([string]$Body,[string]$Case) {
     catch { $blocked=$_.Exception.Message -like '*Invalid response*' -or $_.Exception.Message -like '*Invalid Defender*' }
     Confirm-Response ($blocked -and -not [IO.File]::Exists($dest)) "block $Case"
 }
+$past=[regex]::Replace($text,'"(Started|Finished)Utc":"[^"]+"','"$1Utc":"2020-01-01T00:00:00.0000000Z"')
+Refuse-Response $past 'all evidence after capture'
 Refuse-Response $text.Replace('"Corroborated":1','"Corroborated":2') 'derived totals'
 Refuse-Response $text.Replace('"DelayMs":"1250.0000"','"DelayMs":"1250.0001"') 'submillisecond discrepancy'
 Refuse-Response $text.Replace('"Assessment":"Conflicting results"','"Assessment":"Corroborated"') 'unsupported corroboration'

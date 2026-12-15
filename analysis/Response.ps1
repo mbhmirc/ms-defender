@@ -119,17 +119,37 @@ function Get-MsDefenderResponseReview {
     $sources=@{}
     foreach ($kind in 'Detections','Threats','Events') {
         $items=[Collections.Generic.List[object]]::new()
+        $interrupted=$false
         try {
             Read-DefenderResponseSource -Kind $kind -Limit $Limit | ForEach-Object {
                 if ($items.Count -le $Limit) { $items.Add($_) }
             }
-            $coverage.$kind='Available'
-        } catch {
-            $items.Clear()
-            $coverage.$kind='Unavailable'
+        } catch { $interrupted=$true }
+        $limited=($items.Count -gt $Limit)
+        if ($limited) { $items.RemoveAt($Limit) }
+        $accepted=[Collections.Generic.List[object]]::new()
+        $previous=$null
+        foreach ($item in $items) {
+            try {
+                if ($null -eq $item -or $item.PSObject.Properties['UnreadableEvent']) { continue }
+                $row=ConvertTo-ResponseEvidence $kind $item
+                if ($kind -eq 'Events') {
+                    if (-not $row.Timestamp -or -not $row.Record -or $row.Id -notin 1116,1117,1118,1119 -or
+                        [uint64]$row.Record -gt [long]::MaxValue -or
+                        ($null -ne $previous -and [long]$row.Record -ge $previous)) { continue }
+                    $previous=[long]$row.Record
+                }
+                $accepted.Add($row)
+            } catch { continue }
         }
-        if ($items.Count -gt $Limit) { $coverage.$kind='Limited';$items.RemoveAt($Limit) }
-        $sources[$kind]=@(foreach ($item in $items) { ConvertTo-ResponseEvidence $kind $item })
+        $skipped=$items.Count-$accepted.Count
+        $coverage.('Skipped'+$kind)=$skipped
+        $coverage.$kind=if ($limited) { 'Limited' }
+            elseif ($interrupted -and $items.Count) { 'Interrupted' }
+            elseif ($interrupted) { 'Unavailable' }
+            elseif ($skipped) { 'Partial' }
+            else { 'Available' }
+        $sources[$kind]=$accepted.ToArray()
     }
     $coverage.FinishedUtc=[datetime]::UtcNow.ToString('o')
     $review=[DefenderEvidence.ResponseReview]::Build($coverage,$sources.Detections,$sources.Threats,$sources.Events)

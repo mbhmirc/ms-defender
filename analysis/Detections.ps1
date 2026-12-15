@@ -89,6 +89,10 @@ function Read-DefenderDetections {
             $event=$log.ReadEvent()
             if (-not $event) { break }
             try { ConvertFrom-DefenderDetection -Event $event -ExpectedPath $ExpectedPath -ResponseReview:$ResponseReview }
+            catch {
+                if (-not $ResponseReview) { throw }
+                [pscustomobject]@{UnreadableEvent=$true}
+            }
             finally { $event.Dispose() }
         }
     } finally { $log.Dispose() }

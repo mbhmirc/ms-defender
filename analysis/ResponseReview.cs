@@ -6,7 +6,7 @@ namespace DefenderEvidence
     public sealed class ResponseCoverage
     {
         public string StartedUtc,FinishedUtc,Events,Detections,Threats;
-        public int Limit;
+        public int Limit,SkippedEvents,SkippedDetections,SkippedThreats;
     }
     public sealed class ResponseDetection
     {
@@ -29,12 +29,13 @@ namespace DefenderEvidence
     public sealed class ResponseCase
     {
         public string DetectionId,ThreatId,Link,Assessment,DetectionRecord,ActionRecord,DetectedUtc,ActionUtc,DelayMs;
-        public int Records,Detections,Responses,EventErrors;
+        public int Records,Detections,Responses,EventErrors,DetectionErrors;
+        public bool ClockConflict;
     }
     public sealed class ResponseSummary
     {
         public int Detections,Threats,Events,MissingRecordIds,MissingEventIds,Blocked,ActiveReported,ExecutionReported;
-        public int SuccessWithError,FollowUp,EventErrors,Cases,Repeated,Paired,Corroborated,Review;
+        public int SuccessWithError,FollowUp,EventErrors,DetectionErrors,ClockConflicts,Cases,Repeated,Paired,Corroborated,Review;
     }
     public sealed class ResponseHistory
     {
@@ -52,10 +53,12 @@ namespace DefenderEvidence
         static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
         static void Check(bool ok)
         { if (!ok) throw new InvalidDataException("Inconsistent response history."); }
-        static void CheckSource(string status,int count,int limit)
+        static void CheckSource(string status,int count,int skipped,int limit)
         {
-            Check(count<=limit && (status=="Available" || (status=="Limited" && count==limit) ||
-                (status=="Unavailable" && count==0)));
+            int read=count+skipped;
+            Check(skipped>=0 && read<=limit && ((status=="Available" && skipped==0) ||
+                (status=="Partial" && skipped>0) || (status=="Limited" && read==limit) ||
+                (status=="Interrupted" && read>0) || (status=="Unavailable" && read==0)));
         }
         static void CheckId(string id)
         {
@@ -107,13 +110,18 @@ namespace DefenderEvidence
                 if (Row.ThreatId==null) Row.ThreatId=threat;
                 else if (Row.ThreatId!=threat) conflict=true;
             }
-            internal void Observe(ResponseDetection item)
+            internal void Observe(ResponseDetection item,string end)
             {
                 Row.Records++;
                 Identify(item.ThreatId);
                 source=item;
+                if (String.CompareOrdinal(item.DetectedUtc,end)>0 || String.CompareOrdinal(item.ChangedUtc,end)>0 ||
+                    String.CompareOrdinal(item.RemediationUtc,end)>0 || (item.DetectedUtc!=null &&
+                    ((item.ChangedUtc!=null && String.CompareOrdinal(item.DetectedUtc,item.ChangedUtc)>0) ||
+                    (item.RemediationUtc!=null && String.CompareOrdinal(item.DetectedUtc,item.RemediationUtc)>0))))
+                    Row.ClockConflict=true;
             }
-            internal void Observe(ResponseEvent e,bool failed)
+            internal void Observe(ResponseEvent e,bool failed,string end)
             {
                 Identify(e.ThreatId);
                 if (e.Label!="Missing")
@@ -121,11 +129,14 @@ namespace DefenderEvidence
                     if (label!=null && e.Label!=label) conflict=true;
                     label=e.Label;
                 }
-                if (earlier!=null && String.CompareOrdinal(earlier,e.Timestamp)>0) order=true;
+                if (earlier!=null && String.CompareOrdinal(earlier,e.Timestamp)>0) {order=true;Row.ClockConflict=true;}
+                if (String.CompareOrdinal(e.Timestamp,end)>0) Row.ClockConflict=true;
                 earlier=e.Timestamp;
                 if (e.Id==1116)
                 {
                     Row.Detections++;
+                    if (Error(e.ErrorCode)) Row.DetectionErrors++;
+                    if (e.ErrorCode!=Zero) unconfirmed=true;
                     Row.DetectionRecord=e.Record;
                     Row.DetectedUtc=e.Timestamp;
                     return;
@@ -145,7 +156,7 @@ namespace DefenderEvidence
                     Row.Detections==0?(Row.Responses==0?"No events":"Action only"):
                     Row.Responses==0?"Detection only":
                     order || Number(Row.ActionRecord)<Number(Row.DetectionRecord)?"Ordering conflict":"Paired";
-                if (Row.Link=="Paired")
+                if (Row.Link=="Paired" && !Row.ClockConflict)
                 {
                     long ticks=(Time(Row.ActionUtc)-Time(Row.DetectedUtc)).Ticks;
                     Row.DelayMs=(ticks/10000m).ToString("F4",Inv);
@@ -161,6 +172,8 @@ namespace DefenderEvidence
                     return "Conflicting results";
                 if (Row.EventErrors>0 || (source!=null && (Failed(source) || source.Success==false)))
                     return "Action error";
+                if (Row.DetectionErrors>0) return "Detection error";
+                if (Row.ClockConflict) return "Clock conflict";
                 if (source!=null && Error(source.Additional)) return "Follow-up indicated";
                 if (source==null || Row.Link!="Paired") return "Incomplete history";
                 if (limited) return "Limited history";
@@ -191,9 +204,9 @@ namespace DefenderEvidence
         {
             Check(coverage!=null && coverage.Limit>=1 && coverage.Limit<=10000);
             Check(Time(coverage.StartedUtc)<=Time(coverage.FinishedUtc));
-            CheckSource(coverage.Events,events.Length,coverage.Limit);
-            CheckSource(coverage.Detections,detections.Length,coverage.Limit);
-            CheckSource(coverage.Threats,threats.Length,coverage.Limit);
+            CheckSource(coverage.Events,events.Length,coverage.SkippedEvents,coverage.Limit);
+            CheckSource(coverage.Detections,detections.Length,coverage.SkippedDetections,coverage.Limit);
+            CheckSource(coverage.Threats,threats.Length,coverage.SkippedThreats,coverage.Limit);
             var keys=new Dictionary<string,Group>(StringComparer.Ordinal);
             var groups=new List<Group>();
             var s=new ResponseSummary { Detections=detections.Length,Threats=threats.Length,Events=events.Length };
@@ -217,7 +230,7 @@ namespace DefenderEvidence
                 if (d.Success==true && Failed(d)) s.SuccessWithError++;
                 if (Error(d.Additional)) s.FollowUp++;
                 if (d.DetectionId==null) s.MissingRecordIds++;
-                else Lookup(keys,groups,d.DetectionId).Observe(d);
+                else Lookup(keys,groups,d.DetectionId).Observe(d,coverage.FinishedUtc);
             }
             // The input is newest first. Process records in ascending order.
             ulong previous=0;
@@ -234,16 +247,18 @@ namespace DefenderEvidence
                 if (e.ThreatId!=null) Number(e.ThreatId);
                 bool failed=e.Id>=1118 || (e.Id==1117 && Error(e.ErrorCode));
                 if (failed) s.EventErrors++;
+                if (e.Id==1116 && Error(e.ErrorCode)) s.DetectionErrors++;
                 if (e.DetectionId==null) s.MissingEventIds++;
-                else Lookup(keys,groups,e.DetectionId).Observe(e,failed);
+                else Lookup(keys,groups,e.DetectionId).Observe(e,failed,coverage.FinishedUtc);
             }
             var cases=new List<ResponseCase>();
-            bool limited=coverage.Detections=="Limited" || coverage.Events=="Limited";
+            bool limited=coverage.Detections!="Available" || coverage.Events!="Available";
             foreach (var g in groups)
             {
                 var row=g.Close(limited);
                 cases.Add(row);
                 if (row.Detections>1) s.Repeated++;
+                if (row.ClockConflict) s.ClockConflicts++;
                 if (row.Link=="Paired") s.Paired++;
                 if (row.Assessment=="Corroborated") s.Corroborated++;
             }
