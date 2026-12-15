@@ -194,6 +194,11 @@ try {
             Check-Cab ((Get-Acl -LiteralPath (Split-Path -Parent $extractLog)).AreAccessRulesProtected) 'extract_cab creates a private log folder'
             $logLines=[IO.File]::ReadAllLines($extractLog)
             Check-Cab (@($logLines -match '^MPRegistry\.txt\s+\S+$').Count -eq 1 -and @($logLines -ceq '--- MPRegistry.txt ---').Count -eq 1) 'extract_cab member names'
+            # A second run with the same log, such as the default path, replaces it.
+            [IO.File]::WriteAllText($extractLog,'previous run')
+            & (Join-Path $PSScriptRoot '../extract_cab.ps1') -CabPath $goodCab -LogPath $extractLog *> $null
+            $logLines=[IO.File]::ReadAllLines($extractLog)
+            Check-Cab (@($logLines -ceq 'previous run').Count -eq 0 -and @($logLines -ceq '--- MPRegistry.txt ---').Count -eq 1) 'extract_cab replaces an existing log'
         }
         finally {
             $env:TEMP=$savedTemp

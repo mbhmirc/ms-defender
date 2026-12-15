@@ -15,7 +15,7 @@ function Export-MsDefenderWorkbook {
     )
     $ErrorActionPreference='Stop'
     $original=@(foreach ($path in $ReportPath) { Read-DefenderReport $path })
-    $privateEvidence=Test-PrivateEvidenceOutput $original
+    $privateEvidence=Test-PrivateEvidenceOutput $original -IgnoreExclusionLists:$Redact
     $outsideCheckout=Test-CheckoutRestrictedEvidence $original
     $dest=if ($privateEvidence) { Resolve-PrivateEvidenceFile $OutputPath -OutsideCheckout:$outsideCheckout }
           else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) }

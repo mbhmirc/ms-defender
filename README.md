@@ -139,7 +139,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 
 Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes local files for review.  Review them before sharing.
 
-`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
+`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  An unredacted export of a report that lists exclusions refuses OneDrive and network paths.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
 
 ## Investigate a saved recording
 

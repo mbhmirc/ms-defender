@@ -731,11 +731,27 @@ function Test-CheckoutRestrictedEvidence($Reports) {
     return $false
 }
 
-function Test-PrivateEvidenceOutput($Reports) {
+# Defender hides exclusion lists from standard users. A report that lists any
+# entry is private evidence. Redacted exports omit the lists, so callers that
+# check the source reports before redaction can ignore them.
+function Test-ExclusionListEvidence($Report) {
+    $discovery=Get-Prop $Report ExclusionDiscovery
+    if (-not $discovery) { return $false }
+    foreach ($key in 'Paths','Processes','Extensions','IpAddresses') {
+        foreach ($item in @(Get-Prop $discovery $key)) {
+            # 'N/A: ...' marks a list Defender did not disclose.
+            if ($null -ne $item -and "$item".Trim() -and "$item" -notmatch '^\s*N/A:') { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-PrivateEvidenceOutput($Reports,[switch]$IgnoreExclusionLists) {
     if (Test-CheckoutRestrictedEvidence $Reports) { return $true }
     foreach ($report in $Reports) {
         if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report Exposure) -or
             (Get-Prop (Get-Prop $report Endpoint) Detailed) -eq $true) { return $true }
+        if (-not $IgnoreExclusionLists -and (Test-ExclusionListEvidence $report)) { return $true }
     }
     return $false
 }
@@ -926,7 +942,7 @@ function Export-MsDefenderDashboard {
         foreach ($path in $ReportPath) {
             $index++
             $data = Read-DefenderReport -Path $path
-            if (Test-PrivateEvidenceOutput @($data)) { $privateEvidence=$true }
+            if (Test-PrivateEvidenceOutput @($data) -IgnoreExclusionLists:$Redact) { $privateEvidence=$true }
             if (Test-CheckoutRestrictedEvidence @($data)) { $outsideCheckout=$true }
             if ($PSBoundParameters.ContainsKey('VersionReference')) { Add-DefenderVersionReference $data $VersionReference }
             if ($Redact) { ConvertTo-RedactedReport -Report $data -Aliases $aliases -Index $index }

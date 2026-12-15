@@ -16,9 +16,11 @@ $ownedTemp = $null
 $tempDir = Join-Path $env:TEMP "MpSupportFiles_Extract_$([guid]::NewGuid().ToString('N'))"
 # The log previews CAB members, including exclusions. Keep it out of the checkout and OneDrive.
 if (-not $LogPath) { $LogPath = Join-Path (Get-DefenderPrivateOutputRoot 'cab') 'cab_contents.log' }
-$logPath = Resolve-ValidationOutput $LogPath $scriptDir
+$logBlocked = @($scriptDir,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+# The log is a file. An existing log from an earlier run is replaced.
+$logPath = Resolve-LocalEvidencePath -Path $LogPath -OutputFile -Blocked $logBlocked
 $logFolder = New-PrivateOutputDirectory -Path ([IO.Path]::GetDirectoryName($logPath)) -Repository $scriptDir
-$logPath = Resolve-LocalEvidencePath -Path (Join-Path $logFolder ([IO.Path]::GetFileName($logPath))) -OutputFile -Blocked @($scriptDir,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+$logPath = Resolve-LocalEvidencePath -Path (Join-Path $logFolder ([IO.Path]::GetFileName($logPath))) -OutputFile -Blocked $logBlocked
 
 # Start capturing output
 $output = [System.Text.StringBuilder]::new()

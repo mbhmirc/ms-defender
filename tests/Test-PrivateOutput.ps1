@@ -99,6 +99,32 @@ try {
     Check-Output (@($warnings).Count -eq 1 -and "$($warnings[0])" -match 'Users') 'existing broad folder warned'
     $child=New-PrivateOutputDirectory -Path (Join-Path $shared 'new') -Repository $fakeRepo -WarningVariable warnings -WarningAction SilentlyContinue
     Check-Output ((Get-Acl -LiteralPath $child).AreAccessRulesProtected -and -not @(Get-BroadOutputAccess $child) -and -not @($warnings).Count) 'new child of a broad folder is private'
+
+    # A fleet worker passes a folder under TEMP to defender.ps1, which refuses
+    # 8.3 short names. TEMP is often the short form, such as ADMINI~1.
+    $fleetAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'analysis/Fleet.ps1'),[ref]$null,[ref]$null)
+    $collectAst=$fleetAst.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$collect' },$true)
+    $collect=$collectAst.Right.Expression.ScriptBlock.GetScriptBlock()
+    $workerRoot=[IO.Directory]::CreateDirectory((Join-Path $dir 'worker-project')).FullName
+    $guard=(Join-Path $repo 'analysis/LocalOutput.ps1').Replace("'","''")
+    [IO.File]::WriteAllText((Join-Path $workerRoot 'defender.ps1'),(@(
+        'param([int]$RecordingSeconds,[int]$TopN,[string]$ReportPath,[switch]$IncludeDiagnostics,[switch]$NoOpenReport,[switch]$IncludeProcesses)'
+        ". '$guard'"
+        '$ReportPath=New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot'
+        '[IO.File]::WriteAllText((Join-Path $ReportPath ''DefenderPerf_1.json''),''{"Synthetic":true}'')'
+    ) -join "`r`n"))
+    $workerTemp=[IO.Directory]::CreateDirectory((Join-Path $dir 'Worker Temp Folder')).FullName
+    $shortTemp=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($workerTemp).ShortPath
+    $savedTemp=$env:TEMP
+    try {
+        $env:TEMP=$shortTemp
+        function Get-Service { [pscustomobject]@{Status='Running'} }
+        $worker=& $collect $workerRoot 10 5 $false $false
+    } finally {
+        $env:TEMP=$savedTemp
+        Remove-Item Function:\Get-Service -ErrorAction SilentlyContinue
+    }
+    Check-Output ($worker.Stage -ceq 'Complete' -and $worker.Body -ceq '{"Synthetic":true}') "fleet worker captures with a short TEMP path [$shortTemp], got stage [$($worker.Stage)]"
 }
 finally {
     $env:LOCALAPPDATA=$savedLocal
@@ -117,6 +143,76 @@ $detail=& $module {
     [pscustomobject]@{Plain=Test-PrivateEvidenceOutput @($plain);Full=Test-PrivateEvidenceOutput @($full)}
 }
 Check-Output (-not $detail.Plain -and $detail.Full) 'detailed endpoint evidence is private'
+
+# Exclusion lists that Defender hides from standard users are private evidence.
+$lists=& $module {
+    $listed=[pscustomobject]@{ReportMetadata=[pscustomobject]@{};ExclusionDiscovery=[pscustomobject]@{Source='Get-MpPreference';Paths=@('D:\Synthetic\Build');Processes=$null}}
+    $process=[pscustomobject]@{ReportMetadata=[pscustomobject]@{};ExclusionDiscovery=@{Source='Get-MpPreference';Processes=@('synthetic.exe')}}
+    $ip=[pscustomobject]@{ReportMetadata=[pscustomobject]@{};ExclusionDiscovery=@{Source='Get-MpPreference';IpAddresses=@('192.0.2.10')}}
+    $hidden=[pscustomobject]@{ReportMetadata=[pscustomobject]@{};ExclusionDiscovery=[pscustomobject]@{Source='none';Paths=$null;Processes=@();Extensions=@()}}
+    [pscustomobject]@{
+        Listed=Test-PrivateEvidenceOutput @($listed)
+        Process=Test-PrivateEvidenceOutput @($process)
+        Ip=Test-PrivateEvidenceOutput @($ip)
+        Hidden=Test-PrivateEvidenceOutput @($hidden)
+        Ignored=Test-PrivateEvidenceOutput @($listed) -IgnoreExclusionLists
+    }
+}
+Check-Output ($lists.Listed -and $lists.Process -and $lists.Ip) 'reported exclusion lists are private'
+Check-Output (-not $lists.Hidden) 'hidden or empty exclusion lists are not private'
+Check-Output (-not $lists.Ignored) 'redacted exports can ignore the source exclusion lists'
+
+$syncBase=(Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd('\')
+$syncLeaf='private-sync-'+[guid]::NewGuid().ToString('N')
+$syncDir=[IO.Directory]::CreateDirectory((Join-Path $syncBase $syncLeaf)).FullName
+$savedSync=@($env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+try {
+    $fakeSync=[IO.Directory]::CreateDirectory((Join-Path $syncDir 'OneDrive - Example')).FullName
+    $env:OneDrive=$fakeSync
+    $env:OneDriveCommercial=$null
+    $env:OneDriveConsumer=$null
+    $audit=Join-Path $repo 'tests/fixtures/report-compare/current.json'
+    $sharedHtml=Join-Path $fakeSync 'audit.html'
+    $outcome=& $module {
+        param($Audit,$Html,$SyncDir)
+        $result=[ordered]@{}
+        try { Export-MsDefenderDashboard -ReportPath $Audit -OutputPath $Html | Out-Null; $result.Dashboard='written' }
+        catch { $result.Dashboard=$_.Exception.Message }
+        $result.DashboardFile=Test-Path -LiteralPath $Html
+        try { Export-MsDefenderDashboard -ReportPath $Audit -OutputPath $Html -Redact | Out-Null; $result.Redacted='written' }
+        catch { $result.Redacted=$_.Exception.Message }
+        try { Export-MsDefenderWorkbook -ReportPath $Audit -OutputPath ([IO.Path]::ChangeExtension($Html,'xlsx')) | Out-Null; $result.Workbook='written' }
+        catch { $result.Workbook=$_.Exception.Message }
+        $result.WorkbookFile=Test-Path -LiteralPath ([IO.Path]::ChangeExtension($Html,'xlsx'))
+        # Plain diagnostics always include the preference exclusion lists.
+        function Get-MpComputerStatus { [pscustomobject]@{RealTimeProtectionEnabled=$true} }
+        function Get-MpPreference { [pscustomobject]@{ExclusionPath=@('D:\Synthetic\Build');ExclusionProcess=@('synthetic.exe');ExclusionExtension=$null;ExclusionIpAddress=$null} }
+        function Get-DefenderEndpointEvidence { [pscustomobject]@{Detailed=$false} }
+        $diag=Join-Path ([IO.Path]::GetDirectoryName($Html)) 'diag'
+        try { Export-MsDefenderDiagnostics -OutputPath $diag | Out-Null; $result.Diagnostics='written' }
+        catch { $result.Diagnostics=$_.Exception.Message }
+        $result.DiagnosticsFolder=Test-Path -LiteralPath $diag
+        $local=Join-Path $SyncDir 'local-diag'
+        try { Export-MsDefenderDiagnostics -OutputPath $local | Out-Null; $result.Local=@(Get-ChildItem -LiteralPath $local -Filter '*.json').Count }
+        catch { $result.Local=$_.Exception.Message }
+        [pscustomobject]$result
+    } $audit $sharedHtml $syncDir
+    Check-Output ($outcome.Dashboard -match 'blocked directories' -and -not $outcome.DashboardFile) "audit dashboard with exclusion lists refused in OneDrive, got [$($outcome.Dashboard)]"
+    Check-Output ($outcome.Redacted -eq 'written') "redacted audit dashboard allowed in OneDrive, got [$($outcome.Redacted)]"
+    Check-Output ($outcome.Workbook -match 'blocked directories' -and -not $outcome.WorkbookFile) "audit workbook with exclusion lists refused in OneDrive, got [$($outcome.Workbook)]"
+    Check-Output ($outcome.Diagnostics -match 'blocked directories' -and -not $outcome.DiagnosticsFolder) "plain diagnostics refused in OneDrive, got [$($outcome.Diagnostics)]"
+    Check-Output ($outcome.Local -eq 1) "plain diagnostics written to a local folder, got [$($outcome.Local)]"
+}
+finally {
+    $env:OneDrive=$savedSync[0]
+    $env:OneDriveCommercial=$savedSync[1]
+    $env:OneDriveConsumer=$savedSync[2]
+    $made=Get-Item -LiteralPath $syncDir -Force
+    if ($made.Parent.FullName.TrimEnd('\') -ne $syncBase -or $made.Name -ne $syncLeaf -or ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected private sync fixture directory.'
+    }
+    Remove-Item -LiteralPath $made.FullName -Recurse -Force
+}
 $refusal=& $module {
     param($Repository)
     $oldRoot=$script:RepositoryRoot
