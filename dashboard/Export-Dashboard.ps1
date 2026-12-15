@@ -3,7 +3,7 @@
 # A case-insensitive property projection would turn an ambiguous header
 # into apparently canonical evidence before the browser can check it.
 function Assert-DefenderVersionHeader($Report) {
-    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory')) {
+    if (Test-VersionAlias $Report @('ReportMetadata','WorkloadMeasurement','Endpoint','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','Remediation')) {
         throw 'Invalid Defender evidence field casing.'
     }
     if (Test-VersionField $Report VersionReference) {
@@ -449,7 +449,7 @@ function ConvertTo-RedactedReport {
             Warmup=Get-ReportNumber (Get-Prop $measurement Warmup)
         }
     }
-    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
+    if ((Get-Prop $Report SupportBundle) -or (Get-Prop $Report Exposure) -or (Get-Prop $Report Remediation) -or ((Get-Prop $source Kind) -eq 'Diagnostics')) {
         throw 'Support, endpoint-only and exposure reports contain restricted data with no redacted performance view.'
     }
     return [PSCustomObject]$view
@@ -457,7 +457,8 @@ function ConvertTo-RedactedReport {
 
 function Test-PrivateEvidenceOutput($Reports) {
     foreach ($report in $Reports) {
-        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory)) { return $true }
+        if ((Get-Prop $report FirewallPolicy) -or (Get-Prop $report FirewallLog) -or (Get-Prop $report PreferenceHistory) -or
+            (Get-Prop $report Exposure) -or (Get-Prop $report Remediation)) { return $true }
     }
     return $false
 }
@@ -492,7 +493,7 @@ function Write-DefenderDashboard {
             foreach ($key in 'ReportMetadata','ExclusionDiscovery','ExclusionValidationDetails','ExclusionGuidance',
                 'CABIntelligence','PerformanceImpactTable','TopScanContexts','ExtensionHotspots','ScanProfile','TraceLink','TraceStream','EngineTime','IoTrace','WatchHistory',
                 'ExclusionSuggestions','SuppressedCandidates','ResourceSamples','ResourceSummary','ResourcePressure','ResourceActivity',
-                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
+                'Endpoint','WorkloadMeasurement','VersionReference','FirewallLog','FirewallPolicy','PreferenceHistory','LoadEvidence','LoadReplay','WithheldEvidence','Reviews','Exposure','Remediation','SupportBundle','Mdatp','FleetErrors','SourceInfo') {
                 if (($report -is [Collections.IDictionary] -and $report.Contains($key)) -or $report.PSObject.Properties[$key]) { $view[$key] = $report.$key }
             }
             $view

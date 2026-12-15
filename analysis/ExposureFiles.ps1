@@ -1,7 +1,7 @@
 # Local files only. Hash and read the same open stream. Free each shard
 # before moving to the next one and never retain the original inventory.
 function Read-ExposureSource {
-    param([string]$Path,[string]$Kind,[Collections.Generic.List[object]]$Inputs,[scriptblock]$Read)
+    param([string]$Path,[string]$Kind,[Collections.Generic.List[object]]$Inputs,[scriptblock]$Read,[switch]$Bytes)
     $resolved=Resolve-LocalEvidencePath -Path $Path -InputFile
     $source=Get-Item -LiteralPath $resolved -ErrorAction Stop
     if ($source -isnot [IO.FileInfo]) { throw 'Expected a local input file.' }
@@ -19,8 +19,11 @@ function Read-ExposureSource {
             }
             $stream=[DefenderEvidence.SingleGzipStream]::new($original)
         }
-        $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
-        & $Read $reader
+        if ($Bytes) { & $Read $stream }
+        else {
+            $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
+            & $Read $reader
+        }
         if ($source.Extension -eq '.gz') { $stream.ConfirmEnd() }
     } finally {
         if ($reader) { $reader.Dispose() }

@@ -1,0 +1,165 @@
+#Requires -Version 5.1
+# Synthetic historical exports only. No live queries or tenant access.
+[CmdletBinding()]
+param([string]$OutputRoot)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
+$null=[IO.Directory]::CreateDirectory($OutputRoot)
+$dir=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('review-test-'+[guid]::NewGuid().ToString('N')))).FullName
+Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
+$checks=0
+function Check-Period([bool]$Pass,[string]$Case) {
+    if (-not $Pass) {throw "Remediation review failed for $Case"}
+    $script:checks++
+}
+function Reject-Period([scriptblock]$Run,[string]$Token) {
+    $expected=$false
+    try { & $Run|Out-Null } catch { $expected=$_.Exception.Message -like "*$Token*" }
+    Check-Period $expected "reject $Token"
+}
+function Save-Period([string]$Name,[string]$Body) {
+    $dest=Join-Path $dir $Name
+    if ($Name.EndsWith('.gz')) {
+        $stream=[IO.Compression.GZipStream]::new([IO.File]::Create($dest),[IO.Compression.CompressionMode]::Compress)
+        $writer=[IO.StreamWriter]::new($stream)
+        try { $writer.Write($Body) } finally { $writer.Dispose() }
+    } else { [IO.File]::WriteAllText($dest,$Body) }
+    $dest
+}
+$rows=Save-Period 'current.json.gz' @'
+{"DeviceId":"a","DeviceName":"Desk","CveId":"CVE-2099-0011","SoftwareVendor":"V","SoftwareName":"Lab","SoftwareVersion":"1","FirstSeenTimestamp":"2024-02-01 09:14:17.4960010","LastSeenTimestamp":"2024-04-29T11:00:00Z","VulnerabilitySeverityLevel":"High","SecurityUpdateAvailable":true,"RecommendedSecurityUpdateId":"LAB-A","RecommendedSecurityUpdate":"Update Lab","DiskPaths":["sensitive"],"RecommendationReference":"https://ignored.invalid"}
+{"deviceId":"b","cveId":"CVE-2099-0012","softwareVendor":"V","softwareName":"Lab","softwareVersion":"1","firstSeenTimestamp":"2024-02-29","lastSeenTimestamp":"2024-03-10","vulnerabilitySeverityLevel":"Low"}
+{"DeviceId":"c","CveId":"CVE-2099-0013","SoftwareVendor":"V","SoftwareName":"Lab","FirstSeenTimestamp":"2024-02-29","LastSeenTimestamp":"2024-02-29"}
+{"DeviceId":"d","CveId":"CVE-2099-0014","SoftwareVendor":"V","SoftwareName":"Lab","SoftwareVersion":"1","FirstSeenTimestamp":"2024-04-02","LastSeenTimestamp":"2024-04-29","Severity":"Critical","ExploitabilityLevel":"ExploitIsPublic","NvdKevDate":"2024-04-30","RecommendedSecurityUpdate":"=ignore"}
+{"DeviceId":"e","CveId":"CVE-2099-0015","SoftwareName":"Lab","FirstSeenTimestamp":"2024-03-30","LastSeenTimestamp":"2024-03-30"}
+{"DeviceId":"f","CveId":"CVE-2099-0016","SoftwareName":"Lab","FirstSeenTimestamp":"2024-04-01","LastSeenTimestamp":"2024-04-01"}
+{"DeviceId":"g","CveId":"CVE-2099-0017","SoftwareName":"Lab","FirstSeenTimestamp":"2024-04-30","LastSeenTimestamp":"2024-04-30"}
+'@
+$history=Save-Period 'earlier.csv.gz' @'
+DeviceId,DeviceName,CveId,SoftwareVendor,SoftwareName,SoftwareVersion,FirstSeenTimestamp,LastSeenTimestamp,Severity,RecommendedSecurityUpdateId,RecommendedSecurityUpdate,SecurityUpdateAvailable
+d,Reads,CVE-2099-0014,V,Lab,1,2023-12-01,2023-12-02,Low,,,
+a,Desk,CVE-2099-0011,V,Lab,1,2024-01-30,2024-04-29,High,LAB-A,Update Lab,True
+,"c",CVE-2099-0013,V,Lab,,2024-03-01T00:15:00+01:00,2024-04-30T01:00:00+02:00,Medium,T-1,"Update, ""A""",False
+'@
+$machines=Save-Period 'assets.json' @'
+{"value":[
+ {"id":"a","computerDnsName":"Alpha","rbacGroupName":"Blue","osPlatform":"Linux","lastSeen":"2024-04-29","machineTags":["Canary","One"],"lastIpAddress":"sensitive"},
+ {"id":"b","computerDnsName":"Beta","rbacGroupName":"Red","osPlatform":"Windows11","lastSeen":"2024-03-11T12:00:00Z"},
+ {"id":"d","computerDnsName":"Reads","rbacGroupName":"Blue","osPlatform":"Windows11","lastSeen":"2024-04-29"},
+ {"id":"f","computerDnsName":"Future","lastSeen":"2024-05-01"},
+ {"id":"h","computerDnsName":"Quiet","lastSeen":"2024-04-21","machineTags":["No assessment"]}]}
+'@
+$apps=Save-Period 'apps.ndjson' @'
+{"deviceId":"a","softwareVendor":"V","softwareName":"Lab","softwareVersion":"1","endOfSupportStatus":"EOS Version"}
+{"deviceId":"b","softwareVendor":"V","softwareName":"Lab","softwareVersion":"1","endOfSupportStatus":"EOS Software"}
+{"deviceId":"d","softwareVendor":"V","softwareName":"Lab","softwareVersion":"1","endOfSupportStatus":"Upcoming EOS Version","endOfSupportDate":"2024-05-17"}
+{"deviceId":"h","softwareVendor":"V","softwareName":"Reader","softwareVersion":"7","endOfSupportDate":"2024-04-29"}
+'@
+$kev=Save-Period 'kev.json' '{"catalogVersion":"2024.04.29","dateReleased":"2024-04-29T12:00:00Z","count":1,"vulnerabilities":[{"cveID":"CVE-2099-0011","dateAdded":"2024-03-31","shortDescription":"sensitive"}]}'
+$p=@{Path=@($rows,$history);MachinePath=$machines;SoftwarePath=$apps;Baseline='2024-02-29';AsOf='2024-04-29';OutputPath=$dir;KevPath=$kev}
+$out=Import-MsDefenderRemediation @p
+$body=[IO.File]::ReadAllText($out.JsonReport)
+$r=($body|ConvertFrom-Json).Remediation
+$s=$r.Summary
+Check-Period ($body -notmatch 'sensitive|ignored.invalid|DiskPaths|lastIpAddress') 'discard unused fields'
+Check-Period ($s.Baseline -eq 4 -and $s.Comparison -eq 5) 'endpoint counts'
+Check-Period ($s.NewlyObserved -eq 2 -and $s.Continuing -eq 2 -and $s.Reappeared -eq 1) 'opening classes'
+Check-Period ($s.LaterActivity -eq 1 -and $s.NoFollowUp -eq 1) 'absence requires follow-up'
+Check-Period ($s.BaselineOnlyDevices -eq 2 -and $s.ComparisonOnlyDevices -eq 3) 'asset cohorts'
+Check-Period ($s.FutureMachines -eq 1 -and $s.FutureRows -eq 1) 'ignore future evidence'
+Check-Period ($s.Devices -eq 8 -and $s.NameOnlyDevices -eq 1) 'name-only and ID keys are distinct'
+Check-Period ($s.AssessmentRows -eq 10 -and $s.MachineRows -eq 5 -and $s.SoftwareRows -eq 4) 'row totals'
+Check-Period ($s.Tracked -eq 7 -and $s.Omitted -eq 0 -and $s.Carried -eq 2) 'review coverage'
+Check-Period ($r.Findings.Count -eq 7 -and $r.Inventory.Count -eq 4) 'detail tables'
+Check-Period ($r.Inputs.Count -eq 5 -and @($r.Inputs|Where-Object {$_.Sha256 -notmatch '^[A-F0-9]{64}$'}).Count -eq 0) 'source hashes'
+Check-Period ($r.Days.Count -eq 61 -and $r.Days[0].Active -eq 4 -and $r.Days[60].Active -eq 5) 'daily counts include leap day'
+$a=$r.Findings[0]
+Check-Period ($a.DeviceId -eq 'a' -and $a.First -eq '2024-01-30' -and $a.AgeDays -eq 90 -and $a.Known) 'merged date and KEV priority'
+Check-Period ($a.Device -eq 'Alpha' -and $a.Group -eq 'Blue' -and $a.Platform -eq 'Linux' -and $a.Tags -contains 'Canary') 'machine join'
+Check-Period ($a.Available -and $a.UpdateId -eq 'LAB-A' -and $a.Support -eq 'Ended') 'support status without date'
+$b=$r.Findings|Where-Object DeviceId -eq b
+Check-Period ($b.State -eq 'Later activity' -and $b.Activity -eq '2024-03-11' -and $b.Support -eq 'Ended') 'evidence of continued reporting only'
+$c=$r.Findings|Where-Object Identity -eq DeviceName
+Check-Period ($c.First -eq '2024-02-29' -and $c.Last -eq '2024-04-29' -and $c.Update -ceq 'Update, "A"' -and $c.Available -eq $false) 'offset and quoted CSV'
+$d=$r.Findings[1]
+Check-Period ($d.State -eq 'Reappeared' -and $d.ExploitReported -and -not $d.Known -and $d.Support -eq 'Upcoming') 'prior period and future KEV'
+Check-Period (($r.Findings|Where-Object DeviceId -eq e).DaysSinceSeen -eq 30) 'inclusive grace'
+Check-Period (-not ($r.Findings|Where-Object DeviceId -eq f).Activity) 'future evidence cannot close a finding'
+Check-Period (($r.Devices|Where-Object DeviceId -eq h).Comparison -eq 0) 'coverage includes device without findings'
+Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot 'remediation.html') -Force
+Copy-Item -LiteralPath $out.JsonReport -Destination (Join-Path $OutputRoot 'remediation.json') -Force
+$brief=Import-MsDefenderRemediation @p -DetailLimit 2 -FullCsv
+$preview=([IO.File]::ReadAllText($brief.JsonReport)|ConvertFrom-Json).Remediation
+Check-Period ($preview.Findings.Count -eq 2 -and $preview.Summary.Omitted -eq 5) 'bounded review'
+Check-Period ($preview.Devices.Count -eq 2 -and $preview.Summary.OmittedDevices -eq 6) 'bounded coverage'
+Check-Period ($preview.Inventory.Count -eq 2 -and $preview.Summary.OmittedInstallations -eq 2) 'bounded software'
+Check-Period ($preview.Summary.Comparison -eq $s.Comparison -and $preview.Summary.Tracked -eq 7) 'uncapped calculations'
+$csv=@(Import-Csv -LiteralPath $brief.FindingsCsv -Encoding UTF8)
+Check-Period ($csv.Count -eq 7 -and $csv[0].DeviceId -eq 'a' -and $csv[0].Known -eq 'True') 'full queue CSV'
+Check-Period ($csv[1].Update -ceq "'=ignore" -and ($csv|Where-Object Identity -eq DeviceName).Update -ceq 'Update, "A"') 'CSV formula guard and quoting'
+Check-Period ($csv[0].Baseline -eq $p.Baseline -and $csv[0].AsOf -eq $p.AsOf -and $csv[0].Input -eq $a.Input -and $csv[0].Row -eq $a.Row) 'scope and source provenance'
+Check-Period ($brief.FindingsDigest -ceq (Get-FileHash $brief.FindingsCsv -Algorithm SHA256).Hash) 'CSV digest'
+Copy-Item -LiteralPath $brief.HtmlReport -Destination (Join-Path $OutputRoot 'remediation-limited.html') -Force
+
+$q=@{Baseline=$p.Baseline;AsOf=$p.AsOf;OutputPath=$dir}
+$valid='{"DeviceId":"x","CveId":"CVE-2099-0011","SoftwareName":"Suite","FirstSeenTimestamp":"2024-02-28","LastSeenTimestamp":"2024-04-29","Severity":"Critical"}'
+$sample=Save-Period 'single.json' $valid
+function Bad-Row([string]$Body,[string]$Reason,[string]$Extension='json') {
+    $location=Save-Period ('rejected.'+$Extension) $Body
+    Reject-Period {Import-MsDefenderRemediation @q -Path $location} $Reason
+}
+Bad-Row $valid.Replace('"x"','"x","deviceid":"y"') 'repeated'
+Bad-Row $valid.Replace('"x"','"x","EventTimestamp":null') 'delta'
+Bad-Row $valid.Replace('"x"','"x","EventType":"Added"') 'delta'
+Bad-Row $valid.Replace('"x"','"x","SecurityUpdateAvailable":"unknown"') 'boolean'
+Bad-Row $valid.Replace('"x"','"x","SoftwareVersion":[]') 'text field'
+Bad-Row $valid.Replace('"x"','"x","Cve":"CVE-2099-0022"') 'aliases'
+Bad-Row $valid.Replace('"x"','"x\u001f1"') 'control'
+Bad-Row $valid.Replace('"x"','null') 'device ID'
+Bad-Row $valid.Replace('CVE-2099-0011','ISSUE-1') 'CVE identifier'
+Bad-Row $valid.Replace('"Suite"','""') 'software name'
+Bad-Row $valid.Replace('2024-02-28','2024-02-30') 'ISO'
+Bad-Row $valid.Replace('2024-02-28','2024-05-01') 'reversed'
+Bad-Row $valid.Replace('2024-02-28','2024-04-29T14:00:00Z').Replace('2024-04-29","Severity','2024-04-29T13:00:00Z","Severity') 'reversed'
+Bad-Row $valid.Replace('2024-02-28','2024-02-29T03:01:00+16:30') 'ISO'
+Bad-Row $valid.Replace('2024-02-28','2024-02-29 03:01:00.12345678') 'ISO'
+Bad-Row ($valid+$valid) 'well-formed'
+Bad-Row ('['+$valid+',]') 'well-formed'
+Bad-Row ('{"value":['+$valid+'],"ID":"ambiguous"}') 'ambiguous'
+Bad-Row ('{"value":['+$valid+'],"VALUE":[]}') 'repeated'
+Bad-Row ('{"value":['+$valid+'],"@odata.nextLink":"https://ignored.invalid"}') 'pagination'
+Bad-Row 'DeviceName,DEVICENAME' 'repeated' 'csv'
+Bad-Row ('DeviceId,Severity'+[char]10+'a') 'column count' 'csv'
+Bad-Row ('DeviceId,Severity'+[char]10+'a,"quote') 'unterminated' 'csv'
+Bad-Row ('DeviceId,Severity'+[char]10+'"b"x,High') 'after CSV' 'csv'
+Bad-Row $valid 'NDJSON' 'xml'
+Reject-Period { Import-MsDefenderRemediation @q -Path 'https://ignored.invalid/export.json' } 'local'
+Reject-Period { Import-MsDefenderRemediation -Path $sample -OutputPath $dir -Baseline '2024-04-29' -AsOf '2024-04-29' } 'precede'
+Reject-Period { Import-MsDefenderRemediation -Path $sample -OutputPath $dir -Baseline '2000-01-01' -AsOf '2024-04-29' } 'precede'
+Reject-Period { Import-MsDefenderRemediation -Path $sample -OutputPath $dir -Baseline '03/04/24' -AsOf '2024-04-29' } 'ISO'
+Reject-Period { Export-MsDefenderWorkbook -ReportPath $out.JsonReport -OutputPath (Join-Path $dir 'unsafe.xlsx') -Redact } 'restricted data'
+$one=Save-Period 'conflict.json' ('['+$valid+','+$valid.Replace('Critical','Low')+']')
+$ep=Save-Period 'score.csv' ('#model_version:v1,score_date:2025-01-01'+[char]10+'cve,epss,percentile'+[char]10+'CVE-2099-0011,0.75,0.90')
+$mutual=Import-MsDefenderRemediation @q -Path $one -EpssPath $ep -KevPath $kev
+$c=([IO.File]::ReadAllText($mutual.JsonReport)|ConvertFrom-Json).Remediation
+Check-Period ($c.Summary.Conflicts -eq 1 -and $c.Summary.Comparison -eq 1 -and $c.Findings[0].Conflict) 'contradictory duplicates'
+Check-Period ($c.Findings[0].Severity -eq 'Unknown' -and $null -eq $c.Findings[0].Update -and $c.Actions.Count -eq 0) 'no invented update or severity'
+Check-Period ($c.Findings[0].Known -and $null -eq $c.Findings[0].Epss -and $c.Scores -eq 'Later scores withheld') 'as-of score boundary'
+$empty=Save-Period 'empty.json' '{"value":[]}'
+$zero=Import-MsDefenderRemediation @q -Path $empty -MachinePath $machines -SoftwarePath $apps
+$n=([IO.File]::ReadAllText($zero.JsonReport)|ConvertFrom-Json).Remediation
+Check-Period ($n.Summary.Comparison -eq 0 -and $n.Summary.MachinesWithoutAssessments -eq 4 -and $n.Summary.EndedInstallations -eq 3) 'denominator remains visible'
+$badTail=Save-Period 'bad-tail.json' $valid
+[IO.File]::WriteAllBytes($badTail,([Text.Encoding]::UTF8.GetBytes($valid)+[byte[]](0xf0,0x9f)))
+$badEnd=$false
+try { Import-MsDefenderRemediation @q -Path $badTail|Out-Null } catch { $badEnd=$true }
+Check-Period $badEnd 'truncated multibyte tail'
+$badZip=Save-Period 'bad-tail.json.gz' $valid
+$content=[IO.File]::ReadAllBytes($badZip)
+$content[-8]=$content[-8] -bxor 8
+[IO.File]::WriteAllBytes($badZip,$content)
+$badEnd=$false
+try { Import-MsDefenderRemediation @q -Path $badZip|Out-Null } catch { $badEnd=$true }
+Check-Period $badEnd 'reject invalid gzip checksum'
+Write-Host "[PASS] $checks remediation history and device coverage checks."

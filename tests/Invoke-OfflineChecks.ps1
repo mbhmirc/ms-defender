@@ -73,6 +73,7 @@ try {
     .\tests\Test-DeviceControl.ps1
     .\tests\Test-Workbook.ps1
     .\tests\Test-ExposureReview.ps1
+    .\tests\Test-Remediation.ps1
     .\tests\Test-Nvd.ps1
     .\tests\Test-ResourceActivity.ps1
     .\tests\Test-EvidenceScope.ps1
