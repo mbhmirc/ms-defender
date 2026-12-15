@@ -134,6 +134,39 @@ try {
         Confirm-Summary ($content.Contains('>'+$expected+'<')) "exported $expected"
     }
 } finally {$package.Dispose()}
+# Same numeric ID seen as both a caller and a target. Never append
+# the target's ID to an unrelated image, or collapse the two groups.
+$distinct=$document.Replace('ProcessId:100','ProcessId:552').Replace('ProcessId:-1,Image:"target.exe"','ProcessId:-1,ProcessPath:"C:\\bin\\caller.exe"').Replace('SkipReason:"Optimization"','SkipReason:"None"').Replace('SkipScanCount:1','SkipScanCount:0')
+$evidence=Open-Example $distinct 5 4
+$separate=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($evidence.JsonReport))
+Confirm-Summary ($separate.TopScanContexts[0].ProcessName -ceq 'app.exe (552)' -and
+    $separate.TopScanContexts[3].ProcessPath -ceq 'C:\bin\caller.exe' -and !$separate.TopScanContexts[3].ProcessName -and
+    $separate.ScanProfile.Rows[3].PidSource -ceq 'Target') 'never pair a missing caller with the target ID'
+$audit=Join-Path $dir 'source-audit.json'
+$sample=[ordered]@{
+    ReportMetadata=[ordered]@{SchemaVersion=3;Kind='Audit';ComputerName='Fixture';TopN=1;MinDurationMs=30;DuplicateStartWarnings=3
+        RecordingSha256=$sourceHash;RecordingStartUnixMs=$p.StartUnixMs;RecordDuration=1;GeneratedAt='2025-01-31 13:15:16'}
+    SourceInfo=[ordered]@{Name='original-audit';Format='Synthetic'}
+    PerformanceImpactTable=@();TopScanContexts=@();ExtensionHotspots=@();ResourceSamples=@()
+}
+[IO.File]::WriteAllText($audit,(ConvertTo-Json -InputObject $sample -Depth 10))
+$joined=Join-MsDefenderTrace -AuditPath $audit -ReplayPath $evidence.JsonReport -OutputPath $dir
+$j=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($joined.JsonReport))
+Confirm-Summary ($j.SourceInfo.Name -ceq 'original-audit' -and $j.TraceLink.ReplaySource.Reader -ceq 'Platform' -and
+    $j.TraceLink.ReplaySource.ReaderSha256 -ceq ('A'*64) -and $j.TraceLink.ReplaySource.Sha256 -ceq $sourceHash -and
+    $j.TraceLink.ReplayTopN -eq 4 -and $j.ReportMetadata.ReplayDuplicateStartWarnings -eq 5) 'retain original and replay sources'
+$joinedBook=[IO.Path]::ChangeExtension($joined.JsonReport,'.xlsx')
+$null=Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath $joinedBook
+$book=[IO.Compression.ZipFile]::OpenRead($joinedBook)
+try {
+    $stream=[IO.StreamReader]::new($book.GetEntry('xl/workbook.xml').Open())
+    try {Confirm-Summary ($stream.ReadToEnd().Contains('LinkedReplaySource')) 'include linked reader in workbook'} finally {$stream.Dispose()}
+} finally {$book.Dispose()}
+$joinedView=Join-Path $dir 'joined-redacted.html'
+$null=Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath $joinedView -Redact
+$joinedMasked=[IO.File]::ReadAllText($joinedView)
+Confirm-Summary (!$joinedMasked.Contains('4.18.10000.100') -and !$joinedMasked.Contains('example.etl') -and !$joinedMasked.Contains($sourceHash)) 'redacted join omits both source identities'
+$noRows=Open-Example ($empty.Replace('RealTimeScans:0','RealTimeScans:9')) 0 2 20 100
 $private=Join-Path $dir 'marked.html'
 $null=Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath $private -Redact
 $masked=[IO.File]::ReadAllText($private)
@@ -145,10 +178,16 @@ if ($env:OS -eq 'Windows_NT') {
         $env:OneDrive=$blocked
         Reject-Summary {Export-MsDefenderDashboard -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'reopened dashboard stays local'
         Reject-Summary {Export-MsDefenderWorkbook -ReportPath $r.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'workbook stays local'
+        Reject-Summary {Join-MsDefenderTrace -AuditPath $audit -ReplayPath $evidence.JsonReport -OutputPath $blocked} 'blocked' 'joined output stays local'
+        Reject-Summary {Export-MsDefenderDashboard -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.html')} 'blocked' 'joined dashboard stays local'
+        Reject-Summary {Export-MsDefenderWorkbook -ReportPath $joined.JsonReport -OutputPath (Join-Path $blocked 'test.xlsx')} 'blocked' 'joined workbook stays local'
         Confirm-Summary (![IO.Directory]::Exists($blocked)) 'no sync folder created'
     } finally { $env:OneDrive=$previousRoot }
 }
 $null=[IO.Directory]::CreateDirectory($OutputRoot)
+Copy-Item -LiteralPath $joined.HtmlReport -Destination (Join-Path $OutputRoot 'platform-link.html') -Force
+Copy-Item -LiteralPath $joined.JsonReport -Destination (Join-Path $OutputRoot 'platform-link.json') -Force
+Copy-Item -LiteralPath $noRows.HtmlReport -Destination (Join-Path $OutputRoot 'platform-empty.html') -Force
 Copy-Item -LiteralPath $r.HtmlReport -Destination (Join-Path $OutputRoot 'platform-replay.html') -Force
 Copy-Item -LiteralPath $r.JsonReport -Destination (Join-Path $OutputRoot 'platform-replay.json') -Force
 # The top-level performance table never reads child directories. Request

@@ -110,7 +110,7 @@
       sub:ranks?'Rank and share include ties in each listed category. Skipped and unknown scans have no rank. High relative cost exceeds 50% of the peak, medium exceeds 20%. Impact uses absolute thresholds.':opts.sub});
   }
 
-  function scanRecordGrid(rows) {
+  function scanRecordGrid(rows,platform) {
     const labelled=rows.some(x=>x.ReportedStart||x.ReportedEnd);
     const ticks=x=>measuredScan(x)?scanTicks(x.DurationMs):null;
     const peak=rows.reduce((max,x)=>Math.max(max,ticks(x)||0),0);
@@ -118,7 +118,10 @@
     const band=x=>ticks(x)!=null?relativeCost(ticks(x),peak):null;
     function inspect(x) {
       detail(text(x.Target),group('Recorded scan',descriptions([
-        ['Process',x.Process],['Process ID',x.Pid],['Measurement',x.State],['Duration',scanLabel(x.DurationMs)],
+        ['Process',x.Process],['Process ID',x.Pid],
+        ...(platform?[['PID source',x.PidSource],['Reported caller',x.CallerIdToken],
+          ['Target PID',x.ScannedProcessId],['Thread ID',x.ThreadId]]:[]),
+        ['Measurement',x.State],['Duration',scanLabel(x.DurationMs)],
         ['Type',x.Type],['Reason',x.Reason],['Skip reason',x.Skip],['Of scan peak',percent(share(x))],
         ['Start offset',scanLabel(x.OffsetMs)],
         ...(labelled?[['Source start',x.ReportedStart],['Source end',x.ReportedEnd]]:[])
@@ -128,7 +131,7 @@
       openCol('File','Target',inspect,'path'),col('Process','Process'),rankTime('Duration','DurationMs'),
       col('Relative cost',band,impact),col('Of peak',share,relativeCell,true,'','Of peak (%)'),
       col('Status','State'),col('Reason','Reason'),col('Type','Type'),col('Skip reason','Skip'),
-      col('PID','Pid'),rankTime('Start offset','OffsetMs'),
+      col('PID','Pid'),...(platform?replayIdentityColumns():[]),rankTime('Start offset','OffsetMs'),
       ...(labelled?[col('Source start','ReportedStart'),col('Source end','ReportedEnd')]:[])
     ],{sort:2,filters:[['Measurement',x=>x.State],['Scan type',x=>x.Type],['Scan cost',band]],
       sub:'All supplied scan rows. The peak uses measured scans only.'+(labelled?' Source times are display labels without a verified clock.':'')});
@@ -154,7 +157,7 @@
         ['Reported time',context.ReportedAt]]),hint('Labels come from the supplied file. The application name does not limit the recording to that application.'))));
     const tables=[impactTable(impacts(report),opts)];
     const rows=arr(report.ScanProfile?.Rows);
-    if(rows.length) tables.push(scanRecordGrid(rows));
+    if(rows.length) tables.push(scanRecordGrid(rows,!!platformReplay(report)));
     if(hotspots(report).length) tables.push(hotspotTable(hotspots(report)));
     if(tables.length>1&&rows.length) main.append(rankSearch(tables));
     main.append(...tables);

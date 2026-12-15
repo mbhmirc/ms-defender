@@ -201,8 +201,8 @@ namespace DefenderEvidence
                 string reason=FieldText(item,"Reason")??"";
                 string file=FieldText(item,"Path"),process=FieldText(item,"ProcessPath");
                 string image=FieldText(item,"Image")??ImageLeaf(process);
-                string name=!String.IsNullOrEmpty(image) && pid.HasValue?
-                    image+" ("+pid.Value.ToString(CultureInfo.InvariantCulture)+")":null;
+                string name=!String.IsNullOrEmpty(image) && caller.HasValue?
+                    image+" ("+caller.Value.ToString(CultureInfo.InvariantCulture)+")":null;
                 ValidateText(name,false);
                 var notes=NotesFor(item,begin,end,root && index<top);
                 if (root)
@@ -228,7 +228,7 @@ namespace DefenderEvidence
                         CallerIdToken=token,ThreadId=thread,ScannedProcessId=target};
                 }
                 return new ReplayExample {ScanType=type,SkipReason=skip,Path=file,ProcessPath=process,
-                    ProcessId=pid,Image=image,ProcessName=name,StartTime=begin,Duration=duration,Comments=notes,Reason=reason};
+                    ProcessId=caller,Image=image,ProcessName=name,StartTime=begin,Duration=duration,Comments=notes,Reason=reason};
             }
 
             ReplayGroup[] Groups(List<object> set,int kind)

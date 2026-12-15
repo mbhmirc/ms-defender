@@ -28,7 +28,7 @@ function Save-DefenderReport {
     # Validate its destination before even creating a directory. Only imports
     # of saved firewall files may use the checkout for synthetic fixtures.
     $sensitive=Test-PrivateEvidenceOutput @($Report)
-    if ($sensitive -and ((Get-Prop $Report PreferenceHistory) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or (Get-Prop $Report BuildTimings) -or (Get-Prop $Report Reviews))) { $PrivateOutput=$true }
+    if ($sensitive -and ((Test-PlatformReplaySource $Report) -or (Get-Prop $Report PreferenceHistory) -or (Get-Prop $Report ResponseHistory) -or (Get-Prop $Report ScanBatch) -or (Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report DeveloperBaseline) -or (Get-Prop $Report BuildTimings) -or (Get-Prop $Report Reviews))) { $PrivateOutput=$true }
     if ($PrivateOutput) { $Directory=Resolve-ValidationOutput $Directory $script:RepositoryRoot }
     elseif ($sensitive) { $Directory=Resolve-LocalEvidencePath -Path $Directory }
     $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory))
@@ -37,7 +37,7 @@ function Save-DefenderReport {
     $html = [IO.Path]::ChangeExtension($json,'html')
     $document=ConvertTo-Json -InputObject $Report -Depth 30 -Compress:$Compact
     if (((Get-Prop $Report ScanBreakdown) -or (Get-Prop $Report ScanBatch) -or
-        (Get-Prop (Get-Prop $Report SourceInfo) Reader) -eq 'Platform') -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
+        (Test-PlatformReplaySource $Report)) -and [Text.Encoding]::UTF8.GetByteCount($document) -gt (64MB-5)) {
         throw 'Scan report exceeds the 64 MiB input limit. Reduce the number of rankings or examples.'
     }
     if ($ValidateFileIo) { $null=ConvertFrom-DefenderReportJson $document 'captured file operations' }

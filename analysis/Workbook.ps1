@@ -141,6 +141,7 @@ function Write-DefenderWorkbookData {
         References=@('KevSupplied','KevVersion','KevReleased','EpssSupplied','EpssModel','EpssDate')
         ScanProfile=@('Coverage','SourceRows','ReportedTotal','Measured','Skipped','ReportedSkipped','Unknown','Timed','Untimed','SpanMs','TotalMs','BusyMs','OverlapMs','PeakParallel','P50Ms','P95Ms','P99Ms','Clock','StartUnixMs','StartRemainderTicks')
         ReplaySource=@('Format','Name','File','Sha256','Reader','ReaderVersion','ReaderSha256')
+        LinkedReplaySource=@('Format','Name','File','Sha256','Reader','ReaderVersion','ReaderSha256')
         ScanRecords=@('OffsetMs','DurationMs','State','Type','Skip','Target','Process','Pid','Reason','ReportedStart','ReportedEnd','PidSource','CallerIdToken','ScannedProcessId','ThreadId')
         CabLogSources=@('File','Copy','Headers','Selected','Limited','SourceHash')
         CabEventCounts=@('File','Copy','Area','Id','Outcome','Headers','Selected','Limited')
@@ -171,7 +172,7 @@ function Write-DefenderWorkbookData {
         ProcessEstimates=@('Timestamp','ProcessImageName','ProcessPath','ProcessName','ImageName','Pid','ImpactPercent','EstimatedImpact','TotalTimeMs','Count','MaxTimeMs','MaxTimeFile','Format','SourceLog','Line')
         SupportFindings=@('FindingId','Severity','Category','Summary','SourceFile','SourceHash','Parser','EvidenceType','Line','Count','NextStep')
         SupportMembers=@('HeaderHint','File','Bytes','ModifiedUtc','Sha256','Parser','ParserStatus')
-        TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit')
+        TraceLink=@('Method','RecordingSha256','AuditSha256','ReplaySha256','MatchedRanks','RequestedStartMs','RequestedEndMs','TraceSpanMs','SamplesInTrace','SamplesOutside','WorkloadStartMs','WorkloadEndMs','ReplayMinDurationMs','ReplayScanLimit','ReplayTopN')
         LinkedEvents=@('Kind','Outcome','Link','Log','Stream','StartUtc','StartId','StartRecord','EndUtc','EndId','EndRecord','ElapsedMs','Threat','Action','ErrorCode','Responses','PriorErrors')
         OperationalEvents=@('Timestamp','Area','Id','Record','Outcome','RuleId','ScanId','Version','PreviousVersion','ErrorCode','Log','Stream','IntelligenceIndex','UpdateTypeIndex','SourceIndex','StateIndex')
         MitigationEvents=@('Timestamp','Channel','Id','Version','Record','Mitigation','Outcome','Image','Log')
@@ -350,6 +351,7 @@ function Write-DefenderWorkbookData {
         ImportSources='Exposure.Inputs'
         References='Exposure.Reference'
         ReplaySource='SourceInfo'
+        LinkedReplaySource='TraceLink.ReplaySource'
         ScanRecords='ScanProfile.Rows'
         CabLogSources='CABIntelligence.OperationalHistory.Sources'
         CabEventCounts='CABIntelligence.OperationalHistory.Summary'

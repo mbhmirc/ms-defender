@@ -115,6 +115,12 @@ function Join-MsDefenderTrace {
         WorkloadEndMs=if ($hasLoad) { $loadTo-$traceStart-$fraction } else { $null }
         ReplayMinDurationMs=$b.MinDurationMs;ReplayScanLimit=$p.RequestedLimit
     }
+    $platform=(Get-Prop $source Reader) -eq 'Platform'
+    if ($platform) {
+        # The audit retains its own source, ranking scope and warning count.
+        $link | Add-Member NoteProperty ReplaySource $source
+        $link | Add-Member NoteProperty ReplayTopN $b.TopN
+    }
     $samples=@(Get-Prop $audit ResourceSamples)
     if ($samples.Count -and -not (Get-Prop $audit ResourceActivity)) {
         $interval=Get-ReportNumber (Get-Prop $a SampleIntervalSeconds)
@@ -126,5 +132,5 @@ function Join-MsDefenderTrace {
     $a | Add-Member NoteProperty ReplayDuplicateStartWarnings (Get-ReportNumber (Get-Prop $b DuplicateStartWarnings)) -Force
     $audit | Add-Member NoteProperty TraceLink $link -Force
     $audit | Add-Member NoteProperty ScanProfile $p -Force
-    Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation'
+    Save-DefenderReport $audit $OutputPath 'DefenderPerf_Investigation' -PrivateOutput:$platform -Compact:$platform
 }

@@ -21,7 +21,7 @@
     if(!r.ReportMetadata.Redacted && r.ReportMetadata.BundleType==='Log' && r.CABIntelligence?.CommandHistory) return 'commands';
     if(r.SupportBundle) return 'support';
     if(r.Exposure) return 'exposure';
-    if(!r.ReportMetadata.Redacted && !impacts(r).length && r.ScanProfile?.Rows?.length) return 'timing';
+    if(!r.ReportMetadata.Redacted && !impacts(r).length && hasScanTiming(r)) return 'timing';
     if(!impacts(r).length && (r.ResourceSamples?.length || r.WorkloadMeasurement)) return 'resources';
     if(r.Endpoint && r.ReportMetadata.Kind==='Diagnostics') return 'endpoint';
     return 'overview';
@@ -53,7 +53,7 @@
     if(key==='compare') return !m.Redacted || reports.length>1;
     if(key==='fleet') return reports.length>1 || !!reports[0].FleetErrors;
     if(key==='resources') return !!(r.ResourceSamples?.length || r.WorkloadMeasurement);
-    if(key==='timing') return !m.Redacted && !!r.ScanProfile?.Rows?.length;
+    if(key==='timing') return !m.Redacted && hasScanTiming(r);
     if(m.Kind==='Replay' && ['exclusions','diagnostics'].includes(key)) return false;
     if(key==='build') return !m.Redacted&&arr(r.PerformanceImpactTable).some(x=>x?.Category==='File'||x?.Category==='Process');
     if(key==='map') return impacts(r).some(x=>['File','Process','Extension','Path'].includes(x.Category));

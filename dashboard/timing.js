@@ -33,6 +33,17 @@
       busy:timed?scanMs(busy):null,overlap:timed?scanMs(overlap):null,
       mean:count?scanMs(sum/count):null,p50:quantile(.5),p95:quantile(.95),p99:quantile(.99),max:quantile(1)};
   }
+  function platformReplay(report) {
+    const source=report.TraceLink?.ReplaySource??report.SourceInfo;
+    return source?.Reader==='Platform'?source:null;
+  }
+  function hasScanTiming(report) {
+    return !!(report.ScanProfile?.Rows?.length || (platformReplay(report)&&Array.isArray(report.ScanProfile?.Rows)));
+  }
+  function replayIdentityColumns() {
+    return [col('PID source','PidSource'),col('Reported caller','CallerIdToken'),
+      numCol('Target PID','ScannedProcessId'),numCol('Thread ID','ThreadId')];
+  }
   function scanTiming(report,opts={}) {
     const p=report.ScanProfile,source=arr(p.Rows);
     const ranks=new Set(arr(report.LoadReplay?.Matches).map(hit=>hit.Rank));
@@ -219,13 +230,13 @@
       guide.append(hint('Each column shows the peak number of scans. The strip shows the share of the interval with active scans. Select a range to clip durations at both boundaries.'));
     }
 
-    const metadata=report.SourceInfo,platform=metadata?.Reader==='Platform';
-    const identityCols=()=>[col('PID source','PidSource'),col('Reported caller','CallerIdToken'),
-      numCol('Target PID','ScannedProcessId'),numCol('Thread ID','ThreadId'),col('Scan reason','Reason')];
+    const metadata=platformReplay(report),platform=!!metadata;
+    const duplicateStarts=link?m.ReplayDuplicateStartWarnings:m.DuplicateStartWarnings;
+    const identityCols=()=>[...replayIdentityColumns(),col('Scan reason','Reason')];
     function sourceDialog(){
       detail('Replay source',group('Recording',descriptions([
-        ['File',metadata.Name],['ETL SHA-256',metadata.Sha256],['Duplicate starts',report.ReportMetadata.DuplicateStartWarnings],
-        ['Requested scans',p.RequestedLimit],['Rank limit',report.ReportMetadata.TopN],['Minimum duration',scanLabel(report.ReportMetadata.MinDurationMs)]
+        ['File',metadata.Name],['ETL SHA-256',metadata.Sha256],['Duplicate starts',duplicateStarts],
+        ['Requested scans',p.RequestedLimit],['Rank limit',link?link.ReplayTopN:m.TopN],['Minimum duration',scanLabel(link?link.ReplayMinDurationMs:m.MinDurationMs)]
       ])),group('Microsoft platform',descriptions([
         ['Reader version',metadata.ReaderVersion],['Reader SHA-256',metadata.ReaderSha256]
       ])),hint('Digests describe the input and reader at import. Compare them with local originals to verify a supplied report.'));
@@ -309,6 +320,7 @@
     main.append(summary);
     if(platform) main.append(el('div','line',hint('Microsoft platform '+text(metadata.ReaderVersion)+' · Caller and target IDs are distinguished below.'),
       button('Replay source',sourceDialog,'','lock')));
+    if(platform&&duplicateStarts>0) main.append(notice('The reader reported '+fmt(duplicateStarts)+' duplicate starts. Coverage may be incomplete.','info'));
     if(generated) main.append(hint('Only measured scans of inventoried files starting inside both the recording and workload windows. CPU readings still cover the whole host.'));
     if(link?.Method==='Ranked scan match') main.append(notice('Legacy recording linked by '+fmt(link.MatchedRanks)+' matching ranked scans. The original audit has no recording digest.','info'));
     if(recorded.timed&&end>start) {
