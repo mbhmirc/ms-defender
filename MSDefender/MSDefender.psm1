@@ -254,10 +254,25 @@ function Get-MsDefenderRecommendationResult {
         [double]$HighThresholdMs = 5000,
         [double]$MediumThresholdMs = 1000,
         [switch]$RequireExistingProcessPath,
-        [switch]$RawTicks
+        [switch]$RawTicks,
+        [object]$ResourcePressure
     )
 
-    Get-DefenderRecommendationResult @PSBoundParameters
+    # Apply the audit's review gate. Without CPU evidence every candidate is
+    # held, and held items are listed without a command.
+    if (-not $PSBoundParameters.ContainsKey('ResourcePressure')) { $ResourcePressure = Get-Prop $PerfReport 'ResourcePressure' }
+    [void]$PSBoundParameters.Remove('ResourcePressure')
+    $analysis = Get-DefenderRecommendationResult @PSBoundParameters
+    $pressure = Resolve-DefenderReviewPressure $ResourcePressure
+    $screen = Select-DefenderReviewCandidates -Analysis $analysis -Pressure $pressure
+    [PSCustomObject]@{
+        Suggestions          = @($screen.Candidates)
+        WithheldEvidence     = @($screen.Held)
+        ResourcePressure     = $pressure
+        SuppressedCandidates = @($analysis.SuppressedCandidates)
+        TopScanContexts      = @($analysis.TopScanContexts)
+        ExtensionHotspots    = @($analysis.ExtensionHotspots)
+    }
 }
 
 function Get-MsDefenderCabIntelligence {

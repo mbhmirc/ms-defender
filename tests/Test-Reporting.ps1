@@ -56,19 +56,22 @@ $fromJson = $raw | ConvertTo-Json -Depth 10 | ConvertFrom-Json
 $replay = Get-MsDefenderRecommendationResult -PerfReport $fromJson -DiscoveredExclusions $emptyDiscovery -RawTicks
 Add-TestResult 'Signed JSON ticks match original live duration' ($replay.ExtensionHotspots[0].TotalDurationMs -eq 3000)
 $quiet = Get-MsDefenderRecommendationResult -PerfReport ([PSCustomObject]@{}) -DiscoveredExclusions $emptyDiscovery
-Add-TestResult 'Empty capture produces no suggestions' ($quiet.Suggestions.Count -eq 0 -and $quiet.ExtensionHotspots.Count -eq 0)
+Add-TestResult 'Empty capture produces no suggestions' ($quiet.Suggestions.Count -eq 0 -and $quiet.WithheldEvidence.Count -eq 0 -and $quiet.ExtensionHotspots.Count -eq 0)
 $catalog = Get-DefenderRiskCatalog
 foreach ($path in @('D:\', 'D:\..\Temp', 'D:\Build\*', "$env:SystemRoot\Logs", 'D:\DefenderWorkload_example\logs')) {
     Add-TestResult 'Root, unsafe or synthetic folder rejected' (-not (Test-SafeSuggestedFolderPath $path $catalog.DangerousPathPrefixes))
 }
-Add-TestResult 'No global extension command in advice or fallbacks' (-not (($live.Suggestions | ConvertTo-Json -Depth 10) -match 'ExclusionExtension'))
+# The export holds these status-less rows, so inspect the engine's ranked output.
+$ranked = @((Get-DefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery).Suggestions)
+Add-TestResult 'Module export withholds rows without verified evidence' ($ranked.Count -gt 0 -and $live.Suggestions.Count -eq 0 -and $live.WithheldEvidence.Count -eq $ranked.Count)
+Add-TestResult 'No global extension command in advice or fallbacks' ($ranked.Count -gt 0 -and -not (($ranked | ConvertTo-Json -Depth 10) -match 'ExclusionExtension'))
 $raw.TopProcesses = @([PSCustomObject]@{Process='D:\Build\DefenderWorkload_demo\defender-workload-helper.exe';TotalDuration=[uint64]80000000})
 $mixed = Get-MsDefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery -ValidateLoad $true -ContextualExclusionsSupported $true -RequireExistingProcessPath
-Add-TestResult 'Synthetic capture has no live recommendations' ($mixed.Suggestions.Count -eq 0)
+Add-TestResult 'Synthetic capture has no live recommendations' ($mixed.Suggestions.Count -eq 0 -and $mixed.WithheldEvidence.Count -eq 0)
 Add-TestResult 'Cleaned-up native helper still recorded as validation only' ($mixed.SuppressedCandidates.Count -eq 1 -and $mixed.SuppressedCandidates[0].Type -eq 'ValidationOnlyProcess')
 $raw.TopExtensions[0].Extension = 'ps1'
 $blocked = Get-MsDefenderRecommendationResult -PerfReport $raw -DiscoveredExclusions $emptyDiscovery
-Add-TestResult 'Blocked extension never promoted' ($blocked.Suggestions.Count -eq 0)
+Add-TestResult 'Blocked extension never promoted' ($blocked.Suggestions.Count -eq 0 -and $blocked.WithheldEvidence.Count -eq 0)
 $registryDump = @"
 HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths
     D:\Build outputs\*.pdb    REG_DWORD    0x0

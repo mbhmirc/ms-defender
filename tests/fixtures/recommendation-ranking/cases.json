@@ -66,15 +66,28 @@
     "Name": "Safe folder .cache becomes file-pattern path",
     "Input": {
       "PerfReport": {
+        "ReportMetadata": {
+          "RawDurationUnit": "ticks"
+        },
         "TopExtensions": [
           {
             "Extension": ".cache",
-            "TotalDuration": 15070,
+            "TotalDuration": 150700000,
             "Count": 465,
             "Scans": [
               {
                 "Path": "D:\\Contoso\\BackupCache\\manifest.cache",
-                "TotalDuration": 2440,
+                "Duration": 24400000,
+                "ScanType": "OnOpen",
+                "SkipReason": "Not skipped",
+                "ProcessPath": "D:\\Apps\\ContosoBackup\\backup.exe",
+                "Image": "backup.exe"
+              },
+              {
+                "Path": "D:\\Contoso\\BackupCache\\index.cache",
+                "Duration": 18000000,
+                "ScanType": "OnOpen",
+                "SkipReason": "Not skipped",
                 "ProcessPath": "D:\\Apps\\ContosoBackup\\backup.exe",
                 "Image": "backup.exe"
               }
@@ -86,8 +99,9 @@
             "Path": "D:\\Contoso\\BackupCache\\manifest.cache",
             "ProcessPath": "D:\\Apps\\ContosoBackup\\backup.exe",
             "ScanType": "OnOpen",
+            "SkipReason": "Not skipped",
             "Reason": "RealTime",
-            "TotalDuration": 6000,
+            "Duration": 60000000,
             "Comments": [
               "OnOpen D:\\Contoso\\BackupCache\\manifest.cache lasted 24400000"
             ]
@@ -96,7 +110,23 @@
         "TopProcesses": [
           {
             "Process": "D:\\Apps\\ContosoBackup\\backup.exe",
-            "TotalDuration": 11000
+            "TotalDuration": 110000000,
+            "Scans": [
+              {
+                "Path": "D:\\Contoso\\BackupCache\\manifest.cache",
+                "ProcessPath": "D:\\Apps\\ContosoBackup\\backup.exe",
+                "ScanType": "OnOpen",
+                "SkipReason": "Not skipped",
+                "Duration": 24400000
+              },
+              {
+                "Path": "D:\\Contoso\\BackupCache\\index.cache",
+                "ProcessPath": "D:\\Apps\\ContosoBackup\\backup.exe",
+                "ScanType": "OnOpen",
+                "SkipReason": "Not skipped",
+                "Duration": 18000000
+              }
+            ]
           }
         ]
       },
@@ -110,6 +140,7 @@
     },
     "Expected": {
       "SuggestionCount": 2,
+      "ReviewedCount": 2,
       "FirstSuggestionType": "ExtensionHotspot",
       "ContainsSuggestionCommand": "Add-MpPreference -ExclusionPath 'D:\\Contoso\\BackupCache\\*.cache'"
     }
@@ -118,15 +149,20 @@
     "Name": "Trusted builder gets contextual file-pattern exclusion",
     "Input": {
       "PerfReport": {
+        "ReportMetadata": {
+          "RawDurationUnit": "ticks"
+        },
         "TopExtensions": [
           {
             "Extension": ".pdb",
-            "TotalDuration": 6780,
+            "TotalDuration": 67800000,
             "Count": 338,
             "Scans": [
               {
                 "Path": "D:\\Build\\project\\obj\\Debug\\app.pdb",
-                "TotalDuration": 2730,
+                "Duration": 27300000,
+                "ScanType": "OnOpen",
+                "SkipReason": "Not skipped",
                 "ProcessPath": "D:\\Tools\\builder.exe",
                 "Image": "builder.exe"
               }
@@ -138,8 +174,9 @@
             "Path": "D:\\Build\\project\\obj\\Debug\\app.pdb",
             "ProcessPath": "D:\\Tools\\builder.exe",
             "ScanType": "OnOpen",
+            "SkipReason": "Not skipped",
             "Reason": "RealTime",
-            "TotalDuration": 4200,
+            "Duration": 42000000,
             "Comments": [
               "OnOpen D:\\Build\\project\\obj\\Debug\\app.pdb lasted 27300000"
             ]
@@ -148,7 +185,7 @@
         "TopProcesses": [
           {
             "Process": "D:\\Tools\\builder.exe",
-            "TotalDuration": 9000
+            "TotalDuration": 90000000
           }
         ]
       },
@@ -161,8 +198,53 @@
       "ValidateLoad": false
     },
     "Expected": {
+      "SuggestionCount": 1,
+      "ReviewedCount": 1,
       "ContainsSuggestionCommand": "PathType:file,ScanTrigger:OnAccess,Process:\"D:\\Tools\\builder.exe\"",
       "ContainsSuggestionValue": ".pdb @ D:\\Build\\project\\obj\\Debug"
+    }
+  },
+  {
+    "Name": "Rows without a scan status are ranked but held",
+    "Input": {
+      "PerfReport": {
+        "ReportMetadata": {
+          "RawDurationUnit": "ticks"
+        },
+        "TopExtensions": [
+          {
+            "Extension": ".pdb",
+            "TotalDuration": 67800000,
+            "Count": 338,
+            "Scans": [
+              {
+                "Path": "D:\\Build\\project\\obj\\Debug\\app.pdb",
+                "Duration": 27300000,
+                "ScanType": "OnOpen",
+                "ProcessPath": "D:\\Tools\\builder.exe",
+                "Image": "builder.exe"
+              }
+            ]
+          }
+        ],
+        "TopProcesses": [
+          {
+            "Process": "D:\\Tools\\builder.exe",
+            "TotalDuration": 90000000
+          }
+        ]
+      },
+      "DiscoveredExclusions": {
+        "Paths": [],
+        "Processes": [],
+        "Extensions": []
+      },
+      "ContextualExclusionsSupported": true,
+      "ValidateLoad": false
+    },
+    "Expected": {
+      "SuggestionCount": 1,
+      "ReviewedCount": 0
     }
   }
 ]

@@ -32,6 +32,7 @@ if (-not $OutputRoot) {
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 
 . $libPath
+. (Join-Path $scriptDir 'analysis\Resources.ps1')
 
 $tests = [System.Collections.Generic.List[object]]::new()
 $pass = 0
@@ -82,6 +83,9 @@ function HtmlEncode([string]$Value) {
 Write-Host "Running offline recommendation fixtures..." -ForegroundColor Cyan
 $rankingFixturePath = Join-Path $scriptDir 'tests\fixtures\recommendation-ranking\cases.json'
 $rankingCases = Get-Content -LiteralPath $rankingFixturePath -Raw | ConvertFrom-Json
+# Positive expectations are checked after the audit's review gate, so a
+# suggestion without verified evidence can never satisfy them.
+$reviewPressure = Resolve-DefenderReviewPressure ([PSCustomObject]@{ Status = 'Elevated' })
 
 foreach ($case in $rankingCases) {
     $result = Get-DefenderRecommendationResult `
@@ -89,10 +93,25 @@ foreach ($case in $rankingCases) {
         -DiscoveredExclusions $case.Input.DiscoveredExclusions `
         -ContextualExclusionsSupported ([bool]$case.Input.ContextualExclusionsSupported) `
         -ValidateLoad ([bool]$case.Input.ValidateLoad)
+    $reviewed = @((Select-DefenderReviewCandidates -Analysis $result -Pressure $reviewPressure).Candidates)
 
     if ($case.Name -eq 'Trusted builder gets contextual file-pattern exclusion') {
         $contextualDemoCase = $case
-        $contextualDemoResult = $result
+        $contextualDemoResult = [PSCustomObject]@{
+            Suggestions          = $reviewed
+            SuppressedCandidates = @($result.SuppressedCandidates)
+            TopScanContexts      = @($result.TopScanContexts)
+            ExtensionHotspots    = @($result.ExtensionHotspots)
+        }
+    }
+
+    $unverified = @($reviewed | Where-Object { -not ((Get-ValidCounter (Get-Prop $_ 'EvidenceMs')) -gt 0) })
+    Add-TestResult -Name "$($case.Name): reviewed candidates have verified evidence" -Passed ($unverified.Count -eq 0) -Details "unverified=$($unverified.Count)"
+    $positive = @('FirstSuggestionType', 'ContainsSuggestionCommand', 'ContainsSuggestionValue' | Where-Object { $case.Expected.PSObject.Properties[$_] })
+    if ($positive.Count -or $case.Expected.PSObject.Properties['ReviewedCount']) {
+        # Every positive case must name how many candidates pass the gate.
+        $wanted = if ($case.Expected.PSObject.Properties['ReviewedCount']) { [int]$case.Expected.ReviewedCount } else { -1 }
+        Add-TestResult -Name "$($case.Name): reviewed candidate count" -Passed ($reviewed.Count -eq $wanted -and ($wanted -gt 0 -or -not $positive.Count)) -Details "expected=$wanted actual=$($reviewed.Count)"
     }
 
     if ($case.Expected.PSObject.Properties['SuggestionCount']) {
@@ -109,17 +128,17 @@ foreach ($case in $rankingCases) {
     }
 
     if ($case.Expected.PSObject.Properties['FirstSuggestionType']) {
-        $firstType = if (@($result.Suggestions).Count -gt 0) { [string]$result.Suggestions[0].Type } else { '' }
+        $firstType = if ($reviewed.Count -gt 0) { [string]$reviewed[0].Type } else { '' }
         Add-TestResult -Name "$($case.Name): first suggestion type" -Passed ($firstType -eq [string]$case.Expected.FirstSuggestionType) -Details "actual=$firstType"
     }
 
     if ($case.Expected.PSObject.Properties['ContainsSuggestionCommand']) {
-        $commands = @($result.Suggestions | ForEach-Object { [string]$_.Command })
+        $commands = @($reviewed | ForEach-Object { [string]$_.Command })
         Add-TestResult -Name "$($case.Name): expected suggestion command" -Passed (Test-ContainsText -Haystacks $commands -Needle ([string]$case.Expected.ContainsSuggestionCommand))
     }
 
     if ($case.Expected.PSObject.Properties['ContainsSuggestionValue']) {
-        $values = @($result.Suggestions | ForEach-Object { [string]$_.Value })
+        $values = @($reviewed | ForEach-Object { [string]$_.Value })
         Add-TestResult -Name "$($case.Name): expected suggestion value" -Passed (Test-ContainsText -Haystacks $values -Needle ([string]$case.Expected.ContainsSuggestionValue))
     }
 
