@@ -29,6 +29,7 @@ try {
     .\tests\Test-SupportBundle.ps1
     .\tests\Test-AnalyzerEvidence.ps1
     .\tests\Test-AnalyzerComponents.ps1
+    .\tests\Test-SensorIdentity.ps1
     .\tests\Test-AnalyzerConnectivity.ps1
     .\tests\Test-TraceIndex.ps1
     .\tests\Test-ArchiveInspection.ps1

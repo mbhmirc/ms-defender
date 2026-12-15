@@ -15,12 +15,12 @@ function ConvertTo-DefenderEventHeader($Event,[string]$Log) {
     }
 }
 
-function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Limit) {
+function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Offset,$Sensor,[string]$Hash) {
     $settings=[Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
     $settings.XmlResolver=$null
     $settings.MaxCharactersInDocument=16MB
-    $file=[IO.File]::OpenRead($Path)
+    $file=Open-DefenderAnalyzerMember $Path $Hash
     try {
         $reader=[Xml.XmlReader]::Create($file,$settings)
         try {
@@ -31,7 +31,7 @@ function Read-ClientAnalyzerXml([string]$Path,$Components,[int]$Limit) {
     } finally { $file.Dispose() }
     $root=$doc.psbase.DocumentElement
     if ($root.psbase.Name -cne 'MDEResults' -or $root.psbase.NamespaceURI) { throw 'Unknown Client Analyzer format.' }
-    $facts=$Components.Read($root,$Limit)
+    $facts=$Components.Read($root,(5001-$Offset),$Sensor,$Offset)
     $checks=@(foreach ($node in $doc.SelectNodes('/*/*[local-name()="events"]/*[local-name()="event"]')) {
         $r=[ordered]@{Id=$node.GetAttribute('id')}
         foreach ($key in 'severity','category','check','checkresult','guidance') {
@@ -67,10 +67,18 @@ function Get-SupportBundleDetails {
     $policies=[Collections.Generic.List[object]]::new()
     $options=[Collections.Generic.List[object]]::new()
     $components=$null
-    $onboard=@{}
-    $ambiguous=$false
+    $identity=$null
     foreach ($row in $Inventory) {
-        if ($row.Status -ne 'Selected') { continue }
+        $track=$false
+        if (($row.Parser -in 'Client Analyzer','Onboarding' -or ($row.Parser -eq 'Defender state' -and
+                [IO.Path]::GetFileName($row.File) -eq 'MdeAadTenantIdMapping.json')) -and !$row.Nested) {
+            if (!$identity) { $identity=New-DefenderSensorIdentity }
+            $track=$identity.Begin($row.File,$row.Parser,$row.Sha256)
+        }
+        if ($row.Status -ne 'Selected') {
+            if ($track) { $identity.Finish($row.Status) }
+            continue
+        }
         $file=$row.Location
         $name=[IO.Path]::GetFileName($file)
         try {
@@ -78,7 +86,7 @@ function Get-SupportBundleDetails {
             switch ($row.Parser) {
                 'Client Analyzer' {
                     if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
-                    $data=Read-ClientAnalyzerXml $file $components (5001-$facts.Count)
+                    $data=Read-ClientAnalyzerXml $file $components $facts.Count $identity $row.Sha256
                     foreach ($x in $data.Findings) {
                         if ($x.category -match '^(Network )?Connectivity$' -and ($x.check -or $x.checkresult)) {
                             $connectivitySources[$row.File]=$true
@@ -98,7 +106,9 @@ function Get-SupportBundleDetails {
                 }
                 'Device registration' {
                     if ($null -eq $components) { $components=New-DefenderAnalyzerComponents }
-                    $logReader=Open-DefenderText $file
+                    $stream=Open-DefenderAnalyzerMember $file $row.Sha256
+                    try { $logReader=[IO.StreamReader]::new($stream,(Get-DefenderTextEncoding $stream -Strict),$true) }
+                    catch { $stream.Dispose();throw }
                     try {
                         while ($null -ne ($line=$logReader.ReadLine())) {
                             $x=$components.Registration($line)
@@ -239,16 +249,8 @@ function Get-SupportBundleDetails {
                     $diagnostics.Add([pscustomobject]@{File=$name;ErrorLines=$errors;WarningLines=$warnings;Codes=($codes.Keys -join ', ')})
                 }
                 'Onboarding' {
-                    $object=ConvertFrom-Json -InputObject (Read-NormalizedTextFile $file) -ErrorAction Stop
-                    $body=Get-Prop $object body
-                    if ($body -is [string]) { $object=ConvertFrom-Json -InputObject $body -ErrorAction Stop }
-                    elseif ($body) { $object=$body }
-                    $org=Get-Prop $object orgId
-                    if ($org -isnot [string] -or [string]::IsNullOrWhiteSpace($org)) { $row.Status='Unknown schema' }
-                    elseif ($onboard.ContainsKey($name) -and $onboard[$name] -ne $org) {
-                        $ambiguous=$true
-                        $row.Status='Conflicting snapshots'
-                    } else { $onboard[$name]=$org }
+                    $valid=$identity.Document((Read-DefenderSensorDocument $file $row.Sha256))
+                    if (!$valid) { $row.Status='Unknown schema' }
                 }
                 'Policy' {
                     $obj=ConvertFrom-Json -InputObject (Read-NormalizedTextFile $file) -ErrorAction Stop
@@ -261,7 +263,10 @@ function Get-SupportBundleDetails {
                     }
                 }
                 default {
-                    if ($row.Parser -in 'Defender state','Defender log') { $row.Status='CAB parser';break }
+                    if ($row.Parser -in 'Defender state','Defender log') {
+                        if ($track) { $null=$identity.Document((Read-DefenderSensorDocument $file $row.Sha256 -Mapping)) }
+                        $row.Status='CAB parser';break
+                    }
                     if ($row.Parser -eq 'Counter log' -and $env:OS -ne 'Windows_NT') { $row.Status='Requires Windows';break }
                     if ($row.Parser -eq 'Counter log' -and $PSVersionTable.PSEdition -eq 'Desktop' -and -not (Get-Command Import-Counter -ErrorAction SilentlyContinue)) {
                         $row.Status='Requires Import-Counter'
@@ -297,6 +302,8 @@ function Get-SupportBundleDetails {
             if ($errorType -in 'XmlException','InvalidDataException','DecoderFallbackException','EndOfStreamException','ArgumentException','IOException','FormatException','FileNotFoundException') {
                 $row.Signals="Reader stopped ($errorType)"
             }
+        } finally {
+            if ($track) { $identity.Finish($row.Status) }
         }
     }
     # Coverage must include logs we could not open, including those omitted
@@ -357,8 +364,7 @@ function Get-SupportBundleDetails {
         $option | Add-Member NoteProperty Members @($related | Select-Object -First 100 -ExpandProperty File)
         $option | Add-Member NoteProperty RelatedCount $related.Count
     }
-    $match=$null
-    if (-not $ambiguous -and $onboard.Count -eq 2) { $match=(@($onboard.Values | Sort-Object -Unique).Count -eq 1) }
+    $comparison=if ($identity) { $identity.Export() }
     $result=[pscustomobject]@{
         Options=$options.ToArray()
         Connectivity=Complete-AnalyzerConnectivity $connectivity
@@ -373,7 +379,15 @@ function Get-SupportBundleDetails {
             Get-DefenderEventAnalysis -Rows $activity.ToArray() -Truncated:$limited -Rejected $rejected -Selections $selections.ToArray()
         } else { $null }
         Events=$events.ToArray(); Diagnostics=$diagnostics.ToArray(); Policies=$policies.ToArray()
-        OnboardingOrgMatches=$match
+        OnboardingOrgMatches=if ($comparison) { $identity.CurrentMatchesPolicy } else { $null }
+    }
+    if ($comparison) {
+        $byFile=@{}
+        foreach ($member in $result.Files) { $byFile[$member.File]=$member }
+        foreach ($source in $comparison.Sources) {
+            $byFile[$source.File] | Add-Member NoteProperty SensorSourceId $source.Id
+        }
+        $result | Add-Member NoteProperty SensorIdentity $comparison
     }
     if ($facts.Count) {
         $totals=@{}

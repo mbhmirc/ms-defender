@@ -36,7 +36,7 @@ Add `-DeepArchive` to a support import when a limited trace or event log could h
 
 The inventory still shows what the default reader did. Use the extra tables and the corresponding workbook sheets for the additional pass. A complete index does not establish that every source was collected.
 
-**Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison exposes the match result only.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
+**Support bundle** shows findings and guidance from the structured MDEResults XML, component alerts, selected device registration fields, software inventory, policy metadata, certificate diagnostic counts and a comparison of the reported onboarding organisation IDs.  The comparison identifies which observations agree without copying the identifiers.  The file inventory distinguishes an unsupported source from a source with no reported issues.  Some contents vary by OS, locale, policy and the analyser version.  Guidance in an imported report belongs to the archive's author.  Verify its provenance.
 
 **Diagnostics** includes the original support parser's device control, network protection, scan skips, platform versions, filter drivers and security centre registrations.  The settings table reads both flat configuration files and the actual `settings[]` layout.  Select a source or search by setting, CSP name or registry key.  Numeric and boolean values are shown.  Arbitrary free text outside recognised fields is omitted from this table.  The log reader covers all matching MPLogs and shows up to 500 process estimates.  A log estimate is historical evidence.  It has no direct conversion into milliseconds of ETL scan time.
 
@@ -47,6 +47,23 @@ Open **Support bundle → Component health** and filter by area, alert or visibi
 The component table accepts five XML sections and selected join and authentication flags from `dsregcmd.txt`. A shared 5,000-row limit applies across all members. Check the inventory for **Truncated**. The report withholds 19 known identity, organisation, proxy, policy and location fields, unfamiliar component names and ambiguous values. It retains a recognised alert even when the value is withheld. The Components worksheet includes these observations and source references.
 
 This projection applies to the component table in newly imported reports. Other content, including filenames, findings, guidance and visible health text, can contain private information. Older reports retain the values originally saved. Keep the original archive and reports local. Reimport to apply current rules. Reopening checks internal consistency against the saved inventory and does not establish who created the archive.
+
+### Compare saved sensor identities
+
+Open **Support bundle → Sensor identity comparisons**. Select a result to inspect the two sets of files, their timestamps, hashes and readings. A directory group number only has meaning within the directory field of this report. Matching group numbers in separate reports have no relationship.
+
+| Evidence | Names read from the archive | Comparisons |
+|---|---|---|
+| Current and onboarding policy | `RegOnboardedInfoCurrent.Json` and `RegOnboardingInfoPolicy.Json` | Organisation, data region and partner region |
+| Offboarding policy | `RegOffboardingInfo.Json` | Organisation only |
+| Client Analyzer XML | `MDEClientAnalyzer.xml` or `MDEClientAnalyzerResult.xml` | Organisation, Microsoft Entra directory and service connection point (SCP) directory |
+| Tenant mapping | `MdeAadTenantIdMapping.json` | Organisation and directory |
+
+**Match** and **Mismatch** compare reported strings after trimming, folding case and normalising common GUID formats. The comparison accepts short, simple labels as well as GUIDs. **Conflict** means that one side disagrees with itself or that competing mapping files were withheld. **Incomplete** covers malformed inputs, unavailable readings and mixed coverage. **Missing** indicates that a corresponding source or reading was absent. Only an unambiguous comparison of current and onboarding policy organisations can populate the onboarding match flag.
+
+The JSON reader accepts direct records and a single onboarding body supplied as an object or JSON string, up to 4 MiB per file. It rejects duplicate keys, ambiguous wrappers and trailing values. Common placeholders and the all-zero GUID do not count as identifiers. The reader skips secondary diagnostic ZIPs and counts byte-identical tenant mappings once. The XML projection links the first component observation to the number of occurrences. Repeated conflicting IDs remain unresolved.
+
+The workbook separates **SensorSources**, **SensorReadings** and **SensorChecks**. This view never writes an onboarding or offboarding policy. The archive can contain stale or unrelated files. Member timestamps are file metadata and cannot establish when a setting took effect. Verify current onboarding and tenant ownership separately.
 
 ### Review Operational event exports
 
@@ -277,7 +294,7 @@ The following table covers all 20 aliased parameters and their 42 accepted spell
 
 | Recorded options | Evidence to examine | How far the reader goes |
 | --- | --- | --- |
-| Standard collection | MDEResults XML, registration, installation CSVs, certificate logs, onboarding JSON, management policy and EVTX | Findings, guidance as inert text, component fields, registration state, mismatched organisations, policy metadata and event index.  EVTX is limited to 500 records per log and 3,000 overall. |
+| Standard collection | MDEResults XML, registration, installation CSVs, certificate logs, onboarding and offboarding JSON, management policy and EVTX | Findings, guidance as inert text, component fields, registration state, mismatched organisations, policy metadata and event index.  EVTX is limited to 500 records per log and 3,000 overall. |
 | `-h` | `FullSenseClient.etl` | Windows event and provider sample.  Use a trace viewer for stacks and timing. |
 | `-l` | PerfMon BLG | Up to 600 samples using Import-Counter where available.  On Windows, PowerShell 7 runs the local BLG reader through Windows PowerShell 5.1.  Host and MsMpEng peaks require matching English counter names.  The engine reading here is a sum across cores. |
 | `-c`, `-b` | `Procmonlog.pml` or Process Monitor CSV, optional screen recording | PML signature and CSV operation and result counts.  Images and screen recordings remain unopened. |

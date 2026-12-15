@@ -80,6 +80,21 @@ function ConvertFrom-DefenderReportJson {
                 if ($row -and $row.PSObject.Properties['Observation']) {throw 'Invalid Analyzer components. Missing component format.'}
             }
         }
+        if ($bundle -and $bundle.PSObject.Properties['SensorIdentity']) {
+            try {
+                if (!$bundle.PSObject.Properties['ComponentSchema']) {
+                    . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+                    . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+                    Initialize-DefenderJsonReader
+                    [DefenderEvidence.BenchmarkJson]::CheckKeys($Text)
+                }
+                (New-DefenderSensorIdentity).ValidateReport($report)
+            } catch { throw 'Invalid sensor identity. Check source files, field groups and comparisons.' }
+        } elseif ($bundle) {
+            foreach ($member in (Get-Prop $bundle Files)) {
+                if ($member -and $member.PSObject.Properties['SensorSourceId']) {throw 'Invalid sensor identity. Missing comparison.'}
+            }
+        }
         if (Test-VersionAlias $bundle @('Events')) {throw 'Invalid saved event channel casing.'}
         if ($bundle -and $bundle.PSObject.Properties['Events'] -and $null -ne $bundle.Events) {
             if ($bundle.Events -isnot [array]) { throw 'Invalid saved event channel list.' }
@@ -705,7 +720,7 @@ function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
 # assembled modules or interpret output from one component as another marker.
 function Join-DefenderDashboardScript([string]$Template) {
     $expected=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','exclusions','operationallog','changehistory','journal','firewall','firewallrules','preferences','mdatp','analyzer') {
+    foreach ($part in 'insights','fleet','timing','replay','rankings','build','versions','stream','fileio','watch','events','endpoint','exposure','remediation','response','scanbatch','breakdown','trials','developer','steps','workstation','resources','benchmark','device-access','device','configuration','impactlog','updates','commands','servicelogs','registry','origins','exclusions','operationallog','changehistory','journal','firewall','firewallrules','preferences','mdatp','analyzer','sensor') {
         $null=$expected.Add($part.ToUpperInvariant())
     }
     $chunks=[regex]::Split($Template,'/\*@@([A-Z-]+)@@\*/')
@@ -717,6 +732,9 @@ function Join-DefenderDashboardScript([string]$Template) {
         if ($name -eq 'FIREWALLRULES') {
             $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'FirewallRules.json'))
             $js=$js.Replace('/*@@FIREWALL_RULE_FIELDS@@*/[]',$fields.Trim())
+        } elseif ($name -eq 'SENSOR') {
+            $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'SensorFields.json'))
+            $js=$js.Replace('/*@@SENSOR_FIELDS@@*/{}',$fields.Trim())
         } elseif ($name -eq 'ANALYZER') {
             $fields=[IO.File]::ReadAllText([IO.Path]::Combine($analysis,'AnalyzerFields.json'))
             $js=$js.Replace('/*@@ANALYZER_FIELDS@@*/{}',$fields.Trim())

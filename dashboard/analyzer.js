@@ -32,7 +32,7 @@
     return {members,verify};
   }
   function analyzerNumber(key,token,parents) {
-    return !(parents[1]==='supportbundle'&&(parents[2]==='components'||key==='componentcount')||
+    return !(parents[1]==='supportbundle'&&(['components','sensoridentity'].includes(parents[2])||key==='componentcount'||key==='sensorsourceid')||
       key==='bytes'&&(parents[2]==='files'||parents[3]==='files'))||/^\d+$/.test(token);
   }
   function validAnalyzerComponents(report) {

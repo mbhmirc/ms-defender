@@ -46,7 +46,7 @@ function Get-BundleParser([string]$Name) {
         '^AddRemovePrograms(WOW64)?\.csv$' { return 'Software inventory' }
         '^InstalledPackages\.csv$' { return 'App packages' }
         '^InstalledUpdates\.txt$' { return 'Update references' }
-        '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy)\.json$' { return 'Onboarding' }
+        '^(RegOnboardedInfoCurrent|RegOnboardingInfoPolicy|RegOffboardingInfo)\.json$' { return 'Onboarding' }
         '^(SecurityManagementConfiguration|policies|report_.*)\.json$' { return 'Policy' }
         '\.evtx$' { return 'Event log' }
         '^(MDEClientAnalyzer(_User|Result)?\.txt|URLCheckLog\.txt|CertValidate\.log|issuerInfo\.txt)$' { return 'Diagnostics' }

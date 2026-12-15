@@ -3245,6 +3245,83 @@ def insights(page, root):
             records["Changes"][0].update(OldValue="192.0.2.1",NewValue="192.0.2.2",OldState="Version",NewState="Version",Result="Changed version")
         page.locator("#files").set_input_files({"name":"changed.json","mimeType":"application/json","buffer":json.dumps(old).encode()})
         expect(page.locator("#message")).to_contain_text("Invalid operational log")
+    page.goto((root / "sensor-identity.html").as_uri())
+    sensor=page.get_by_role("table",name="Sensor identity comparisons",exact=True)
+    expect(sensor).to_be_visible()
+    groups=page.get_by_role("table",name="Sensor identity readings",exact=True)
+    expect(groups).to_be_visible()
+    source=(root/"sensor-identity.json").read_text(encoding="utf-8-sig")
+    evidence=json.loads(source)["SupportBundle"]["SensorIdentity"]
+    page.get_by_label("Identity field",exact=True).select_option("Data region")
+    expect(sensor.locator("tbody tr")).to_have_count(1)
+    sensor.get_by_role("button",name="Mismatch",exact=True).click()
+    dialog=page.locator("#detail")
+    for item in evidence["Sources"]:
+        if item["Role"] in ("Current","Onboarding policy"):
+            expect(dialog).to_contain_text(item["Sha256"])
+            expect(dialog).to_contain_text(item["File"])
+    expect(dialog).to_contain_text("Group 1")
+    expect(dialog).to_contain_text("Group 2")
+    expect(dialog).not_to_contain_text("private-")
+    page.keyboard.press("Escape")
+    page.get_by_label("Identity field",exact=True).select_option("")
+    page.get_by_label("Comparison result",exact=True).select_option("Mismatch")
+    expect(sensor.locator("tbody tr")).to_have_count(7)
+    page.get_by_label("Identity source",exact=True).select_option("SCP")
+    expect(groups.locator("tbody tr")).to_have_count(1)
+    groups.get_by_role("button",name="SCP",exact=True).click()
+    expect(dialog).to_contain_text("MDEClientAnalyzerResult.xml")
+    expect(dialog).not_to_contain_text("13456789")
+    page.keyboard.press("Escape")
+    page.locator("#files").set_input_files(root/"sensor-identity.json")
+    expect(page.locator("#run option")).to_have_count(2)
+    for issue in ("format","extra","delete","member","status","parser","hash","source-order","short","count",
+                  "role","marker","group","unreported","observation","occurrences","field","side","new",
+                  "outcome","remove","right","file-total","summary","mapping","registration","number","duplicate"):
+        clone=json.loads(source)
+        bundle=clone["SupportBundle"]
+        data=bundle["SensorIdentity"]
+        first=data["Sources"][0]
+        value=data["Readings"][0]
+        check=data["Checks"][0]
+        if issue=="format": data["Format"]="Unknown"
+        if issue=="extra": data["Raw"]="private"
+        if issue=="delete": del bundle["SensorIdentity"]
+        if issue=="member": first["File"]="other"
+        if issue=="status": first["Status"]="Unknown schema"
+        if issue=="parser": next(x for x in bundle["Files"] if x["Parser"]=="Onboarding")["Parser"]="Structured JSON"
+        if issue=="hash": first["Sha256"]="F"*64
+        if issue=="source-order": data["Sources"].reverse()
+        if issue=="short": data["Readings"].pop()
+        if issue=="count": data["Sources"].pop()
+        if issue=="role": first["Role"]="Offsite"
+        if issue=="marker": bundle["Files"][0]["SensorSourceId"]=99
+        if issue=="group": value["Group"]=9
+        if issue=="unreported": value["State"]="Invalid"
+        if issue=="observation": value["Observation"]=88
+        if issue=="occurrences": value["Occurrences"]=0
+        if issue=="field": value["Field"]="Other"
+        if issue=="side": value["Side"]="Offsite"
+        if issue=="new": value["Raw"]="uncontrolled"
+        if issue=="outcome": check["Outcome"]="Mismatch"
+        if issue=="remove": data["Checks"].pop()
+        if issue=="right": check["Right"]="Offsite"
+        if issue=="file-total": check["LeftSources"]=0
+        if issue=="summary": bundle["OnboardingOrgMatches"]=False
+        if issue=="mapping": clone["CABIntelligence"]["MDEOnboarding"]["HasTenant"]=False
+        if issue=="registration": clone["CABIntelligence"]["MDEOnboarding"]["Onboarded"]=True
+        raw=json.dumps(clone)
+        if issue=="number": raw=raw.replace('"Occurrences": 1','"Occurrences": 1.00000000000000000001',1)
+        if issue=="duplicate": raw=raw.replace('"Occurrences": 1','"Occurrences": 1,"Occurrences": 1',1)
+        page.locator("#files").set_input_files({"name":"sensor.json","mimeType":"application/json","buffer":raw.encode()})
+        expect(page.locator("#message:visible"),issue).to_contain_text("Invalid sensor identity",timeout=2000)
+        expect(page.locator("#run option")).to_have_count(2)
+    for count,variant in enumerate(("duplicate","conflict","invalid","repeat"),3):
+        page.locator("#files").set_input_files(root/("sensor-"+variant+".json"))
+        expect(page.locator("#run option"),variant).to_have_count(count)
+    expect(sensor).to_contain_text("Conflict")
+    expect(sensor).to_contain_text("Incomplete")
+    expect(groups).to_contain_text("Invalid")
     page.goto((root / "analyzer-components.html").as_uri())
     components=page.get_by_role("table",name="Component health",exact=True)
     expect(components).to_be_visible()

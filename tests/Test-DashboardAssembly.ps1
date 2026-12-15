@@ -16,7 +16,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         $checks++
     }
     foreach ($rule in @(
-        @('ANALYZER_FIELDS','AnalyzerFields','{}'),
+        @('ANALYZER_FIELDS','AnalyzerFields','{}'),@('SENSOR_FIELDS','SensorFields','{}'),
         @('FIREWALL_RULE_FIELDS','FirewallRules','[]'),@('BUILD_RULES','BuildPatterns','{}'),
         @('CONFIGURATION_RULES','Configuration','[]'),@('RECORD_RULES','EvidenceSets','[]')
     )) {

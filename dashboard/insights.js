@@ -393,6 +393,7 @@
     const related=arr(cab.Findings).filter(x=>x.SourceFile===row.File);
     detail(text(row.File),
       descriptions([['Reader',row.Parser],['Result',row.Status??row.ParserStatus],['Bytes',row.Bytes],
+        ['Component readings',row.ComponentCount],['Identity source',row.SensorSourceId],
         ['Header hint',row.HeaderHint],['Member time (UTC)',row.ModifiedUtc],['SHA-256',row.Sha256??'No digest available'],['Observed',row.Signals]]),
       related.length&&group('Findings from this member',...related.map(x=>
         button(text(x.FindingId),()=>showFinding(x,cab),'link'))));
@@ -614,6 +615,7 @@
     if(signals.length) main.append(grid('File signals',signals,[col('Scenario','Scenario'),col('Member','File'),
       col('Reader','Parser'),col('Result','Status'),col('Observations','Signals')],
       {filters:[['Signal family',r=>r.Scenario],['Readers',r=>r.Parser]],sub:'Text counts are indicators, not verified incidents. Packet and memory contents are omitted.'}));
+    showSensorIdentity(s);
     showAnalyzerComponents(s);
     if(arr(s.Diagnostics).length) main.append(grid('Diagnostic signals',s.Diagnostics,[col('File','File'),numCol('Error lines','ErrorLines'),numCol('Warning lines','WarningLines'),col('Codes','Codes')],{sub:'Counts include recorded method failures, certificate warnings and explicit diagnostic lines. Unstructured text is omitted.'}));
     if(arr(s.Policies).length) main.append(grid('Policy reports',s.Policies,[col('Source','Source'),col('Reported fields','Fields')]));

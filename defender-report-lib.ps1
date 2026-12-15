@@ -1509,13 +1509,12 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     $senseSource=$cabFiles | Where-Object Name -eq 'MdeAadTenantIdMapping.json' | Select-Object -First 1
     if ($senseSource) {
         try {
-            $mapping=ConvertFrom-Json -InputObject (Read-NormalizedTextFile $senseSource.FullName) -ErrorAction Stop
-            $org=Get-Prop $mapping orgId
-            $tenant=Get-Prop $mapping mdeAadTenantId
+            Initialize-DefenderDiagnosticLog
+            $mapping=Read-DefenderSensorDocument $senseSource.FullName $senseSource.MemberHash -Mapping
             $cabIntel['MDEOnboarding']=[pscustomobject]@{
                 MappingPresent=$true
-                HasOrganisation=($org -is [string] -and -not [string]::IsNullOrWhiteSpace($org))
-                HasTenant=($tenant -is [string] -and -not [string]::IsNullOrWhiteSpace($tenant))
+                HasOrganisation=[DefenderEvidence.SensorIdentity]::HasValue($mapping['orgId'])
+                HasTenant=[DefenderEvidence.SensorIdentity]::HasValue($mapping['mdeAadTenantId'])
                 Onboarded=$null
                 SourceFile=$senseSource.SourceMember
             }

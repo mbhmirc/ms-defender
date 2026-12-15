@@ -229,7 +229,7 @@ function Write-DefenderWorkbookData {
         ChangeHistory=@('Timestamp','Setting','Field','Source','File','Copy','SourceId','Line','EventLine','EventIndex')
         ChangeSources=@('Id','File','Copy','Sha256','Verified','Status','DuplicateOf','Limit','Lines','Attempts','LongLines','Malformed','Ignored')
         ChangeEvents=@('SourceId','Line','Timestamp','Clock','Form','Fields')
-        AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256')
+        AnalyzerFiles=@('File','Scenario','Parser','Status','Signals','Bytes','ModifiedUtc','Sha256','ComponentCount','SensorSourceId')
         AnalyzerOptions=@('Option','Scenario','Coverage','Evidence','RelatedCount','Members','SourceFile')
         AnalyzerFindings=@('Severity','Category','Id','Check','CheckResult','Guidance','SourceFile','SourceHash')
         ConnectivityTests=@('Test','Target','Context','Status','Methods','Succeeded200','Failed','Absent','Other','SourceFile','Line','SourceHash')
@@ -260,6 +260,9 @@ function Write-DefenderWorkbookData {
         ArchiveStructures=@('SourceFile','Format','State','Bytes','Records','Detail','SourceHash')
         TraceIndex=@('SourceFile','Scenario','Sampled','Timed','Limit','Limited','FirstUtc','LastUtc','SpanMs','ProviderCount','MissingProvider','ProviderSummary','SourceHash')
         RecordedPerformance=@('Category','Rank','Count','DurationMs','MinimumMs','AverageMs','MaximumMs','MedianMs','ScanType','SourceFile','SourceHash')
+        SensorSources=@('Id','Role','File','Status','Sha256')
+        SensorReadings=@('SourceId','Side','Field','State','Group','Occurrences','Observation')
+        SensorChecks=@('Field','Left','Right','Outcome','LeftSources','RightSources')
         Components=@('Observation','Section','Field','Setting','Value','Alert','Withheld','SourceFile','SourceHash')
         Software=@('Product','Version','Publisher','Installed','Source')
         Packages=@('Name','Version','Architecture','Status','SignatureKind','SourceFile')
@@ -471,6 +474,9 @@ function Write-DefenderWorkbookData {
         ArchiveStructures='SupportBundle.Inspection.Structures'
         TraceIndex='SupportBundle.TraceIndex'
         RecordedPerformance='SupportBundle.PerformanceRows'
+        SensorSources='SupportBundle.SensorIdentity.Sources'
+        SensorReadings='SupportBundle.SensorIdentity.Readings'
+        SensorChecks='SupportBundle.SensorIdentity.Checks'
         Components='SupportBundle.Components'
         Software='SupportBundle.Software'
         Packages='SupportBundle.Packages'

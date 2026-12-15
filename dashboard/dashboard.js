@@ -437,6 +437,7 @@
   /*@@FIREWALL@@*/
   /*@@MDATP@@*/
   /*@@ANALYZER@@*/
+  /*@@SENSOR@@*/
 
   function hotspots(report) {
     return arr(report.ExtensionHotspots).slice().sort((a,b)=>b.TotalDurationMs-a.TotalDurationMs);
@@ -933,6 +934,10 @@
         arr(report.SupportBundle?.Files).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='componentcount'))))
       throw Error('Invalid Analyzer components.');
     const channels=['Microsoft-Windows-Windows Defender/Operational','Microsoft-Windows-Windows Defender/WHC'];
+    if(channelKeys(report.SupportBundle,'SensorIdentity')||
+      (Object.hasOwn(report.SupportBundle??{},'SensorIdentity')?!validSensorIdentity(report):
+        arr(report.SupportBundle?.Files).some(row=>record(row)&&Object.keys(row).some(k=>lower(k)==='sensorsourceid'))))
+      throw Error('Invalid sensor identity.');
     if(channelKeys(report.SupportBundle,'Events')||arr(report.SupportBundle?.Events).some(row=>!record(row)||channelKeys(row,'Channel')||
       Object.hasOwn(row,'Channel')&&row.Channel!==null&&!channels.includes(row.Channel)))throw Error('Invalid saved event channel.');
     for(const part of ['Endpoint','CABIntelligence']) {
@@ -1044,8 +1049,10 @@
           if(nativeTraceLink(report)&&!report.LoadReplay)throw Error('Invalid native profile keys.');
           throw Error(report.LoadReplay?'Invalid workload replay keys.':'Invalid platform replay keys.');
         }
-        if(report.SupportBundle?.ComponentSchema&&!uniquePreferenceKeys(source,true,false,analyzerNumber))
-          throw Error('Invalid Analyzer components keys.');
+        if((report.SupportBundle?.ComponentSchema||report.SupportBundle?.SensorIdentity)&&
+            !uniquePreferenceKeys(source,true,false,analyzerNumber))
+          throw Error([report.SupportBundle.ComponentSchema&&'Invalid Analyzer components keys.',
+            report.SupportBundle.SensorIdentity&&'Invalid sensor identity keys.'].filter(Boolean).join(' '));
         if((report.CABIntelligence?.SettingOrigins||report.CABIntelligence?.ExclusionTrail||report.CABIntelligence?.ChangeSources)&&!uniquePreferenceKeys(source,true,false,settingNumber))
           throw Error([report.CABIntelligence.SettingOrigins&&'Invalid setting origins keys.',report.CABIntelligence.ExclusionTrail&&'Invalid exclusion trail keys.',
             report.CABIntelligence.ChangeSources&&'Invalid change sources keys.'].filter(Boolean).join(' '));

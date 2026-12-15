@@ -1,7 +1,7 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
 function Initialize-DefenderDiagnosticLog {
     if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerComponents.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
+    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerComponents.cs','SensorIdentity.cs','SensorValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
         'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs','ChangeSources.cs','ChangeValidation.cs',
         'ArchiveJournal.cs','JournalValidation.cs','FirewallLog.cs','FirewallValidation.cs','FirewallPreview.cs','FirewallRules.cs',
         'PreferenceField.cs','Preferences.cs','PreferenceEvent.cs','PreferenceWindows.cs') {
@@ -16,6 +16,33 @@ function Initialize-DefenderDiagnosticLog {
         $parameters.ReferencedAssemblies.AddRange([string[]]@('System.dll','System.Core.dll','System.Xml.dll',[Management.Automation.PSObject].Assembly.Location))
         Add-Type -TypeDefinition $code -CompilerParameters $parameters -ErrorAction Stop
     }
+}
+
+function New-DefenderSensorIdentity {
+    Initialize-DefenderDiagnosticLog
+    $rules=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SensorFields.json')))
+    [DefenderEvidence.SensorIdentity]::new($rules)
+}
+
+function Open-DefenderAnalyzerMember([string]$Path,[string]$Hash) {
+    $stream=[IO.File]::OpenRead($Path)
+    try {
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { $actual=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $sha.Dispose() }
+        if ($actual -cne $Hash) { throw 'Saved member no longer matches the inventory.' }
+        $stream.Position=0
+        return $stream
+    } catch { $stream.Dispose();throw }
+}
+
+function Read-DefenderSensorDocument([string]$Path,[string]$Hash,[switch]$Mapping) {
+    . (Join-Path $PSScriptRoot 'JsonReader.ps1')
+    Initialize-DefenderJsonReader
+    $stream=Open-DefenderAnalyzerMember $Path $Hash
+    try {
+        return [DefenderEvidence.SensorDocument]::Read((Read-DefenderBoundedText $stream 4MB),$Mapping.IsPresent)
+    } finally { $stream.Dispose() }
 }
 
 function New-DefenderAnalyzerComponents {

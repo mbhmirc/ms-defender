@@ -85,7 +85,7 @@ namespace DefenderEvidence
             }
             return valid && seenValue;
         }
-        public AnalyzerComponent[] Read(XmlElement root,int limit)
+        public AnalyzerComponent[] Read(XmlElement root,int limit,SensorIdentity sensor,int offset)
         {
             var rows=new List<AnalyzerComponent>();
             foreach (XmlNode node in root.ChildNodes)
@@ -104,6 +104,7 @@ namespace DefenderEvidence
                     string label=item.GetAttribute("displayName");
                     if (Blank(label)) label=field;
                     bool valid=Content(item,out value,out alert);
+                    if (sensor!=null) sensor.Component(area.Name,field,valid?value:null,offset+rows.Count+1);
                     if (alert==null || !alerts.TryGetValue(alert,out known)) known=null;
                     bool hide=!recognized || area.Private.Contains(field) || !valid || !Text(label) ||
                         !Text(value) || (alert!=null && known==null) || value=="Withheld";
