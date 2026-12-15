@@ -212,7 +212,7 @@
             check(/^[0-9A-Fa-f]{8}$/.test(v[4]));
             const bytes=v[4].match(/../g).reverse().map(x=>parseInt(x,16));
             check(v[3]===bytes.map(x=>x>=32&&x<127?String.fromCharCode(x):'.').join(''));
-            if(reason||v[0]!==old[0])parallel.clear();
+            if(reason||fixedTime(v[0])!==fixedTime(old[0]))parallel.clear();
             const id=v[4].toUpperCase();
             check(!parallel.has(id));parallel.add(id);
             n[16]=sum(n[5],n[6]);
@@ -274,6 +274,135 @@
     } catch {return false;}
   }
 
+  function stationToken(key,token) {
+    if(/^(?:schemaVersion|sampleIntervalSeconds|logicalProcessors|recordingStartUnixMs|version|record|processAtMs|memoryAtMs|atMs|cores|processPairs|processGaps|instanceStarts|instanceStops|reusedIds|cpuResets|ioResets|count)$/i.test(key))
+      return /^\d+$/.test(token);
+    if(!/^(?:processElapsedMs|memoryElapsedMs|processPerformanceMs|processClockDriftMs|memoryLeadBeforeMs|memoryLeadMs|memoryClockOffsetMs|counterElapsedMs|memoryOffsetMinutes)$/i.test(key))return true;
+    const [digits,exp]=token.replace(/^-/,'').toLowerCase().split('e');
+    const parts=digits.split('.'),exponent=Number(exp||0);
+    if(!Number.isInteger(exponent)||Math.abs(exponent)>1000)return false;
+    const significant=parts.join('').replace(/^0+/,'');
+    if(!significant)return true;
+    const power=exponent-(parts[1]?.length||0)+(key==='memoryoffsetminutes'?0:4);
+    return power>=0||significant.length> -power&&/^0+$/.test(significant.slice(power));
+  }
+
+  function stationMembers(s,details) {
+    const require=v=>{if(!v)throw Error('Station family');};
+    const uint=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+    const metric=(v,max=Number.MAX_VALUE)=>v===null||(Number.isFinite(v)&&v>=0&&v<=max);
+    const memory=(v,privateValue)=>metric(v)&&metric(privateValue)&&(privateValue===null||v!==null&&v>=privateValue);
+    const measures=(row,owned)=>metric(row.Cpu,100)&&metric(row.IoMiBs)&&
+      (owned?memory(row.MiB,row.PrivateMiB):metric(row.MiB));
+    require(['HostCpu','HostRam','DefenderCpu','EngineCpu','UnassignedCpu'].every(k=>metric(s[k],100))&&
+      memory(s.DefenderMiB,s.DefenderPrivateMiB)&&metric(s.DefenderIoMiBs));
+    require(['ProcessPairs','ProcessGaps','InstanceStarts','InstanceStops','ReusedIds','CpuResets','IoResets'].every(k=>uint(s[k])));
+    const count=s.ProcessPairs+s.ProcessGaps-s.InstanceStops;
+    require(count>0&&count<=99998&&s.InstanceStops<=99998&&s.IoResets<=count&&
+      s.ProcessGaps>=s.InstanceStarts+s.InstanceStops+s.ReusedIds+s.CpuResets&&typeof s.CpuConflict==='boolean'&&
+      (s.UnassignedCpu===null||(!s.ProcessGaps&&!s.CpuConflict&&s.HostCpu!==null)));
+    require(['Processes','Groups','ObserverCpu','Top'].every(k=>Object.hasOwn(s,k)===details));
+    if(!details)return 0;
+    require(metric(s.ObserverCpu,100)&&Array.isArray(s.Groups)&&Array.isArray(s.Top)&&s.Top.length<=5&&
+      Array.isArray(s.Processes)&&s.Processes.length>0&&s.Processes.length<=count);
+    const groups=new Map(),families=new Map();
+    const id=row=>{
+      require(typeof row.Name==='string'&&row.Name.length<=4096&&row.Name.trim()&&!/[\p{Cc}\p{Cs}]/u.test(row.Name));
+      return row.Group+'|'+row.Name.toUpperCase();
+    };
+    let total=0;
+    for(const g of s.Groups) {
+      require(['Defender','FSLogix','Citrix','Office','Browsers','Windows','Other'].includes(g.Group)&&!groups.has(g.Group)&&
+        uint(g.Count)&&g.Count&&g.Count<=count&&measures(g,true));
+      groups.set(g.Group,g.Count);
+      total+=g.Count;
+    }
+    require(total===count);
+    for(const row of s.Processes) {
+      const key=id(row);
+      require(measures(row,true)&&uint(row.Count)&&row.Count&&groups.get(row.Group)>=row.Count&&!families.has(key));
+      groups.set(row.Group,groups.get(row.Group)-row.Count);
+      families.set(key,row.Count);
+    }
+    for(const remaining of groups.values())require(!remaining);
+    for(const row of s.Top) {
+      const key=id(row);
+      require(measures(row,false)&&row.Cpu!==null&&families.get(key)>0);
+      families.set(key,families.get(key)-1);
+    }
+    return s.Processes.length;
+  }
+
+  // Rebuild every displayed aggregate from the retained intervals. The
+  // companion history is never reduced to chart buckets. Match Math.Round
+  // on nonnegative counters, including midpoint ties to an even digit.
+  function stationReview(r) {
+    const m=r.ReportMetadata,samples=r.ResourceSamples;
+    const round=(n,scale=1000)=>{
+      if(n>=1e16)return n;
+      const x=n*scale,b=Math.floor(x);
+      return (x-b===0.5?b+b%2:Math.round(x))/scale;
+    };
+    const equals=(a,b)=>{
+      if(a===b)return true;
+      if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+      const keys=Object.keys(a);
+      return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equals(a[k],b[k]));
+    };
+    const summary=(rows,keys,seed)=>{
+      for(const k of keys) {
+        const series=rows.map(s=>s[k]).filter(n=>n!==null);
+        seed[k+'Samples']=series.length;
+        seed[k+'Mean']=series.length?round(series.reduce((a,b)=>a+b,0)/series.length):null;
+        seed[k+'Peak']=series.length?round(Math.max(...series)):null;
+      }
+      return seed;
+    };
+    const count=samples.length,first=samples[0].AtMs,last=samples.at(-1).AtMs;
+    const generated=new Date(last).toISOString().slice(0,19).replace('T',' ')+' UTC';
+    if(m.RecordDuration!==Math.max(1,(last-first)/1000)||m.GeneratedAt!==generated)return false;
+    const totals=summary(samples,['DefenderCpu','EngineCpu','DefenderMiB','DefenderIoMiBs','HostCpu','HostRam'],{Count:count});
+    if(!equals(totals,r.ResourceSummary))return false;
+    const groups=new Map(),windows=[],cpu=[];
+    let active=null,peak=null,gaps=0,above=0,elapsed=0;
+    for(const [i,s] of samples.entries()){
+      elapsed+=Math.max(Math.round(s.CounterElapsedMs*10000),m.SampleIntervalSeconds*10000000);
+      for(const g of s.Groups||[]){
+        if(!groups.has(g.Group))groups.set(g.Group,[]);
+        groups.get(g.Group).push(g);
+      }
+      if(i&&s.AtMs-samples[i-1].AtMs>1500*m.SampleIntervalSeconds){gaps++;active=null;}
+      if(s.DefenderCpu!==null) {
+        cpu.push(s.DefenderCpu);
+        if(peak===null||peak.DefenderCpu<s.DefenderCpu)peak=s;
+      }
+      if(s.DefenderCpu===null||s.DefenderCpu<30){active=null;continue;}
+      above++;
+      if(!active){active={start:s.AtMs,total:0,count:0,peak:s};windows.push(active);}
+      active.end=s.AtMs;active.total+=s.DefenderCpu;active.count++;
+      if(s.DefenderCpu>active.peak.DefenderCpu)active.peak=s;
+    }
+    const selected=windows.sort((a,b)=>b.peak.DefenderCpu-a.peak.DefenderCpu||a.start-b.start).slice(0,250).map(w=>({
+      StartMs:w.start,EndMs:w.end,SpanMs:w.end-w.start,Readings:w.count,MeanCpu:round(w.total/w.count),
+      PeakCpu:w.peak.DefenderCpu,PeakAtMs:w.peak.AtMs,HostAtPeak:w.peak.HostCpu,EngineAtPeak:w.peak.EngineCpu,
+      MiBAtPeak:w.peak.DefenderMiB,IoAtPeak:w.peak.DefenderIoMiBs
+    }));
+    cpu.sort((a,b)=>a-b);
+    const quantile=q=>cpu.length?round(cpu[Math.ceil(cpu.length*q)-1]):null;
+    const activity={
+      FirstMs:first,LastMs:last,PeakAtMs:peak?.AtMs??null,Threshold:30,Readings:count,CpuReadings:cpu.length,AboveCount:above,
+      CpuP50:quantile(.5),CpuP95:quantile(.95),Sessions:1,Gaps:gaps,OutOfOrder:0,MissingCpu:count-cpu.length,Malformed:0,
+      UnknownCadence:0,WindowCount:windows.length,RepeatedWindows:windows.filter(w=>w.count>1).length,
+      OmittedWindows:windows.length-selected.length,Windows:selected,
+      Groups:[...groups.keys()].sort().map(k=>summary(groups.get(k),['Cpu','MiB','IoMiBs'],{Group:k}))
+    };
+    if(!equals(activity,r.ResourceActivity))return false;
+    const coverage=Math.min(100,100*cpu.length/Math.max(1,elapsed/1e7/m.SampleIntervalSeconds));
+    const status=cpu.length<3||coverage<70?'Unknown':totals.DefenderCpuMean>=15||totals.DefenderCpuPeak>=30?'Elevated':'Below threshold';
+    return equals({Status:status,CoveragePct:round(coverage,10),CoverageMet:coverage>=70,MeanThreshold:15,PeakThreshold:30,
+      MinimumTargetShare:20,MinimumTargetMs:2000},r.ResourcePressure);
+  }
+
   function validStationTiming(r) {
     try {
       const t=r.StationTiming,m=r.ReportMetadata,samples=r.ResourceSamples;
@@ -288,7 +417,7 @@
         integer(m.SampleIntervalSeconds,300,1)&&Array.isArray(r.PerformanceImpactTable)&&!r.PerformanceImpactTable.length);
       check(t.Version===1&&typeof t.MemorySha256==='string'&&/^[A-F0-9]{64}$/.test(t.MemorySha256)&&typeof t.ProcessDetails==='boolean');
       check(Array.isArray(t.Frames)&&integer(t.Frames.length,600,2)&&Array.isArray(samples)&&samples.length===t.Frames.length);
-      let total=0;
+      let total=0,residual=0,low=0,high=0;
       t.Frames.forEach((f,i)=>{
         const p=t.Frames[i-1],s=samples[i],end=f.ProcessAtMs;
         const span=ticks(f.ProcessElapsedMs),period=ticks(f.ProcessPerformanceMs),memory=ticks(f.MemoryElapsedMs);
@@ -302,14 +431,14 @@
           Math.abs(period-memory+before-lead)<=2);
         check(i?before===ticks(p.MemoryLeadMs)&&p.ProcessAtMs<end&&Math.abs((end-p.ProcessAtMs)*10000-span)<10000:
           end===m.RecordingStartUnixMs);
-        check(Object.hasOwn(s,'Processes')===t.ProcessDetails);
-        if(t.ProcessDetails){
-          check(Array.isArray(s.Processes)&&s.Processes.length>0&&(total+=s.Processes.length)<=100000);
-          for(const row of s.Processes)check(typeof row.Name==='string'&&row.Name.trim()&&typeof row.Group==='string'&&row.Group.trim()&&
-            integer(row.Count,2147483647,1)&&['Cpu','MiB','IoMiBs','PrivateMiB'].every(k=>Object.hasOwn(row,k)));
-        }
+        if(i)residual+=span-(end-p.ProcessAtMs)*10000;
+        const aligned=residual+(end-f.MemoryAtMs)*10000-lead;
+        low=Math.min(low,residual,aligned);high=Math.max(high,residual,aligned);
+        check(high-low<10000);
+        total+=stationMembers(s,t.ProcessDetails);
+        check(total<=100000);
       });
-      return true;
+      return stationReview(r);
     } catch {return false;}
   }
 
@@ -329,13 +458,18 @@
     const memory=matches.length===1?matches[0]:null;
     const rows=t.Frames.map((f,i)=>({f,s:report.ResourceSamples[i],row:memory?.[i]}));
     const ms=n=>number(n)==null?'—':fmt(n,4)+' ms';
-    const value=(r,i)=>r.row?.Values[i]||'—';
+    const memoryField=(title,i)=>{
+      const field=col(title,r=>r.row?.Values[i]||'',v=>text(v||'—'),true);
+      field.sortValue=r=>{const v=r.row?.Values[i];return !v||v==='na'?null:Number(v);};
+      return field;
+    };
     const inspect=({f,s,row})=>{
       const at=stamp(f.ProcessAtMs)+' UTC';
       detail('Counter pair #'+f.Record,
         group('Process counters',descriptions([
           ['Recorded at',at],['CPU interval',ms(f.ProcessElapsedMs)],['Performance timer',ms(f.ProcessPerformanceMs)],
-          ['Clock difference',ms(f.ProcessClockDriftMs)],['Process pairs',fmt(s.ProcessPairs)],['Unmatched',fmt(s.ProcessGaps)]
+          ['Clock difference',ms(f.ProcessClockDriftMs)],['Process pairs',fmt(s.ProcessPairs)],['Unmatched',fmt(s.ProcessGaps)],
+          ['CPU check',s.CpuConflict?'CPU counters disagree':s.HostCpu===null?'Host CPU unavailable':'No conflict reported']
         ])),
         group('Memory counters',descriptions([
           ['Aligned at',stamp(f.MemoryAtMs)+' UTC'],['Memory interval',ms(f.MemoryElapsedMs)],
@@ -351,11 +485,16 @@
     };
     const columns=[openCol('Sample',r=>'#'+r.f.Record,inspect),col('Process UTC',r=>stamp(r.f.ProcessAtMs)),
       numCol('Host CPU %',r=>r.s.HostCpu),numCol('Defender CPU %',r=>r.s.DefenderCpu)];
-    if(memory)columns.push(col('Available MiB',r=>value(r,11),null,true),col('Commit %',r=>value(r,26),null,true),col('Review',r=>r.row.Review));
+    if(memory)columns.push(memoryField('Available MiB',11),memoryField('Commit %',26),col('Review',r=>r.row.Review));
+    columns.push(col('CPU check',r=>r.s.CpuConflict?'Conflict':r.s.HostCpu===null?'Unknown':'No conflict'),
+      numCol('Process gaps',r=>r.s.ProcessGaps));
     columns.push(numCol('Memory lead ms',r=>r.f.MemoryLeadMs),numCol('Clock difference ms',r=>r.f.ProcessClockDriftMs),
       col('Memory UTC',r=>stamp(r.f.MemoryAtMs)),numCol('Memory interval ms',r=>r.f.MemoryElapsedMs),
       numCol('Process interval ms',r=>r.f.ProcessElapsedMs),numCol('Process timer ms',r=>r.f.ProcessPerformanceMs),
       numCol('Previous lead ms',r=>r.f.MemoryLeadBeforeMs),numCol('Provider offset ms',r=>r.f.MemoryClockOffsetMs));
+    const conflicts=rows.filter(r=>r.s.CpuConflict).length;
+    if(conflicts)main.append(notice('CPU counters disagree in '+fmt(conflicts)+(conflicts===1?' interval.':' intervals.')+
+      ' The reported processes exceeded the available CPU time. Unassigned CPU is unavailable for those readings.'));
     main.append(grid('Counter alignment',rows,columns,{size:6,sub:memory?
       'Matched by memory CSV digest, record and local clock. Each pair covers overlapping intervals. Timing alone cannot establish cause.':
       matches.length?'Multiple matching sources. Open one workstation report with this history.':

@@ -1,8 +1,9 @@
   // A JSON parser keeps only the last copy of a key. Check original names,
   // including escaped aliases, before treating a dropped file as evidence.
-  function uniquePreferenceKeys(source,review=false,large=false) {
+  function uniquePreferenceKeys(source,review=false,large=false,numberToken=null) {
     if(source.length>(review||large?67108864:8388608))return false;
     const stack=[];
+    let field='';
     for(const m of source.matchAll(/[{}[\]]|"(?:[^"\\]|\\.)*"|-?[0-9][0-9eE+.\-]*/g)) {
       const t=m[0];
       if(t==='{'||t==='[')stack.push(t==='{'?new Set():null);
@@ -13,9 +14,10 @@
         if(source[i]===':'){
           const key=JSON.parse(t).toLowerCase(),keys=stack.at(-1);
           if(!keys||keys.has(key))return false;
-          keys.add(key);
+          keys.add(key);field=key;
         }
-      } else if(!review&&!/^\d+$/.test(t))return false;
+      } else if(numberToken&&!numberToken(field,t))return false;
+      else if(!review&&!/^\d+$/.test(t))return false;
       if(stack.length>48)return false;
     }
     return true;

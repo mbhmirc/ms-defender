@@ -1019,7 +1019,7 @@
         if((Object.hasOwn(report,'WorkloadMeasurement')||String(report.ReportMetadata.Kind).toLowerCase()==='benchmark')&&
            !uniquePreferenceKeys(source,true))throw Error('Invalid benchmark keys or JSON structure.');
         if(platformReplay(report)&&!uniquePreferenceKeys(source,true))throw Error('Invalid platform replay keys.');
-        if(report.StationTiming&&!uniquePreferenceKeys(source,true))throw Error('Invalid workstation history keys.');
+        if(report.StationTiming&&!uniquePreferenceKeys(source,true,false,stationToken))throw Error('Invalid workstation history keys.');
         if(report.Workstation&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid workstation keys or numbers.');
         if(report.BuildTimings&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid build timing keys or numbers.');
         if(report.DeveloperBaseline&&!uniquePreferenceKeys(source,false,true))throw Error('Invalid developer baseline keys or numbers.');

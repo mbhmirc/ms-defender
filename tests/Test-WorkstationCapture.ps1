@@ -33,12 +33,18 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
             # Consecutive memory readings at .005 and .995 in one second.
             $tick+=1400000L-($step*100000L); $timer-=50000L*$step
         }
+        $frequency=5000000L
+        if ($script:fixtureScenario -eq 'HalfTick') {
+            $frequency=20000000L
+            $timer=5000000000L+($step*20000001L)
+            $tick+=$step
+        }
         if ($script:fixtureScenario -eq 'Fraction') { $tick+=19571L*$step }
         if ($script:fixtureScenario -eq 'ClockDrift') { $tick+=15000L*$step }
         # Memory and process providers disagree by a full timezone offset.
         # Only the performance timer from each object defines sample alignment.
         $read=[pscustomobject]@{
-            Timestamp_PerfTime=[uint64]($timer-625000);Frequency_PerfTime=[uint64]5000000
+            Timestamp_PerfTime=[uint64]($timer-$frequency/8);Frequency_PerfTime=[uint64]$frequency
             Timestamp_Sys100NS=[uint64]($tick+36000000000L-1250000L)
             PoolNonpagedBytes=[uint64]((210+$step)*1MB);PoolPagedBytes=760MB;PoolPagedResidentBytes=456MB
             StandbyCacheCoreBytes=64MB;StandbyCacheNormalPriorityBytes=500MB;StandbyCacheReserveBytes=120MB
@@ -66,12 +72,16 @@ Confirm-StationCapture ($module.ExportedFunctions.ContainsKey('Measure-MsDefende
                 $start=if ($step -eq 0) {133545564000000002L} elseif ($step -eq 1) {133545600009000000L} else {133545600012000000L}
             }
             $name=$row[0]
+            if ($script:fixtureScenario -eq 'Busy' -and $name -eq 'MsMpEng') { $row[3]=11000000 }
+            if ($script:fixtureScenario -eq 'Gap' -and $name -eq 'MsMpEng' -and $step -eq 0) { $start-- }
+            if ($script:fixtureScenario -eq 'Conflict' -and $name -eq 'Idle') { $row[3]=32000000 }
+            if ($script:fixtureScenario -eq 'Siblings' -and $row[1] -eq 71) { $name='DWM#1' }
             if ($script:fixtureScenario -eq 'PidLabels' -and $name -ne '_Total') { $name+="_$($row[1])" }
             if ($script:fixtureScenario -eq 'Lookalike' -and $row[1] -eq 45) { $name='dwm_135' }
             if ($script:fixtureScenario -eq 'OldLookalike' -and $row[1] -eq 45 -and !$step) { $name='dwm_135' }
             [pscustomobject]@{
                 Name=$name;IDProcess=[uint32]$row[1];ElapsedTime=[uint64]$start
-                Timestamp_Sys100NS=[uint64]$tick;Timestamp_PerfTime=[uint64]$timer;Frequency_PerfTime=[uint64]5000000
+                Timestamp_Sys100NS=[uint64]$tick;Timestamp_PerfTime=[uint64]$timer;Frequency_PerfTime=[uint64]$frequency
                 PercentProcessorTime=[uint64](9007199254740993L+($step*$row[3]))
                 WorkingSet=[uint64]($row[4]*1MB);WorkingSetPrivate=[uint64]($row[4]*512KB)
                 PrivateBytes=[uint64](($row[4]+10)*1MB)
@@ -187,6 +197,63 @@ if ($env:OS -eq 'Windows_NT') {
         }
     } finally { $env:OneDrive=$prior }
 }
+$noFamilies=ConvertFrom-Json -InputObject $original
+$noFamilies.StationTiming.ProcessDetails=$false
+foreach ($item in $noFamilies.ResourceSamples) { $item.PSObject.Properties.Remove('Processes') }
+Reject-StationHistory (ConvertTo-Json -InputObject $noFamilies -Depth 20 -Compress) 'top processes without opt-in'
+foreach ($bad in 'unknown top','extra instances','omitted group','impossible CPU','impossible private memory','lost pair','unassigned on conflict') {
+    $changed=ConvertFrom-Json -InputObject $original
+    $s=$changed.ResourceSamples[0]
+    switch($bad) {
+        'unknown top' { $s.Top[0].Name='not-in-history' }
+        'extra instances' { $s.Processes[0].Count++ }
+        'omitted group' { $s.Groups=@($s.Groups[1]) }
+        'impossible CPU' { $s.Processes[0].Cpu=101 }
+        'impossible private memory' { $s.Processes[0].PrivateMiB=2048 }
+        'lost pair' { $s.ProcessPairs-- }
+        'unassigned on conflict' { $s.CpuConflict=$true }
+    }
+    Reject-StationHistory (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) $bad
+}
+$offsets=ConvertFrom-Json -InputObject $original
+foreach($i in 1,2) {
+    $offsets.StationTiming.Frames[$i].ProcessElapsedMs=1000.9
+    $offsets.ResourceSamples[$i].CounterElapsedMs=1000.9
+    $offsets.StationTiming.Frames[$i].ProcessClockDriftMs=0.9
+}
+Reject-StationHistory (ConvertTo-Json -InputObject $offsets -Depth 20 -Compress) 'cumulative UTC mismatch'
+$odd=Read-FixtureCapture 'HalfTick'
+$boundary=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($odd.HistoryJson)))
+Confirm-StationCapture ($boundary.StationTiming.Frames[0].ProcessPerformanceMs -eq 1000 -and
+    $boundary.StationTiming.Frames[0].ProcessClockDriftMs -eq 0.0001) 'derive drift after rounding the performance duration once'
+foreach($key in 'summary','activity','threshold','group','pressure','metadata','coverage') {
+    $changed=ConvertFrom-Json -InputObject $original
+    switch ($key) {
+        'summary' { $changed.ResourceSummary.DefenderCpuMean=99 }
+        'activity' { $changed.ResourceActivity.PeakAtMs++ }
+        'threshold' { $changed.ResourceActivity.Threshold=99 }
+        'group' { $changed.ResourceActivity.Groups[0].CpuSamples-- }
+        'pressure' { $changed.ResourcePressure.Status='Unknown' }
+        'metadata' { $changed.ReportMetadata.RecordDuration=0 }
+        'coverage' { $changed.ResourcePressure.CoverageMet=$false }
+    }
+    Reject-StationHistory (ConvertTo-Json -InputObject $changed -Depth 20 -Compress) "altered $key"
+}
+$burst=Read-FixtureCapture 'Busy'
+$peak=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($burst.HistoryJson))
+Confirm-StationCapture ($peak.ResourceActivity.Windows[0].Readings -eq 3 -and $peak.ResourceActivity.AboveCount -eq 3) 'computed high-CPU windows'
+$peak.ResourceActivity.Windows[0].MeanCpu=0
+Reject-StationHistory (ConvertTo-Json -InputObject $peak -Depth 20 -Compress) 'altered window mean'
+$missing=Read-FixtureCapture 'Gap'
+$unseen=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($missing.HistoryJson))
+Confirm-StationCapture ($unseen.ResourceSummary.DefenderCpuSamples -eq 2 -and $unseen.ResourcePressure.CoveragePct -eq 66.7 -and
+    !$unseen.ResourcePressure.CoverageMet) 'the primer interval counts toward expected readings'
+$issue=Read-FixtureCapture 'Conflict'
+$clash=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($issue.HistoryJson))).ResourceSamples
+Confirm-StationCapture ($clash[1].CpuConflict -and $null -eq $clash[1].UnassignedCpu -and $clash[1].ProcessPairs -gt 0) 'preserve CPU disagreement without inventing a remainder'
+$multi=Read-FixtureCapture 'Siblings'
+$siblings=(ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($multi.HistoryJson))).ResourceSamples
+Confirm-StationCapture ($siblings[1].Processes.Count -eq 3 -and $siblings[1].Top.Count -eq 4) 'top may include multiple members of a process family'
 $masked=Export-MsDefenderDashboard -ReportPath $full.HistoryJson -OutputPath (Join-Path $dir 'redacted.html') -Redact
 $doc=[IO.File]::ReadAllText($masked.FullName)
 Confirm-StationCapture (!$doc.Contains($station.Sources[0].Sha256) -and !$doc.Contains('test-snapshot-name')) 'redaction leaves out absolute clocks, digest and names'
@@ -231,6 +298,10 @@ $null=[IO.Directory]::CreateDirectory($OutputRoot)
 Copy-Item -LiteralPath $full.CombinedHtml -Destination (Join-Path $OutputRoot 'station-combined.html') -Force
 Copy-Item -LiteralPath $full.JsonReport -Destination (Join-Path $OutputRoot 'station-live.json') -Force
 Copy-Item -LiteralPath $full.HtmlReport -Destination (Join-Path $OutputRoot 'station-live.html') -Force
+Copy-Item -LiteralPath $burst.HistoryHtml -Destination (Join-Path $OutputRoot 'station-busy.html') -Force
+Copy-Item -LiteralPath $missing.HistoryHtml -Destination (Join-Path $OutputRoot 'station-gap.html') -Force
+Copy-Item -LiteralPath $issue.HistoryHtml -Destination (Join-Path $OutputRoot 'station-conflict.html') -Force
+Copy-Item -LiteralPath $multi.HistoryHtml -Destination (Join-Path $OutputRoot 'station-siblings.html') -Force
 Copy-Item -LiteralPath $full.HistoryJson -Destination (Join-Path $OutputRoot 'station-history.json') -Force
 Copy-Item -LiteralPath $full.HistoryHtml -Destination (Join-Path $OutputRoot 'station-history.html') -Force
 Remove-Module MSDefender

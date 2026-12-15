@@ -108,7 +108,14 @@ function ConvertFrom-DefenderReportJson {
     if ($fields['StationTiming'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'WorkstationHistory') {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
-        try { [DefenderEvidence.WorkstationStudy]::CheckIntervals($Text) }
+        try {
+            [DefenderEvidence.WorkstationStudy]::CheckIntervals($Text)
+            . (Join-Path $PSScriptRoot '../analysis/Resources.ps1')
+            . (Join-Path $PSScriptRoot '../analysis/History.ps1')
+            . (Join-Path $PSScriptRoot '../analysis/WorkstationCapture.ps1')
+            $fresh=New-StationHistory $report.ResourceSamples $report.ReportMetadata.SampleIntervalSeconds
+            [DefenderEvidence.WorkstationStudy]::CheckReview((Get-StationReviewJson $fresh),(Get-StationReviewJson $report))
+        }
         catch { throw 'Invalid workstation history. Check private capture metadata, sample order and counter intervals.' }
     }
     if ($fields['Workstation'] -or (Get-Prop $report.ReportMetadata Kind) -eq 'Workstation') {

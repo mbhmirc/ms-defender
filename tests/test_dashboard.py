@@ -1092,6 +1092,11 @@ def insights(page, root):
                                ("StationTiming.Frames.0.ProcessClockDriftMs", -1), ("StationTiming.Frames.1.MemoryLeadBeforeMs", 0),
                                ("StationTiming.Frames.1.MemoryAtMs", 0), ("StationTiming.Frames.2.ProcessPerformanceMs", 0),
                                ("StationTiming.Frames.2.MemoryOffsetMinutes", 1440),
+                               ("ResourceSummary.DefenderCpuMean", 99), ("ResourceActivity.AboveCount", 3),
+                               ("ResourceActivity.Groups.0.MiBSamples", 4), ("ResourcePressure.CoverageMet", False),
+                               ("ResourcePressure.Status", "Unknown"), ("ReportMetadata.RecordDuration", 0),
+                               ("ResourceSamples.0.Top.0.Name", "unknown"), ("ResourceSamples.0.ProcessPairs", 5),
+                               ("ResourceSamples.0.Processes.0.Count", 2), ("ResourceSamples.0.Processes.0.Cpu", 120),
                                ("StationTiming.ProcessDetails", False), ("ResourceSamples.2.AtMs", 1)):
         altered_history = json.loads(history_source)
         node = altered_history
@@ -1101,6 +1106,16 @@ def insights(page, root):
         node[keys[-1]] = replacement
         page.locator("#files").set_input_files({"name":"altered.json","mimeType":"application/json",
                                                "buffer":json.dumps(altered_history).encode()})
+        expect(page.locator("#message")).to_contain_text("Invalid workstation history")
+        expect(page.locator("#run option")).to_have_count(0)
+    stripped_history = json.loads(history_source)
+    stripped_history["StationTiming"]["ProcessDetails"] = False
+    for sample in stripped_history["ResourceSamples"]:
+        del sample["Processes"]
+    bad_number = re.sub(r'"Record":1,', '"Record":1e0,', history_source, count=1)
+    assert bad_number != history_source
+    for variant in (json.dumps(stripped_history), bad_number):
+        page.locator("#files").set_input_files({"name":"omitted.json","mimeType":"application/json","buffer":variant.encode()})
         expect(page.locator("#message")).to_contain_text("Invalid workstation history")
         expect(page.locator("#run option")).to_have_count(0)
     page.locator("#files").set_input_files([root / "station-live.json", root / "station-history.json"])
@@ -1113,6 +1128,17 @@ def insights(page, root):
     expect(page.locator("#run option")).to_have_count(4)
     expect(aligned).not_to_contain_text("724")
     expect(page.locator("main")).to_contain_text("Open the matching workstation report")
+    page.goto((root / "station-siblings.html").as_uri())
+    expect(page.get_by_role("table", name="Top active processes").locator("tbody tr")).to_have_count(4)
+    page.goto((root / "station-busy.html").as_uri())
+    expect(page.get_by_role("table", name="High CPU windows").locator("tbody tr")).to_have_count(1)
+    page.goto((root / "station-gap.html").as_uri())
+    expect(page.locator("main")).to_contain_text("66.7%")
+    page.goto((root / "station-conflict.html").as_uri())
+    expect(aligned).to_contain_text("Conflict")
+    aligned.get_by_role("button", name="#1", exact=True).click()
+    expect(page.locator("dialog")).to_contain_text("CPU counters disagree")
+    page.keyboard.press("Escape")
     page.goto((root / "workstation.html").as_uri())
     expect(page.get_by_role("heading", level=1)).to_have_text("Workstation")
     station_data = (root / "workstation.json").read_text(encoding="utf-8-sig")

@@ -182,6 +182,27 @@ function Write-StationText([string]$Name,[string]$Text) {
     $target
 }
 
+function New-StationHistory([array]$Samples,[int]$Period) {
+    $data=New-ResourceReport $Samples 'Local workstation' $Period
+    # The first reading also covers an interval after the primer. Delays
+    # reduce coverage, while a short query never cancels a missing sample.
+    [decimal]$elapsed=0
+    foreach ($row in $Samples) { $elapsed+=[math]::Max([decimal]$row.CounterElapsedMs,[decimal](1000*$Period)) }
+    $data.ResourcePressure=Get-DefenderPressure $data.ResourceSummary ([double]($elapsed/1000)) $Period
+    $data.ReportMetadata.Kind='WorkstationHistory'
+    $data
+}
+
+function Get-StationReviewJson($Data) {
+    $props=$Data.ReportMetadata
+    $summary=[ordered]@{
+        RecordDuration=$props.RecordDuration;GeneratedAt=$props.GeneratedAt
+        ResourceSummary=$Data.ResourceSummary;ResourceActivity=$Data.ResourceActivity
+        ResourcePressure=$Data.ResourcePressure
+    }
+    ConvertTo-Json -InputObject $summary -Depth 10 -Compress
+}
+
 function Measure-MsDefenderWorkstation {
     <#
     .SYNOPSIS
@@ -257,12 +278,13 @@ function Measure-MsDefenderWorkstation {
             [decimal]$before.Processes[0].Timestamp_Sys100NS)/10000
         $history.Add($sample)
         $procMs=1000*([decimal]$after.Processes[0].Timestamp_PerfTime-[decimal]$before.Processes[0].Timestamp_PerfTime)/$hz
+        $procMs=[math]::Round($procMs,4)
         $frames.Add([pscustomobject]@{
             Record=$i;ProcessAtMs=$sample.AtMs;ProcessElapsedMs=$sample.CounterElapsedMs
             MemoryAtMs=([datetimeoffset]$stamp.MemoryTime).ToUnixTimeMilliseconds()
             MemoryOffsetMinutes=[int][TimeZoneInfo]::Local.GetUtcOffset($stamp.MemoryTime).TotalMinutes
             MemoryElapsedMs=[math]::Round($elapsed*1000,4)
-            ProcessPerformanceMs=[math]::Round($procMs,4)
+            ProcessPerformanceMs=$procMs
             ProcessClockDriftMs=[math]::Round(([decimal]$sample.CounterElapsedMs-$procMs),4)
             MemoryLeadBeforeMs=$previousClock.LeadMs
             MemoryLeadMs=$stamp.LeadMs;MemoryClockOffsetMs=$stamp.OffsetMs
@@ -276,8 +298,7 @@ function Measure-MsDefenderWorkstation {
         throw 'Workstation capacity, build or boot changed during capture. Record a new series.'
     }
     if ($IncludeDesktop -and $files.Count -eq 1) {Write-Warning 'No stable desktop process clock was available.'}
-    $resource=New-ResourceReport $history.ToArray() 'Local workstation' $IntervalSeconds
-    $resource.ReportMetadata.Kind='WorkstationHistory'
+    $resource=New-StationHistory $history.ToArray() $IntervalSeconds
     $resource.ReportMetadata|Add-Member NoteProperty PrivateOutput $true
     $resource.ReportMetadata|Add-Member NoteProperty LogicalProcessors $systemInfo.Cores
     $output=Resolve-ValidationOutput (Join-Path $folder ('station_'+[guid]::NewGuid().ToString('N'))) $script:RepositoryRoot

@@ -163,6 +163,7 @@ namespace DefenderEvidence
         }
 
         // Parsed as wall-clock labels, never converted through the reader's zone.
+        static string FixedTime(string label) { return label.Length==19?label+".000":label; }
         static void Clock(string label,bool allowMilliseconds=false)
         {
             DateTime stamp;
@@ -282,7 +283,7 @@ namespace DefenderEvidence
             if (form.Name=="Desktop" && (v[1]!=old[1] || n[2]<lastDesktopHours)) return "Desktop process changed";
             if ((form.Name=="Desktop" && n[3]<lastOsHours) ||
                 ((form.Name=="Pool" || form.Name=="Memory") && n[1]<lastOsHours)) return "Uptime decreased";
-            int time=String.CompareOrdinal(v[0].Length==19?v[0]+".000":v[0],old[0].Length==19?old[0]+".000":old[0]);
+            int time=String.CompareOrdinal(FixedTime(v[0]),FixedTime(old[0]));
             if (time<0 || time==0 && form.Name!="Pool") return "Clock did not advance";
             return null;
         }
@@ -374,7 +375,7 @@ namespace DefenderEvidence
                     break;
                 case "Pool":
                     if (v[3]!=Tag(v[4])) throw Bad("Pool tag bytes disagree with the label.");
-                    if (previous==null || v[0]!=previous.Values[0] || previous.Segment!=row.Segment) parallel.Clear();
+                    if (previous==null || FixedTime(v[0])!=FixedTime(previous.Values[0]) || previous.Segment!=row.Segment) parallel.Clear();
                     if (!parallel.Add(v[4].ToUpperInvariant())) throw Bad("Duplicate pool tag at a single time.");
                     n[16]=n[5]+n[6];
                     n[17]=Allocations(v[7]);
