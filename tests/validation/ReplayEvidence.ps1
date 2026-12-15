@@ -25,7 +25,7 @@ function Assert-ValidationSummary($Saved,$Actual) {
         $ok=if ($null -eq $expected) { $null -eq $value }
             elseif ($key -in 'ScanElapsedMs','ElapsedMs','BusyMs','TotalMs','P95Ms') {
                 (Get-ValidationTicks $value) -eq (Get-ValidationTicks $expected)
-            } elseif ($expected -is [int] -or $expected -is [long]) {
+            } elseif ($expected -is [int] -or $expected -is [long] -or $expected -is [byte]) {
                 ($value -is [int] -or $value -is [long]) -and $value -eq $expected
             } else { [object]::Equals($value,$expected) }
         if (!$ok) {throw "Saved summary field $key differs from the original evidence."}
@@ -61,6 +61,38 @@ function Get-ValidationControl($Records,$Scan,$Load,[string]$Computer,[string]$P
     $elapsed=$Records[1].When.Ticks-$Records[0].When.Ticks
     if ($elapsed -lt 0 -or (Get-ValidationTicks $Scan.ElapsedMs) -ne $elapsed) {throw 'Custom scan duration differs.'}
     $elapsed/10000.0
+}
+
+function Assert-EventCompanion($Report,$Events,$Source) {
+    $b=$Report.SupportBundle
+    Assert-ValidationSummary $Report.ReportMetadata ([pscustomobject]@{
+        Kind='Support';BundleType='EVTX';SourceSha256=$Source.Sha256
+    })
+    if ($b.Events -isnot [array] -or $b.Events.Count -ne $Events.Count -or
+        $b.Files -isnot [array] -or $b.Files.Count -ne 1) {throw 'Event report has inconsistent member counts.'}
+    Assert-ValidationSummary $b.Files[0] ([pscustomobject]@{
+        File=[IO.Path]::GetFileName($Source.Path);Bytes=$Source.Bytes;Sha256=$Source.Sha256
+        Parser='Event log';Status='Analysed'
+    })
+    # Earlier support exports did not include Channel. The archive itself
+    # must pass the Operational check regardless of the report version.
+    for ($i=0;$i -lt $Events.Count;$i++) {
+        $raw=$Events[$i]
+        $fields=[pscustomobject]@{
+            Log=$raw.Log;Provider=$raw.Provider;Id=$raw.Id;Record=$raw.Record;Timestamp=$raw.Timestamp;Level=$raw.Level
+        }
+        if ($b.Events[$i].PSObject.Properties['Channel']) { $fields|Add-Member NoteProperty Channel $raw.Channel }
+        Assert-ValidationSummary $b.Events[$i] $fields
+    }
+}
+
+function Confirm-ValidationArchive($Directory,$Files,[string]$Prefix,$Source,$Events) {
+    $item=Find-ValidationMember $Directory $Files ($Prefix+'DefenderPerf_Support_[a-fA-F0-9_]+\.json\z')
+    if ($item.Bytes -gt 4MB) {throw 'Unexpected size for a selected-event report.'}
+    $content=[IO.File]::ReadAllText($item.Path,[Text.UTF8Encoding]::new($false,$true))
+    [DefenderEvidence.BenchmarkJson]::CheckKeys($content)
+    $saved=& (Get-Module MSDefender) {param($json) ConvertFrom-DefenderReportJson $json 'event companion'} $content
+    Assert-EventCompanion $saved $Events $Source
 }
 
 function Get-ValidationArchive([string]$Path,[string]$Digest,[switch]$Control) {
@@ -112,7 +144,48 @@ function Find-ValidationMember($Directory,$Files,[string]$Pattern,[string]$Diges
     [pscustomobject]@{Path=Resolve-LocalEvidencePath $name -InputFile;Sha256=$matchesFound[0].Sha256;Bytes=$matchesFound[0].Bytes}
 }
 
-function Get-SavedValidationCapture($Directory,$Files,[int]$Number,$Saved) {
+# Windows validation waits for one capture to finish before starting the
+# next. Compare the union of each capture's three intervals in whole Unix
+# milliseconds, the coarsest precision available from the audit.
+function New-ValidationSequence($Saved) {
+    [pscustomobject]@{
+        Earliest=[datetimeoffset]::new((Get-ValidationUtc $Saved.StartedUtc)).ToUnixTimeMilliseconds()
+        Latest=[datetimeoffset]::new((Get-ValidationUtc $Saved.FinishedUtc)).ToUnixTimeMilliseconds()
+        Computer=''
+    }
+}
+
+function Add-ValidationInterval($Sequence,$Report) {
+    $a=$Report.ReportMetadata
+    $s=$Report.ScanProfile
+    $w=$Report.LoadEvidence
+    $hostName=$a.ComputerName
+    if ($hostName -isnot [string] -or [string]::IsNullOrWhiteSpace($hostName) -or
+        ($Sequence.Computer -and !$hostName.Equals($Sequence.Computer,[StringComparison]::OrdinalIgnoreCase))) {
+        throw 'Expected one source computer per validation run.'
+    }
+    foreach ($ms in $a.RecordingStartUnixMs,$s.StartUnixMs,$w.StartMs,$w.EndMs) {
+        if (!(Test-ValidationCount $ms) -or $ms -lt $Sequence.Earliest -or $ms -gt $Sequence.Latest) {
+            throw 'Capture is outside the run or out of sequence.'
+        }
+    }
+    $extra=0
+    if ($s.PSObject.Properties['StartRemainderTicks']) {
+        $extra=$s.StartRemainderTicks
+        if (!(Test-ValidationCount $extra) -or $extra -ge 10000) {throw 'Invalid trace start precision.'}
+    }
+    if (!(Test-ValidationCount $a.RecordDuration) -or $a.RecordDuration -lt 10 -or $a.RecordDuration -gt 120 -or
+        $w.EndMs -le $w.StartMs) {throw 'Invalid capture duration.'}
+    $span=Get-ValidationTicks $s.SpanMs
+    $traceEnd=$s.StartUnixMs+[long][math]::Floor(($span+$extra)/10000.0)
+    $requestedEnd=$a.RecordingStartUnixMs+1000L*$a.RecordDuration
+    $last=[math]::Max([long]$w.EndMs,[math]::Max([long]$traceEnd,[long]$requestedEnd))
+    if (!$span -or $last -gt $Sequence.Latest) {throw 'Capture exceeds the run interval.'}
+    $Sequence.Computer=$hostName
+    $Sequence.Earliest=$last
+}
+
+function Get-SavedValidationCapture($Directory,$Files,[int]$Number,$Saved,$Sequence) {
     $prefix='\Arun-{0:00}/' -f $Number
     $audit=Find-ValidationMember $Directory $Files ($prefix+'[^/]+/DefenderPerf_[0-9_]+\.json\z')
     $replay=Find-ValidationMember $Directory $Files ($prefix+'DefenderPerf_Replay_[a-fA-F0-9_]+\.json\z')
@@ -127,11 +200,13 @@ function Get-SavedValidationCapture($Directory,$Files,[int]$Number,$Saved) {
     }
     $checked=Test-MsDefenderTrace @request
     $report=& (Get-Module MSDefender) {param($inputFile) Read-DefenderReport $inputFile} $linked.Path
+    Add-ValidationInterval $Sequence $report
     $load=$report.LoadEvidence
     $row=Get-ValidationCapture $report $load.Mode $load.CustomScan
     if ($load.CustomScan) {
         $control=Find-ValidationMember $Directory $Files ($prefix+'control\.evtx\z')
         $data=Get-ValidationArchive $control.Path $control.Sha256 -Control
+        Confirm-ValidationArchive $Directory $Files $prefix $control $data.SupportBundle.Events
         $activity=$data.SupportBundle.Activity
         if ($activity.Incidents.Count -ne 1) {throw 'Expected one custom scan.'}
         $target=$report.TopScanContexts[$load.Matches[0].Rank-1].TargetPath
@@ -238,7 +313,7 @@ function Get-SavedValidationEvidence($Directory,$Files) {
     $content=[IO.File]::ReadAllText($summary.Path,[Text.UTF8Encoding]::new($false,$true))
     & (Get-Module MSDefender) {Initialize-DefenderJsonReader}
     [DefenderEvidence.BenchmarkJson]::CheckKeys($content)
-    $saved=ConvertFrom-Json -InputObject $content -ErrorAction Stop
+    $saved=& (Get-Module MSDefender) {param($json) ConvertFrom-DefenderLiteralJson $json} $content
     Assert-ValidationRunLayout $saved $Files
     $source=Find-ValidationMember $Directory $Files '\Aordinary/selected\.evtx\z'
     $ordinary=(Get-ValidationArchive $source.Path $source.Sha256).SupportBundle
@@ -247,6 +322,7 @@ function Get-SavedValidationEvidence($Directory,$Files) {
         throw 'Unexpected detection or event in the ordinary sample.'
     }
     Assert-ValidationSummary $saved ([pscustomobject]@{OrdinaryEvents=$ordinary.Events.Count})
+    Confirm-ValidationArchive $Directory $Files '\Aordinary/' $source $ordinary.Events
     $pair=$null
     $inWindow=$null
     if ($null -ne $saved.Eicar) {
@@ -255,10 +331,18 @@ function Get-SavedValidationEvidence($Directory,$Files) {
         $pair=Get-ValidationResponse $recorded $source.Sha256
         $inWindow=Test-ValidationResponseWindow $saved $recorded.SupportBundle.Activity.Incidents[0]
         Assert-ValidationSummary $saved.Eicar $pair
+        Confirm-ValidationArchive $Directory $Files '\Aeicar/' $source $recorded.SupportBundle.Events
     }
+    $sequence=New-ValidationSequence $saved
     $captures=@(for ($i=0;$i -lt $saved.Captures.Count;$i++) {
-        Get-SavedValidationCapture $Directory $Files ($i+1) $saved.Captures[$i]
+        Get-SavedValidationCapture $Directory $Files ($i+1) $saved.Captures[$i] $sequence
     })
+    if ($saved.ResponseSource -ceq 'Fresh test') {
+        $detection=Get-ValidationUtc $recorded.SupportBundle.Activity.Incidents[0].StartUtc
+        if ([datetimeoffset]::new($detection).ToUnixTimeMilliseconds() -lt $sequence.Earliest) {
+            throw 'Fresh test predates completion of the workload.'
+        }
+    }
     [pscustomobject]@{
         Captures=$captures;OrdinaryEvents=$ordinary.Events.Count;CustomScans=@($captures|Where-Object CustomScan).Count
         SavedStatus=$saved.Status;SavedResponseSource=$saved.ResponseSource;EicarWithinRun=$inWindow

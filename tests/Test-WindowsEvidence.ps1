@@ -216,7 +216,7 @@ function New-SampleCapture {
         TraceLink=[pscustomobject]@{Method='Recording SHA-256';RecordingSha256='f'*64;SamplesInTrace=15;ReplayMinDurationMs=0}
         ExclusionSuggestions=@()
         LoadEvidence=[pscustomobject]@{
-            InventorySha256='e'*64;Mode='Mixed';Files=9;Children=2;OverlapMs=28315;CleanupVerified=$true
+            InventorySha256='e'*64;Mode='Mixed';Files=9;Bytes=32768;NativeHelper=$true;Children=2;OverlapMs=28315;CleanupVerified=$true
             CustomScan=$false;Examined=5;MatchedCount=2;Matches=$matches
         }
         LoadReplay=[pscustomobject]@{
@@ -237,6 +237,9 @@ foreach ($alter in @(
     {$sample.ReportMetadata.ExclusionValidation=$true},
     {$sample.ExclusionSuggestions=@(1)},
     {$sample.LoadEvidence.CleanupVerified=$false},
+    {$sample.LoadEvidence.NativeHelper=$false},
+    {$sample.LoadEvidence.Bytes=0},
+    {$sample.LoadEvidence.Bytes='1'},
     {$sample.LoadEvidence.MatchedCount=0},
     {$sample.LoadEvidence.Mode='NativeExe'},
     {$sample.LoadEvidence.CustomScan=$true},
@@ -445,6 +448,81 @@ function New-ReplayRun {
         }
     )
     [pscustomobject]@{Saved=$summary;Files=$members}
+}
+function New-EventCompanion {
+    $record=[pscustomobject]@{
+        Log='selected.evtx';Provider='Microsoft-Windows-Windows Defender';Id=1000
+        Timestamp='2026-03-05 13:00:00Z';Level=4;Record=92
+    }
+    $file=[pscustomobject]@{File='selected.evtx';Bytes=69732;Sha256='f'*64;Parser='Event log';Status='Analysed'}
+    $bundle=[pscustomobject]@{Events=@($record);Files=@($file)}
+    $report=[pscustomobject]@{
+        ReportMetadata=[pscustomobject]@{Kind='Support';BundleType='EVTX';SourceSha256='f'*64}
+        SupportBundle=$bundle
+    }
+    $event=$record.PSObject.Copy()
+    $event.Level=[byte]4
+    $event | Add-Member NoteProperty Channel 'Microsoft-Windows-Windows Defender/Operational'
+    [pscustomobject]@{Report=$report;Events=@($event);Source=[pscustomobject]@{Path='selected.evtx';Bytes=69732;Sha256='f'*64}}
+}
+$c=New-EventCompanion
+Assert-EventCompanion $c.Report $c.Events $c.Source
+$c.Report.SupportBundle.Events[0] | Add-Member NoteProperty Channel $c.Events[0].Channel
+Assert-EventCompanion $c.Report $c.Events $c.Source
+foreach ($edit in @(
+    {$c.Report.SupportBundle.Events[0].Record++}
+    {$c.Report.SupportBundle.Events[0].Level='4'}
+    {$c.Report.SupportBundle.Events[0] | Add-Member NoteProperty Channel 'different'}
+    {$c.Report.SupportBundle.Events=@()}
+    {$c.Report.SupportBundle.Files[0].Sha256='e'*64}
+    {$c.Report.SupportBundle.Files[0].Bytes--}
+    {$c.Report.SupportBundle.Files[0].File='other.evtx'}
+    {$c.Report.ReportMetadata.SourceSha256='e'*64}
+    {$c.Report.ReportMetadata.Kind='Audit'}
+)) {
+    $c=New-EventCompanion
+    . $edit
+    Expect-Rejected { Assert-EventCompanion $c.Report $c.Events $c.Source } 'reject a mismatched companion event report'
+}
+function New-SequenceExample {
+    $from=[datetimeoffset]::new((Get-ValidationUtc (New-ReplayRun).Saved.StartedUtc)).ToUnixTimeMilliseconds()
+    [pscustomobject]@{
+        ReportMetadata=[pscustomobject]@{ComputerName='machine';RecordingStartUnixMs=$from;RecordDuration=42}
+        ScanProfile=[pscustomobject]@{StartUnixMs=$from+20;StartRemainderTicks=9999;SpanMs=42321.0001}
+        LoadEvidence=[pscustomobject]@{StartMs=$from+250;EndMs=$from+42501}
+    }
+}
+$bounds=(New-ReplayRun).Saved
+$sequence=New-ValidationSequence $bounds
+$first=New-SequenceExample
+Add-ValidationInterval $sequence $first
+Check-Window ($sequence.Computer -eq 'machine' -and $sequence.Earliest -eq $first.LoadEvidence.EndMs) 'sequential window includes generation after ETL'
+Expect-Rejected { Add-ValidationInterval $sequence $first } 'same workload cannot be counted twice'
+$late=New-SequenceExample
+$late.ReportMetadata.RecordingStartUnixMs+=42501
+$late.ScanProfile.StartUnixMs+=42501
+$late.LoadEvidence.StartMs+=42501
+$late.LoadEvidence.EndMs+=42501
+$late.ReportMetadata.ComputerName='another'
+Expect-Rejected { Add-ValidationInterval $sequence $late } 'one computer per run'
+$late.ReportMetadata.ComputerName='MACHINE'
+Add-ValidationInterval $sequence $late
+Check-Window ($sequence.Earliest -eq $late.LoadEvidence.EndMs) 'nonoverlapping captures may touch at a millisecond boundary'
+foreach ($edit in @(
+    { $c.ReportMetadata.RecordingStartUnixMs-- }
+    { $c.ScanProfile.StartUnixMs-=21 }
+    { $c.ScanProfile.SpanMs=299980.0001 }
+    { $c.ReportMetadata.RecordDuration=301 }
+    { $c.LoadEvidence.StartMs-=251 }
+    { $c.LoadEvidence.EndMs+=300000 }
+    { $c.LoadEvidence.StartMs=$c.LoadEvidence.EndMs }
+    { $c.ReportMetadata.ComputerName='' }
+    { $c.ScanProfile.StartRemainderTicks=-1 }
+    { $c.ScanProfile.StartUnixMs=[string]$c.ScanProfile.StartUnixMs }
+)) {
+    $c=New-SequenceExample
+    . $edit
+    Expect-Rejected { Add-ValidationInterval (New-ValidationSequence $bounds) $c } 'require every source interval in sequence'
 }
 $case=New-ReplayRun
 Assert-ValidationRunLayout $case.Saved $case.Files

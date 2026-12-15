@@ -459,7 +459,7 @@ Four Windows 11 captures included mixed, native and PowerShell loads plus a sepa
 
 The [saved-run verifier](windows-validation.md#recheck-the-recorded-observations) compares the original audit, inventory, recording hash, replay and investigation. On the four runs it checked 1,180,724 JSON fields. Filtering a report in offline Chrome preserved every source rank across 12,729 full and filtered observations per PowerShell version. An independent workbook reader checked 1,737,925 data positions on 172 sheets per version, including 1,476,603 stored cells and expected blanks. Those were exports of the same four recordings. They represent four workloads, regardless of how many times the reader or dashboard was exercised.
 
-The original 77-file workload run used an earlier saved EICAR pair. A separate 10-file run recorded a fresh pair. All four shells rejected 12 altered copies of the event-only evidence, including a substituted response, a one-tick timing change and a contradictory protection summary. Each altered copy had a newly calculated manifest. An intact manifest identifies file contents, while the separate replay checks whether the observations agree.
+The original 77-file workload run used an earlier saved EICAR pair. A separate 10-file run recorded a fresh pair. All four shells rejected 16 altered copies of the event-only evidence, including a substituted response, a one-tick timing change, a mismatched report header and a contradictory protection summary. Each altered copy had a newly calculated manifest. An intact manifest identifies file contents, while the separate replay checks whether the observations agree.
 
 ### Direct DefenderLens comparison
 

@@ -286,6 +286,8 @@ function Get-ValidationCapture($Report,[string]$Mode,[bool]$Custom) {
     }
     if ($generated.CustomScan -ne $Custom -or $generated.Mode -ne $Mode -or
         $generated.CleanupVerified -ne $true -or $generated.Children -lt 1 -or $generated.Files -lt 1 -or
+        ($generated.Bytes -isnot [int] -and $generated.Bytes -isnot [long]) -or $generated.Bytes -lt 1 -or
+        $generated.NativeHelper -isnot [bool] -or $generated.NativeHelper -ne ($Mode -ne 'PowerShell') -or
         $generated.OverlapMs -lt 1000 -or $generated.InventorySha256 -notmatch '\A[a-f0-9]{64}\z' -or
         $generated.InventorySha256 -ne $replay.InventorySha256 -or $generated.MatchedCount -lt 1 -or
         $generated.MatchedCount -ne $generated.Matches.Count -or $generated.MatchedCount -gt $generated.Examined) {
