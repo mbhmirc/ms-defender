@@ -329,6 +329,22 @@ details p,details li {margin:9px 0}
 
 .review-nav,.review-target,.review-evidence{min-width:0}
 .review-nav .segments{width:fit-content;flex-wrap:wrap}
+.breakdown-panels:focus{outline:none}
+.breakdown-panels .panel-body,.breakdown-list{overflow-wrap:anywhere}
+.breakdown-panels .link{overflow-wrap:anywhere;white-space:normal;max-width:100%}
+.breakdown-choices{padding:18px 21px;display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:12px;align-items:center}
+.breakdown-trail,.breakdown-choices .hint{grid-column:1/-1}
+.breakdown-trail{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.breakdown-trail strong,.breakdown-trail button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.breakdown-choices .hint{margin-top:-6px}
+.breakdown-choices .segments{flex-wrap:wrap;justify-self:start}
+.breakdown-total{display:grid;gap:5px;justify-items:end}
+.breakdown-total .track{height:5px;width:100%;min-width:72px}
+.breakdown-list{margin:12px 0 0;padding-left:22px}
+.breakdown-list li{padding:3px 0;white-space:pre-wrap}
+.breakdown-metrics strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:720px){.breakdown-choices{padding:14px;grid-template-columns:minmax(0,1fr)}.breakdown-metrics strong{font-size:19px}}
+@media print{.breakdown-trail strong,.breakdown-trail button{overflow-wrap:anywhere;white-space:normal;max-width:none}}
 .batch-panels{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 .batch-bars{display:grid;max-height:300px;overflow:auto;gap:3px}
 .batch-line{width:100%;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) minmax(86px,max-content);gap:14px;align-items:center;text-align:left;border:0;background:transparent;padding:9px 5px}

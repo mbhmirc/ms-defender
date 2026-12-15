@@ -39,6 +39,7 @@
         'Import-MsDefenderRemediation'
         'Get-MsDefenderResponseReview'
         'Export-MsDefenderScanBatch'
+        'Import-MsDefenderScanBreakdown'
         'Get-MsDefenderBuildProfile'
         'Get-MsDefenderVersionReference'
         'Compare-MsDefenderVersion'

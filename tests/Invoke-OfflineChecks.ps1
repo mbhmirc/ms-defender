@@ -39,6 +39,7 @@ try {
     .\tests\Test-ScanStream.ps1
     .\tests\Test-ScanBatch.ps1
     .\tests\Test-RecordingPicker.ps1
+    .\tests\Test-ScanBreakdown.ps1
     .\tests\Test-FileIo.ps1
     .\tests\Test-NativeFileIo.ps1
     .\tests\Test-WatchHistory.ps1

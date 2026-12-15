@@ -207,7 +207,7 @@ namespace DefenderEvidence
         readonly TextReader reader;
         readonly char[] block;
         int offset,end,nodes,chars;
-        int maxNodes=65536;
+        int maxNodes=65536,maxText=4194304;
         // A combined preference report can hold 32 x 512 small field records.
         // Validate the grammar before PowerShell can coerce strings or collapse
         // repeated property names. Keep the smaller default for all other feeds.
@@ -404,7 +404,7 @@ namespace DefenderEvidence
                 case '"':
                     string value=Quoted(2097152);
                     chars+=value.Length;
-                    if (chars>4194304) throw new InvalidDataException("Record exceeds the text budget.");
+                    if (chars>maxText) throw new InvalidDataException("Record exceeds the text budget.");
                     return value;
                 case 'n':Literal("null"); return null;
                 case 't':Literal("true"); return true;

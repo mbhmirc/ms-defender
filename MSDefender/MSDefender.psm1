@@ -19,7 +19,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 
 . $script:EntryScripts.ReportLib
 . $script:EntryScripts.Dashboard
-foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
+foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','ScanBreakdown','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
 
@@ -298,6 +298,7 @@ Export-ModuleMember -Function `
     Import-MsDefenderRemediation, `
     Get-MsDefenderResponseReview, `
     Export-MsDefenderScanBatch, `
+    Import-MsDefenderScanBreakdown, `
     Get-MsDefenderBuildProfile, `
     Get-MsDefenderVersionReference, `
     Compare-MsDefenderVersion, `

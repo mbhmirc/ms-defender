@@ -1,0 +1,328 @@
+  const breakdownKinds=['File','Process','Extension','Folder','Scan'];
+  const breakdownFields={
+    Scope:'Format FileName Sha256 Sections Bytes TopN Nested ScansPerGroup PathDepth MinDurationMs'.split(' '),
+    Queries:'Name DuplicateStartWarnings'.split(' '),
+    Overview:'StartFileTime EndFileTime RealTimeScans OnDemandScans FileScans ProcessScans SkipScanCount RealTimeTicks OnDemandTicks FileTicks ProcessTicks MaxScanTicks MedianScanTicks'.split(' '),
+    Groups:'Id ParentId Position Dimension Label Sections Count TotalTicks MinTicks MeanTicks MedianTicks MaxTicks'.split(' '),
+    Scans:'Id GroupId Position ScanType Reason SkipReason State Path ProcessPath ProcessName Image ProcessId StartFileTime EndFileTime Ticks'.split(' '),
+    Notes:'ScanId Position Text'.split(' ')
+  };
+  function breakdownState(row) {
+    if(['SKIPPED','SKIPPEDSCAN','SCANSKIPPED'].includes(row.ScanType?.toUpperCase()))return 'Skipped';
+    const reason=row.SkipReason?.toUpperCase();
+    if(['OPTIMIZATION','EXCLUDED','EXCLUSION','SKIPPED'].includes(reason))return 'Skipped';
+    if(['0','NONE','NOT SKIPPED','NOTSKIPPED'].includes(reason))return 'Measured';
+    return reason?.trim()?'Unknown':'Unspecified';
+  }
+  function validBreakdown(report) {
+    try {
+      const check=pass=>{if(!pass)throw Error('Scan breakdown');};
+      const schema=(row,names)=>check(row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).length===names.length&&names.every(k=>Object.hasOwn(row,k)));
+      const uint=(n,max=4294967295)=>Number.isInteger(n)&&n>=0&&n<=max;
+      const clean=v=>typeof v==='string'&&v.length<=32767&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(v);
+      const full=9223372036854775807n,latest=2650467743999999999n;
+      function ticks(value,maximum=full){
+        check(typeof value==='string'&&/^(0|[1-9]\d{0,18})$/.test(value)&&BigInt(value)<=maximum);
+        return BigInt(value);
+      }
+      function provided(name) {
+        if(name==='None')return [];
+        check(typeof name==='string'&&name.length<64);
+        const keys=name.split('|');
+        let last=-1;
+        for(const k of keys) {
+          const index=breakdownKinds.indexOf(k);
+          check(index>last);last=index;
+        }
+        return keys;
+      }
+      const b=report.ScanBreakdown,m=report.ReportMetadata;
+      check(m.Kind==='ScanBreakdown'&&m.SchemaVersion===3&&!m.Redacted);
+      schema(b,Object.keys(breakdownFields));
+      const s=b.Scope,o=b.Overview;
+      schema(s,breakdownFields.Scope);
+      const native=s.Format==='ETL',types=provided(s.Sections);
+      check((native||s.Format==='Raw')&&clean(s.FileName)&&s.FileName.length<=512&&!/[\/\\:\r\t\n]/.test(s.FileName)&&
+        s.FileName.toLowerCase().endsWith(native?'.etl':'.json')&&uint(s.Bytes,native?2147483648:33554432)&&s.Bytes>0&&
+        typeof s.Sha256==='string'&&/^[0-9A-F]{64}$/.test(s.Sha256));
+      for(const [key,cap] of Object.entries({TopN:100,Nested:25,ScansPerGroup:25,PathDepth:8,MinDurationMs:900000})){
+        check(native?uint(s[key],cap)&&(key==='MinDurationMs'||s[key]>0):s[key]===null);
+      }
+      for(const [key,cap] of Object.entries({Queries:4,Groups:50000,Scans:75000,Notes:50000})){
+        check(Array.isArray(b[key])&&b[key].length<=cap);
+      }
+      check(b.Queries.length===(native?4:1)&&(native?types.length===5&&o:types.length||o));
+      b.Queries.forEach((q,i)=>{
+        schema(q,breakdownFields.Queries);
+        check(q.Name===(native?breakdownKinds[i]:'Raw')&&(uint(q.DuplicateStartWarnings)||(!native&&q.DuplicateStartWarnings===null)));
+      });
+      let start=0n,end=latest,maximum=full;
+      if(o!==null){
+        schema(o,breakdownFields.Overview);
+        check((o.StartFileTime===null)===(o.EndFileTime===null));
+        if(o.StartFileTime!==null){
+          start=ticks(o.StartFileTime,latest);end=ticks(o.EndFileTime,latest);check(end>=start);
+        }
+        check(Object.values(o).some(v=>v!==null)||b.Notes[0]?.ScanId===0);
+        for(const [k,v] of Object.entries(o)){
+          if(v===null)continue;
+          if(k.endsWith('Ticks'))ticks(v);
+          else if(!k.endsWith('FileTime'))check(uint(v));
+        }
+        if(o.MaxScanTicks!==null)maximum=ticks(o.MaxScanTicks);
+        if(o.MedianScanTicks!==null)check(ticks(o.MedianScanTicks)<=maximum);
+      }
+      const minimum=BigInt(s.MinDurationMs??0)*10000n;
+      const parents=[{row:null,allowed:types,depth:0,levels:0}];
+      function include(p,kind,position,limit,count,total,low,high,label) {
+        const k=breakdownKinds.indexOf(kind);
+        check(k>=0&&k>=(p.last??0)&&p.allowed.includes(kind));
+        if(p.last!==k) {
+          p.last=k;
+          p.ledger={rank:0,total:0n,count:0,previous:full,seen:new Set()};
+        }
+        const u=p.ledger;
+        check(++u.rank===position&&(limit===null||position<=limit)&&total<=u.previous);
+        u.previous=total;
+        if(kind!=='Scan'){check(!u.seen.has(label));u.seen.add(label);}
+        if(!p.row)return;
+        const lo=BigInt(p.row.MinTicks),hi=BigInt(p.row.MaxTicks);
+        u.count+=count;u.total+=total;
+        const left=BigInt(p.row.Count-u.count),other=BigInt(p.row.TotalTicks)-u.total;
+        check(low>=lo&&high<=hi&&left>=0n&&other>=left*lo&&other<=left*hi);
+      }
+      let prior=0;
+      for(const row of b.Groups){
+        schema(row,breakdownFields.Groups);
+        const {Id,ParentId,Count,Label,Dimension:kind}=row;
+        check(Id===parents.length&&uint(ParentId,Id-1)&&uint(Count)&&Count>0&&clean(Label)&&kind!=='Scan');
+        while(prior>ParentId)prior=parents[prior].row.ParentId;
+        check(prior===ParentId);prior=Id;
+        const p=parents[ParentId],allowed=provided(row.Sections),depth=p.depth+1;
+        const folder=kind==='Folder',pathRoot=folder&&(!ParentId||p.pathRoot),levels=folder?p.levels+1:0;
+        check(depth<=16&&(!native||levels<=s.PathDepth));
+        const possible=pathRoot?breakdownKinds:folder?['Folder','Scan']:ParentId?['Scan']:
+          kind==='File'?['Process','Scan']:breakdownKinds.filter(k=>k!==kind);
+        check(allowed.every(k=>possible.includes(k)));
+        const total=ticks(row.TotalTicks),low=ticks(row.MinTicks),high=ticks(row.MaxTicks);
+        const mean=ticks(row.MeanTicks),median=ticks(row.MedianTicks),n=BigInt(Count);
+        check(total>=minimum&&mean===total/n&&low<=mean&&mean<=high&&low<=median&&median<=high&&
+          high<=maximum&&high<=end-start&&high+(n-1n)*low<=total&&total<=low+(n-1n)*high);
+        include(p,kind,row.Position,!ParentId||pathRoot?s.TopN:s.Nested,Count,total,low,high,Label);
+        parents.push({row,allowed,depth,pathRoot,levels});
+      }
+      prior=0;
+      b.Scans.forEach((v,i)=>{
+        schema(v,breakdownFields.Scans);
+        check(v.Id===i+1&&uint(v.GroupId,b.Groups.length)&&v.GroupId>=prior&&(v.ProcessId===null||uint(v.ProcessId)));
+        prior=v.GroupId;
+        for(const text of [v.ScanType,v.Reason,v.SkipReason,v.Path,v.ProcessPath,v.ProcessName,v.Image])check(text===null||clean(text));
+        check(v.State===breakdownState(v));
+        const duration=ticks(v.Ticks),first=ticks(v.StartFileTime,latest),final=ticks(v.EndFileTime,latest);
+        check(first>=start&&final<=end&&duration===final-first&&duration>=minimum&&duration<=maximum);
+        include(parents[prior],'Scan',v.Position,prior?s.ScansPerGroup:s.TopN,1,duration,duration,duration);
+        for(let g=parents[prior].row;g;g=parents[g.ParentId].row){
+          const value=g.Dimension==='File'?v.Path:g.Dimension==='Process'?v.ProcessPath:null;
+          if(value&&g.Label)check(value===g.Label);
+        }
+      });
+      prior=0;
+      let position=0;
+      for(const r of b.Notes){
+        schema(r,breakdownFields.Notes);
+        check(uint(r.ScanId,b.Scans.length)&&r.ScanId>=prior&&(r.ScanId||o));
+        if(r.ScanId!==prior)position=0;
+        check(r.Position===++position&&position<=1024&&clean(r.Text));
+        prior=r.ScanId;
+      }
+      return true;
+    } catch {return false;}
+  }
+  function showBreakdown(report) {
+    if(!validBreakdown(report)){
+      main.append(notice('Invalid scan breakdown. Check grouping, duration totals and source coverage.'));
+      return;
+    }
+    const b=report.ScanBreakdown,s=b.Scope,summary=b.Overview;
+    const g=id=>b.Groups[id-1],kindNames=['Files','Processes','Extensions','Folders','Scans'];
+    const titles=['Explore','All groups','Scan appearances','Source'];
+    const tab=el('div','review-nav'),target=el('div','review-target batch-panels breakdown-panels');
+    const tables=[],tree=new Map(),sampleMap=new Map(),comments=new Map();
+    function index(map,key,row) {
+      if(!map.has(key))map.set(key,[]);
+      map.get(key).push(row);
+    }
+    for(const row of b.Groups)index(tree,row.ParentId+'-'+row.Dimension,row);
+    for(const row of b.Scans)index(sampleMap,row.GroupId,row);
+    for(const note of b.Notes)index(comments,note.ScanId,note);
+    const top=sampleMap.get(0)||[],examples=id=>sampleMap.get(id)||[];
+    const list=(id,k)=>k==='Scan'?examples(id):tree.get(id+'-'+k)||[];
+    const supplied=value=>value==='None'?[]:value.split('|');
+    const label=row=>row.Label.trim()?row.Label:row.Dimension==='Extension'?'Empty extension':'No label supplied';
+    const sections=row=>supplied(row.Sections).map(k=>kindNames[breakdownKinds.indexOf(k)]).join(', ')||'No detail';
+    const state=v=>tag(v,v==='Measured'?'info':'warn');
+    const idName=id=>id?'#'+id+' · '+g(id).Dimension:'Top list';
+    const trail=id=>{
+      const from=[];
+      for(let node=g(id);node;node=g(node.ParentId))from.unshift(node);
+      return from;
+    };
+    const seconds=v=>{
+      if(v==null)return null;
+      const t=BigInt(v);
+      return (t/10000000n).toString()+'.'+(t%10000000n).toString().padStart(7,'0');
+    };
+    const human=v=>v==null?'—':Number(v)>=10000000?fmt(Number(v)/10000000,4)+' s':fmt(Number(v)/10000,4)+' ms';
+    const clock=v=>{
+      if(v==null)return null;
+      const t=BigInt(v);
+      return new Date(Number(t/10000n)-11644473600000).toISOString().slice(0,19)+'.'+(t%10000000n).toString().padStart(7,'0')+'Z';
+    };
+    const time=(title,key,render)=>({seconds:true,...col(title,r=>seconds(r[key]),(v,r)=>render?render(r):human(r[key]),true,'',title+' (s)')});
+    function table(title,rows,cols,options){
+      const widget=grid(title,rows,cols,{printLimit:500,...options});
+      tables.push(widget);
+      return widget;
+    }
+    function clear(){
+      for(const widget of tables)widget.dispose?.();
+      tables.length=0;
+      target.replaceChildren();
+    }
+    function focus(){
+      target.tabIndex=-1;
+      target.focus({preventScroll:true});
+      if(tab.getBoundingClientRect().top<80)tab.scrollIntoView({block:'start'});
+    }
+    const captured=s.Sections.includes('Scan');
+    main.append(el('div','metrics breakdown-metrics',
+      kpi('Ranked groups',fmt(b.Groups.length),fmt(b.Groups.filter(x=>!x.ParentId).length)+' at the top level','breakdown'),
+      kpi('Top scans',captured?fmt(top.length):'—',captured?'Shared across rankings':'List unavailable','activity'),
+      kpi('Longest scan',human(summary?.MaxScanTicks),'Provider overview','clock','purple'),
+      kpi('Skipped scans',fmt(summary?.SkipScanCount),'Provider overview','timing')));
+    if(b.Queries.some(q=>q.DuplicateStartWarnings>0))
+      main.append(notice('Duplicate start warnings may affect coverage. See Source for each query’s count. The same warning can recur.'));
+    main.append(tab,target);
+
+    function scanDetail(row){
+      const notes=comments.get(row.Id)||[],chain=trail(row.GroupId);
+      detail('Scan '+row.Id,el('div','actions',state(row.State),tag(idName(row.GroupId)),tag('Rank '+row.Position)),
+        group('Recorded duration',descriptions([['Seconds',seconds(row.Ticks)],['Start UTC',clock(row.StartFileTime)],['End UTC',clock(row.EndFileTime)],
+          ['Start FILETIME',row.StartFileTime],['End FILETIME',row.EndFileTime]])),
+        group('Scan context',descriptions([['File',row.Path],['Process',row.ProcessPath],['PID',row.ProcessId],['Name',row.ProcessName],['Image',row.Image],
+          ['Scan type',row.ScanType],['Reason',row.Reason],['Skip reason',row.SkipReason]])),
+        chain.length?group('Ranking trail',descriptions(chain.map(x=>[idName(x.Id),label(x)]))):null,
+        notes.length?group('Provider comments',el('ol','breakdown-list',...notes.map(n=>el('li','',n.Text)))):null,
+        button('Open scan list',()=>{dialog.close();navigate(row.GroupId,'Scan');},'link'));
+    }
+    function stats(row){
+      detail(label(row),el('div','actions',tag(idName(row.Id)),tag('Rank '+row.Position)),
+        group('Recorded statistics',descriptions([['Scans',row.Count],['Total (s)',seconds(row.TotalTicks)],['Minimum (s)',seconds(row.MinTicks)],
+          ['Mean (s)',seconds(row.MeanTicks)],['Median (s)',seconds(row.MedianTicks)],['Maximum (s)',seconds(row.MaxTicks)],['Provided lists',sections(row)]])),
+        group('Ranking trail',descriptions(trail(row.Id).map(x=>[idName(x.Id),label(x)]))));
+    }
+    function openContext(id){
+      return button(idName(id),()=>navigate(id),'link');
+    }
+    function groups(rows,all=false,sub=''){
+      const max=rows[0]?.TotalTicks;
+      const total=row=>all?human(row.TotalTicks):el('div','breakdown-total',human(row.TotalTicks),track(max==='0'?0:Number(row.TotalTicks)/Number(max)));
+      const cols=[numCol('Rank','Position'),col('Label','Label',(v,r)=>button(label(r),()=>navigate(r.Id),'link'),false,'path'),
+        ...(all?[col('Dimension','Dimension'),col('Context','ParentId',v=>openContext(v))]:[]),
+        numCol('Scans','Count'),time('Total','TotalTicks',total),time('Mean','MeanTicks'),time('Median','MedianTicks'),time('Max','MaxTicks'),
+        time('Min','MinTicks'),col('Lists','Sections',(v,r)=>sections(r)),numCol('Group ID','Id'),...(all?[]:[numCol('Parent ID','ParentId')])];
+      return table(all?'All ranked groups':'Ranked groups',rows,cols,{
+        sub:all?'Rank is local to each parent and dimension. Select a label to explore its child lists.':sub,
+        filters:all?[['Group dimension',r=>r.Dimension],['Group level',r=>r.ParentId?'Nested':'Top level']]:[],
+        blank:'No groups in this list.',columnsLabel:'Group columns',
+        columnSets:{Summary:['Rank','Label','Dimension','Context','Scans','Total','Median','Max'],Statistics:['Label','Scans','Mean','Min','Median','Max'],
+          Structure:['Group ID','Label','Parent ID','Dimension','Context','Lists'],'All columns':null}});
+    }
+    function scans(rows,all=false,sub=''){
+      const filters=[['Scan state',r=>r.State]];
+      if(all)filters.unshift(['Scan list',r=>r.GroupId?'Nested':'Top level']);
+      return table(all?'Scan appearances':'Ranked scans',rows,[
+        numCol('Rank','Position'),col('Context','GroupId',v=>openContext(v)),
+        time('Duration','Ticks',r=>button(human(r.Ticks),()=>scanDetail(r),'link')),col('State','State',state),
+        col('File','Path',null,false,'path'),col('Process','ProcessPath',null,false,'path'),numCol('PID','ProcessId'),
+        col('Type','ScanType'),col('Reason','Reason'),col('Skip reason','SkipReason'),col('Name','ProcessName'),col('Image','Image'),
+        col('Start FILETIME','StartFileTime'),col('End FILETIME','EndFileTime'),numCol('Scan ID','Id'),numCol('Notes',r=>comments.get(r.Id)?.length??0)
+      ],{sub:all?'One row per appearance. The same operation may appear in several lists. Select a duration to see its comments and exact times.':sub,
+        filters,blank:'No scans in this list.',columnsLabel:'Scan columns',
+        columnSets:{Summary:['Rank',...(all?['Context']:[]),'Duration','State','File','Process'],
+          Details:['Duration','Name','PID','Type','Reason','Skip reason','Notes'],Timing:['Scan ID','Duration','Start FILETIME','End FILETIME'],'All columns':null}});
+    }
+    function source(){
+      const native=s.Format==='ETL',hints=comments.get(0)||[];
+      const message=native?'Four queries from one local ETL. Top scans and overview were checked for agreement.':
+        'Limits unavailable for saved raw JSON. A missing section means the source did not supply it.';
+      const attributes=[['Input',s.FileName],['Bytes',fmt(s.Bytes)],['SHA-256',s.Sha256],['Provided lists',sections(s)]];
+      if(native)attributes.push(['Top groups and scans',s.TopN],['Nested groups',s.Nested],['Scans per group',s.ScansPerGroup],
+        ['Folder depth',s.PathDepth],['Minimum duration',fmt(s.MinDurationMs)+' ms']);
+      target.append(panel(head('Source and limits',message),body(descriptions(attributes))),
+        table('Query coverage',b.Queries,[col('Query','Name'),numCol('Duplicate start warnings','DuplicateStartWarnings')],
+          {sub:'Warning counts are separate for each query. A dash means unavailable.'}));
+      if(summary){
+        const families=['RealTime','OnDemand','File','Process'].map((k,i)=>({
+          Name:['Real time','On demand','File','Process'][i],Count:summary[k+'Scans'],Ticks:summary[k+'Ticks']}));
+        target.append(panel(head('Recording overview','Defender reports the overview separately from filtered rankings.'),
+          body(descriptions([['First UTC',clock(summary.StartFileTime)],['Last UTC',clock(summary.EndFileTime)],
+            ['Start FILETIME',summary.StartFileTime],['End FILETIME',summary.EndFileTime],['Skipped scans',summary.SkipScanCount],
+            ['Longest (s)',seconds(summary.MaxScanTicks)],['Median (s)',seconds(summary.MedianScanTicks)]]),
+            hints.length?el('ol','breakdown-list',...hints.map(n=>el('li','',n.Text))):null)),
+          table('Scan families',families,[col('Family','Name'),numCol('Scans','Count'),time('Duration','Ticks')],{sub:'Unavailable fields stay blank in CSV.'}));
+      } else target.append(notice('This report has no overview.','info'));
+      target.append(table('Provider notes',b.Notes,[col('Scan ID','ScanId',(v,r)=>v?button('#'+v,()=>scanDetail(b.Scans[v-1]),'link'):'Overview'),
+        numCol('Position','Position'),col('Text','Text',null,false,'path')],{
+        sub:'Provider hints and scan comments are preserved in order. Review them as source text.',
+        filters:[['Note source',r=>r.ScanId?'Scan':'Overview']],blank:'No hints or comments supplied.'}));
+    }
+    function explore(id,requested){
+      clear();
+      const node=g(id),kinds=supplied((node||s).Sections);
+      const kind=kinds.includes(requested)?requested:kinds.find(k=>list(id,k).length)||kinds[0];
+      const crumb=el('div','breakdown-trail',button('Rankings',()=>navigate(0,trail(id)[0]?.Dimension),'link'));
+      crumb.setAttribute('role','group');crumb.setAttribute('aria-label','Ranking trail');
+      for(const row of trail(id)){
+        const part=row.Id===id?el('strong','',label(row)):button(label(row),()=>navigate(row.Id),'link');
+        part.title=row.Dimension+' · '+label(row);
+        crumb.append(el('span','sep','/'),part);
+      }
+      const context=node?node.Dimension+' · '+fmt(node.Count)+' scans · '+human(node.TotalTicks)+' total · '+human(node.MedianTicks)+' median':
+        'Each list ranks a different view of the same recording. Scan times can overlap.';
+      const controls=el('div','breakdown-choices',crumb,hint(context));
+      if(kinds.length){
+        const names=kinds.map(k=>kindNames[breakdownKinds.indexOf(k)]);
+        controls.append(segments('Breakdown rankings',names,kindNames[breakdownKinds.indexOf(kind)],v=>navigate(id,breakdownKinds[kindNames.indexOf(v)])));
+      }
+      if(node)controls.append(button('Group statistics',()=>stats(node),'link'));
+      target.append(panel(controls));
+      if(!kind){
+        target.append(empty(id?'No child lists supplied for this group.':'This report contains only an overview. See Source for details.'));
+        return;
+      }
+      const rows=list(id,kind);
+      if(kind==='Scan'){
+        const sub=node?fmt(rows.length)+' of '+fmt(node.Count)+' scans shown. Select a duration to inspect it.':
+          'These are the top scans from the provider. Scan IDs identify list entries. Select a duration for details.';
+        target.append(scans(rows,false,sub));
+      }else{
+        const shown=rows.reduce((n,r)=>n+r.Count,0);
+        const info=node?fmt(shown)+' of '+fmt(node.Count)+' scans represented. ':'Select a label to explore its lists. ';
+        target.append(groups(rows,false,info+'Bars compare each total to the largest in this list.'));
+      }
+    }
+    function navigate(id,kind){
+      renderTab('Explore',id,kind);
+      focus();
+    }
+    function renderTab(view,id=0,kind){
+      clear();
+      tab.replaceChildren(segments('Breakdown views',titles,view,v=>{renderTab(v);focus();}));
+      if(view==='Explore')explore(id,kind);
+      else if(view==='All groups')target.append(groups(b.Groups,true));
+      else if(view==='Scan appearances')target.append(scans(b.Scans,true));
+      else source();
+    }
+    renderTab(s.Sections==='None'?'Source':'Explore');
+  }

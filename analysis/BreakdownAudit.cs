@@ -1,0 +1,210 @@
+namespace DefenderEvidence
+{
+    public sealed partial class ScanBreakdown
+    {
+        static void ValidateText(string text,bool required)
+        {
+            if (text==null) { Check(!required);return; }
+            Check(text.Length<=32767);
+            foreach (char ch in text) if (Char.IsControl(ch)) Check(ch=='\r'||ch=='\n'||ch=='\t');
+        }
+
+        static long TickValue(string value)
+        {
+            long ticks;
+            Check(Int64.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out ticks)
+                && value==ticks.ToString(CultureInfo.InvariantCulture));
+            return ticks;
+        }
+        static long TimeValue(string value)
+        {
+            long time=TickValue(value);
+            Check(time<=2650467743999999999L);
+            return time;
+        }
+
+        const int FileBit=1,ProcessBit=2,ExtensionBit=4,FolderBit=8,ScanBit=16,Full=31;
+        static int Coverage(string value)
+        {
+            if (value=="None") return 0;
+            Check(value!=null && value.Length<64);
+            int mask=0;
+            foreach(string name in value.Split('|'))
+            {
+                int i=Array.IndexOf(Kinds,name);
+                Check(i>=0 && mask<(1<<i));
+                mask|=1<<i;
+            }
+            return mask;
+        }
+        static void Bounded(int? value,int first,int last)
+        { Check(value>=first && value<=last); }
+
+        void ValidateScope()
+        {
+            var s=Scope;
+            bool etl=s.Format=="ETL";
+            Check(etl || s.Format=="Raw");
+            Check(!String.IsNullOrEmpty(s.FileName) && s.FileName.Length<=512 &&
+                s.FileName.EndsWith(etl?".etl":".json",StringComparison.OrdinalIgnoreCase));
+            foreach(char ch in s.FileName) Check(!Char.IsControl(ch) && ch!='/' && ch!='\\' && ch!=':');
+            Check(s.Sha256!=null && s.Sha256.Length==64);
+            foreach(char ch in s.Sha256) Check((ch>='0' && ch<='9') || (ch>='A' && ch<='F'));
+            Check(s.Bytes>=1 && s.Bytes<=(etl?2147483648L:33554432L));
+            Check(Queries.Length==(etl?4:1));
+            for(int i=0;i<Queries.Length;i++)
+            {
+                Check(Queries[i].Name==(etl?Kinds[i]:"Raw"));
+                Check(!etl || Queries[i].DuplicateStartWarnings.HasValue);
+            }
+            int supplied=Coverage(s.Sections);
+            Check(supplied!=0 || Overview!=null);
+            if (etl)
+            {
+                Check(supplied==Full && Overview!=null);
+                Bounded(s.TopN,1,100); Bounded(s.Nested,1,25); Bounded(s.ScansPerGroup,1,25);
+                Bounded(s.PathDepth,1,8); Bounded(s.MinDurationMs,0,900000);
+            }
+            else Check(s.TopN==null && s.Nested==null && s.ScansPerGroup==null && s.PathDepth==null && s.MinDurationMs==null);
+        }
+
+        // Separate ledgers for each kind of sibling. The same operations can
+        // appear in several dimensions and in the example list simultaneously.
+        sealed class Slice
+        {
+            int position;
+            long previous=Int64.MaxValue,count;
+            decimal duration;
+            HashSet<string> labels;
+
+            internal void Add(int rank,int? limit,long units,long total,long low,long high,string label,BreakdownGroup parent)
+            {
+                Check(rank==++position && (!limit.HasValue || position<=limit.Value) && total<=previous);
+                previous=total;
+                if (label!=null)
+                {
+                    if (labels==null) labels=new HashSet<string>(StringComparer.Ordinal);
+                    Check(labels.Add(label));
+                }
+                if (parent==null) return;
+                long min=TickValue(parent.MinTicks),max=TickValue(parent.MaxTicks);
+                Check(low>=min && high<=max);
+                count+=units; duration+=total;
+                long remaining=parent.Count-count;
+                decimal unreported=TickValue(parent.TotalTicks)-duration;
+                Check(remaining>=0 && remaining*(decimal)min<=unreported && unreported<=remaining*(decimal)max);
+            }
+        }
+
+        sealed class Owner
+        {
+            internal BreakdownGroup row;
+            internal int allowed,depth,folders;
+            internal bool pathRoot;
+            readonly Slice[] parts=new Slice[5];
+            int category=-1;
+            internal Slice Part(int i)
+            {
+                Check(i>=category && (allowed & (1<<i))!=0);
+                category=i;
+                return parts[i]??(parts[i]=new Slice());
+            }
+        }
+
+        void Validate()
+        {
+            ValidateScope();
+            long start=0,end=2650467743999999999L,maximum=Int64.MaxValue;
+            if (Overview!=null)
+            {
+                var o=Overview;
+                Check((o.StartFileTime==null)==(o.EndFileTime==null));
+                if (o.StartFileTime!=null)
+                {
+                    start=TimeValue(o.StartFileTime);
+                    end=TimeValue(o.EndFileTime);
+                    Check(start<=end);
+                }
+                if (o.MaxScanTicks!=null) maximum=TickValue(o.MaxScanTicks);
+                if (o.MedianScanTicks!=null) Check(TickValue(o.MedianScanTicks)<=maximum);
+                foreach(string s in new[]{o.RealTimeTicks,o.OnDemandTicks,o.FileTicks,o.ProcessTicks})
+                    if (s!=null) TickValue(s);
+                Check(o.StartFileTime!=null || o.RealTimeScans!=null || o.OnDemandScans!=null || o.FileScans!=null ||
+                    o.ProcessScans!=null || o.SkipScanCount!=null || o.MaxScanTicks!=null || o.MedianScanTicks!=null ||
+                    o.RealTimeTicks!=null || o.OnDemandTicks!=null || o.FileTicks!=null || o.ProcessTicks!=null ||
+                    (Notes.Length>0 && Notes[0].ScanId==0));
+            }
+            // The provider filters rankings by their total duration. It does
+            // not remove short operations from a qualifying group's statistics.
+            long threshold=10000L*(Scope.MinDurationMs??0);
+            var owners=new Owner[Groups.Length+1];
+            owners[0]=new Owner {allowed=Coverage(Scope.Sections)};
+            int last=0;
+            for (int id=1;id<=Groups.Length;id++)
+            {
+                var g=Groups[id-1];
+                Check(g.Id==id && g.ParentId>=0 && g.ParentId<id && g.Count>0);
+                while (last>g.ParentId) last=owners[last].row.ParentId;
+                Check(last==g.ParentId);
+                last=id;
+                var parent=owners[g.ParentId];
+                int kind=Array.IndexOf(Kinds,g.Dimension);
+                Check(kind>=0 && kind<4 && parent.depth<16);
+                ValidateText(g.Label,true);
+                int children=Coverage(g.Sections);
+                int possible=ScanBit;
+                bool pathRoot=kind==3 && (g.ParentId==0 || parent.pathRoot);
+                if (pathRoot) possible=Full;
+                else if (kind==3) possible|=FolderBit;
+                else if (g.ParentId==0)
+                {
+                    if (kind==0) possible|=ProcessBit;
+                    if (kind==1) possible|=FileBit|ExtensionBit|FolderBit;
+                    if (kind==2) possible|=FileBit|ProcessBit|FolderBit;
+                }
+                Check((children & ~possible)==0);
+                int folders=kind==3?parent.folders+1:0;
+                Check(!Scope.PathDepth.HasValue || folders<=Scope.PathDepth.Value);
+                long total=TickValue(g.TotalTicks),low=TickValue(g.MinTicks),high=TickValue(g.MaxTicks);
+                long median=TickValue(g.MedianTicks),mean=TickValue(g.MeanTicks);
+                Check(total>=threshold && mean==total/g.Count && low<=mean && mean<=high && low<=median && median<=high);
+                Check(high<=maximum && high<=end-start);
+                Check(high+(g.Count-1)*(decimal)low<=total && total<=low+(g.Count-1)*(decimal)high);
+                int? limit=g.ParentId==0 || pathRoot?Scope.TopN:Scope.Nested;
+                parent.Part(kind).Add(g.Position,limit,g.Count,total,low,high,g.Label,parent.row);
+                owners[id]=new Owner {row=g,depth=parent.depth+1,folders=folders,pathRoot=pathRoot,allowed=children};
+            }
+
+            last=0;
+            for (int id=1;id<=Scans.Length;id++)
+            {
+                var s=Scans[id-1];
+                Check(s.Id==id && s.GroupId>=last && s.GroupId<=Groups.Length);
+                var parent=owners[s.GroupId];
+                last=s.GroupId;
+                foreach(string text in new[]{s.ScanType,s.Reason,s.SkipReason,s.Path,s.ProcessPath,s.ProcessName,s.Image})
+                    ValidateText(text,false);
+                Check(s.State==ScanStatus(s.ScanType,s.SkipReason));
+                long first=TimeValue(s.StartFileTime),final=TimeValue(s.EndFileTime),ticks=TickValue(s.Ticks);
+                Check(first>=start && final<=end && final-first==ticks && ticks<=maximum && ticks>=threshold);
+                parent.Part(4).Add(s.Position,s.GroupId==0?Scope.TopN:Scope.ScansPerGroup,1,ticks,ticks,ticks,null,parent.row);
+                for (var context=parent.row;context!=null;context=owners[context.ParentId].row)
+                {
+                    string value=context.Dimension=="File"?s.Path:context.Dimension=="Process"?s.ProcessPath:null;
+                    if (!String.IsNullOrEmpty(value) && context.Label.Length>0) Check(value==context.Label);
+                }
+            }
+
+            int position=0;
+            last=0;
+            foreach (var note in Notes)
+            {
+                Check(note.ScanId>=last && note.ScanId<=Scans.Length && (note.ScanId!=0 || Overview!=null));
+                if (last!=note.ScanId) position=0;
+                Check(note.Position==++position && position<=1024);
+                ValidateText(note.Text,true);
+                last=note.ScanId;
+            }
+        }
+    }
+}

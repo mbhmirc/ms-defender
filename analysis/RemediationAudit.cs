@@ -9,7 +9,7 @@ namespace DefenderEvidence
             static readonly System.Reflection.FieldInfo[] Fields=typeof(T).GetFields(
                 System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public);
             static readonly HashSet<string> Names=new HashSet<string>(Array.ConvertAll(Fields,f=>f.Name),StringComparer.Ordinal);
-            internal static T Restore(JsonFields row)
+            internal static T Restore(JsonFields row,bool breakdown=false)
             {
                 if (row==null || row.Count!=Fields.Length) throw Invalid();
                 // The input feed reader ignores case. Saved projections use
@@ -44,7 +44,7 @@ namespace DefenderEvidence
                     {
                         var number=(JsonNumber)value;
                         if (t==typeof(int)) value=(int)number.Unsigned(field.Name=="AgeDays"?3652059:2000000);
-                        else if (t==typeof(long)) value=number.Unsigned(typeof(T)==typeof(BatchRecording)?4294967295L:2147483648L);
+                        else if (t==typeof(long)) value=number.Unsigned(breakdown || typeof(T)==typeof(BatchRecording)?4294967295L:2147483648L);
                         else if (t==typeof(double)) value=number.Real(1);
                         else throw Invalid();
                     }
@@ -52,8 +52,8 @@ namespace DefenderEvidence
                     if (value is string)
                     {
                         string s=(string)value;
-                        bool path=typeof(T)==typeof(BatchRank) && field.Name=="Key";
-                        if (s.Length==0 || s.Length>(path?32767:field.Name=="Update"?2048:512)) throw Invalid();
+                        bool path=breakdown || (typeof(T)==typeof(BatchRank) && field.Name=="Key");
+                        if ((!breakdown && s.Length==0) || s.Length>(path?32767:field.Name=="Update"?2048:512)) throw Invalid();
                         foreach (char ch in s) if (Char.IsControl(ch) && !(path && (ch=='\r'||ch=='\n'||ch=='\t'))) throw Invalid();
                     }
                     field.SetValue(item,value);
@@ -62,12 +62,12 @@ namespace DefenderEvidence
             }
         }
 
-        T[] ReviewList<T>(int limit) where T:new()
+        T[] ReviewList<T>(int limit,bool breakdown=false) where T:new()
         {
             var list=new List<T>();
             AssessmentArray(delegate(JsonFields row) {
                 if (list.Count==limit) throw Invalid();
-                list.Add(ReviewFields<T>.Restore(row));
+                list.Add(ReviewFields<T>.Restore(row,breakdown));
             });
             return list.ToArray();
         }

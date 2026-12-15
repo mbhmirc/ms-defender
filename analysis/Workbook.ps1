@@ -82,6 +82,12 @@ function Write-DefenderWorkbookData {
         SuppressedCandidates=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','SuppressedBecause')
         ExclusionSuggestions=@('Type','Value','EvidenceSource','EvidenceBasis','EvidenceMs','CategoryMs','TotalRankedMs','RelativeSharePercent','Reason','Risk')
         ASR=@('RuleId','Action','Rule','Index')
+        BreakdownScope=@('Format','FileName','Sha256','Sections','Bytes','TopN','Nested','ScansPerGroup','PathDepth','MinDurationMs')
+        BreakdownQueries=@('Name','DuplicateStartWarnings')
+        BreakdownOverview=@('StartFileTime','EndFileTime','RealTimeScans','OnDemandScans','FileScans','ProcessScans','SkipScanCount','RealTimeTicks','OnDemandTicks','FileTicks','ProcessTicks','MaxScanTicks','MedianScanTicks')
+        BreakdownGroups=@('Id','ParentId','Position','Dimension','Label','Sections','Count','TotalTicks','MinTicks','MeanTicks','MedianTicks','MaxTicks')
+        BreakdownScans=@('Id','GroupId','Position','ScanType','Reason','SkipReason','State','Path','ProcessPath','ProcessName','Image','ProcessId','StartFileTime','EndFileTime','Ticks')
+        BreakdownNotes=@('ScanId','Position','Text')
         ScanBatchScope=@('Top','LocalDrives')
         ScanRecordings=@('InputIndex','FileName','State','Sha256','Bytes','Records','Pairs','Ticks','Mapped','FirstFileTime','LastFileTime','SpanTicks','BusyTicks','OverlapTicks','Peak','P50Ticks','P95Ticks','LostEvents','LostBuffers','Starts','Stops','MissingActivity','OrphanStops','IdConflicts','InvalidTimes','DuplicateStarts','AmbiguousStops','DroppedStarts','ExpiredStarts','InvalidSchema','Pending')
         ScanVolumes=@('InputIndex','Device','Drive','Count')
@@ -263,6 +269,12 @@ function Write-DefenderWorkbookData {
         CpuWindows='ResourceActivity.Windows'
         WorkloadGroups='ResourceActivity.Groups'
         ASR='Endpoint.ASR'
+        BreakdownScope='ScanBreakdown.Scope'
+        BreakdownQueries='ScanBreakdown.Queries'
+        BreakdownOverview='ScanBreakdown.Overview'
+        BreakdownGroups='ScanBreakdown.Groups'
+        BreakdownScans='ScanBreakdown.Scans'
+        BreakdownNotes='ScanBreakdown.Notes'
         ScanBatchScope='ScanBatch'
         ScanRecordings='ScanBatch.Recordings'
         ScanVolumes='ScanBatch.Volumes'
