@@ -206,6 +206,17 @@ function Measure-MsDefenderWorkload {
         before warm-up and after measurement, outside the timed interval. A
         changed set stops the comparison. Reports store one hash and a count.
         Only include inputs that the task is expected to leave unchanged.
+    .PARAMETER TrialTarget
+        Save a separate local Windows timing log with precise UTC boundaries,
+        including warm-ups. Specify the exact target path for matching. This
+        option neither opens nor runs the named target. Workload is executed.
+    .PARAMETER TrialFolder
+        Optional workload folder to match separately from the executable.
+        Defaults to the target directory. Both scopes use exact path text.
+    .PARAMETER RecordTrials
+        With TrialTarget, use the installed Windows Performance Recorder and
+        Defender scan profile in a dedicated local session. Saves an ETL and
+        links up to 50,000 ranked requests. Requires an elevated 64-bit shell.
     #>
     [CmdletBinding()]
     param(
@@ -218,10 +229,18 @@ function Measure-MsDefenderWorkload {
         [ValidateNotNullOrEmpty()][string[]]$InputPath,
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPoints=5,
         [ValidateRange(0.1,100)][double]$MinCpuImprovementPct=15,
-        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5
+        [ValidateRange(0.1,100)][double]$MaxRamIncreasePoints=5,
+        [ValidateNotNullOrEmpty()][string]$TrialTarget,
+        [ValidateNotNullOrEmpty()][string]$TrialFolder,
+        [switch]$RecordTrials
     )
     $ErrorActionPreference='Stop'
     if (-not $WorkloadId.Trim()) { throw 'WorkloadId cannot be blank.' }
+    $log=$capture=$recording=$null
+    if ($TrialTarget) {
+        $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
+        $log=New-DefenderTrialLog $WorkloadId $TrialTarget $TrialFolder
+    } elseif ($TrialFolder -or $RecordTrials) {throw 'TrialFolder and RecordTrials require TrialTarget.'}
     $source=if ($BaselineReport) { Read-DefenderEvidenceInput $BaselineReport }
     $inputs=Get-DefenderInputFingerprint $InputPath
     $hash=[Security.Cryptography.SHA256]::Create()
@@ -237,22 +256,30 @@ function Measure-MsDefenderWorkload {
     $durations=[Collections.Generic.List[double]]::new()
     $start=[datetimeoffset]::UtcNow
     try {
+        if ($RecordTrials) { $capture=Start-DefenderTrialRecording $OutputPath }
         for ($i=-$Warmup;$i -lt $Iterations;$i++) {
             if ($i -eq 0) {
                 if ($windows -or $mac) { $job=Start-DefenderSampler -IntervalSeconds 1 }
                 $start=[datetimeoffset]::UtcNow
             }
             $global:LASTEXITCODE=0
+            if ($log) { $firstTrial=Read-TrialSystemClock }
             $watch=[Diagnostics.Stopwatch]::StartNew()
             & $Workload *> $null
             $success=$?
             $watch.Stop()
+            if ($log) { $lastTrial=Read-TrialSystemClock }
             if (-not $success -or $global:LASTEXITCODE -ne 0) { throw "Workload returned exit code $LASTEXITCODE." }
+            if ($log) { Add-DefenderTrial $log $firstTrial $lastTrial $watch.ElapsedTicks ($i -lt 0) }
             if ($i -ge 0) { $durations.Add([math]::Max(0.0001,$watch.Elapsed.TotalMilliseconds)) }
         }
     } finally {
         $end=[datetimeoffset]::UtcNow
-        if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
+        try {
+            if ($job) { $samples=@(Stop-DefenderSampler $job $start.ToUnixTimeMilliseconds() $end.ToUnixTimeMilliseconds()) }
+        } finally {
+            if ($capture) { $recording=Stop-DefenderTrialRecording $capture }
+        }
     }
     $final=Get-MeasurementProtectionPoint $windows $mac
     if ($inputs) {
@@ -285,7 +312,8 @@ function Measure-MsDefenderWorkload {
         $report.ReportMetadata | Add-Member NoteProperty InputCount $inputs.Files
         $report.ReportMetadata | Add-Member NoteProperty InputSha256 $inputs.Sha256
     }
-    $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_Benchmark'
+    $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_Benchmark' -PrivateOutput:([bool]$log)
+    if ($log) { Save-DefenderTrialLog $log $saved $recording }
     if ($source) {
         $baseline=$source.Report
         $check=Get-DefenderVerification $baseline $report $MinCpuImprovementPoints $MinCpuImprovementPct $MaxRamIncreasePoints

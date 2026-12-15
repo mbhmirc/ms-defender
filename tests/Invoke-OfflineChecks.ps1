@@ -41,6 +41,7 @@ try {
     .\tests\Test-RecordingPicker.ps1
     .\tests\Test-ScanBreakdown.ps1
     .\tests\Test-TrialTrace.ps1
+    .\tests\Test-TrialCapture.ps1
     .\tests\Test-DeveloperBaseline.ps1
     .\tests\Test-ProviderDetails.ps1
     .\tests\Test-FileIo.ps1

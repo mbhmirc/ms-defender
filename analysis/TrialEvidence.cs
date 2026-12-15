@@ -2,6 +2,17 @@
 // scan list. Treat every filename in either JSON input as inert text.
 namespace DefenderEvidence
 {
+    public static class TrialClock
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll",ExactSpelling=true)]
+        static extern void GetSystemTimePreciseAsFileTime(out long stamp);
+        public static long Read()
+        {
+            long stamp;
+            GetSystemTimePreciseAsFileTime(out stamp);
+            return stamp;
+        }
+    }
     public sealed class TrialSource
     {
         public int SchemaVersion;
@@ -151,6 +162,12 @@ namespace DefenderEvidence
                      prefix.StartsWith("LPT",StringComparison.Ordinal)) && prefix[3]>='0' && prefix[3]<='9')) return false;
             }
             return true;
+        }
+
+        public static void ValidateTrialScope(string label,string target,string folder)
+        {
+            TrialText(label,256);
+            Check(TrialPath(target) && TrialPath(folder));
         }
 
         static long RankTicks(List<long> values,int percentile)
@@ -329,9 +346,8 @@ namespace DefenderEvidence
             for (int i=0;i<per.Length;i++)
             {
                 var s=b.Series[i];
-                TrialText(s.Label,256);
+                ValidateTrialScope(s.Label,s.Target,s.Folder);
                 Check(s.Id==i+1 && names.Add(s.Label) && (s.Sha256==null || Digest(s.Sha256)));
-                Check(TrialPath(s.Target) && TrialPath(s.Folder));
                 Check((chars+=s.Label.Length+s.Target.Length+s.Folder.Length)<=1048576);
                 per[i]=new TrialTotals();
             }
