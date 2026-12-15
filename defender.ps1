@@ -859,6 +859,9 @@ if ($prefs) {
     $mpProcs = @($mpVisible.ExclusionProcess.Values)
     $mpExts = @($mpVisible.ExclusionExtension.Values | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ } | Select-Object -Unique)
 
+    # Each later source replaces all lists and labels them as one source, so a
+    # partly hidden result is not mixed in. HideExclusionsFromLocalAdmins hides
+    # every list together, so visible values are rarely discarded.
     if ($hiddenLists.Count) {
         Write-Warn "Get-MpPreference hides $($hiddenLists -join ', ') (N/A placeholder). Trying other sources."
     }

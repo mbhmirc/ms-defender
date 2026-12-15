@@ -57,10 +57,12 @@ try {
     Log ("{0,-80} {1,15}" -f "FILE", "SIZE (bytes)")
     Log ("-" * 96)
 
-    $files = @(Get-ChildItem -LiteralPath $tempDir -Recurse -File | Sort-Object FullName)
+    # FileInfo.FullName is the long form, while TEMP can be an 8.3 short path.
+    $root = $ownedTemp.FullName.TrimEnd('\', '/')
+    $files = @(Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName)
     $totalSize = 0
     foreach ($f in $files) {
-        $rel = $f.FullName.Substring($tempDir.Length + 1)
+        $rel = $f.FullName.Substring($root.Length + 1)
         Log ("{0,-80} {1,15:N0}" -f $rel, $f.Length)
         $totalSize += $f.Length
     }
@@ -73,7 +75,7 @@ try {
     if ($textFiles) {
         Log "=== PREVIEW OF .TXT AND .LOG FILES (first 20 lines each) ==="
         foreach ($tf in $textFiles) {
-            $rel = $tf.FullName.Substring($tempDir.Length + 1)
+            $rel = $tf.FullName.Substring($root.Length + 1)
             Log ""
             Log "--- $rel ---"
             $lines = Get-Content -LiteralPath $tf.FullName -TotalCount 20 -ErrorAction SilentlyContinue
@@ -95,8 +97,9 @@ try {
     throw
 } finally {
     # Step 5: Clean up
-    if ($ownedTemp -and $ownedTemp.FullName -eq $tempDir -and (Test-Path -LiteralPath $tempDir)) {
-        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    # Remove only the folder this run created, by its expanded name.
+    if ($ownedTemp -and (Test-Path -LiteralPath $ownedTemp.FullName)) {
+        Remove-Item -LiteralPath $ownedTemp.FullName -Recurse -Force -ErrorAction SilentlyContinue
         Log "Cleaned up temp directory."
     }
 

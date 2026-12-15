@@ -70,10 +70,29 @@ try {
     $damaged=Read-Exclusions @($bracket[1],'[Exclusions\Paths]','    D:\Build [REG_DWORD] : 0','    [Scan]','    D:\Lost [REG_DWORD] : 0')
     Check-Cab ((Get-SectionStatus $damaged).Paths -ceq 'Partial' -and (@($damaged.Paths) -join '|') -ceq 'D:\Build') 'indented key inside a list'
     $status=Get-SectionStatus $partial
-    Check-Cab ($status.Paths -ceq 'Partial' -and $status.Processes -ceq 'Partial' -and $status.Extensions -ceq 'Reported' -and $status.IpAddresses -ceq 'Partial') 'partial sections are explicit'
+    Check-Cab ($status.Paths -ceq 'Partial' -and $status.Processes -ceq 'Partial' -and $status.Extensions -ceq 'Partial' -and $status.IpAddresses -ceq 'Partial') 'partial sections are explicit'
     Check-Cab ($partial.Paths -ceq 'D:\Build' -and $partial.Processes.Count -eq 0 -and $partial.Extensions -ceq 'txt' -and $partial.IpAddresses.Count -eq 0) 'recognised values kept, others never guessed'
     $legacyPartial=Read-Exclusions @('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths','    garbled')
     Check-Cab ((Get-SectionStatus $legacyPartial).Paths -ceq 'Partial') 'legacy partial'
+
+    # Non-zero or inconsistent data is seen but not read, so the list is never Empty.
+    $legacyPaths='HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths'
+    foreach ($odd in @(
+        @($bracket[1],'[Exclusions\Paths]','    D:\A [REG_DWORD] : 0 (0x1)'),
+        @($bracket[1],'[Exclusions\Paths]','    D:\A [REG_DWORD] : 1 (0x1)'),
+        @($bracket[1],'[Exclusions\Paths]','    D:\A [REG_DWORD] : 0x1'),
+        @($legacyPaths,'    D:\A    REG_DWORD    0x1'),
+        @('[HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths]','"D:\\A"=dword:00000001'))) {
+        $x=Read-Exclusions $odd
+        Check-Cab ((Get-SectionStatus $x).Paths -ceq 'Partial' -and $x.Paths.Count -eq 0) "non-zero data is partial: $($odd[-1].Trim())"
+    }
+    # Group Policy writes exclusions as REG_SZ "0". Other string data stays unread.
+    $gpo=Read-Exclusions @($bracket[15],'[Exclusions\Paths]','    D:\Gpo [REG_SZ] : 0',$legacyPaths,'    D:\Query    REG_SZ    0',
+        '[HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions\Processes]','"D:\\Gpo.exe"="0"')
+    Check-Cab ((@($gpo.Paths) -join '|') -ceq 'D:\Gpo|D:\Query' -and $gpo.Processes -ceq 'D:\Gpo.exe' -and
+        (@($gpo.Evidence.Source) -join ',') -ceq 'Policy registry,Local registry,Policy registry' -and (Get-SectionStatus $gpo).Paths -ceq 'Reported') 'REG_SZ zero in every layout'
+    $text=Read-Exclusions @($bracket[15],'[Exclusions\Paths]','    D:\Gpo [REG_SZ] : 1',$legacyPaths.Replace('Paths','Processes'),'    D:\A.exe    REG_SZ    yes')
+    Check-Cab ((Get-SectionStatus $text).Paths -ceq 'Partial' -and (Get-SectionStatus $text).Processes -ceq 'Partial' -and $text.Evidence.Count -eq 0) 'other REG_SZ data is partial'
 
     # Missing, unknown and reset contexts.
     $none=Read-Exclusions @($bracket[1],'[Scan]','    D:\Build [REG_DWORD] : 0')
@@ -150,6 +169,24 @@ try {
         [IO.File]::WriteAllText($blocked,'a file where the output folder should be')
         $x=Invoke-Internal { param($p,$d) Read-DefenderCabRegistry $p $d } $goodCab $blocked
         Check-Cab ($x.Status -ceq 'ExtractFailed' -and $x.Error) 'extraction failure is distinct'
+
+        # TEMP is often an 8.3 short path while FileInfo.FullName is the long form.
+        # Where 8.3 names are disabled the short form equals the long one.
+        $fso=New-Object -ComObject Scripting.FileSystemObject
+        $short=$fso.GetFolder($dir).ShortPath
+        $x=Invoke-Internal { param($p,$d) Read-DefenderCabRegistry $p $d } $goodCab (Join-Path $short 'out-short')
+        Check-Cab ($x.Status -ceq 'Parsed' -and (@($x.Exclusions.Paths) -join '|') -ceq 'D:\Build|D:\Policy Cache') 'short destination path'
+        $tempRoot=[IO.Directory]::CreateDirectory((Join-Path $dir 'temp')).FullName
+        $extractLog=Join-Path $dir 'extract.log'
+        $savedTemp=$env:TEMP
+        try {
+            $env:TEMP=$fso.GetFolder($tempRoot).ShortPath
+            & (Join-Path $PSScriptRoot '../extract_cab.ps1') -CabPath $goodCab -LogPath $extractLog *> $null
+        }
+        finally { $env:TEMP=$savedTemp }
+        Check-Cab (@(Get-ChildItem -LiteralPath $tempRoot -Force).Count -eq 0) 'extract_cab removes a short-path temp folder'
+        $logLines=[IO.File]::ReadAllLines($extractLog)
+        Check-Cab (@($logLines -match '^MPRegistry\.txt\s+\S+$').Count -eq 1 -and @($logLines -ceq '--- MPRegistry.txt ---').Count -eq 1) 'extract_cab member names'
     }
     Write-Host "[PASS] $($checks.Count) CAB exclusion layout, matcher, placeholder and extraction checks."
 }

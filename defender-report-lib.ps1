@@ -153,18 +153,18 @@ function Get-DefenderCabExclusions {
             $entry = $rest
         }
         if (-not $section) { continue }
-        if ($entry -match '^(.+?)\s+REG_DWORD\s+(?:0x)?0+$') {
+        # An entry is a DWORD 0, or the REG_SZ "0" that Group Policy writes.
+        if ($entry -match '^(.+?)\s+REG_DWORD\s+(?:0x)?0+$' -or $entry -match '^(.+?)\s+REG_SZ\s+0$') {
             $value = $Matches[1].Trim()
         }
-        elseif ($entry -match '^"(.+)"\s*=\s*dword:0+$') {
+        elseif ($entry -match '^"(.+)"\s*=\s*(?:dword:0+|"0")$') {
             $value = $Matches[1].Replace('\\','\').Replace('\"','"')
         }
-        elseif ($entry -match '^(.+?)\s+\[REG_DWORD\]\s*:\s*(?:0+(?:\s*\(0x0+\))?|0x0+)$') {
+        elseif ($entry -match '^(.+?)\s+\[REG_DWORD\]\s*:\s*(?:0+(?:\s*\(0x0+\))?|0x0+)$' -or $entry -match '^(.+?)\s+\[REG_SZ\]\s*:\s*0$') {
             $value = $Matches[1].Trim()
         }
-        elseif (-not $entry -or $entry -match '^(?:;|#|\(Default\)\s)' -or
-            $entry -match '^.+?\s+REG_DWORD\s+(?:0x)?[0-9a-f]+$|^".+"\s*=\s*dword:[0-9a-f]+$' -or
-            $entry -match '^.+?\s+\[REG_DWORD\]\s*:\s*(?:[0-9]+(?:\s*\(0x[0-9a-f]+\))?|0x[0-9a-f]+)$') { continue }
+        elseif (-not $entry -or $entry -match '^(?:;|#|\(Default\)\s)') { continue }
+        # Non-zero, inconsistent or unknown data was seen but not read, so the list is not Empty.
         else { $sections[$section].Status='Partial';continue }
         if (-not $value -or $value -eq '(Default)') { continue }
         if ($section -eq 'Extensions') { $value = Normalize-Extension $value }
