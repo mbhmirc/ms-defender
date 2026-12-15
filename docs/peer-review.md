@@ -218,6 +218,30 @@ A second .NET 8 experiment checked the return values of the project's five parti
 
 [Measure developer operations](field-guide.md#measure-developer-operations) checks each file round trip, assembly binding and fixed command result. Two 50-cycle runs in each of four PowerShell versions produced 3,600 checked intervals, with the same five aggregate categories and individual assembly distributions. Independent calculations from counter ticks verified every summary and each comparison. Offline CSV and workbook reads covered the raw observations. The tests detected altered identities, incomplete outcomes, inconsistent counters, invalid boundaries and reversed clocks. The original and revised commands ran separately, so differences in absolute speed cannot be attributed to either project or to a protection setting.
 
+## Timed launches with Windows recording
+
+The [CsCmdLine sample](https://github.com/citelao/CsCmdLine/tree/b5974e75ad4b9e231120ed28ad85512a584cd2f7) times a .NET executable and inspects three native scan rankings. On a Windows 11 PC we published the original source for self-contained x64 .NET 9 with Native AOT disabled. The four combinations of trimming and ReadyToRun used separate directories. The four application hosts had the same digest, while the managed entry assemblies differed. All 518 file hashes stayed unchanged during the experiment. Windows [Native AOT build prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/?tabs=windows) were unavailable, so these results cover managed builds only.
+
+Each build ran six times in rotating order with no warm-ups. All 24 invocations exited successfully with the expected greeting. A separate collector bracketed each launch with precise UTC observations and a high-resolution counter inside a single Defender performance recording. Each timed interval included the sample's `Measure-Command` call. The table uses the enclosing counter, expressed in milliseconds.
+
+| Self-contained build | First launch (ms) | Median of five repeats (ms) |
+| --- | ---: | ---: |
+| Neither option | 218.54 | 112.61 |
+| Trimmed | 312.26 | 227.14 |
+| ReadyToRun | 182.53 | 89.99 |
+| Both options | 258.02 | 85.92 |
+
+The [trial view](field-guide.md#link-trials-to-scan-requests) matched all 24 windows when reading the ETL and a separate raw scan export. A direct event read matched all 97 real-time requests on time, duration and paths. The full native ranking had eight additional process and on-demand entries. The reference's three file and process drill-down queries were also checked on the same recording.
+
+| Scan list on that recording | All time intersections | Related trial windows | Related measured / skipped intersections |
+| --- | ---: | ---: | ---: |
+| Longest 10 individual requests | 9 | 5 | 5 / 1 |
+| All 105 individual requests | 78 | 22 | 5 / 18 |
+
+These two list limits are a separate sensitivity test. They differ from the reference's top ten **files** query. The 23 related intersections matched the target file, the target as requesting process or a file in its output directory. Their measured intervals covered 203.50 ms in total after clipping and merging within each trial. Skipped requests covered 15.69 ms. No shortening of application latency follows from these numbers. First observation does not establish a cold cache.
+
+The raw and ETL imports, saved report recalculation, offline tables, filters, CSVs and workbook cells were checked in four PowerShell versions. The single-command recorder was separately exercised with a simulated trace and an actual native stderr warning. It still needs an end-to-end live test on a suitable Windows host. Mixed recording modes prevented a favorable timing, CPU or review decision even with a non-overlapping 20% drop in median time.
+
 ## Developer folders and process costs
 
 The test used CheckDevHealth's [folder and process aggregation](https://github.com/marcpems/CheckDevHealth/blob/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2/src/CheckDevHealth/Services/DefenderHotspot/DefenderHotspotService.cs#L136-L194), [name classifier](https://github.com/marcpems/CheckDevHealth/blob/5d8fe848ddf19ca3f6b292b105cda4d992ed68e2/src/CheckDevHealth/Services/DefenderHotspot/DefenderHotspotClassifier.cs), data models and tick conversion in isolation. No collector, settings operation or installer from the reference ran. An independent calculation grouped inputs using Windows directory components, literal matches and integer ticks.

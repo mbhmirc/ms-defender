@@ -91,6 +91,8 @@ Import-MsDefenderScanBreakdown -Path $traces[0] -OutputPath $out -TopN 25 -Neste
 $run = Measure-MsDefenderDeveloperBaseline -OutputPath $out -Iterations 50
 ```
 
+[Link timed operations to scan requests](docs/field-guide.md#link-trials-to-scan-requests) with `Import-MsDefenderTrialTrace`. Pair a private Windows trial log with a saved ETL or native raw JSON. For a trusted workload, `Measure-MsDefenderWorkload -TrialTarget $exe -RecordTrials` adds timing boundaries and a dedicated recording. Use the same capture mode when comparing runs.
+
 For longer-running counter history, use the local journal.
 
 ```powershell

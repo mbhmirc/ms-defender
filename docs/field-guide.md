@@ -373,6 +373,59 @@ Select an operation to chart its cycles. CSVs use whole nanoseconds rounded from
 
 The private report contains the computer name, CPU details and protection observations. It keeps the drive letter without the workload directory. No exclusion, service or policy change is required.
 
+## Link trials to scan requests
+
+A slow launch can coincide with unrelated work. Pair a log of repeated operations with a Windows performance recording to see which requests overlapped each operation, where the paths matched, and how much of each trial the recording covered.
+
+### Use a saved pair
+
+Keep the trial log, ETL, JSON, HTML, workbook and CSV in a private local folder. The files can include program paths, process names, machine identity, hashes and exact times. Use a log from the same host and time window. The trace alone cannot authenticate a separately supplied log.
+
+```powershell
+$out = Join-Path $env:LOCALAPPDATA 'Defender2\trial-review'
+$review = Import-MsDefenderTrialTrace -Path $trace -TrialPath $trialLog -OutputPath $out
+$review.HtmlReport
+```
+
+For an ETL, the reader requests a single `TopScans` list with `-Raw -Overview -MinDuration 0ms`. `-ScanLimit` accepts 1 through 50,000 and defaults to 50,000. You can also supply the saved raw JSON from this query. The importer hashes both inputs and reads the paths in the log only as text. It never runs the target. An ETL can be up to 2 GiB and a raw JSON file up to 32 MiB.
+
+Check the request counts before drawing conclusions. A short list can miss even a scan that ran during a slow trial. Matching totals do not prove complete trace collection. A gap in recorded requests cannot rule out other work.
+
+### Record a trusted local operation
+
+The following example assumes a known, trusted test program that exits promptly with zero on success. Use a private local output folder and a 64-bit elevated Windows shell for the optional recording. The supplied workload runs at the shell's privilege level. Review it first.
+
+```powershell
+$exe = 'C:\LocalTest\hello.exe'
+$params = @{
+    WorkloadId = 'Local start'
+    Workload = { & $exe }
+    InputPath = $exe
+    TrialTarget = $exe
+    OutputPath = $out
+    Iterations = 6
+    Warmup = 0
+}
+$run = Measure-MsDefenderWorkload @params -RecordTrials
+$run.TrialPath
+$run.TrialRecording
+$run.TrialHtml
+```
+
+`-TrialTarget` adds a separate `.trials.json` file with [UTC boundaries](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime) and [performance-counter ticks](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps). By default the target's parent is the folder to match. For a build, pass `-TrialFolder` with the exact output tree. Both must be drive-qualified paths below the root. Use `-InputPath` for all relevant input files if comparing two runs. A target path is a matching rule and does not establish file identity.
+
+`-RecordTrials` uses [Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) in file mode with the installed Defender `Scans.Light` profile. It starts before the first warm-up, uses a dedicated session name and stops after sampling. A failed start cannot cancel another session. A failed workload can leave a private recording. Without `-RecordTrials`, recording and scan analysis are skipped.
+
+Check **Capture** in a benchmark or the elapsed-time comparison. `Standard` uses the original timer, `Clock` adds wall-clock boundaries and `Scans.Light` also records. Use the same mode for both measurements. Changing it withholds timing and host verdicts. Two older reports without this field remain comparable on the other checks and display `Unspecified`.
+
+### Read the result
+
+- **Target** matches the requested file exactly. **Caller** matches the process path to the target. **Folder** matches files strictly below the declared folder. Comparisons are literal and case-sensitive. One request can satisfy several rules and is counted once in a trial.
+- The report clips each request to the intersecting part of the trial. Busy time merges simultaneous intervals within each category. Keep measured, skipped and unknown requests separate. A match does not establish how long the application waited. Never subtract those times from elapsed time.
+- The summary uses measured repetitions for first, repeat median, median and P95, with nearest-rank percentiles. First means first timed observation. Caches may already be warm. Only fully covered timed trials contribute to the summary of request overlap. A wall clock that differs from the counter by more than the greater of 2 ms and 1% prevents that trial from linking.
+
+For an independent collector, supply UTF-8 JSON up to 1 MiB. The root has `SchemaVersion` 1, `ComputerName`, `Frequency` in ticks per second, `Series` and `Trials`. Each series has a consecutive `Id` starting at 1, unique `Label`, `Target`, `Folder` and `Sha256` with either a hex digest or JSON null. Each trial has `Ordinal`, `SeriesId`, `Cycle`, `Warmup`, `StartFileTime`, `EndFileTime`, `ElapsedQpc` and `ExitCode`. Ordinals and per-series cycles start at 1. Encode UTC FILETIME values as decimal strings in 100 ns units and the counter difference as an integer. Include only completed operations with zero exit code and put warm-ups before measurements for each series. Trials must be ordered, disjoint and no longer than one hour each. Limits include 32 series, 2,000 trials and 100,000 time intersections, including unrelated requests.
+
 ## Explore native rankings
 
 Use `Import-MsDefenderScanBreakdown` to investigate one saved trace. It reads a local file and writes private JSON and standalone HTML outside the repository and OneDrive. It starts no trace or scan. The default ETL reader uses [Get-MpPerformanceReport](https://learn.microsoft.com/en-us/powershell/module/defenderperformance/get-mpperformancereport) on Windows.
