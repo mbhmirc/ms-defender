@@ -169,6 +169,25 @@ Check-Export ($extra[0].Measurements -ceq '1:Platform=4.18.25.0' -and $extra[1].
 Check-Export ($extra[2].Measurements -ceq '1:HistoryTime=2024-02-29T04:05:06Z' -and $extra[6].Measurements -ceq '') 'history clock leap day'
 Check-Export ($extra[3].Measurements -ceq '1:Compiled=24.03.2026T23:12:34 2:Limit=1.13.4.0' -and $extra[4].Measurements -ceq '' -and $extra[7].Measurements -ceq '1:Compiled=03.04.2026T23:12:34') 'dotted clock and version limit'
 Check-Export ($extra[5].Measurements -ceq '' -and $extra[5].Conflicts -eq 1) 'version conflict'
+$dotted=Join-Path ([IO.Directory]::CreateDirectory((Join-Path $dir 'dotted')).FullName) 'MPOperationalEvents.txt'
+[IO.File]::WriteAllLines($dotted,[string[]]@(
+    (New-TestHeader 5007 '17.03.2026 22:15:12'),"Old value: $path = 1","New value: $path = 2",$sep,
+    (New-TestHeader 5007 '3.4.2026 07:15:12'),"Old value: $path = 2","New value: $path = 3",$sep,
+    (New-TestHeader 1150 '03.17.2026 22:15:12'),$sep,
+    (New-TestHeader 1150 '4.4.2026 22.15.12'),$sep,
+    (New-TestHeader 1150 '17-03-2026 22.15.12'),$sep,
+    (New-TestHeader 1150 '2026.03.17 22:15:12'),$sep,
+    (New-TestHeader 1150 '17.03/2026 22:15:12'),$sep,
+    (New-TestHeader 1150 '17.03.2026 22:15.12'),$sep
+))
+$dayFirst=Read-ExportTest (Import-MsDefenderSupportBundle $dotted (Join-Path $dir 'dotted-result') -IncludeOperationalLog)
+$log=$dayFirst.SupportBundle.OperationalLog
+Check-Export ((@($log.Events.Clock) -join ',') -ceq 'Day first,Day first,Invalid,Day first,Day first,ISO') 'dotted dates are day first and never month first'
+Check-Export ($log.Events[1].Stamp -ceq '3.4.2026 07:15:12' -and (@($log.Changes.Result) -join ',') -ceq 'Changed number,Changed number' -and
+    $log.Sources[0].Ignored -eq 4) 'dotted headers keep their changes, mixed separators do not'
+Check-Export ((@($dayFirst.CABIntelligence.ChangeSources.Events.Clock) -join ',') -ceq 'Day first,Day first' -and
+    $dayFirst.CABIntelligence.ChangeHistory.Count -eq 4) 'registry fields under dotted headers'
+Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $dir 'dotted-result') -Filter *.html | Select-Object -First 1).FullName -Destination (Join-Path $OutputRoot 'operational-dotted.html') -Force
 $privacy=[IO.Directory]::CreateDirectory((Join-Path $dir 'policy-names')).FullName
 [IO.File]::WriteAllLines((Join-Path $privacy 'MPOperationalEvents.txt'),@(
     (New-TestHeader 5007),

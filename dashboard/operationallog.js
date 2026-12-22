@@ -1,17 +1,17 @@
   function operationalClock(v){
     if(!registryAscii(v)||v.toUpperCase()!==v)return null;
-    const m=/^([0-9]{1,4})([-/])([0-9]{1,2})\2([0-9]{1,4}) ([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]{1,7})?( AM| PM|Z|[+-][0-9]{2}:[0-9]{2})?$/.exec(v);
+    const m=/^([0-9]{1,4})([-/.])([0-9]{1,2})\2([0-9]{1,4}) ([0-9]{1,2})([:.])([0-9]{2})\6([0-9]{2})(?:\.[0-9]{1,7})?( AM| PM|Z|[+-][0-9]{2}:[0-9]{2})?$/.exec(v);
     if(!m)return null;
-    const a=+m[1],b=+m[3],c=+m[4],h=+m[5],z=m[8]||'';
+    const a=+m[1],b=+m[3],c=+m[4],h=+m[5],z=m[9]||'';
     const date=(y,mo,d)=>y>0&&mo>0&&mo<=12&&d>0&&d<=[31,y%4===0&&(y%100!==0||y%400===0)?29:28,31,30,31,30,31,31,30,31,30,31][mo-1];
-    if((z.startsWith(' ')?h<1||h>12:h>23)||+m[6]>59||+m[7]>59)return 'Invalid';
+    if((z.startsWith(' ')?h<1||h>12:h>23)||+m[7]>59||+m[8]>59)return 'Invalid';
     if(z.length===6&&(+z.slice(1,3)>14||+z.slice(4)>59||+z.slice(1,3)===14&&+z.slice(4)>0))return 'Invalid';
     if(m[1].length===4){
       if(m[4].length>2||!date(a,b,c))return 'Invalid';
       return z==='Z'?'UTC':z.length===6?'Offset':'ISO';
     }
     if(m[1].length>2||m[4].length!==4)return 'Invalid';
-    const md=date(c,a,b),dm=date(c,b,a);
+    const md=m[2]!=='.'&&date(c,a,b),dm=date(c,b,a);
     return md&&dm?(a!==b?'Ambiguous':'Same day'):md?'Month first':dm?'Day first':'Invalid';
   }
   const opTypes=new Map(),opAllowed=new Map();

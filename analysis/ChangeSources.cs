@@ -35,7 +35,7 @@ namespace DefenderEvidence
         protected override bool KeepEmpty {get{return true;}}
         protected override bool IsFull {get{return (Events.Count>=MaxEvents && current==null) ||
             Fields.Count>=MaxFields || characters>=MaxText;}}
-        static readonly Regex legacy=Pattern(@"\A(?:(?<stamp>[0-9]{1,4}[-/][0-9]{1,2}[-/][0-9]{1,4}[ T][0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?: [AP]M|Z|[+-][0-9]{2}:[0-9]{2})?) +)?Event *ID *[:=] *5007(?: .*)?\z");
+        static readonly Regex legacy=Pattern(@"\A(?:(?<stamp>[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}[ T][0-9]{1,2}[:.][0-9]{2}[:.][0-9]{2}(?:\.[0-9]{1,7})?(?: [AP]M|Z|[+-][0-9]{2}:[0-9]{2})?) +)?Event *ID *[:=] *5007(?: .*)?\z");
         static readonly Regex field=Pattern(@"\A(Old|New) Value\s*:\s*(?:HKLM|HKEY_LOCAL_MACHINE)\\SOFTWARE\\(Policies\\)?Microsoft\\Windows Defender\\(.+)\z");
         static readonly Regex assignmentValue=Pattern(@"\A(?:0x[0-9a-f]{1,8}|[0-9]{1,10})\z");
         static readonly Regex exclusion=Pattern(@"\AExclusions\\(Paths|Extensions|Processes|IpAddresses)\\(.+)\z");

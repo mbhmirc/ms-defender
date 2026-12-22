@@ -133,6 +133,15 @@ foreach ($source in $data.Sources) {
     if (-not $few.Limited -or $few.Headers -ne 14 -or @($few.Rows|Where-Object Id -in 1116,1117).Count -ne 1 -or
         @($few.Rows|Where-Object Area -eq Scan).Count -ne 1) {throw 'Independent record caps failed.'}
 } $dir
+$local=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot 'operational-dotted')).FullName
+$previousStamp=$stamp
+$dates='17.03.2026 22:15:12','3.4.2026 22.15.12',"1$([char]0x0667).03.2026 22:15:12"
+$records=@(foreach ($stamp in $dates) { Header-For 2001;'Error Code: 0x80000001';$sep })
+$stamp=$previousStamp
+[IO.File]::WriteAllLines((Join-Path $local 'MPOperationalEvents.txt'),[string[]]$records,[Text.Encoding]::Unicode)
+$dayFirst=(Get-MsDefenderCabIntelligence -ExtractedDirectory $local).OperationalHistory
+Check-Recorded ($dayFirst.Headers -eq 2 -and (@($dayFirst.Rows|Sort-Object Line|ForEach-Object Timestamp) -join ',') -ceq ($dates[0..1] -join ',')) 'dotted dates and times, ASCII digits only'
+Check-Recorded (@($dayFirst.Rows|Where-Object ErrorCode -eq '0x80000001').Count -eq 2) 'details under dotted headers'
 $archive=Join-Path $OutputRoot 'operational-input.zip'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
