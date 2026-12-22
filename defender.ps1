@@ -162,12 +162,21 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 # ===============================================================================
 # The transcript and reports list exclusions that Defender hides from standard
 # users. Keep them in a private local folder, never the checkout or OneDrive.
+# A refused folder ends the run through the script-wide trap, which closes the
+# transcript. Define that state and function first so the refusal is what shows.
+$script:transcriptStarted = $false
+function Close-RunTranscript {
+    if (-not $script:transcriptStarted) { return }
+
+    try { Stop-Transcript | Out-Null } catch { }
+    $script:transcriptStarted = $false
+}
+
 if (-not $ReportPath) { $ReportPath = Get-DefenderPrivateOutputRoot 'reports' }
 $ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot
 
 $script:sessionId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $script:transcriptFile = Join-Path $ReportPath "DefenderPerf_$($script:sessionId).transcript.log"
-$script:transcriptStarted = $false
 
 # ===============================================================================
 #  HELPERS
@@ -185,13 +194,6 @@ function Write-OK([string]$msg) { Write-Host "  [OK]   $msg" -ForegroundColor Gr
 function Write-Warn([string]$msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
 function Write-Bad([string]$msg) { Write-Host "  [FAIL] $msg" -ForegroundColor Red }
 function Write-Info([string]$msg) { Write-Host "  [info] $msg" -ForegroundColor Gray }
-
-function Close-RunTranscript {
-    if (-not $script:transcriptStarted) { return }
-
-    try { Stop-Transcript | Out-Null } catch { }
-    $script:transcriptStarted = $false
-}
 
 function Exit-Script([int]$Code) {
     Close-RunTranscript
