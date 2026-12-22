@@ -29,13 +29,65 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Test-WorkloadElevated {
+    if ($env:OS -ne 'Windows_NT') { return $false }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        return (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    finally { $identity.Dispose() }
+}
+
+# An elevated run starts a compiled helper from this folder, so create it for
+# administrators and SYSTEM only. The current user's own SID is left out: a
+# process at a lower integrity level has that too.
+function New-WorkloadDirectory {
+    param([string]$Path)
+
+    if (-not (Test-WorkloadElevated)) {
+        return New-Item -Path $Path -ItemType Directory -ErrorAction Stop
+    }
+    $admins = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+    $security = New-Object Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true, $false)
+    $security.SetOwner($admins)
+    foreach ($sid in $admins, (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18')) {
+        $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    }
+    $folder = New-Object IO.DirectoryInfo $Path
+    if ($folder.Exists) { throw 'The workload directory already exists.' }
+    if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::Create($folder, $security) }
+    else { $folder.Create($security) }
+    $folder.Refresh()
+    return $folder
+}
+
+# True for a folder that only administrators and SYSTEM can use, reached
+# without a link that another process could point elsewhere.
+function Test-WorkloadDirectoryPrivate {
+    param([string]$Path)
+
+    $trusted = 'S-1-5-18', 'S-1-5-32-544'
+    for ($part = New-Object IO.DirectoryInfo $Path; $part; $part = $part.Parent) {
+        if ($part.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected -or $trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value) { return $false }
+    }
+    return $true
+}
+
 # Setup
 # Never enumerate, modify or recursively remove the caller's directory.
 $parentPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDir)
 $parent = [IO.Directory]::CreateDirectory($parentPath).FullName
 $leaf = 'DefenderWorkload_' + [guid]::NewGuid().ToString('N')
 $WorkDir = Join-Path $parent $leaf
-$ownedDirectory = New-Item -Path $WorkDir -ItemType Directory -ErrorAction Stop
+$script:helperLock = $null
+$ownedDirectory = New-WorkloadDirectory $WorkDir
 $WorkDir = $ownedDirectory.FullName
 Write-Host "[workload] Started - generating Defender scan activity for ${DurationSeconds}s" -ForegroundColor Magenta
 Write-Host "[workload] WorkDir: $WorkDir" -ForegroundColor DarkGray
@@ -112,9 +164,32 @@ function Get-CSharpCompilerPath {
     return $null
 }
 
+# Application control or an attack surface reduction rule can block a new
+# unsigned program. Start it once, on files that are removed again.
+function Test-WorkloadHelper {
+    param([string]$Path)
+
+    $probe = Join-Path $WorkDir 'helper-check'
+    try {
+        & $Path '--objDir' $probe '--cacheDir' $probe '--tag' 'check' '--repeat' '1' | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Write-Warning "The compiled workload helper failed its start check with exit code $LASTEXITCODE."
+    }
+    catch { Write-Warning "The compiled workload helper could not start: $($_.Exception.Message)" }
+    finally {
+        # A scanner can hold a new file briefly. Leftovers go with the folder.
+        for ($try = 1; $try -le 5 -and (Test-Path -LiteralPath $probe); $try++) {
+            try { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction Stop }
+            catch { Start-Sleep -Milliseconds (100 * $try) }
+        }
+    }
+    return $false
+}
+
 function Get-WorkloadHelperExecutable {
-    $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-    $sourcePath = Join-Path $scriptDir 'defender-workload-helper.cs'
+    param([string]$SourceDirectory = $PSScriptRoot)
+
+    $sourcePath = Join-Path $SourceDirectory 'defender-workload-helper.cs'
     $exePath = Join-Path $WorkDir 'defender-workload-helper.exe'
     $compiler = Get-CSharpCompilerPath
     if (-not $compiler -or -not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
@@ -122,11 +197,30 @@ function Get-WorkloadHelperExecutable {
         return $null
     }
 
-    & $compiler '/nologo' '/target:exe' '/optimize+' "/out:$exePath" $sourcePath | Out-Host
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-        Write-Warning 'Could not compile the native workload helper.'
-        return $null
+    # The parent folder can belong to a user who may rename this one. An open
+    # file inside prevents that, first the guard and then the helper itself.
+    $guardPath = Join-Path $WorkDir 'helper.lock'
+    $guard = New-Object IO.FileStream($guardPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+        [IO.FileShare]::Read, 1, [IO.FileOptions]::DeleteOnClose)
+    try {
+        if ((Test-WorkloadElevated) -and
+            -not ((Test-WorkloadDirectoryPrivate $WorkDir) -and [IO.File]::Exists($guardPath))) {
+            Write-Warning 'The workload folder cannot be limited to administrators, so no elevated helper is compiled there.'
+            return $null
+        }
+        & $compiler '/nologo' '/target:exe' '/optimize+' "/out:$exePath" $sourcePath | Out-Host
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+            Write-Warning 'Could not compile the native workload helper.'
+            return $null
+        }
+        try { $script:helperLock = [IO.File]::Open($exePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read) }
+        catch {
+            Write-Warning "The compiled workload helper could not be opened: $($_.Exception.Message)"
+            return $null
+        }
     }
+    finally { $guard.Dispose() }
+    if (-not (Test-WorkloadHelper $exePath)) { return $null }
     return $exePath
 }
 
@@ -155,7 +249,7 @@ try {
     if ($Mode -in @('Mixed', 'NativeExe')) {
         $nativeHelperExe = Get-WorkloadHelperExecutable
         if ($Mode -eq 'NativeExe' -and -not $nativeHelperExe) {
-            throw "NativeExe mode was requested, but defender-workload-helper.exe could not be built."
+            throw "NativeExe mode was requested, but defender-workload-helper.exe could not be built or started."
         }
     }
 
@@ -349,6 +443,7 @@ try {
     Write-Host "[workload]   Elapsed                : $([math]::Round($stopwatch.Elapsed.TotalSeconds, 1))s" -ForegroundColor DarkGray
 }
 finally {
+    if ($script:helperLock) { $script:helperLock.Dispose() }
     # Verify both the parent and the generated name before attempting cleanup.
     if ([IO.Path]::GetDirectoryName($WorkDir).TrimEnd('\') -ne $parent.TrimEnd('\') -or
         [IO.Path]::GetFileName($WorkDir) -ne $leaf) {

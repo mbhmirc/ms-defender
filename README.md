@@ -322,7 +322,7 @@ Check parsing, recommendation scope, comparisons and reporting without elevation
 
 ### [`defender-workload.ps1`](defender-workload.ps1)
 
-Generate test files inside a newly created `DefenderWorkload_<GUID>` child of the specified parent.  Cleanup removes only that child.  `NativeExe` builds the [C# helper](defender-workload-helper.cs) there with the Windows .NET Framework compiler.  `Mixed` can continue with PowerShell if the compiler is unavailable.  Use `PowerShell` if local policy prohibits compiled helpers.
+Generate test files inside a newly created `DefenderWorkload_<GUID>` child of the specified parent.  Cleanup removes only that child.  `NativeExe` builds the [C# helper](defender-workload-helper.cs) there with the Windows .NET Framework compiler.  The helper is started once before the timed run.  `Mixed` continues with PowerShell if the helper cannot be compiled or started, and `NativeExe` stops.  In an elevated shell only administrators and SYSTEM can open the child folder.  Use `PowerShell` if local policy prohibits compiled helpers.
 
 ```powershell
 .\defender-workload.ps1 -DurationSeconds 30 -Mode PowerShell
