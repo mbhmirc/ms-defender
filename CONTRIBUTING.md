@@ -27,10 +27,10 @@ Off Windows, the portable list runs the offline tests that need no Windows facil
 pwsh -NoProfile -File tests/Invoke-PortableChecks.ps1
 ```
 
-The browser test needs Python, installed Chrome and the Playwright version pinned in [the CI workflow](.github/workflows/ci.yml).  Run it after the offline checks, which create its fixtures.
+The browser test needs Python, installed Chrome and the packages pinned by hash in [`tests/requirements.txt`](tests/requirements.txt).  CI installs them on the Python version named in [the CI workflow](.github/workflows/ci.yml).  Run the test after the offline checks, which create its fixtures.  To change a package version, edit `tests/requirements.in` and regenerate `tests/requirements.txt` with the command in its header.
 
 ```powershell
-python -m pip install playwright==1.66.0
+python -m pip install --require-hashes -r tests/requirements.txt
 python tests/test_dashboard.py --fixtures tests/results/ci
 ```
 

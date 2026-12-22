@@ -1,0 +1,7 @@
+# Python packages for the browser checks, tests/test_dashboard.py and
+# tests/test_scan_scale.py. CI installs tests/requirements.txt with
+# --require-hashes on the Python version named in .github/workflows/ci.yml.
+# After any change here, regenerate it with that Python version from the
+# repository root:
+#   pip-compile --generate-hashes --output-file=tests/requirements.txt tests/requirements.in
+playwright==1.66.0

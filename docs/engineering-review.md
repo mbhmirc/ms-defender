@@ -53,7 +53,7 @@ The fixture verdict is in `tests\results\ci\offline_fixture_test_result.json`.  
 The browser test requires Python, Playwright and installed Chrome.  Run it after the commands above.
 
 ```powershell
-python -m pip install playwright==1.66.0
+python -m pip install --require-hashes -r tests/requirements.txt
 python tests/test_dashboard.py --fixtures tests/results/ci
 ```
 
