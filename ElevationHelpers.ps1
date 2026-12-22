@@ -21,11 +21,13 @@ function Test-IsAdministrator {
 # Relaunch with a console host.  Other hosts, such as the ISE, cannot run -File.
 function Get-PowerShellHostExecutable {
     $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue
-    if ($currentProcess -and $currentProcess.Path -and (Split-Path -Leaf $currentProcess.Path) -in 'powershell.exe', 'pwsh.exe') {
+    if ($currentProcess -and $currentProcess.Path -and (Split-Path -Leaf $currentProcess.Path) -in 'powershell.exe', 'pwsh.exe', 'pwsh') {
         return $currentProcess.Path
     }
 
-    $consoleName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $consoleName = if ($PSVersionTable.PSEdition -ne 'Core') { 'powershell.exe' }
+        elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' }
+        else { 'pwsh' }
     $candidate = Join-Path $PSHOME $consoleName
     if (Test-Path -LiteralPath $candidate) {
         return $candidate
