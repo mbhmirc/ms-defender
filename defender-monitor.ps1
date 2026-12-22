@@ -25,6 +25,16 @@ if ($RecordEveryMinutes -and -not $admin) { throw 'Scheduled recordings require 
 $folderWarning=if ($admin) { Get-ScriptFolderWarning -Path $PSScriptRoot }
 if ($folderWarning) { Write-Warning $folderWarning }
 $base=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HistoryDirectory)
+# defender.ps1 refuses a report folder in the checkout, OneDrive or off the
+# local disk. Find that out once here, not from a failed recording.
+. (Join-Path $PSScriptRoot 'analysis\LocalOutput.ps1')
+$captureBlock=$null
+try { $null=Resolve-ValidationOutput -Path $base -Repository $PSScriptRoot } catch { $captureBlock=$_.Exception.Message }
+if ($captureBlock) {
+    $captureBlock="Recordings cannot be kept in the history folder. $captureBlock Restart with -HistoryDirectory set to a private local folder."
+    if ($RecordEveryMinutes) { throw $captureBlock }
+    Write-Warning "Record now is off. $captureBlock"
+}
 $page=Join-Path $base ('DefenderHistory\DefenderDashboard_Live_'+[Environment]::MachineName+'.html')
 $menu=[Windows.Forms.ContextMenuStrip]::new()
 $icon=[Windows.Forms.NotifyIcon]::new()
@@ -40,7 +50,7 @@ function Show-MonitorMessage([string]$Text) {
     if (-not $SelfTest) { $icon.ShowBalloonTip(5000,'Defender performance',$Text,[Windows.Forms.ToolTipIcon]::Info) }
 }
 function Start-MonitorCapture {
-    if (-not $admin -or $state.Capture -or $state.Exit -or $SelfTest) { return }
+    if (-not $admin -or $captureBlock -or $state.Capture -or $state.Exit -or $SelfTest) { return }
     $state.Capture=Start-Job -ScriptBlock {
         param($ScriptFile,$Root,$Seconds)
         $ErrorActionPreference='Stop'
@@ -73,8 +83,9 @@ try {
     $quit=$menu.Items.Add('Exit')
     $last.Enabled=$false
     $open.Enabled=$false
-    $record.Enabled=$admin
+    $record.Enabled=$admin -and -not $captureBlock
     if (-not $admin) { $record.Text='Recording requires elevation' }
+    elseif ($captureBlock) { $record.Text='Recording needs a private local folder' }
     $open.add_Click({ if (Test-Path -LiteralPath $page) { Open-ReportFile -Path $page -Administrator $admin } })
     $record.add_Click({ Start-MonitorCapture })
     $last.add_Click({ if ($state.Latest) { Open-ReportFile -Path $state.Latest -Administrator $admin } })
@@ -129,6 +140,7 @@ try {
         Watch-MsDefenderPerformance -HistoryDirectory $Folder -LiveDashboard -IntervalSeconds $Interval -RetentionDays $Days -WarningAction SilentlyContinue
     } -ArgumentList $module,$base,$IntervalSeconds,$RetentionDays
     $icon.Visible=$true
+    if ($captureBlock) { Show-MonitorMessage "Record now is off. $captureBlock" }
     $timer.Start()
     [Windows.Forms.Application]::Run($context)
 } finally {

@@ -146,6 +146,15 @@ param(
 )
 
 Set-StrictMode -Version Latest
+# Any refusal below ends the run through the script-wide trap, which closes the
+# transcript. Define that state and function first so the refusal is what shows.
+$script:transcriptStarted = $false
+function Close-RunTranscript {
+    if (-not $script:transcriptStarted) { return }
+
+    try { Stop-Transcript | Out-Null } catch { }
+    $script:transcriptStarted = $false
+}
 if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
@@ -171,7 +180,6 @@ $ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScript
 
 $script:sessionId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $script:transcriptFile = Join-Path $ReportPath "DefenderPerf_$($script:sessionId).transcript.log"
-$script:transcriptStarted = $false
 
 # ===============================================================================
 #  HELPERS
@@ -189,13 +197,6 @@ function Write-OK([string]$msg) { Write-Host "  [OK]   $msg" -ForegroundColor Gr
 function Write-Warn([string]$msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
 function Write-Bad([string]$msg) { Write-Host "  [FAIL] $msg" -ForegroundColor Red }
 function Write-Info([string]$msg) { Write-Host "  [info] $msg" -ForegroundColor Gray }
-
-function Close-RunTranscript {
-    if (-not $script:transcriptStarted) { return }
-
-    try { Stop-Transcript | Out-Null } catch { }
-    $script:transcriptStarted = $false
-}
 
 function Exit-Script([int]$Code) {
     Close-RunTranscript
