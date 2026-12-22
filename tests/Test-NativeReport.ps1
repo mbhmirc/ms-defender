@@ -83,7 +83,7 @@ try {
         $target=Join-Path $dir "out-$code"
         & $test -OutputRoot $target -NoOpenReport *> $null
         $exit=$global:LASTEXITCODE
-        $summary=Get-Content (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
+        $summary=Get-Content -LiteralPath (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
         if ($code -and ($summary.ExitCode -ne $code -or $exit -ne $code)) {throw 'Wrapper lost the audit failure code.'}
         if (-not $code -and (-not $summary.ExitCode -or -not $exit)) {throw 'Missing report was marked successful.'}
     }
@@ -91,7 +91,7 @@ try {
     $target=Join-Path $dir 'positive'
     & $test -OutputRoot $target -NoOpenReport *> $null
     if ($global:LASTEXITCODE -ne 0) { throw 'A completed audit should succeed.' }
-    $summary=Get-Content (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
+    $summary=Get-Content -LiteralPath (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
     if ($summary.ExitCode -or -not $summary.JsonReport) { throw 'Expected fresh report in the summary.' }
     $refused=$false
     try { & $test -OutputRoot (Join-Path $app 'inside') -NoOpenReport *> $null } catch { $refused=$true }
@@ -101,7 +101,8 @@ try {
 } finally {
     $global:PSDefaultParameterValues.Clear()
     foreach ($key in $savedDefaults.Keys) { $global:PSDefaultParameterValues[$key]=$savedDefaults[$key] }
-    [Console]::OutputEncoding=$savedConsole
+    # A host without a console cannot set this. The wrapper ignores that as well.
+    try { [Console]::OutputEncoding=$savedConsole } catch { }
     $global:OutputEncoding=$savedPipe
     $made=Get-Item -LiteralPath $dir -Force
     if ($made.Parent.FullName -ne $parent -or $made.Name -ne $leaf -or ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
