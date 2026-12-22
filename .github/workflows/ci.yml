@@ -69,6 +69,17 @@ jobs:
           $page = Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddMinutes(-1))
           if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
+      - name: Verify the live page and its embedded samples
+        shell: pwsh
+        run: |
+          $live = Join-Path $env:RUNNER_TEMP "history/DefenderHistory/DefenderDashboard_Live_$([Environment]::MachineName).html"
+          if (-not (Test-Path -LiteralPath $live -PathType Leaf)) { throw 'The live page was not written' }
+          $found = [regex]::Match([IO.File]::ReadAllText($live), '<script id="report-data" type="application/json">(.*?)</script>', 'Singleline')
+          if (-not $found.Success) { throw 'The live page has no embedded data' }
+          $model = ConvertFrom-Json -InputObject $found.Groups[1].Value
+          $points = @($model.Reports[0].ResourceSamples)
+          if ($points.Count -lt 2 -or $points[0].Cores -lt 1 -or $points[0].AtMs -lt 1) { throw 'The live page does not hold the samples' }
+          Write-Host "[PASS] macOS live page with $($points.Count) embedded samples. No browser opened it."
 
   ubuntu-portable-tests:
     name: Portable offline tests (Ubuntu)
