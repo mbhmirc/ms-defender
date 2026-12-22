@@ -146,7 +146,8 @@ function New-DefenderAiExport {
     $export.ResourceSummary=& $pick (Get-Prop $Report 'ResourceSummary') @(
         'DefenderCpuSamples','DefenderCpuMean','DefenderCpuPeak')
     $export.ResourcePressure=& $pick (Get-Prop $Report 'ResourcePressure') @(
-        'Status','CoveragePct','CoverageMet','MeanThreshold','PeakThreshold','Cores','DefenderCpuMeanCores','DefenderCpuPeakCores')
+        'Status','CoveragePct','CoverageMet','MeanThreshold','PeakThreshold','Cores','MeanThresholdCores','PeakThresholdCores',
+        'DefenderCpuMeanCores','DefenderCpuPeakCores')
     $export.WithheldCandidates=@(Get-Prop $Report 'WithheldEvidence' | Where-Object { $null -ne $_ }).Count
     $export.ExclusionSuggestions=@(foreach ($item in (Get-Prop $Report 'ExclusionSuggestions')) {
         & $pick $item ($evidenceFields+@('Command','Risk','Advisory','TotalRankedMs','TierOrder'))

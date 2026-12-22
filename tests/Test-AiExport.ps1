@@ -31,7 +31,7 @@ $jsonData=[ordered]@{
         MPLogHighlights=[pscustomobject]@{ExclusionMentions=@($secret)};ScanSkips=[pscustomobject]@{TotalSkipped=4;Sources=@($secret)}
         NetworkProtection=[pscustomobject]@{Mode='Block';Hosts=@($secret)};DeviceControl=$secret;RecentDetections=@($secret,$secret)}
     ResourceSummary=[pscustomobject]@{DefenderCpuSamples=30;DefenderCpuMean=20.5;DefenderCpuPeak=40;TopProcesses=@($secret)}
-    ResourcePressure=[pscustomobject]@{Status='Elevated';CoveragePct=100}
+    ResourcePressure=[pscustomobject]@{Status='Elevated';CoveragePct=100;MeanThreshold=15;PeakThreshold=30;Cores=32;MeanThresholdCores=1;PeakThresholdCores=2;DefenderCpuMeanCores=1.28;DefenderCpuPeakCores=2.88}
     WithheldEvidence=@([pscustomobject]@{Value=$secret})
     ExclusionSuggestions=@([ordered]@{Type='Path';Value='C:\Users\synthuser\cache\*.obj';Impact='HIGH';EvidenceMs=9000
         Command="Add-MpPreference -ExclusionPath 'C:\Users\synthuser\cache\*.obj'";Fallbacks=@('Tier 4 - C:\Users\Other Person\tool.exe');Unlisted=$secret})
@@ -57,6 +57,7 @@ Check-Ai ($text -notmatch 'synthuser(?!data)|SYNTH-HOST01|Other Person|fileserve
 Check-Ai ($items[0] -ceq 'C:\Users\<user-1>\a.obj' -and $items[2] -clike '\Device\HarddiskVolume3\Users\<user-*>\<identity>_log.txt') "paths keep their shape, got [$($items -join ' ; ')]"
 Check-Ai ($items[1] -ceq 'C:\$Recycle.Bin\<sid>\x.obj' -and $items[3] -ceq 'C:\Users\Public\shared.txt' -and $items[4] -ceq 'D:\synthuserdata\Build\ok.obj') 'shared and unrelated names stay readable'
 Check-Ai ($read.ExclusionSuggestions[0].Value -ceq 'C:\Users\<user-1>\cache\*.obj' -and $read.ExclusionSuggestions[0].Fallbacks[0] -match '<user-2>\\tool') "different accounts keep different aliases, got [$($read.ExclusionSuggestions | ConvertTo-Json -Compress)]"
+Check-Ai ($read.ResourcePressure.MeanThresholdCores -eq 1 -and $read.ResourcePressure.PeakThresholdCores -eq 2 -and $read.ResourcePressure.Cores -eq 32) 'the core thresholds that explain an Elevated status are kept'
 Check-Ai ($read.SuppressedCandidates[0].Evidence -ceq '\\<server-1>\share\a.tmp' -and $read.SuppressedCandidates[0].Commands[0] -match 'E:\\Profiles\\<user-1>\\a\.exe') 'server names and a moved profile folder are replaced'
 $shapes=[regex](Get-AiTextPattern @() '')
 foreach ($remote in '\\?\UNC\fileserver\share\a.txt','\??\UNC\fileserver\share\a.txt','\Device\Mup\;LanmanRedirector\;Z:000\fileserver\share\a.txt',

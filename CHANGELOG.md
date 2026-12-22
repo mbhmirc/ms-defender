@@ -23,7 +23,7 @@ Fixes from the rest of the review and from an independent check of the 0.4.0 rel
 - **Opening reports.**  An elevated run opens its report through Windows Explorer in the normal desktop session.
 - **Registry exclusion discovery** reads each list on its own.  A list that cannot be read is reported as unknown instead of discarding the others, and discovery then stops at that store.
 - **Updated readers.**  A session that still holds compiled readers from an older copy stops with "Restart PowerShell to load the updated readers".
-- **Dashboard tables** search cell values only, and print at most 1,000 rows with a notice.  Only the two finding worklists limit printed columns, and they say so.  The resource view pauses live updates while you work in it.
+- **Dashboard tables** search the values of each row, not its field names, and print at most 1,000 rows with a notice.  Only the two finding worklists limit printed columns, and they say so.  The resource view pauses live updates while you work in it.
 - **Redacted export.**  A label such as **Process 01** means the same item in every report and table of one export.  File I/O labels read **Folder** and **Extension**.
 - **Resource sampling** follows a fixed schedule.  Early or clustered readings are left out one by one and counted, instead of discarding the whole host.
 - **Windows validation.**  `Invoke-WindowsValidation.ps1` returns its result for every completed run and reports a status other than Passed through an error and exit code 1.  `Test-CabStructure.ps1` needs `-ReplaceSupportCab`.
