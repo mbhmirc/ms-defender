@@ -203,11 +203,7 @@
         ' Request duration includes concurrent time and does not measure application slowdown or confirm a file scan.'))),
       strip,totals,requests);
     function category(x) {
-      if(depth&&key==='Folder') {
-        const parts=(x.Path||'(unknown)').split(/[\\/]+/);
-        parts.pop();
-        return parts.slice(0,depth+1).join('\\')||'Unresolved';
-      }
+      if(depth&&key==='Folder') return folderAt(x.Path||'(unknown)',depth)||'Unresolved';
       return streamCategory(x,key,redacted)||'(unknown)';
     }
     const label=name=>name||'(unknown)';

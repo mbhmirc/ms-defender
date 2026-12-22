@@ -72,13 +72,9 @@
       m.Redacted?'+'+duration(t):new Date(t).toISOString().replace('T',' ').slice(0,19)+' UTC';
     if(payload.LiveRefreshSeconds && reports.length===1 && all.length) {
       const rate=payload.LiveRefreshSeconds;
-      const toggle=button('Pause live updates',()=>{
-        if(refreshTimer){stopRefresh();toggle.textContent='Resume live updates';} else location.reload();
-      });
-      const fresh=Math.abs(Date.now()-all.at(-1).AtMs)<Math.max(30000,rate*3000);
-      if(fresh&&!opts.paused) refreshTimer=setTimeout(()=>location.reload(),rate*1000);
-      else toggle.textContent=fresh?'Resume live updates':'Reload';
-      main.append(panel(head(refreshTimer?'Live · updating every '+rate+' s':'Updates stopped','Last reading · '+stamp(all.at(-1).AtMs),toggle)));
+      const status=el('span','','Live updates paused'),tools=el('div','actions');
+      enableSnapshotRefresh(rate,all.at(-1).AtMs,opts,status,tools);
+      main.append(panel(head(status,'Last reading · '+stamp(all.at(-1).AtMs),tools)));
     }
     const work=r.WorkloadMeasurement;
     if(work) {

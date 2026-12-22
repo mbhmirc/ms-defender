@@ -1274,6 +1274,11 @@ def insights(page, root):
     station_window = page.get_by_label("Workstation segment", exact=True)
     station_views = page.get_by_role("group", name="Workstation views")
     station_readings = page.get_by_role("table", name="Workstation readings", exact=True)
+    # Only the vulnerability worklists drop columns on paper. The ninth reading column stays.
+    page.emulate_media(media="print")
+    expect(station_readings.locator("thead th:visible")).to_have_count(9)
+    expect(station_readings.locator("tbody tr").first.locator("td:visible")).to_have_count(9)
+    page.emulate_media(media="screen")
     expect(station_readings.locator("tbody tr")).to_have_count(3)
     expect(station_readings).to_contain_text("High commit")
     expect(page.get_by_label("Workstation metric", exact=True)).to_have_value("avail_mb")
@@ -2783,6 +2788,13 @@ def insights(page, root):
     expect(page.locator("main")).to_contain_text("2024-04-29T12:00:00.0000000Z")
     page.goto((root / "remediation.html").as_uri())
     queue = page.get_by_role("table", name="Finding worklist", exact=True)
+    page.emulate_media(media="print")
+    page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+    expect(queue.locator("thead th:visible")).to_have_count(8)
+    expect(page.get_by_text("Print includes the first 8 of 9 displayed columns. Use CSV for all columns.")).to_be_visible()
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    page.emulate_media(media="screen")
+    expect(queue.locator("thead th:visible")).to_have_count(9)
     expect(queue.locator("tbody tr")).to_have_count(5)
     expect(queue.locator("tbody tr").first).to_contain_text("Alpha")
     expect(page.get_by_label("Review day", exact=True)).to_have_value("60")
@@ -4604,6 +4616,19 @@ def insights(page, root):
     page.get_by_role("button", name="View in scan stream").click()
     expect(page.locator("main")).to_contain_text("36 selected")
     expect(page.locator("main")).not_to_contain_text("builder.exe")
+    # A share folder keeps the same name when the treemap opens its requests.
+    shares = json.loads((root / "stream.json").read_text(encoding="utf-8-sig"))
+    for request in shares["TraceStream"]["Rows"]:
+        request["Path"] = "\\\\fs01\\builds\\out\\obj\\a.obj"
+    page.locator("#files").set_input_files({"name": "shares.json", "mimeType": "application/json",
+                                           "buffer": json.dumps(shares).encode()})
+    page.locator("nav").get_by_text("Treemap", exact=True).click()
+    page.get_by_label("Group by").select_option("Folder")
+    page.get_by_label("Folder depth").select_option("2")
+    page.locator(".tile").first.click()
+    page.get_by_role("button", name="View in scan stream").click()
+    expect(page.get_by_role("table", name="Completed requests").locator("tbody tr").first).to_be_visible()
+    expect(page.locator("main")).to_contain_text("\\\\fs01\\builds\\out\\obj")
     page.goto((root / "stream-live.html").as_uri())
     expect(page.locator("main")).to_contain_text("Live")
     toggle = page.get_by_role("button", name="Pause live updates")
@@ -5383,6 +5408,95 @@ def check_host_clock(page, demo):
     assert load("dotted.json", dotted) == (meta, bounds)
 
 
+def check_view(page, demo, tmp):
+    """Search, print, treemap roots and live resources, using edited copies of the demo page."""
+    source = demo.read_text(encoding="utf-8-sig")
+    start = source.index(">", source.index('id="report-data"')) + 1
+    end = source.index("</script>", start)
+
+    def show(name, change):
+        model = json.loads(source[start:end])
+        model["Reports"], model["Comparison"] = model["Reports"][-1:], None
+        change(model, model["Reports"][0])
+        data = json.dumps(model).replace("<", "\\u003c")
+        path = tmp / name
+        path.write_text(source[:start] + data + source[end:], encoding="utf-8")
+        page.goto(path.as_uri())
+
+    def section(name):
+        page.locator("nav button").filter(has_text=name).click()
+
+    def printing(on):
+        page.evaluate("name => window.dispatchEvent(new Event(name))", "beforeprint" if on else "afterprint")
+
+    # Values match, including nested ones without a column. Property names and literals do not.
+    def many(model, report):
+        row = {**report["PerformanceImpactTable"][0], "Category": "File"}
+        report["PerformanceImpactTable"] = [{**row, "Item": "C:\\Sample\\unit%d.obj" % i} for i in range(1200)]
+        report["PerformanceImpactTable"][7]["Extra"] = {"Hidden": [None, True, "Nested\\Marker"]}
+    show("search.html", many)
+    section("Impact explorer")
+    impact = page.locator(".panel").first
+    search = impact.get_by_role("searchbox")
+    for word, count in (("durationms", 0), ("hidden", 0), ("null", 0), ("true", 0), ("nested\\marker", 1), ("unit11.obj", 1)):
+        search.fill(word)
+        expect(impact.locator("tbody tr")).to_have_count(count)
+    search.fill("")
+
+    # An ordinary table prints at most 1,000 rows and says so.
+    notice = impact.get_by_text("Use CSV for all filtered rows", exact=False)
+    printing(True)
+    expect(impact.locator("tbody tr")).to_have_count(1000)
+    expect(notice).to_have_text("Print includes the first 1,000 of 1,200 filtered rows. Use CSV for all filtered rows.")
+    printing(False)
+    expect(impact.locator("tbody tr")).to_have_count(12)
+    expect(notice).to_be_hidden()
+
+    # Shares and extended-length prefixes stay in front of the folder segments.
+    folders = {
+        "\\\\fs01\\builds\\out\\obj\\a.obj": "\\\\fs01\\builds\\out\\obj",
+        "\\\\?\\UNC\\fs02\\builds\\out\\obj\\b.obj": "\\\\?\\UNC\\fs02\\builds\\out\\obj",
+        "\\\\?\\D:\\work\\obj\\c.obj": "\\\\?\\D:\\work\\obj",
+        "E:\\work\\obj\\d.obj": "E:\\work\\obj",
+        "\\\\fs03\\share\\e.obj": "\\\\fs03\\share",
+    }
+    def shares(model, report):
+        row = {**report["PerformanceImpactTable"][0], "Category": "File"}
+        report["PerformanceImpactTable"] = [{**row, "Item": name} for name in folders]
+        report["ExclusionDiscovery"] = {"Source": "Get-MpPreference", "Paths": list(folders.values()),
+                                        "Processes": [], "Extensions": []}
+    show("shares.html", shares)
+    section("Treemap")
+    page.get_by_label("Group by").select_option("Folder")
+    page.get_by_label("Folder depth").select_option("2")
+    groups = page.get_by_role("table", name="Ranked groups").locator("tbody tr")
+    expect(groups).to_have_count(len(folders))
+    assert set(groups.locator("td:first-child").all_inner_texts()) == set(folders.values())
+    assert groups.locator("td:last-child").all_inner_texts() == ["Exact entry"] * len(folders)
+
+    # Filtering or inspecting live readings keeps the page still.
+    def live(model, report):
+        import time as clock
+        model["LiveRefreshSeconds"] = 60
+        for key in set(report) - {"ReportMetadata", "ResourceSamples", "ResourceSummary"}:
+            del report[key]
+        report["PerformanceImpactTable"] = []
+        shift = int(clock.time() * 1000) - max(p["AtMs"] for p in report["ResourceSamples"])
+        for point in report["ResourceSamples"]:
+            point["AtMs"] += shift
+    show("live.html", live)
+    pause = page.get_by_role("button", name="Pause live updates")
+    resume = page.get_by_role("button", name="Resume live updates")
+    expect(pause).to_be_visible()
+    pause.click()
+    expect(resume).to_be_visible()
+    page.reload()
+    expect(pause).to_be_visible()
+    page.get_by_label("Inspect sample").focus()
+    expect(resume).to_be_visible()
+    expect(page.locator("main")).to_contain_text("Live updates paused")
+
+
 def check_public_preview(page):
     path = Path(__file__).resolve().parents[1] / "docs" / "demo.html"
     page.goto(path.as_uri())
@@ -5428,6 +5542,7 @@ def main():
         demo = args.demo.resolve()
         exercise(page, demo, Path(tmp))
         check_host_clock(page, demo)
+        check_view(page, demo, Path(tmp))
         if args.fixtures:
             check_fixtures(page, args.fixtures.resolve())
             insights(page, args.fixtures.resolve())
