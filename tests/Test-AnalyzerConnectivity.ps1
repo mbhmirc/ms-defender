@@ -93,7 +93,7 @@ Confirm-Connectivity ($profile[0].Failed -eq 2 -and $profile[0].Status -eq 'Fail
 Confirm-Connectivity ($data.Certificates[0].Target -eq $system[0].Target -and $data.Certificates[1].Observation -eq 'Root reported' -and $data.Certificates[3].Observation -eq 'Unexpected issuer') 'certificate markers without trust conclusion'
 $first=@($data.Attempts|Where-Object Test -eq $system[0].Test)
 Confirm-Connectivity ($first[0].Code -eq '407' -and $first[1].Method -eq 'WPAD' -and $first[2].Code -eq '0x80072ee2') 'method records retain numeric and hex codes'
-Confirm-Connectivity ($first[0].Line -eq 11 -and $first[0].SourceFile -eq 'MDEClientAnalyzer.txt' -and $first[0].SourceHash -eq (Get-FileHash $file).Hash) 'exact line and member hash'
+Confirm-Connectivity ($first[0].Line -eq 11 -and $first[0].SourceFile -eq 'MDEClientAnalyzer.txt' -and $first[0].SourceHash -eq (Get-FileHash -LiteralPath $file).Hash) 'exact line and member hash'
 Confirm-Connectivity (-not $data.Limited -and $data.With200 -eq 2 -and $data.Tests.Count -eq @($data.Tests.Test | Select-Object -Unique).Count) 'record counts and unique references'
 foreach ($option in $s.Options) {
     Confirm-Connectivity ($option.Coverage -eq 'Processed' -and $option.RelatedCount -eq 2 -and 'URLCheckLog.txt' -notin $option.Members) 'connectivity options linked to actual result files'
@@ -103,10 +103,10 @@ $signals=$s.Diagnostics|Where-Object File -eq 'MDEClientAnalyzer.txt'
 Confirm-Connectivity ($signals.ErrorLines -eq 6 -and $signals.WarningLines -eq 2) 'free text and URLs do not affect failure counts'
 Confirm-Connectivity ($signals.Codes -notmatch '0x8abc1234' -and $signals.Codes -match '0x80072ee2') 'method codes only, ignore query values'
 $pattern='private-|secret-test|secret-authority|hidden-root|user:pass|CN=|0x8abc1234'
-Confirm-Connectivity ($body -notmatch $pattern -and (Get-Content $saved.HtmlReport -Raw) -notmatch $pattern) 'omit URLs, issuers, private methods, command arguments and unknown responses'
+Confirm-Connectivity ($body -notmatch $pattern -and (Get-Content -LiteralPath $saved.HtmlReport -Raw) -notmatch $pattern) 'omit URLs, issuers, private methods, command arguments and unknown responses'
 Copy-Item -LiteralPath $saved.HtmlReport -Destination (Join-Path $OutputRoot 'analyzer-connectivity.html') -Force
 $reimport=Import-MsDefenderSupportBundle -Path $members.FullName -OutputPath (Join-Path $dir 'directory')
-$other=(Get-Content $reimport.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json).SupportBundle.Connectivity
+$other=(Get-Content -LiteralPath $reimport.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json).SupportBundle.Connectivity
 Confirm-Connectivity ($other.Tests.Count -eq 5 -and $other.Attempts.Count -eq 13 -and $other.Certificates.Count -eq 6) 'directory and ZIP behaviour'
 & (Get-Module MSDefender) {
     param($InputFile)
@@ -127,7 +127,7 @@ private-token
 [IO.File]::WriteAllText((Join-Path $limits 'MDEClientAnalyzer.txt'),$notes)
 [IO.File]::WriteAllText((Join-Path $limits 'MDEClientAnalyzerResult.xml'),'<MDEResults/>')
 $only=Import-MsDefenderSupportBundle -Path $limits -OutputPath (Join-Path $dir 'optionsOnly')
-$tmp=(Get-Content $only.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json).SupportBundle
+$tmp=(Get-Content -LiteralPath $only.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json).SupportBundle
 Confirm-Connectivity ($tmp.Options[0].Coverage -eq 'Missing' -and -not $tmp.Connectivity) 'the request alone is not a recorded check'
 $book=Export-MsDefenderWorkbook -ReportPath $saved.JsonReport -OutputPath (Join-Path $dir 'saved.xlsx')
 $archive=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($book.FullName),[IO.Compression.ZipArchiveMode]::Read)

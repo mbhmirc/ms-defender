@@ -195,12 +195,12 @@ $original.ExtensionHotspots[0].TotalDurationMs=80
 $after=New-RankFixture $original 'duplicate-after.json'
 $compare=Join-Path $dir 'compare'
 & (Join-Path $PSScriptRoot '../defender-compare.ps1') -BaselineReport $before -CurrentReport $after -OutputPath $compare -NoOpenReport 6>$null
-$comparison=[IO.File]::ReadAllText((Get-ChildItem $compare -Filter '*.json').FullName)|ConvertFrom-Json
+$comparison=[IO.File]::ReadAllText((Get-ChildItem -LiteralPath $compare -Filter '*.json').FullName)|ConvertFrom-Json
 $delta=$comparison.ExtensionHotspotChanges
 Check-Ranking ($delta.Count -eq 1 -and $delta[0].BaselineDurationMs -eq 52.004 -and $delta[0].CurrentDurationMs -eq 92.004 -and
     $delta[0].DurationDeltaMs -eq 40 -and $delta[0].DeltaMsPerMinute -eq 40) 'duplicate costs compared as totals'
 Check-Ranking ($null -eq $delta[0].CurrentCount -and $null -eq $delta[0].BaselineDominantFolder -and
     $delta[0].BaselineRows -eq 2 -and $delta[0].CurrentRows -eq 2) 'partial counts and conflicting folder attribution withheld'
-[IO.File]::Copy((Get-ChildItem $compare -Filter '*.html').FullName,(Join-Path $OutputRoot 'ranks-compare.html'),$true)
+[IO.File]::Copy((Get-ChildItem -LiteralPath $compare -Filter '*.html').FullName,(Join-Path $OutputRoot 'ranks-compare.html'),$true)
 Export-MsDefenderDashboard -ReportPath $before,$after -OutputPath (Join-Path $OutputRoot 'ranks-redacted.html') -Redact -Force|Out-Null
 Write-Host "[PASS] $checks relative rankings, source distributions and scan context checks."

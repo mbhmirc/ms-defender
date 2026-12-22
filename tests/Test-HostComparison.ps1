@@ -282,7 +282,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $dest=Join-Path $folder 'pairs'
     Compare-MsDefenderPerformanceReport -BaselineReport $reports[0] -CurrentReport $reports[1] -OutputPath $dest -NoOpenReport -MinCpuImprovementPoints 9 -MinCpuImprovementPct 21 -MaxRamIncreasePoints 4 6>$null
     $cmp=Get-ChildItem -LiteralPath $dest -Filter '*.json'|Select-Object -First 1
-    $pair=(Get-Content $cmp.FullName -Raw -Encoding utf8|ConvertFrom-Json).Verification.HostAssessment
+    $pair=(Get-Content -LiteralPath $cmp.FullName -Raw -Encoding utf8|ConvertFrom-Json).Verification.HostAssessment
     Confirm-HostResult ($pair.Outcome -ceq 'No clear change' -and $pair.Metrics.Count -eq 7 -and $pair.Before.JointSamples -eq 10) 'saved comparison includes evidence'
     [IO.File]::Copy([IO.Path]::ChangeExtension($cmp.FullName,'html'),(Join-Path $Root 'host-criteria.html'),$true)
     $xlsx=Export-MsDefenderWorkbook -ReportPath $reports -OutputPath (Join-Path $folder 'host.xlsx') -MinCpuImprovementPoints 9 -MinCpuImprovementPct 21 -MaxRamIncreasePoints 4

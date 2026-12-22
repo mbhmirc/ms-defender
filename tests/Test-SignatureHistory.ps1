@@ -93,7 +93,7 @@ foreach ($cab in $direct,$saved.CABIntelligence) {
     Check-Signature ($h.Sources.Count -eq 2 -and $h.Attempts.Count -eq 10) 'backup included and records cannot cross members'
     $source=@($h.Sources|Where-Object Copy -eq 'Current')[0]
     $archive=@($h.Sources|Where-Object Copy -eq 'Backup')[0]
-    Check-Signature ($source.Sha256 -eq (Get-FileHash $main).Hash -and $archive.Sha256 -eq (Get-FileHash $back).Hash) 'source digest linked'
+    Check-Signature ($source.Sha256 -eq (Get-FileHash -LiteralPath $main).Hash -and $archive.Sha256 -eq (Get-FileHash -LiteralPath $back).Hash) 'source digest linked'
     $x=@($h.Attempts|Where-Object SourceId -eq $source.Id)[0]
     $y=@($h.Attempts|Where-Object SourceId -eq $archive.Id)
     Check-Signature ($x.StartLine -eq 2 -and $x.EndLine -eq 41 -and $x.Seconds -eq 12 -and $x.Outcome -eq 'Updated' -and $x.SuccessLine -eq 36) 'precise evidence and time'
@@ -120,7 +120,7 @@ foreach ($cab in $direct,$saved.CABIntelligence) {
 $single=Import-MsDefenderSupportBundle -Path $main -OutputPath (Join-Path $dir 'single') -IncludeLogContext
 $local=Get-Content -LiteralPath $single.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
 $one=$local.CABIntelligence.SignatureHistory
-Check-Signature ($one.Attempts.Count -eq 1 -and $one.Sources.Count -eq 1 -and $local.ReportMetadata.SourceSha256 -eq (Get-FileHash $main).Hash) 'isolated single-log input'
+Check-Signature ($one.Attempts.Count -eq 1 -and $one.Sources.Count -eq 1 -and $local.ReportMetadata.SourceSha256 -eq (Get-FileHash -LiteralPath $main).Hash) 'isolated single-log input'
 Check-Signature ($one.Context.Count -ge 7 -and $one.Context[0].Text -eq 'Process: cafe.f00d' -and $one.Context[1].Text -match 'private.bin') 'explicit local context includes sensitive lines in order'
 $dup=[IO.Directory]::CreateDirectory((Join-Path $src 'copy')).FullName
 [IO.File]::Copy($main,(Join-Path $dup 'MpSigStub.log'))

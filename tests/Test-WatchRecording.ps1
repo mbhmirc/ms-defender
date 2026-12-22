@@ -64,7 +64,7 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
     $c=Join-Path $Folder 'cpu.jsonl'
     [IO.File]::WriteAllText($a,(ConvertTo-Json -InputObject $window -Compress -Depth 20),$utf)
     [IO.File]::WriteAllText($b,(ConvertTo-Json -InputObject $zero -Compress -Depth 20),$utf)
-    Check-Recorded ((Get-RecordedTraceDigest $b) -ceq (Get-FileHash $b -Algorithm SHA256).Hash) 'hash the opened bytes without a utility module dependency'
+    Check-Recorded ((Get-RecordedTraceDigest $b) -ceq (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash) 'hash the opened bytes without a utility module dependency'
     $builder.Read($b,$false)
     $snapshot=$builder.Finish(5,5,5)
     $builder.Read($a,$false)

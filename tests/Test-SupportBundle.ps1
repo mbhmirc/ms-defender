@@ -233,13 +233,13 @@ $conflict=New-TestArchive @(
     @('RegOnboardingInfoPolicy.json','{"orgId":"first"}')
 )
 $conflicting=Import-MsDefenderSupportBundle -Path $conflict -OutputPath $dir
-$contradiction=Get-Content $conflicting.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$contradiction=Get-Content -LiteralPath $conflicting.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($null -eq $contradiction.CABIntelligence.EffectiveConfig -and $contradiction.SupportBundle.Files[0].Status -eq 'Conflicting snapshots') 'no arbitrary choice of effective config'
 Check ($null -eq $contradiction.SupportBundle.OnboardingOrgMatches) 'ambiguous organisation stays unknown'
 Check ($contradiction.CABIntelligence.PolicySummary.ChangeEvents -eq 0) 'incidental 5007 ignored'
 $broken=New-TestArchive @(@('MDEClientAnalyzer.xml',$evil),@('MPSupportEffectiveConfig.json','{broken'),@('diagerr.xml',$evil))
 $partial=Import-MsDefenderSupportBundle -Path $broken -OutputPath $dir
-$data=Get-Content $partial.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$data=Get-Content -LiteralPath $partial.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($data.SupportBundle.Files[0].Status -eq 'Unreadable or malformed' -and $data.SupportBundle.ParseWarnings -ge 1) 'DTD and malformed JSON rejected'
 Check ($data.SupportBundle.Files[2].Status -eq 'Unreadable or malformed') 'no DTD fallback'
 Check ($null -eq $data.SupportBundle.OnboardingOrgMatches) 'absent organisation stays unknown'
@@ -252,7 +252,7 @@ Test-Blocked (,@('ArcLogs.zip',[IO.File]::ReadAllBytes($unsafeZip))) 'Unsafe'
 if ($env:OS -eq 'Windows_NT') {
     $clipped=New-TestArchive @(@('large.evtx',[byte[]]::new(1MB+1)),@('empty.evtx',''),@('other.txt','Sample'))
     $capture=Import-MsDefenderSupportBundle -Path $clipped -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
-    $info=(Get-Content $capture.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json).SupportBundle
+    $info=(Get-Content -LiteralPath $capture.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json).SupportBundle
     Check ($info.Activity.Limited -and $info.Activity.Selections.Count -eq 2) 'skipped event logs limit operational coverage'
     Check ($info.MitigationActivity.Limited -and $info.MitigationActivity.Selections.Count -eq 2) 'skipped event logs limit mitigation coverage'
     foreach ($review in $info.Activity,$info.MitigationActivity) {
@@ -264,7 +264,7 @@ if ($env:OS -eq 'Windows_NT') {
 }
 $large=New-TestArchive @(@('large.dmp',[byte[]]::new(1MB+1)),@('safe.txt','Error'))
 $small=Import-MsDefenderSupportBundle -Path $large -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
-$l=Get-Content $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$l=Get-Content -LiteralPath $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($l.SupportBundle.Files[0].Status -eq 'Over limit' -and $l.SupportBundle.Files[1].Status -eq 'Analysed') 'oversize dump not staged'
 Test-Blocked (,@('MPRegistry.txt','a',0xa1ff0000)) 'Links'
 Test-Blocked (,@('MPRegistry.txt',('f'*(1MB+1)))) 'budget'

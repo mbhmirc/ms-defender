@@ -54,7 +54,7 @@ Confirm-Firewall ($record.ReportMetadata.Kind -ceq 'Firewall' -and $log.Sources.
 # Saved text escapes backslashes, so look for the unique folder name.
 Confirm-Firewall ($raw -notmatch 'private-header|untrusted incomplete|unsupported-column' -and
     $raw.IndexOf([IO.Path]::GetFileName($dir),[StringComparison]::OrdinalIgnoreCase) -lt 0) 'no raw header, path or malformed payload'
-Confirm-Firewall ($log.Sources[0].Sha256 -ceq (Get-FileHash $src).Hash -and $log.Sources[0].Bytes -eq (Get-Item $src).Length) 'source digest'
+Confirm-Firewall ($log.Sources[0].Sha256 -ceq (Get-FileHash -LiteralPath $src).Hash -and $log.Sources[0].Bytes -eq (Get-Item -LiteralPath $src).Length) 'source digest'
 Confirm-Firewall ($log.Sources[1].DuplicateOf -eq 1 -and $log.Sources[1].Status -ceq 'Duplicate') 'duplicate bytes do not multiply counters'
 Confirm-Firewall ($log.Sources[0].Lines -eq 16 -and $log.Sources[0].Records -eq 6 -and $log.Sources[0].LossMarkers -eq 1) 'source record accounting'
 Confirm-Firewall ($log.Sources[2].Records -eq 1 -and $log.Sources[3].Status -ceq 'Empty') 'unsupported evidence and empty source'

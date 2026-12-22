@@ -92,7 +92,7 @@ Confirm-Finding ($null -eq $conflicted.HealthState -and $null -eq $conflicted.Ef
 Confirm-Finding (@($conflicted.Manifest.Files | Where-Object ParserStatus -eq 'Conflict').Count -eq 4) 'all conflicting members marked'
 Confirm-Finding ($conflicted.Findings.FindingId -notcontains 'MPStateInfo.RealtimeDisabled' -and $conflicted.Findings.FindingId -notcontains 'EffectiveConfig.RealTimeProtectionEnabled.Disabled') 'no cross-member attribution'
 $combined=Import-MsDefenderSupportBundle -Path $source.FullName -OutputPath $root
-$s=Get-Content $combined.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$s=Get-Content -LiteralPath $combined.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Confirm-Finding ($null -eq $s.CABIntelligence.HealthState -and @($s.SupportBundle.Files | Where-Object Status -eq 'Conflicting snapshots').Count -eq 4) 'directory import and direct reader agree'
 Add-Example 'second/MPStateInfo.txt' 'Realtime monitor disabled'
 $same=Get-MsDefenderCabIntelligence -ExtractedDirectory $source.FullName

@@ -55,7 +55,7 @@ $q=$data.WatchHistory
 $s=$q.Summary
 Check-Watch ($data.ReportMetadata.Kind -eq 'WatchHistory' -and -not $data.PerformanceImpactTable) 'separate imported source from a complete scan report'
 Check-Watch ($q.Windows.Count -eq 2 -and $q.Samples.Count -eq 61 -and $s.DuplicateSamples -eq 1 -and $s.DuplicateSources -eq 1) 'chronological union without double counting inputs'
-Check-Watch ($q.Sources.Count -eq 3 -and @($q.Sources|Where-Object Sha256 -eq (Get-FileHash $a).Hash).Count -eq 1) 'hash the actual opened files'
+Check-Watch ($q.Sources.Count -eq 3 -and @($q.Sources|Where-Object Sha256 -eq (Get-FileHash -LiteralPath $a).Hash).Count -eq 1) 'hash the actual opened files'
 Check-Watch ($q.Windows[0].OffsetTicks -eq 0 -and $q.Windows[1].OffsetTicks -eq 1200000000 -and $q.Windows[0].SpanTicks -eq 320000000) 'exact clocks across Windows PowerShell and PowerShell 7'
 Check-Watch ($s.RecordSeconds -eq 60 -and $s.CoveredTicks -eq 670000000 -and $s.OverlapTicks -eq 0 -and $s.GapTicks -eq 880000000) 'envelope overhead and uncovered gaps remain separate from recorded seconds'
 Check-Watch ($s.ScanTicks -eq 106250001 -and $s.ListedTicks -eq 96250001 -and $s.AmsiTicks -eq 6250001 -and $s.MissingLabels -eq 1) 'root cost separate from returned leaf costs and non-file scans'

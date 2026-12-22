@@ -47,7 +47,7 @@ $report=$raw|ConvertFrom-Json
 $q=$report.IoTrace
 $s=$q.Summary
 Check-FileIo ($report.ReportMetadata.Kind -eq 'FileIo' -and -not $report.PerformanceImpactTable -and $null -eq $report.ReportMetadata.RecordDuration) 'I/O wall time stays separate from scan time and coverage'
-Check-FileIo ($s.Origin -eq 'AvProfiler 1' -and $s.SourceHash -eq (Get-FileHash $file -Algorithm SHA256).Hash -and $s.ImportedGroups -eq 1) 'source digest and verified group linkage'
+Check-FileIo ($s.Origin -eq 'AvProfiler 1' -and $s.SourceHash -eq (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -and $s.ImportedGroups -eq 1) 'source digest and verified group linkage'
 Check-FileIo ($s.Retained -eq 7 -and $s.TotalUs -eq 559 -and $s.P50Us -eq 31 -and $s.P95Us -eq 300 -and $s.P99Us -eq 300) 'nearest ranks include zero and failed requests'
 Check-FileIo ($s.Errors -eq 1 -and $s.Warnings -eq 1 -and $s.Informational -eq 1 -and $s.Success -eq 4 -and $s.MissingPaths -eq 1 -and $s.MissingNames -eq 1) 'NTSTATUS classes and sparse identity'
 Check-FileIo ($q.Rows.Count -eq 7 -and $q.Rows[2].StatusCode -eq '0xC0000001' -and $q.Rows[3].Status -eq 'Warning' -and

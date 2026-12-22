@@ -104,7 +104,7 @@ $csv=@(Import-Csv -LiteralPath $brief.FindingsCsv -Encoding UTF8)
 Check-Period ($csv.Count -eq 7 -and $csv[0].DeviceId -eq 'a' -and $csv[0].Known -eq 'True') 'full queue CSV'
 Check-Period ($csv[1].Update -ceq "'=ignore" -and ($csv|Where-Object Identity -eq DeviceName).Update -ceq 'Update, "A"') 'CSV formula guard and quoting'
 Check-Period ($csv[0].Baseline -eq $p.Baseline -and $csv[0].AsOf -eq $p.AsOf -and $csv[0].Input -eq $a.Input -and $csv[0].Row -eq $a.Row) 'scope and source provenance'
-Check-Period ($brief.FindingsDigest -ceq (Get-FileHash $brief.FindingsCsv -Algorithm SHA256).Hash) 'CSV digest'
+Check-Period ($brief.FindingsDigest -ceq (Get-FileHash -LiteralPath $brief.FindingsCsv -Algorithm SHA256).Hash) 'CSV digest'
 Copy-Item -LiteralPath $brief.HtmlReport -Destination (Join-Path $OutputRoot 'remediation-limited.html') -Force
 
 $q=@{Baseline=$p.Baseline;AsOf=$p.AsOf;OutputPath=$dir}
@@ -218,7 +218,7 @@ $manyRows=Save-Period 'many.json' ('['+($many -join ',')+']')
 $bounded=Import-MsDefenderRemediation @q -Path $manyRows -MachinePath $tagFile -DetailMiB 1 -FullCsv
 $review=([IO.File]::ReadAllText($bounded.JsonReport)|ConvertFrom-Json).Remediation
 Check-Period ($review.Summary.SizeLimited -and $review.Summary.Omitted -gt 0 -and $review.Summary.Comparison -eq 128) 'bound repeated strings'
-Check-Period ((Get-Item $bounded.JsonReport).Length -lt 1MB -and @(Import-Csv $bounded.FindingsCsv).Count -eq 128) 'preserve complete CSV under text limit'
+Check-Period ((Get-Item -LiteralPath $bounded.JsonReport).Length -lt 1MB -and @(Import-Csv -LiteralPath $bounded.FindingsCsv).Count -eq 128) 'preserve complete CSV under text limit'
 $spelled=Save-Period 'spelled.json' '{"deviceId":"x","softwareName":"Suite","endOfSupportStatus":"eos_Software"}'
 foreach ($software in @(@($spelled,$known),@($known,$spelled))) {
     $outcome=Import-MsDefenderRemediation @q -Path $ended -SoftwarePath $software

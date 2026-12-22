@@ -87,8 +87,8 @@ $report=Read-Fixture $sample.Pair.JsonReport
 $history=$report.PreferenceHistory
 Confirm-History ($one.ReportMetadata.Kind -ceq 'Preferences' -and $one.PreferenceHistory.Samples.Count -eq 1) 'standalone sample'
 Confirm-History ($history.Format -ceq 'Snapshot' -and $history.Identity -ceq 'Recorded' -and $history.Samples.Count -eq 2) 'two linked samples'
-Confirm-History ($history.Samples[0].SourceSha256 -ceq (Get-FileHash $sample.A.JsonReport).Hash) 'digest includes original bytes'
-Confirm-History ($history.Samples[1].SourceSha256 -ceq (Get-FileHash $sample.B.JsonReport).Hash) 'second source binding'
+Confirm-History ($history.Samples[0].SourceSha256 -ceq (Get-FileHash -LiteralPath $sample.A.JsonReport).Hash) 'digest includes original bytes'
+Confirm-History ($history.Samples[1].SourceSha256 -ceq (Get-FileHash -LiteralPath $sample.B.JsonReport).Hash) 'second source binding'
 foreach ($file in $sample.A.JsonReport,$sample.B.JsonReport,$sample.Pair.JsonReport,$sample.Pair.HtmlReport) {
     Confirm-History ([IO.File]::ReadAllText($file) -notmatch 'private-object|private.*?first.{0,3}["'']|custom\\?"tag|window\.injected') 'no raw values'
 }
