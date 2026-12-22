@@ -16,6 +16,8 @@ The default is one 30-second Mixed recording and a replay of ordinary events. Th
 
 A new directory under `%LOCALAPPDATA%\Defender2\runs` contains the summary page, JSON, traces, event files, reports, logs and an integrity manifest. Keep this directory private. Use `-OutputRoot` to choose another private local directory outside the repository and cloud sync. A live test can take several minutes per capture, including Defender's support collection and two trace replays.
 
+Each capture runs `MpCmdRun.exe -GetFiles` and replaces the existing `MpSupportFiles.cab`.  [Copy a CAB you need to keep](../README.md#capture-a-real-workload) before you start.
+
 - **Passed** requires successful requested tests, active protection at both checks, matching readouts of Defender status and visible preferences, a retained log marker and no selected configuration or protection events in the interval.
 - **Review required** means the test ran but the protection checks disagree or the event window is incomplete. Automatic policy refreshes can occur during a run. Compare the endpoint and management records before assigning a cause.
 - **Incomplete** identifies a failed step. The script keeps a local error log and stops additional recordings after a workload failure. Passed parts remain available for review. A failed prerequisite can stop the run before the directory exists.

@@ -55,6 +55,15 @@ Without `-ReportPath`, the audit writes to `%LOCALAPPDATA%\Defender2\reports`.  
 
 The audit includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation in `%TEMP%`, and its path is printed at the end.  Use `-NoOpenReport` for unattended runs.
 
+> [!WARNING]
+> Every audit runs `MpCmdRun.exe -GetFiles`, which replaces an existing `MpSupportFiles.cab` in `%ProgramData%\Microsoft\Windows Defender\Support`, or in the folder set by `SupportLogLocation`.  `-ValidateExclusions` runs it again.  This also applies to the single-run wrapper, tray monitor recordings, fleet audits, `tests/Test-Capture.ps1` and the combined Windows validation.  No switch turns it off.  If a CAB matters to an incident or a Microsoft support case, copy it somewhere private first.
+
+```powershell
+$cab = Join-Path $env:ProgramData 'Microsoft\Windows Defender\Support\MpSupportFiles.cab'
+$keep = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\incident')).FullName
+Copy-Item -LiteralPath $cab -Destination (Join-Path $keep ('MpSupportFiles-{0:yyyyMMdd-HHmmss}.cab' -f (Get-Item -LiteralPath $cab).LastWriteTime))
+```
+
 For an overnight recording, the single-run wrapper can prompt for elevation immediately and wait until the next occurrence of the specified local time.
 
 ```powershell
