@@ -101,6 +101,43 @@ namespace DefenderEvidence
             }
             return id;
         }
+        static System.Collections.Hashtable AliasMap(System.Collections.Hashtable aliases,string name,StringComparer comparer)
+        {
+            var map=(System.Collections.Hashtable)aliases[name];
+            if (map==null) { map=new System.Collections.Hashtable(comparer); aliases.Add(name,map); }
+            return map;
+        }
+        // One numbering per kind for the whole export, shared with the
+        // case-insensitive Get-ReportAlias. A folder can be case-sensitive,
+        // so a second exact spelling stays separate as a numbered variant.
+        public static string SharedAlias(System.Collections.Hashtable aliases,string kind,string value)
+        {
+            if (String.IsNullOrEmpty(value)) return null;
+            string key=value;
+            if (kind=="Extension" && key.Length>1 && key[0]=='.') key=key.Substring(1);
+            if (kind=="Folder")
+            {
+                string cut=key.TrimEnd('\\','/');
+                if (cut.Length>0 && !cut.EndsWith(":",StringComparison.Ordinal)) key=cut;
+            }
+            var exact=AliasMap(aliases,kind+"/exact",StringComparer.Ordinal);
+            string id=(string)exact[key];
+            if (id!=null) return id;
+            string folded=kind=="Extension"?key.Trim().TrimStart('.').ToLowerInvariant():key;
+            var map=AliasMap(aliases,kind,StringComparer.OrdinalIgnoreCase);
+            id=(string)map[folded];
+            if (id==null)
+            {
+                id=kind+" "+(map.Count+1).ToString("00",CultureInfo.InvariantCulture);
+                map.Add(folded,id);
+            }
+            var spellings=AliasMap(aliases,kind+"/spellings",StringComparer.OrdinalIgnoreCase);
+            int n=spellings[folded]==null?1:(int)spellings[folded]+1;
+            spellings[folded]=n;
+            if (n>1) id+=" (variant "+n.ToString(CultureInfo.InvariantCulture)+")";
+            exact.Add(key,id);
+            return id;
+        }
         public static AliasedOperation[] AliasRows(object[] values,System.Collections.Hashtable keys)
         {
             if (values==null || values.Length>100000) throw Bad("Rows");
@@ -112,10 +149,10 @@ namespace DefenderEvidence
                 if (Array.IndexOf(Ops,op)<0 || Array.IndexOf(Classes,state)<0) throw Bad("operation");
                 var output=new AliasedOperation {
                     Ordinal=(int)Integer(x,"Ordinal",100000),
-                    Path=Alias(keys,"File",Str(x,"Path",32768,false)),
-                    ProcessName=Alias(keys,"Process",Str(x,"ProcessName",2048,false)),
-                    Directory=Alias(keys,"Directory",Str(x,"Directory",32768,true)),
-                    Extension=Alias(keys,"Suffix",Str(x,"Extension",32768,false)),
+                    Path=SharedAlias(keys,"File",Str(x,"Path",32768,false)),
+                    ProcessName=SharedAlias(keys,"Process",Str(x,"ProcessName",2048,false)),
+                    Directory=SharedAlias(keys,"Folder",Str(x,"Directory",32768,true)),
+                    Extension=SharedAlias(keys,"Extension",Str(x,"Extension",32768,false)),
                     Operation=op,Status=state,DurationUs=Integer(x,"DurationUs",MaxUs)
                 };
                 if (Get(x,"OffsetTicks")!=null) output.OffsetTicks=Integer(x,"OffsetTicks",TimeSpan.TicksPerDay);

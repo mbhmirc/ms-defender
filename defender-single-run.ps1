@@ -113,8 +113,15 @@ if (-not (Test-IsAdministrator)) {
 
     if ($scheduleRequest) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
-        $argList += '-StartAt'
-        $argList += $scheduleRequest.StartAt.ToString('o')
+        # A late UAC approval can pass a time of day, so the elevated run resolves it again.
+        if ($startAtTimeSpecified) {
+            $argList += '-StartAtTime'
+            $argList += $StartAtTime
+        }
+        else {
+            $argList += '-StartAt'
+            $argList += $scheduleRequest.StartAt.ToString('o')
+        }
     }
 
     if ($ScanGeneratedFiles) { $argList += '-ScanGeneratedFiles' }
@@ -202,7 +209,7 @@ try {
     }
 
     $global:LASTEXITCODE = 0
-    & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
+    & $defenderScript @defenderParams *>&1 | Tee-Object -LiteralPath $logFile
     $exitCode = $global:LASTEXITCODE
 }
 catch {
@@ -244,7 +251,7 @@ if (-not $exitCode -and -not $result.JsonReport) {
     $exitCode = 1
     $result.ExitCode = $exitCode
 }
-$result | ConvertTo-Json -Depth 8 | Out-File -FilePath $summaryFile -Force
+$result | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $summaryFile -Force
 Write-Stage -Stage 'DONE' -Message "Summary written: $summaryFile" -Color Green
 
 if ($exitCode -ne 0) {

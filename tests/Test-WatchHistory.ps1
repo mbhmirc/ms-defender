@@ -55,7 +55,7 @@ $q=$data.WatchHistory
 $s=$q.Summary
 Check-Watch ($data.ReportMetadata.Kind -eq 'WatchHistory' -and -not $data.PerformanceImpactTable) 'separate imported source from a complete scan report'
 Check-Watch ($q.Windows.Count -eq 2 -and $q.Samples.Count -eq 61 -and $s.DuplicateSamples -eq 1 -and $s.DuplicateSources -eq 1) 'chronological union without double counting inputs'
-Check-Watch ($q.Sources.Count -eq 3 -and @($q.Sources|Where-Object Sha256 -eq (Get-FileHash $a).Hash).Count -eq 1) 'hash the actual opened files'
+Check-Watch ($q.Sources.Count -eq 3 -and @($q.Sources|Where-Object Sha256 -eq (Get-FileHash -LiteralPath $a).Hash).Count -eq 1) 'hash the actual opened files'
 Check-Watch ($q.Windows[0].OffsetTicks -eq 0 -and $q.Windows[1].OffsetTicks -eq 1200000000 -and $q.Windows[0].SpanTicks -eq 320000000) 'exact clocks across Windows PowerShell and PowerShell 7'
 Check-Watch ($s.RecordSeconds -eq 60 -and $s.CoveredTicks -eq 670000000 -and $s.OverlapTicks -eq 0 -and $s.GapTicks -eq 880000000) 'envelope overhead and uncovered gaps remain separate from recorded seconds'
 Check-Watch ($s.ScanTicks -eq 106250001 -and $s.ListedTicks -eq 96250001 -and $s.AmsiTicks -eq 6250001 -and $s.MissingLabels -eq 1) 'root cost separate from returned leaf costs and non-file scans'
@@ -106,9 +106,15 @@ $spelling=([IO.File]::ReadAllText($old.JsonReport)|ConvertFrom-Json).WatchHistor
 Check-Watch ($spelling.Summary.AmsiTicks -eq 663785 -and $spelling.Series[2].PeakTicks -eq 140037) 'recover the original tick for legacy serializer spellings'
 $bad=Join-Path $folder 'broken.json'
 $cpuBad=Join-Path $folder 'broken.jsonl'
-function Reject-Watch([string]$Case,[scriptblock]$Operation) {
+# Any other failure, such as an unreachable network path, is not a refusal.
+function Reject-Watch([string]$Case,[scriptblock]$Operation,
+    [string]$Expected='Invalid window history\.|well-formed JSON|numeric range or precision|Expected an array|Expected a text field|Repeated JSON key') {
     $rejected=$false
-    try { & $Operation | Out-Null } catch { $rejected=$true }
+    try { & $Operation | Out-Null }
+    catch {
+        $rejected=$_.Exception.Message -match $Expected
+        if (!$rejected) {throw}
+    }
     Check-Watch $rejected "reject $Case"
 }
 foreach($case in 'schema','early','unspecified','precision','fraction','proportion','maximum','absent','type','depth','label','line','null','range','near','duplicate','malformed','trailing','conflict') {
@@ -146,10 +152,10 @@ foreach($p in 'null','-0.01','100.0000000000000001','"10"','10.005','NaN','[50]'
 }
 [IO.File]::WriteAllText($cpuBad,('{"t":"'+$raw.start+'","pct":10}'+(' '*4096)),$utf8)
 Reject-Watch 'oversize CPU entry' {Import-MsDefenderWatchHistory -WindowPath $a -CpuPath $cpuBad -OutputPath $folder}
-Reject-Watch 'remote input' {Import-MsDefenderWatchHistory -WindowPath '\\example.invalid\test\a.json' -OutputPath $folder}
-Reject-Watch 'remote folder' {Import-MsDefenderWatchHistory -DataDirectory '//example.invalid/test' -OutputPath $folder}
-Reject-Watch 'remote output' {Import-MsDefenderWatchHistory -WindowPath $a -OutputPath '\\example.invalid\test'}
-Reject-Watch 'no windows' {Import-MsDefenderWatchHistory -DataDirectory $journal -OutputPath $folder}
+Reject-Watch 'remote input' {Import-MsDefenderWatchHistory -WindowPath '\\example.invalid\test\a.json' -OutputPath $folder} '\AUse a private local filesystem path'
+Reject-Watch 'remote folder' {Import-MsDefenderWatchHistory -DataDirectory '//example.invalid/test' -OutputPath $folder} '\AUse a private local filesystem path'
+Reject-Watch 'remote output' {Import-MsDefenderWatchHistory -WindowPath $a -OutputPath '\\example.invalid\test'} '\AUse a private local filesystem path'
+Reject-Watch 'no windows' {Import-MsDefenderWatchHistory -DataDirectory $journal -OutputPath $folder} 'cpu[\\/]windows'
 foreach ($case in 'empty','kind','stamps','clock','counts','id','ids','long','total','cpu','state','peak','span','hash','samples','counters','combined','supplied') {
     $copy=& $module { param($path) Read-DefenderReport $path } $run.JsonReport
     $w=$copy.WatchHistory

@@ -20,21 +20,17 @@ namespace DefenderEvidence
             var obj=value as PSObject;
             if (obj!=null && raw.ValueKind==JsonValueKind.Object)
             {
-                System.Collections.Generic.HashSet<string> dates=null;
+                // The cmdlet keeps the last of two equal names. Never merge the
+                // text of a dropped value into the one that was kept.
+                var names=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
                 foreach (var pair in raw.EnumerateObject())
                 {
+                    if (!names.Add(pair.Name)) throw new InvalidOperationException("Repeated report property.");
                     var field=obj.Properties[pair.Name];
                     if (field==null || !(field is PSNoteProperty) || field.Name!=pair.Name)
                         throw new InvalidOperationException("Ambiguous report property.");
                     object child=field.Value;
-                    if (dates!=null && dates.Contains(pair.Name))
-                        throw new InvalidOperationException("Repeated timestamp property.");
-                    if (child is DateTime)
-                    {
-                        if (dates==null) dates=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
-                        dates.Add(pair.Name);
-                        field.Value=pair.Value.GetString();
-                    }
+                    if (child is DateTime) field.Value=pair.Value.GetString();
                     else if (child is PSObject || child is object[]) RestoreNode(child,pair.Value);
                 }
             }

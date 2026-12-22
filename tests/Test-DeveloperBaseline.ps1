@@ -140,7 +140,8 @@ Confirm-Dev ($write.MinNs -eq 0 -and $write.MeanNs -eq 92000 -and $write.P50Ns -
 $pooled=@($b.Summary|Where-Object Operation -ceq 'Assembly')[0]
 Confirm-Dev ($pooled.Count -eq 25 -and $pooled.MeanNs -eq 92000 -and $pooled.P50Ns -eq 50000 -and $pooled.MadNs -eq 20000 -and
     $null -eq $pooled.FirstNs -and $null -eq $pooled.RepeatP50Ns) 'pooled assemblies have five firsts'
-Confirm-Dev (-not $text.Contains($dir)) 'no parent path'
+# Saved text escapes backslashes, so look for the unique folder name.
+Confirm-Dev ($text.IndexOf([IO.Path]::GetFileName($dir),[StringComparison]::OrdinalIgnoreCase) -lt 0) 'no parent path'
 foreach($case in 'Normal','Missing','Update') {
     $result=if ($case -eq 'Normal') {$export} else {Test-DevRun $case}
     $name=if ($case -eq 'Normal') {'developer'} else {'developer-'+$case.ToLowerInvariant()}

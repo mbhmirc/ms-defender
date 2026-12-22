@@ -89,18 +89,19 @@ function Read-AnalyzerPerformanceText {
     } finally { $reader.Dispose() }
 }
 
-function Get-NetworkCaptureSummary([string]$Path) {
+# A capture over the block limit is not malformed. Report the counts so far.
+function Get-NetworkCaptureSummary([string]$Path,[int]$BlockLimit=1000000) {
     $stream=[IO.File]::OpenRead($Path)
     $reader=[IO.BinaryReader]::new($stream)
     try {
-        $packets=0;$interfaces=0;$blocks=0;$bytes=0L
+        $packets=0;$interfaces=0;$blocks=0;$bytes=0L;$prefix=''
         $magic=$reader.ReadUInt32()
         if ($magic -in 2712847316,2712812621) {
             if ($stream.Length -lt 24) { throw 'Truncated PCAP.' }
             $stream.Position=24
             $interfaces=1
             while ($stream.Position -lt $stream.Length) {
-                if (++$blocks -gt 1000000) { throw 'Packet count limit.' }
+                if (++$blocks -gt $BlockLimit) { $prefix='Block limit reached. At least: ';break }
                 $stream.Position+=8
                 $size=$reader.ReadUInt32()
                 [void]$reader.ReadUInt32()
@@ -110,7 +111,7 @@ function Get-NetworkCaptureSummary([string]$Path) {
         } elseif ($magic -eq 0x0a0d0d0a) {
             $stream.Position=0
             while ($stream.Position -lt $stream.Length) {
-                if (++$blocks -gt 1000000) { throw 'Block limit.' }
+                if (++$blocks -gt $BlockLimit) { $prefix='Block limit reached. At least: ';break }
                 $start=$stream.Position
                 $kind=$reader.ReadUInt32()
                 $size=$reader.ReadUInt32()
@@ -134,7 +135,7 @@ function Get-NetworkCaptureSummary([string]$Path) {
                 if ($reader.ReadUInt32() -ne $size) { throw 'Mismatched block length.' }
             }
         } else { throw 'Unknown packet capture format or byte order.' }
-        "Interfaces $interfaces, packets $packets, captured bytes $bytes"
+        "${prefix}Interfaces $interfaces, packets $packets, captured bytes $bytes"
     } finally { $reader.Dispose();$stream.Dispose() }
 }
 

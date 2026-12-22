@@ -91,7 +91,7 @@ $n=$e.Nvd;$rows=$n.Rows;$meta=$n.Summary
 Confirm-Reference ($rows.Count -eq 7 -and $meta.Matched -eq 6 -and $meta.Scored -eq 4 -and $meta.Missing -eq 1) 'scope across two sources'
 Confirm-Reference ($meta.Rejected -eq 1 -and $meta.Unscored -eq 1 -and $meta.Revisions -eq 1 -and $meta.Conflicts -eq 0) 'coverage states'
 Confirm-Reference ($n.Sources.Count -eq 2 -and $n.Sources[0].Records -eq 6 -and $n.Sources[0].MatchedRows -eq 5 -and $n.Sources[0].SourceInput -eq 2) 'input references and filtered count'
-Confirm-Reference ($e.Inputs.Count -eq 3 -and $e.Inputs[1].Sha256 -eq (Get-FileHash $feed).Hash) 'compressed digest'
+Confirm-Reference ($e.Inputs.Count -eq 3 -and $e.Inputs[1].Sha256 -eq (Get-FileHash -LiteralPath $feed).Hash) 'compressed digest'
 Confirm-Reference ($body -notmatch 'private-token|CVE-2099-8888|Other language|Cached advisory|Review supplied|Synthetic|private-feed|cache.json|primary@example.org') 'omit unrelated material, contact details and free text'
 Confirm-Reference ($n.Sources[0].SelectedIds -eq 4 -and $n.Sources[1].SelectedIds -eq 2) 'input attribution and superseded records'
 $one=$rows|Where-Object CVE -eq 'CVE-2099-0011'
@@ -121,7 +121,7 @@ sha256:$sha
 $manifest=New-Source 'private-feed.meta' $metaBody
 $verified=Import-MsDefenderExposure @settings -NvdPath $feed -VerifyNvdMeta
 $v=([IO.File]::ReadAllText($verified.JsonReport)|ConvertFrom-Json).Exposure
-Confirm-Reference ($v.Inputs[2].Kind -eq 'NVD META' -and $v.Inputs[2].Sha256 -eq (Get-FileHash $manifest).Hash) 'metadata provenance'
+Confirm-Reference ($v.Inputs[2].Kind -eq 'NVD META' -and $v.Inputs[2].Sha256 -eq (Get-FileHash -LiteralPath $manifest).Hash) 'metadata provenance'
 $vs=$v.Nvd.Sources[0]
 Confirm-Reference ($vs.DecodedSha256 -eq $sha -and $vs.DecodedBytes -eq $length -and $vs.VerifiedMetaInput -eq 3) 'verify hash including UTF-8 BOM'
 Confirm-Reference ($vs.SourceInput -eq 2 -and $v.Nvd.Rows[0].SourceInput -eq 2) 'metadata does not change source identity'

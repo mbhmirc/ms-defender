@@ -17,14 +17,16 @@ Keep work moving during unattended periods without requiring UAC, admin approval
 
 ## Required Work Each Hour
 
-1. Run parser checks across all `*.ps1` files.
-2. Import `MSDefender.psd1` and verify exported commands.
-3. Run `Test-MsDefenderOfflineFixtures`.
+1. Run `pwsh -NoProfile -File .\tests\Invoke-OfflineChecks.ps1`.  It parses every script, runs the offline fixtures and every offline `tests/Test-*.ps1` script it lists.  `Test-MsDefenderOfflineFixtures` alone runs only the offline fixtures.
+2. Run the same file with `powershell -NoProfile -ExecutionPolicy Bypass -File` for Windows PowerShell 5.1.
+3. If Python, Playwright and Chrome are already installed, run `python tests/test_dashboard.py --fixtures tests/results/ci`.  Otherwise report the browser checks as not run.
 4. Review compare outputs from the latest offline run.
 5. Run a short `Invoke-MsDefenderSyntheticWorkload -Mode NativeExe` smoke only if it does not require elevation.
 6. Check whether workload cleanup left residue behind.
-7. Review `README.md` and `subagents/*.md` for obvious drift against current code.
+7. Review `README.md`, `docs/*.md` and `subagents/*.md` for obvious drift against current code.
 8. If useful, check current Microsoft documentation for non-breaking guidance changes.
+
+Do not run every `tests/Test-*.ps1` by wildcard.  `Test-Capture.ps1`, `Test-CabStructure.ps1`, `Test-Detection.ps1`, `Test-LabValidation.ps1` and `Invoke-WindowsValidation.ps1` use live Defender.
 
 ## Output Contract
 

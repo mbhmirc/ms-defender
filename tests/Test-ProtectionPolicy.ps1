@@ -35,7 +35,7 @@ $xml=@'
 [IO.File]::WriteAllText($source,$xml)
 $hash=(Get-FileHash -LiteralPath $source).Hash
 $saved=Import-MsDefenderPolicy -Path $source -Format ExploitProtection -OutputPath $root
-$r=Get-Content $saved.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$r=Get-Content -LiteralPath $saved.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
 $policy=$r.Endpoint.MitigationPolicy
 Confirm-Policy ($r.ReportMetadata.Kind -eq 'Diagnostics' -and $r.Endpoint.PolicyOnly -and $r.ReportMetadata.SourceSha256 -eq $hash) 'a stand-alone report with original file identity'
 Confirm-Policy ($policy.Applications -eq 3 -and $policy.SystemSections -eq 1 -and $policy.Settings.Count -eq 12 -and $policy.Conflicts -eq 0) 'separate system and application attributes'
@@ -56,7 +56,7 @@ $live=& (Get-Module MSDefender) {
     }
     Export-MsDefenderDiagnostics -OutputPath $Root -IncludeMitigations
 } $root $source
-$snap=Get-Content $live.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$snap=Get-Content -LiteralPath $live.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json
 Confirm-Policy ($snap.Endpoint.MitigationPolicy.SourceHash -eq $hash -and
     (Test-Path -LiteralPath (Join-Path $root $snap.Endpoint.MitigationPolicy.SourceFile))) 'explicit read-only export alongside diagnostics'
 Copy-Item -LiteralPath $saved.HtmlReport -Destination (Join-Path $OutputRoot 'mitigation-policy.html') -Force
@@ -85,7 +85,7 @@ Confirm-Policy $redacted 'private application targets never in redacted HTML'
 $duplicate='<MitigationPolicy><AppConfig Executable="A.exe"><DEP Enable="true" /></AppConfig><AppConfig Executable="a.exe"><DEP Enable="false"/></AppConfig></MitigationPolicy>'
 [IO.File]::WriteAllText($copy,$duplicate)
 $dup=Import-MsDefenderPolicy -Path $copy -Format ExploitProtection -OutputPath $root
-$dupPolicy=(Get-Content $dup.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).Endpoint.MitigationPolicy
+$dupPolicy=(Get-Content -LiteralPath $dup.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).Endpoint.MitigationPolicy
 Confirm-Policy ($dupPolicy.Conflicts -eq 1 -and @($dupPolicy.Settings | Where-Object Status -eq 'Conflict').Count -eq 2) 'contradictions do not get resolved by order'
 [IO.File]::WriteAllText($copy,'<MitigationPolicy><SystemConfig><DEP Enable="0" Options="private-argument" /></SystemConfig><Other><DEP Enable="true"/></Other></MitigationPolicy>')
 $unknown=Import-MsDefenderPolicy -Path $copy -Format ExploitProtection -OutputPath $root

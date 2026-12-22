@@ -110,7 +110,7 @@ $raw=[IO.File]::ReadAllText($result.JsonReport)
 $record=$raw|ConvertFrom-Json
 $session=$record.Mdatp
 $steps=$session.Steps
-Confirm-Session ($record.SourceInfo.Sha256 -ceq (Get-FileHash $source).Hash) 'digest'
+Confirm-Session ($record.SourceInfo.Sha256 -ceq (Get-FileHash -LiteralPath $source).Hash) 'digest'
 Confirm-Session ($record.Mdatp.Metric -ceq 'Session' -and $steps.Count -eq 12 -and $session.Imported -eq 7) 'session counts'
 Confirm-Session ($session.RowCount -eq 12 -and $session.Groups.Count -eq 0 -and $session.Rows.Count -eq 0) 'count retained rows without combining metrics'
 Confirm-Session ($steps[0].Data.Count -eq 11 -and $steps[1].Data.Count -eq 19 -and $steps[1].Data.DurationMs -eq 2.500123) 'real-time counters and time'
@@ -144,7 +144,7 @@ foreach ($bad in $fixture.Replace('<nav class="toc">',$duplicate+'<nav class="to
     Confirm-Session $rejected 'reject ambiguous outer session structure'
 }
 $explicit=Import-TestSession (New-TestSession @(@('Unknown check','[ERROR] Failed private-detail-01'),@('Unknown check','(no output captured for this step)')))
-$unknownLog=Get-Content $explicit.JsonReport -Raw -Encoding UTF8
+$unknownLog=Get-Content -LiteralPath $explicit.JsonReport -Raw -Encoding UTF8
 $statuses=($unknownLog|ConvertFrom-Json).Mdatp.Steps
 Confirm-Session (($statuses.Check -join ',') -ceq 'Other,Other' -and ($statuses.Status -join ',') -ceq 'Failed,Empty') 'unsupported checks still show failure or absence'
 Confirm-Session ($unknownLog -notmatch 'Unknown check|private-detail') 'no raw labels or failure detail'

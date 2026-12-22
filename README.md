@@ -29,6 +29,7 @@ The tool supports Microsoft Defender Antivirus performance tuning.  It does not 
 - Windows 10, Windows 11 or Windows Server with Microsoft Defender Antivirus active.  A live capture needs the `New-MpPerformanceRecording` and `Get-MpPerformanceReport` cmdlets.
 - Windows PowerShell 5.1 or PowerShell 7.  Keep the repository folders together and run commands from the repository root.
 - **Live capture requires elevation.**  Start PowerShell with **Run as administrator** before running `defender.ps1`.  The demo, dashboard export and most saved-evidence imports run without administrator rights.
+- **Use a protected folder for elevated runs.**  Scripts run as administrator, so keep the repository where only administrators can change files, such as a folder under `C:\Program Files`.  A new folder directly under `C:\` usually lets every signed-in user change its contents.  Copy the folder there from an elevated session; a move on the same drive keeps the old permissions.  Elevated runs of `defender.ps1`, its wrappers and `defender-monitor.ps1` print a warning that names these groups, then continue.
 - **Execution policy.**  Windows PowerShell 5.1 on Windows client editions blocks scripts by default.  Allow scripts for the current session only, without changing the machine or user policy:
 
   ```powershell
@@ -41,6 +42,7 @@ The tool supports Microsoft Defender Antivirus performance tuning.  It does not 
   ```powershell
   Get-ChildItem -Recurse | Unblock-File
   ```
+- **After an update, start a new PowerShell session.**  PowerShell cannot replace compiled readers that a session has already loaded.  Importing or using an updated copy in the same session stops with **Restart PowerShell to load the updated readers**.
 
 ## Capture a real workload
 
@@ -51,9 +53,18 @@ $out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
 .\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath $out
 ```
 
-Without `-ReportPath`, the audit writes to `%LOCALAPPDATA%\Defender2\reports`.  The reports and transcript list exclusions that Defender hides from standard users, so the audit and its wrappers refuse the checkout, OneDrive and network paths.  A folder the script creates is readable only by SYSTEM, Administrators and the current user.  An existing folder keeps its permissions, and the script warns if Users, Authenticated Users, Interactive or Everyone can read it.  Before recording, the audit reviews exclusion visibility and Defender settings and collects support diagnostics, which can take some time.  Start or repeat the affected workload when the console shows **3 - Capturing Performance Recording**.
+Without `-ReportPath`, the audit writes to `%LOCALAPPDATA%\Defender2\reports`.  The reports and transcript list exclusions that Defender hides from standard users, so the audit and its wrappers refuse the checkout, known sync folders and network paths.  A folder the script creates is readable only by SYSTEM, Administrators and the current user.  When the single-run or validation-loop wrapper elevates with a different administrator account, "the current user" is that account, so the account that started the run cannot open the results.  An existing folder keeps its permissions, and the script warns if Users, Authenticated Users, Interactive or Everyone can read it.  Before recording, the audit reviews exclusion visibility and Defender settings and collects support diagnostics, which can take some time.  Start or repeat the affected workload when the console shows **3 - Capturing Performance Recording**.
 
 The audit includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation in `%TEMP%`, and its path is printed at the end.  Use `-NoOpenReport` for unattended runs.
+
+> [!WARNING]
+> Every audit runs `MpCmdRun.exe -GetFiles`, which replaces an existing `MpSupportFiles.cab` in `%ProgramData%\Microsoft\Windows Defender\Support`, or in the folder set by `SupportLogLocation`.  `-ValidateExclusions` runs it again.  This also applies to the single-run wrapper, tray monitor recordings, fleet audits, `tests/Test-Capture.ps1` and the combined Windows validation.  No switch turns it off.  If a CAB matters to an incident or a Microsoft support case, copy it somewhere private first.
+
+```powershell
+$cab = Join-Path $env:ProgramData 'Microsoft\Windows Defender\Support\MpSupportFiles.cab'
+$keep = [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'Defender2\incident')).FullName
+Copy-Item -LiteralPath $cab -Destination (Join-Path $keep ('MpSupportFiles-{0:yyyyMMdd-HHmmss}.cab' -f (Get-Item -LiteralPath $cab).LastWriteTime))
+```
 
 For an overnight recording, the single-run wrapper can prompt for elevation immediately and wait until the next occurrence of the specified local time.
 
@@ -61,10 +72,10 @@ For an overnight recording, the single-run wrapper can prompt for elevation imme
 .\defender-single-run.ps1 -StartAtTime '23:30' -RecordingSeconds 300 -TopN 30 -OutputRoot (Join-Path $env:LOCALAPPDATA 'Defender2\runs\night')
 ```
 
-Use `-StartAt` for one specific future local date and time.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
+Use `-StartAt` for one specific future local date and time.  Write it in ISO 8601 form, such as `-StartAt '2027-02-01T23:30'`.  PowerShell reads `01/02/2027` as 2 January in every region.  UTC values are converted to local time.  With `-StartAtTime`, a UAC approval after the chosen time schedules the next day.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
 
 > [!IMPORTANT]
-> The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically, including their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`.  These two commands ask for confirmation before they start, and `Invoke-MsDefenderPerformanceAudit` and `Invoke-MsDefenderSingleRun` ask when you pass `-ValidateExclusions`; use `-WhatIf` to see what would run.  Reserve these tests for an approved lab.  The test exclusion is a random path inside a new folder under `%ProgramData%` that only SYSTEM and Administrators can change, and its name is not printed.  Removal runs even after an error or Ctrl+C, but not if the process is killed.  That folder is deleted once removal is verified, or when the add was refused and the exclusion is not listed; otherwise keep it until the exclusion is gone.  A run warns about test exclusions and `DefenderPerfTest-*` folders left by an earlier run and prints cleanup commands, but never removes them itself; `tests/Test-LabValidation.ps1` refuses to start while any remain.  Hidden exclusions can make discovery inconclusive.
+> The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically, including their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`.  These two commands ask for confirmation before they start, and `Invoke-MsDefenderPerformanceAudit` and `Invoke-MsDefenderSingleRun` ask when you pass `-ValidateExclusions`; use `-WhatIf` to see what would run.  Reserve these tests for an approved lab.  The test exclusion is a random path inside a new folder under `%ProgramData%` that only SYSTEM and Administrators can change.  Its name is printed only if removal fails or cannot be verified, so that you can remove it by hand.  Removal runs even after an error or Ctrl+C, but not if the process is killed.  That folder is deleted once removal is verified, or when the add was refused and the exclusion is not listed; otherwise keep it until the exclusion is gone.  A run warns about test exclusions and `DefenderPerfTest-*` folders left by an earlier run and prints cleanup commands, but never removes them itself; `tests/Test-LabValidation.ps1` refuses to start while a test exclusion remains.  Hidden exclusions can make discovery inconclusive.
 
 Use the [Windows validation guide](docs/windows-validation.md) to verify generated file scans, test real EVTX imports or opt into an EICAR alert without changing Defender settings.  The **Generated workload** table links ranked scans to files created by that run.  In detailed endpoint and support reports, filter **Defender detections and responses** by detection ID to follow a recorded action.
 
@@ -101,7 +112,7 @@ For a machine-readable comparison and the interactive view together, run the fol
 .\defender-compare.ps1 -BaselineReport $reports[0] -CurrentReport $reports[1] -OutputPath (Join-Path $out 'comparison') -NoOpenReport
 ```
 
-The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  The command refuses two reports of different kinds, such as an audit and a support bundle, and a report written with a newer `ReportMetadata.SchemaVersion` than it supports.  A report without a schema version is compared with a warning and `Summary.LegacySchema` set.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
+The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  The command refuses two reports of different kinds, such as an audit and a support bundle, and a report written with a newer `ReportMetadata.SchemaVersion` than it supports.  Audit and diagnostics reports also record the module version that wrote them in `ReportMetadata.ModuleVersion`.  The field is optional and older reports remain valid.  A report without a schema version is compared with a warning and `Summary.LegacySchema` set.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
 
 ### How to interpret the results
 
@@ -137,9 +148,9 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 
 ### Protect the reports
 
-Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes local files for review.  Review them before sharing.
+Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes an export and a prompt for review by an AI service.  The export is built from a fixed list of fields.  It leaves out the computer name, report, trace and transcript locations, raw log text and existing exclusion entries, which become counts.  Account names, server names and SIDs inside paths are replaced with labels such as `<user-1>`.  Other folder, file and process names remain because the review needs them, so read both files before you share them.  The prompt tells the model to treat every name in the export as untrusted data and to flag any that read like instructions.
 
-`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  An unredacted export of a report that lists exclusions refuses OneDrive and network paths.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
+`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions and omits original dates, scan details, diagnostics, exclusion data and commands.  Within one export, a label such as **Process 01** means the same item in every report and table.  File I/O and scan stream rows keep spellings that differ only in case apart, for example **Process 01 (variant 2)**.  Watch history aliases each path segment and has its own **Segment** and **Suffix** labels.  The redacted view disables further file imports.  An unredacted export of a report that lists exclusions refuses network paths and known sync folders: OneDrive, synced SharePoint and Teams libraries, and the usual Dropbox, Google Drive and iCloud folders.  Other sync clients and custom locations are not detected.  The check uses the settings of the account that runs the command, so an administrator account does not see the sync folders of another user.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
 
 ## Investigate a saved recording
 
@@ -228,7 +239,7 @@ Watch-MsDefenderPerformance -HistoryDirectory C:\DefenderReports -LiveDashboard 
 
 Use `-IncludeProcesses` to retain application names and counters. [Compare recorded workers](docs/field-guide.md#compare-recorded-workers) for CPU and memory shares, I/O, coverage, outliers, application rankings and a local workbook. Use `-Redact` on fleet exports to omit process names.
 
-For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` and stop collection with Ctrl+C.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
+For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` from the tray icon.  **Record now** saves under `-HistoryDirectory`, which must be a private local folder outside the checkout and sync folders.  Otherwise the monitor still shows CPU history, turns **Record now** off and says why.  To stop collection, choose **Exit** from the tray menu.  Exit waits for an active recording to finish.  Do not rely on Ctrl+C in the console.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
 
 [Review Linux diagnostics](docs/field-guide.md#review-linux-activity) from saved real-time counters, hot sources, eBPF rankings or a complete Linux Troubleshooter session. The data opens locally in the same dashboard.
 
@@ -266,7 +277,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
 | `-IncludeProcesses` | `switch` | off | Save all sampled process names and grouped counters.  Requires resource sampling. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
-| `-ReportPath` | `string` | `%LOCALAPPDATA%\Defender2\reports` | Directory where JSON, HTML, transcript, and related outputs are written.  The checkout, OneDrive and network paths are refused.  New folders get a private DACL. |
+| `-ReportPath` | `string` | `%LOCALAPPDATA%\Defender2\reports` | Directory where JSON, HTML, transcript, and related outputs are written.  The checkout, known sync folders and network paths are refused.  New folders get a private DACL. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for a one-off scheduled start. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next occurrence, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Forces the run to bind itself to one fresh `MpSupportFiles.cab` snapshot and stop if only stale CAB data is available.  With or without it, only a CAB in Defender's support folder or `SupportLogLocation` that SYSTEM, Administrators, TrustedInstaller or the Defender service owns is used, and the reason for rejecting one (such as its owner SID) is reported.  A CAB in `%TEMP%` is never used. |
@@ -275,7 +286,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Use `NativeExe` to exercise attribution to a compiled process. |
 | `-ValidateExclusions` | `switch` | off | Creates a temporary exclusion inside a new administrator-only folder, checks discovery methods, and verifies cleanup.  Warns about test exclusions and administrator-only folders left by earlier runs. |
 | `-VerboseCAB` | `switch` | off | Print more details from the parsed support CAB. |
-| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically. |
+| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically.  An elevated run opens the report through Windows Explorer, in your normal desktop session.  If UAC used a different account, that session may not be allowed to read the report; its path is printed at the end of the run. |
 | `-AIMode` | `switch` | off | Generates an AI export JSON and review prompt alongside the normal report outputs. |
 
 ### [`defender-single-run.ps1`](defender-single-run.ps1)
@@ -289,8 +300,9 @@ Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.  
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-SampleIntervalSeconds` | `int` | `2` | Resource sampling interval, 1 to 60 seconds. |
 | `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
+| `-IncludeProcesses` | `switch` | off | Save all sampled process names and grouped counters.  Requires resource sampling. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
-| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Root folder for the run log, summary, and reports.  The checkout, OneDrive and network paths are refused. |
+| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Root folder for the run log, summary, and reports.  The checkout, known sync folders and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled run, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to the main script. |
@@ -311,6 +323,9 @@ Read two complete saved audits and write a comparison JSON and dashboard.
 | `-CurrentReport` | `string` | required | Newer report JSON file to compare against the baseline. |
 | `-OutputPath` | `string` | current report folder | Folder where compare JSON and HTML outputs are written. |
 | `-NoOpenReport` | `switch` | off | Prevents the generated HTML compare report from opening automatically. |
+| `-MinCpuImprovementPoints` | `double` | `5` | Drop in host CPU, in percentage points, that counts as better between two benchmarks.  A rise of the same size counts as worse.  Valid range: `0.1` to `100`. |
+| `-MinCpuImprovementPct` | `double` | `15` | Relative drop in host CPU, in percent, that also counts as better if the drop is at least one point.  Valid range: `0.1` to `100`. |
+| `-MaxRamIncreasePoints` | `double` | `5` | Rise in host RAM use, in percentage points, that counts as worse.  Valid range: `0.1` to `100`. |
 
 ### [`defender-offline-fixture-tests.ps1`](defender-offline-fixture-tests.ps1)
 
@@ -322,7 +337,7 @@ Check parsing, recommendation scope, comparisons and reporting without elevation
 
 ### [`defender-workload.ps1`](defender-workload.ps1)
 
-Generate test files inside a newly created `DefenderWorkload_<GUID>` child of the specified parent.  Cleanup removes only that child.  `NativeExe` builds the [C# helper](defender-workload-helper.cs) there with the Windows .NET Framework compiler.  `Mixed` can continue with PowerShell if the compiler is unavailable.  Use `PowerShell` if local policy prohibits compiled helpers.
+Generate test files inside a newly created `DefenderWorkload_<GUID>` child of the specified parent.  Cleanup removes only that child.  `NativeExe` builds the [C# helper](defender-workload-helper.cs) there with the Windows .NET Framework compiler.  The helper is started once before the timed run.  `Mixed` continues with PowerShell if the helper cannot be compiled or started, and `NativeExe` stops.  In an elevated shell only administrators and SYSTEM can open the child folder.  Use `PowerShell` if local policy prohibits compiled helpers.
 
 ```powershell
 .\defender-workload.ps1 -DurationSeconds 30 -Mode PowerShell
@@ -345,7 +360,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | `-RecordingSeconds` | `int` | `20` | Recording duration for the test run. |
 | `-TopN` | `int` | `15` | Top item count for the test run. |
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
-| `-OutputRoot` | `string` | `%LOCALAPPDATA%\Defender2\runs` | Root folder for test logs, reports, and validation result JSON.  The checkout, OneDrive and network paths are refused. |
+| `-OutputRoot` | `string` | `%LOCALAPPDATA%\Defender2\runs` | Root folder for test logs, reports, and validation result JSON.  The checkout, known sync folders and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled validation run. |
 | `-StrictCAB` | `switch` | off | Runs the validation harness against strict fresh-CAB enforcement. |
@@ -356,7 +371,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 
 ### [`defender-validation-loop.ps1`](defender-validation-loop.ps1)
 
-**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.  Like the single-run wrapper, the original window exits with the elevated loop's exit code, or 1223 if UAC is cancelled.
+**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.  Cycles run in the PowerShell edition that started the loop, and the summary records the edition and version of each cycle.  Run the loop from both Windows PowerShell and PowerShell 7 to validate both.  Like the single-run wrapper, the original window exits with the elevated loop's exit code, or 1223 if UAC is cancelled.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
@@ -365,7 +380,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | `-TopN` | `int` | `25` | Top item count per cycle. |
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-WaitMinutes` | `int` | `15` | Delay between validation runs. Valid range: `0` to `240`. |
-| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Folder where cycle subfolders and `loop_summary.json` are written.  The checkout, OneDrive and network paths are refused. |
+| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Folder where cycle subfolders and `loop_summary.json` are written.  The checkout, known sync folders and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for the first validation cycle. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next first-cycle start. |
 | `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to each validation cycle. |
@@ -380,7 +395,7 @@ Extract and inventory a Defender support CAB in a temporary directory.  The cabi
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-CabPath` | `string` | `C:\ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab` | CAB file to extract. |
-| `-LogPath` | `string` | `%LOCALAPPDATA%\Defender2\cab\cab_contents.log` | Output log file for the extraction report.  The checkout, OneDrive and network paths are refused. |
+| `-LogPath` | `string` | `%LOCALAPPDATA%\Defender2\cab\cab_contents.log` | Output log file for the extraction report.  The checkout, known sync folders and network paths are refused. |
 
 ## Maintenance
 

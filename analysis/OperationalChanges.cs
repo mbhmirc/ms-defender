@@ -37,7 +37,7 @@ namespace DefenderEvidence
                 if (left.StartsWith(roots[i],StringComparison.OrdinalIgnoreCase))
                 {
                     string normalized=labels[i]+left.Substring(roots[i].Length);
-                    if (ValidPath(normalized)) path=normalized;
+                    if (ValidPath(normalized) && !RegistryHistory.AsrEntry(normalized)) path=normalized;
                     break;
                 }
             if (path==null) return "Withheld";

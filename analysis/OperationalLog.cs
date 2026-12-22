@@ -27,7 +27,7 @@ namespace DefenderEvidence
         const int PerFile=250000,Total=500000,Maximum=50000,MaxBlock=512,MaxText=12000000;
         const string Provider="Microsoft-Windows-Windows Defender";
         static readonly CultureInfo Culture=CultureInfo.InvariantCulture;
-        static readonly Regex stamp=Pattern(@"^([0-9]{1,4})([-/])([0-9]{1,2})\2([0-9]{1,4}) ([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]{1,7})?( AM| PM|Z|[+-][0-9]{2}:[0-9]{2})?$");
+        static readonly Regex stamp=Pattern(@"^([0-9]{1,4})([-/.])([0-9]{1,2})\2([0-9]{1,4}) ([0-9]{1,2})([:.])([0-9]{2})\6([0-9]{2})(?:\.[0-9]{1,7})?( AM| PM|Z|[+-][0-9]{2}:[0-9]{2})?$");
         static readonly Regex possibleDate=Pattern(@"^[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}(?:[ T\t]|$)");
         static readonly Regex legacyHeader=Pattern(@"\A(?:Event\s*ID|[0-9]{1,5}\z)");
         static readonly Regex execution=Pattern(@"^\(pid:[ ]*([0-9]{1,10})[ ]*-[ ]*tid:[ ]*([0-9]{1,10})\)$");
@@ -46,15 +46,16 @@ namespace DefenderEvidence
         }
         // Keep local clocks local. A slash-separated date can have two
         // interpretations even when another line uses an unambiguous date.
+        // Dotted dates are written day first, never month first.
         internal static string ReadClock(string text)
         {
             if (String.IsNullOrEmpty(text)) return null;
             var m=stamp.Match(text);
             if (!m.Success) return null;
-            string suffix=m.Groups[8].Value;
+            string suffix=m.Groups[9].Value;
             int a=Int(m.Groups[1].Value),b=Int(m.Groups[3].Value),c=Int(m.Groups[4].Value),h=Int(m.Groups[5].Value);
             if ((suffix.StartsWith(" ",StringComparison.Ordinal)?h<1 || h>12:h>23) ||
-                Int(m.Groups[6].Value)>59 || Int(m.Groups[7].Value)>59) return "Invalid";
+                Int(m.Groups[7].Value)>59 || Int(m.Groups[8].Value)>59) return "Invalid";
             if (suffix.Length==6)
             {
                 int zone=Int(suffix.Substring(1,2)),minute=Int(suffix.Substring(4));
@@ -66,7 +67,7 @@ namespace DefenderEvidence
                 return suffix=="Z"?"UTC":suffix.Length==6?"Offset":"ISO";
             }
             if (m.Groups[1].Value.Length>2 || m.Groups[4].Value.Length!=4) return "Invalid";
-            bool md=Date(c,a,b),dm=Date(c,b,a);
+            bool md=m.Groups[2].Value!="." && Date(c,a,b),dm=Date(c,b,a);
             return md && dm && a!=b?"Ambiguous":md && dm?"Same day":md?"Month first":dm?"Day first":"Invalid";
         }
         static bool Issue(OperationalEntry row,RecordedChange pair)

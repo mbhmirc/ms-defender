@@ -46,6 +46,10 @@ function Import-MsDefenderRemediation {
     $jsonOptions=@{}
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $jsonOptions.DateKind='String' }
     $reference=Read-ExposureReference ($store.CatalogKeys()) $KevPath $EpssPath $inputs
+    $released=$reference.Metadata.KevReleased
+    if ($KevPath -and [string]::CompareOrdinal($released.Substring(0,10),$AsOf) -lt 0) {
+        Write-Warning "The KEV catalog was released before $AsOf. A CVE without a match may have been added later."
+    }
     foreach ($id in $reference.Kev.Keys) { $store.AddKev($id,$reference.Kev[$id]) }
     $scores='Not supplied'
     if ($EpssPath) {

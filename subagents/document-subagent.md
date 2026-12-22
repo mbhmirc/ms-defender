@@ -8,7 +8,9 @@ Check whether the documentation accurately reflects the current codebase and mod
 
 ## Review Scope
 
-- `README.md`
+- `README.md`, `AGENTS.md` and `CONTRIBUTING.md`
+- `docs/*.md`, including the field guide, validation guide and evidence matrix
+- `subagents/*.md`
 - Script help blocks
 - Module usage examples
 - Parameter coverage

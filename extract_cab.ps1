@@ -14,9 +14,9 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $scriptDir 'analysis/LocalOutput.ps1')
 $ownedTemp = $null
 $tempDir = Join-Path $env:TEMP "MpSupportFiles_Extract_$([guid]::NewGuid().ToString('N'))"
-# The log previews CAB members, including exclusions. Keep it out of the checkout and OneDrive.
+# The log previews CAB members, including exclusions. Keep it out of the checkout and sync folders.
 if (-not $LogPath) { $LogPath = Join-Path (Get-DefenderPrivateOutputRoot 'cab') 'cab_contents.log' }
-$logBlocked = @($scriptDir,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+$logBlocked = @($scriptDir)+@(Get-DefenderSyncRoots)
 # The log is a file. An existing log from an earlier run is replaced.
 $logPath = Resolve-LocalEvidencePath -Path $LogPath -OutputFile -Blocked $logBlocked
 $logFolder = New-PrivateOutputDirectory -Path ([IO.Path]::GetDirectoryName($logPath)) -Repository $scriptDir

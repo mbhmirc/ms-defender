@@ -95,7 +95,7 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     $task={ Write-Output 'do-not-serialize-098' }
     $one=Measure-MsDefenderWorkload -WorkloadId demo -OutputPath $dir -Iterations 3 -Workload $task
     $two=Measure-MsDefenderWorkload -WorkloadId demo -OutputPath $dir -Iterations 3 -Workload $task -BaselineReport $one.JsonReport
-    Check ((Test-Path $two.VerificationPath) -and (Test-Path $two.HtmlReport)) 'benchmark files'
+    Check ((Test-Path -LiteralPath $two.VerificationPath) -and (Test-Path -LiteralPath $two.HtmlReport)) 'benchmark files'
     Check (-not ([IO.File]::ReadAllText($two.JsonReport).Contains('do-not-serialize-098'))) 'no script source or output'
     Reject {Measure-MsDefenderWorkload -WorkloadId bad -OutputPath $dir -Workload {throw 'Failed operation'}} 'Failed operation'
     if ($env:OS -eq 'Windows_NT') {
@@ -114,6 +114,9 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     $diag=Export-MsDefenderDiagnostics -OutputPath $dir -IncludePurview
     $snapshot=Read-DefenderReport $diag.JsonReport
     Check ($snapshot.Endpoint.Purview.Policies[0].Name -eq 'Example DLP' -and $snapshot.ExclusionDiscovery.IpAddresses.Count -eq 1) 'existing DLP session and IPs'
+    $manifestVersion=[string](Get-Module MSDefender).Version
+    Check ($manifestVersion -and $snapshot.ReportMetadata.ModuleVersion -ceq $manifestVersion) 'report names the module version that wrote it'
+    Check ($null -eq (Get-DefenderModuleVersion (Join-Path $dir 'missing.psd1'))) 'missing manifest leaves the version unknown'
     Check ($null -eq $snapshot.ExclusionDiscovery.Paths -and $snapshot.ExclusionDiscovery.Processes -is [array] -and
         $snapshot.ExclusionDiscovery.Processes.Count -eq 0) 'absent preferences do not become empty exclusion lists'
     $lists=Get-EndpointPreferenceLists @{}
@@ -140,7 +143,7 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check ($data.TopScanContexts[0].StartUnixMs -eq $sample.AtMs) 'alignment clock'
     $invalid=Join-Path $dir 'hidden-missing.json'
     $fleet=Invoke-MsDefenderFleet -ReportPath $replay.JsonReport,$window.JsonReport,$invalid -OutputPath $dir -Redact
-    Check ($fleet.Failed -eq 1 -and $fleet.Received -eq 2 -and (Test-Path $fleet.HtmlReport)) 'partial fleet'
+    Check ($fleet.Failed -eq 1 -and $fleet.Received -eq 2 -and (Test-Path -LiteralPath $fleet.HtmlReport)) 'partial fleet'
     Check ([IO.File]::ReadAllText($fleet.HtmlReport) -notmatch 'hidden-machine|hidden-missing|frxsvc|1767268800000') 'no path, name, timestamp or groups in shared output'
     Reject {Invoke-MsDefenderFleet -ReportPath $invalid -OutputPath $dir} 'No reports received'
 

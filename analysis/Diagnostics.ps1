@@ -32,6 +32,7 @@ function Get-DefenderExclusionDiscovery([string]$Source,$Lists,$Preferences,$Cab
             if ($section -and $section.Status -eq 'Reported') { $origin=$Source+' / '+$section.Stores }
             else { $origin=$null }
         } elseif ($Source -in 'none','CAB-MPLog') { $origin=$null }
+        elseif ((Get-ConfigurationSection (Get-ConfigurationSection (Get-ConfigurationSection $Evidence 'RegistryLists') $Source) $key) -eq 'Unreadable') { $list=$null }
         if ($null -eq $list) { $origin=$null }
         $result[$key]=$list
         $result.ListSources[$key]=$origin
@@ -145,8 +146,11 @@ function Get-DefenderEndpointEvidence {
                     1121 {'ASR'} 1122 {'ASR'} 1129 {'ASR'} 1123 {'Controlled folder access'} 1124 {'Controlled folder access'}
                     5007 {'Configuration'} default {$key}
                 }
+                # SENSE text can hold sensor IDs and URLs. EDP audit text records
+                # which user opened which data. Keep the event, not the text.
+                $text=if ($key -in 'Sense','DLP') { 'Message text is not collected for this channel.' } else { [string]$e.Message }
                 [pscustomobject]@{Source=$key; Area=$area; Id=$e.Id; Level=$e.LevelDisplayName
-                    When=$e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture); Message=[string]$e.Message}
+                    When=$e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture); Message=$text}
             }
         } catch { $missing.Add($key) }
     })
@@ -191,8 +195,9 @@ function Export-MsDefenderDiagnostics {
         Snapshot the local endpoint without starting ETW or altering settings.
         Optionally include policy metadata from an existing Purview PowerShell session.
     .PARAMETER Detailed
-        Add recent event messages, proxy settings and firewall details. The
-        report is private evidence: OutputPath must be outside the checkout and OneDrive.
+        Add recent events, proxy settings and firewall details. SENSE and EDP
+        audit events keep the ID, level and time without their message. The
+        report is private evidence: OutputPath must be outside the checkout and cloud sync folders.
     .PARAMETER IncludeFirewallRules
         Read the local active and persistent rule stores with their port,
         program, address, service and interface conditions. No settings change.
@@ -236,7 +241,7 @@ function Export-MsDefenderDiagnostics {
         $evidence | Add-Member NoteProperty Purview ([pscustomobject]@{Policies=$policies;Rules=$rules})
     }
     $report=[pscustomobject]@{
-        ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Diagnostics';ComputerName=[Environment]::MachineName
+        ReportMetadata=[pscustomobject]@{SchemaVersion=3;ModuleVersion=Get-DefenderModuleVersion;Kind='Diagnostics';ComputerName=[Environment]::MachineName
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture);RealTimeProtection=Get-Prop $status 'RealTimeProtectionEnabled'}
         PerformanceImpactTable=@()
         ExclusionDiscovery=Get-DefenderExclusionDiscovery 'Get-MpPreference' $null $prefs $null

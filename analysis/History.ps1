@@ -1,4 +1,18 @@
 # History contains performance measurements only. No raw ETLs or security events.
+# The logical processor count that every reading agrees on. Zero when a reading
+# has no usable count or the count changed, so that the caller does not guess.
+function Get-ResourceSampleCores {
+    param([array]$Samples)
+    $count=0
+    foreach ($row in $Samples) {
+        $value=Get-ValidCounter (Get-Prop $row Cores)
+        if ($null -eq $value -or $value -lt 1 -or $value -gt 65536 -or $value -ne [math]::Floor($value)) { return 0 }
+        if ($count -and $value -ne $count) { return 0 }
+        $count=[int]$value
+    }
+    $count
+}
+
 function New-ResourceReport {
     param([array]$Samples,[string]$ComputerName,[int]$IntervalSeconds=2,[int]$RefreshSeconds=0,$Review,[int]$AlertCpu=30)
     if (-not $Review) { $Review=Get-DefenderResourceReview $Samples $IntervalSeconds -AlertCpu $AlertCpu -IncludeGroups }
@@ -17,7 +31,7 @@ function New-ResourceReport {
         ResourceSamples=$Samples
         ResourceSummary=$summary
         ResourceActivity=$Review.Activity
-        ResourcePressure=Get-DefenderPressure $summary $seconds $IntervalSeconds
+        ResourcePressure=Get-DefenderPressure $summary $seconds $IntervalSeconds -Cores (Get-ResourceSampleCores $Samples)
     }
 }
 

@@ -23,7 +23,9 @@ if (!('DefenderProvider.SavedReader' -as [type])) {
     $refs=@{}
     if ($PSVersionTable.PSVersion.Major -lt 6) { $refs.ReferencedAssemblies=@('System','System.Core') }
     $source=Join-Path $PSScriptRoot '../analysis/PlatformReader.cs'
-    Add-Type -TypeDefinition ([IO.File]::ReadAllText($source)) -ErrorAction Stop @refs
+    # Stamp it like the module does, or a later import in this process stops.
+    . (Join-Path $PSScriptRoot '../analysis/ReaderSource.ps1')
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($source)+(Get-DefenderReaderStamp PlatformReader $source)) -ErrorAction Stop @refs
 }
 $reader=[DefenderProvider.SavedReader]
 $builder=$reader.GetMethod('SummaryArguments',[Reflection.BindingFlags]'Static,NonPublic')
@@ -376,20 +378,25 @@ Copy-Item -LiteralPath $r.HtmlReport -Destination (Join-Path $OutputRoot 'platfo
 Copy-Item -LiteralPath $r.JsonReport -Destination (Join-Path $OutputRoot 'platform-replay.json') -Force
 # The top-level performance table never reads child directories. Request
 # only the root ranking when this provider exposes a depth switch.
+$nativeCalls=[Collections.Generic.List[string]]::new()
 & $module {
-    param($Path)
+    param($Path,$Calls)
     function Get-MpPerformanceReport {param($TopPaths,$TopPathsDepth,$Overview)}
     function Get-DefenderNativeReport($Options) {
         if ($Options.TopPathsDepth -ne 1 -or $Options.TopPaths -ne 20 -or !$Options.Overview) {throw 'Expected shallow folder rankings'}
+        $Calls.Add('Current '+$Options.Path)
         [pscustomobject]@{TopScans=@();DuplicateStartWarnings=0}
     }
     $null=Read-DefenderRecording (Get-Item -LiteralPath $Path) 'test' 30 20 20 0 3
     function Get-MpPerformanceReport {param($TopPaths)}
     function Get-DefenderNativeReport($Options) {
         if ($Options.ContainsKey('TopPathsDepth') -or $Options.TopPaths -ne 20 -or $Options.ContainsKey('Overview')) {throw 'Unknown parameter sent to legacy reader'}
+        $Calls.Add('Legacy '+$Options.Path)
         [pscustomobject]@{TopScans=@();DuplicateStartWarnings=0}
     }
     $null=Read-DefenderRecording (Get-Item -LiteralPath $Path) 'test' 30 20 20 0 3
-} $path
-$checks+=2
+} $path $nativeCalls
+$nativePath=(Get-Item -LiteralPath $path).FullName
+Confirm-Summary (@($nativeCalls -ceq "Current $nativePath").Count -eq 1) 'one shallow query from the current native reader'
+Confirm-Summary (@($nativeCalls -ceq "Legacy $nativePath").Count -eq 1 -and $nativeCalls.Count -eq 2) 'one query from the legacy native reader'
 Write-Host "[PASS] $checks input and summary checks."
