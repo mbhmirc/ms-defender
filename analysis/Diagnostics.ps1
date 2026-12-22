@@ -240,7 +240,7 @@ function Export-MsDefenderDiagnostics {
         $evidence | Add-Member NoteProperty Purview ([pscustomobject]@{Policies=$policies;Rules=$rules})
     }
     $report=[pscustomobject]@{
-        ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Diagnostics';ComputerName=[Environment]::MachineName
+        ReportMetadata=[pscustomobject]@{SchemaVersion=3;ModuleVersion=Get-DefenderModuleVersion;Kind='Diagnostics';ComputerName=[Environment]::MachineName
             GeneratedAt=(Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture);RealTimeProtection=Get-Prop $status 'RealTimeProtectionEnabled'}
         PerformanceImpactTable=@()
         ExclusionDiscovery=Get-DefenderExclusionDiscovery 'Get-MpPreference' $null $prefs $null

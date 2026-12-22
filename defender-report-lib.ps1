@@ -9,6 +9,11 @@ function Get-Prop($Object, [string]$Name) {
     return $null
 }
 
+# Version of this copy, for ReportMetadata. Null when the manifest is missing.
+function Get-DefenderModuleVersion([string]$Path=(Join-Path $PSScriptRoot 'MSDefender/MSDefender.psd1')) {
+    try { [string](Import-PowerShellDataFile -LiteralPath $Path -ErrorAction Stop).ModuleVersion } catch { $null }
+}
+
 function Get-DefenderNativeReport {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Options)

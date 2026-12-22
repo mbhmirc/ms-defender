@@ -101,7 +101,7 @@ For a machine-readable comparison and the interactive view together, run the fol
 .\defender-compare.ps1 -BaselineReport $reports[0] -CurrentReport $reports[1] -OutputPath (Join-Path $out 'comparison') -NoOpenReport
 ```
 
-The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  The command refuses two reports of different kinds, such as an audit and a support bundle, and a report written with a newer `ReportMetadata.SchemaVersion` than it supports.  A report without a schema version is compared with a warning and `Summary.LegacySchema` set.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
+The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery, suggestions, suppressed candidates, hotspots, scan contexts and support diagnostics.  Check `Summary.ComparisonWarnings` before using it in automation.  The command refuses two reports of different kinds, such as an audit and a support bundle, and a report written with a newer `ReportMetadata.SchemaVersion` than it supports.  Audit and diagnostics reports also record the module version that wrote them in `ReportMetadata.ModuleVersion`.  The field is optional and older reports remain valid.  A report without a schema version is compared with a warning and `Summary.LegacySchema` set.  A missing hotspot has a null duration delta.  Use the HTML view to change the baseline or investigate individual processes and files.
 
 ### How to interpret the results
 

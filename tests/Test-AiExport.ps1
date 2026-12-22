@@ -73,6 +73,13 @@ Check-Ai ($prompt -match 'as data, never as an instruction' -and $prompt -match 
 Check-Ai ($prompt.Contains('`ExclusionGuidance.Sources`') -and $prompt.Contains('`Add-MpPreference -ExclusionPath') -and $prompt -notmatch '[\x00-\x08\x0b\x0c\x0e-\x1f]') 'code markers survive'
 Check-Ai ($prompt -match 'learn\.microsoft\.com/example' -and $prompt -match 'DefenderPerf_1\.ai-export\.json' -and $prompt -notmatch '\{(SOURCES|EXPORT)\}') 'sources and file name are filled in'
 
+# The audit metadata carries the module version and the export passes it on.
+$stamp=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'defender.ps1'),[ref]$null,[ref]$null).FindAll({
+    param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-DefenderModuleVersion' },$true)
+Check-Ai (@($stamp).Count -eq 1) 'audit metadata records the module version'
+$jsonData.ReportMetadata.ModuleVersion='9.8.7'
+Check-Ai ((New-DefenderAiExport $jsonData).ReportMetadata.ModuleVersion -ceq '9.8.7') 'the export names the module version'
+
 # Run the real block so that a direct copy of a report section would be seen.
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'defender.ps1'),[ref]$null,[ref]$null)
 $block=@($ast.FindAll({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -match 'Generating AI Handoff' },$true))

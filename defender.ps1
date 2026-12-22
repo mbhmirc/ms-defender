@@ -1390,6 +1390,7 @@ $jsonData = [ordered]@{
     Endpoint = $endpoint
     ReportMetadata     = [ordered]@{
         SchemaVersion      = 3
+        ModuleVersion      = Get-DefenderModuleVersion
         RecordingStartUnixMs = $traceStartMs
         LogicalProcessors  = $logicalProcessors
         SampleIntervalSeconds = $SampleIntervalSeconds

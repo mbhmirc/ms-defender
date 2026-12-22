@@ -114,6 +114,9 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     $diag=Export-MsDefenderDiagnostics -OutputPath $dir -IncludePurview
     $snapshot=Read-DefenderReport $diag.JsonReport
     Check ($snapshot.Endpoint.Purview.Policies[0].Name -eq 'Example DLP' -and $snapshot.ExclusionDiscovery.IpAddresses.Count -eq 1) 'existing DLP session and IPs'
+    $manifestVersion=[string](Get-Module MSDefender).Version
+    Check ($manifestVersion -and $snapshot.ReportMetadata.ModuleVersion -ceq $manifestVersion) 'report names the module version that wrote it'
+    Check ($null -eq (Get-DefenderModuleVersion (Join-Path $dir 'missing.psd1'))) 'missing manifest leaves the version unknown'
     Check ($null -eq $snapshot.ExclusionDiscovery.Paths -and $snapshot.ExclusionDiscovery.Processes -is [array] -and
         $snapshot.ExclusionDiscovery.Processes.Count -eq 0) 'absent preferences do not become empty exclusion lists'
     $lists=Get-EndpointPreferenceLists @{}
