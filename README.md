@@ -228,7 +228,7 @@ Watch-MsDefenderPerformance -HistoryDirectory C:\DefenderReports -LiveDashboard 
 
 Use `-IncludeProcesses` to retain application names and counters. [Compare recorded workers](docs/field-guide.md#compare-recorded-workers) for CPU and memory shares, I/O, coverage, outliers, application rankings and a local workbook. Use `-Redact` on fleet exports to omit process names.
 
-For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` and stop collection with Ctrl+C.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
+For a Windows notification area icon, run `.\defender-monitor.ps1`.  Open the live HTML under `DefenderHistory` from the tray icon.  To stop collection, choose **Exit** from the tray menu.  Exit waits for an active recording to finish.  Ctrl+C in the console does not stop it.  [Reopen history, benchmark an actual task, analyse a fleet or export an Excel workbook](docs/field-guide.md).  A reviewed change can have an owner, ticket, due date, rollback plan and evidence hashes.  The review command never changes policy.
 
 [Review Linux diagnostics](docs/field-guide.md#review-linux-activity) from saved real-time counters, hot sources, eBPF rankings or a complete Linux Troubleshooter session. The data opens locally in the same dashboard.
 
@@ -289,6 +289,7 @@ Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.  
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-SampleIntervalSeconds` | `int` | `2` | Resource sampling interval, 1 to 60 seconds. |
 | `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
+| `-IncludeProcesses` | `switch` | off | Save all sampled process names and grouped counters.  Requires resource sampling. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
 | `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Root folder for the run log, summary, and reports.  The checkout, OneDrive and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
@@ -311,6 +312,9 @@ Read two complete saved audits and write a comparison JSON and dashboard.
 | `-CurrentReport` | `string` | required | Newer report JSON file to compare against the baseline. |
 | `-OutputPath` | `string` | current report folder | Folder where compare JSON and HTML outputs are written. |
 | `-NoOpenReport` | `switch` | off | Prevents the generated HTML compare report from opening automatically. |
+| `-MinCpuImprovementPoints` | `double` | `5` | Smallest fall in Defender CPU, in percentage points, that counts as an improvement.  Valid range: `0.1` to `100`. |
+| `-MinCpuImprovementPct` | `double` | `15` | Smallest relative fall in Defender CPU, in percent, that counts as an improvement.  Valid range: `0.1` to `100`. |
+| `-MaxRamIncreasePoints` | `double` | `5` | Largest rise in host memory use, in percentage points, accepted with an improvement.  Valid range: `0.1` to `100`. |
 
 ### [`defender-offline-fixture-tests.ps1`](defender-offline-fixture-tests.ps1)
 
