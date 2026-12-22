@@ -147,7 +147,7 @@ function Assert-DevicePolicyEvidence($Policy,$Report,[bool]$FromArchive) {
                     ($e.ConditionCount -and $e.ConditionMode -cnotin $modes) -or (-not $e.ConditionCount -and $null -ne $e.ConditionMode) -or
                     $e.Restricted -ne [bool]($e.Sid -or $e.ComputerSid -or $e.ConditionCount)) {throw 'Invalid action or condition.'}
                 if ($null -ne $e.Options) {
-                    $valid=switch ($e.Action) { AuditAllowed { '0','1','2' } AuditDenied { '0','1','2','3' } default { '0','4' } }
+                    $valid=switch ($e.Action) { AuditAllowed { '0','1','2' } AuditDenied { '0','1','2','3' } Allow { '0','4','8','16' } default { '0','4' } }
                     if ($e.Options -isnot [string] -or $e.Options -notin $valid) {throw 'Unknown entry option.'}
                 }
                 foreach ($id in $e.Sid,$e.ComputerSid) {

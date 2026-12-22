@@ -102,6 +102,13 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $example=New-Reading 6400 $testPath $helper
     $demo=Get-DefenderRecommendationResult @{TopProcesses=@(@{ProcessPath=$helper;TotalDuration=6400});TopScans=@($example)} $empty $true $true
     Check-Scope ($demo.Suggestions.Count -eq 0 -and $demo.SuppressedCandidates[0].EvidenceSource -eq 'Synthetic' -and $demo.SuppressedCandidates[0].EvidenceMs -eq 6400) 'recovered native helper proof and stable origin'
+    foreach ($case in @(@('D:\Data\MyDefenderWorkload_Archive',$false),@('D:\Data\DefenderWorkload_demo\obj',$true),@('D:/Data/DefenderWorkload_demo',$true))) {
+        $map=@{}
+        Add-FolderAggregateObservation -Map $map -FolderPath $case[0] -DurationMs 5 -ExamplePath ($case[0]+'\a.pdb')
+        Check-Scope ($map[$case[0]].SyntheticOnly -eq $case[1]) 'synthetic folders need the workload name at the start of a path segment'
+    }
+    Check-Scope ((Test-SafeSuggestedFolderPath 'D:\Data\MyDefenderWorkload_Archive' @()) -and
+        -not (Test-SafeSuggestedFolderPath 'D:\Data\DefenderWorkload_demo' @())) 'only workload folders are unsafe suggestions'
     $report=[pscustomobject]@{ReportMetadata=@{Kind='Audit';ComputerName='Example';Demo=$true;SyntheticWorkload=$true;GeneratedAt='2026-03-01 10:00:00'}
         PerformanceImpactTable=@();TopScanContexts=$demo.TopScanContexts;SuppressedCandidates=$demo.SuppressedCandidates;WithheldEvidence=$screen.Held
         ExclusionDiscovery=@{Paths=@();Processes=@();Extensions=@();Source='Sample'}}

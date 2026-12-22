@@ -45,6 +45,8 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $snapshot=Get-DefenderAsrEvidence $inconsistent -IncludeEntries
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $driver).Action -eq 'Warn') 'blank identifier does not shift later actions'
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $office).Action -eq 'Conflicting') 'contradictory duplicate assignments'
+    $unset=Get-DefenderAsrEvidence @{AttackSurfaceReductionRules_Ids=@($office);AttackSurfaceReductionRules_Actions=@(5)}
+    Confirm-Posture ($unset.Reported[0].Action -eq 'Not configured' -and ($unset.Rules | Where-Object RuleId -eq $office).Action -eq 'Not configured') 'action 5 is an explicit not configured state'
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $custom).Action -eq 'Unknown' -and $snapshot.MissingIds -eq 1 -and $snapshot.ExtraActions -eq 1) 'invalid mode and unmatched arrays'
     Confirm-Posture ($snapshot.RuleExceptions.Count -eq 0 -and $snapshot.ExceptionState -eq 'Length mismatch' -and $snapshot.ExceptionValues -eq 3 -and $null -eq $snapshot.Rules[0].ExceptionRows) 'unequal exclusion lists never paired'
     $explicit=Get-DefenderAsrEvidence @{AttackSurfaceReductionRules_RuleSpecificExclusions_Id=@();AttackSurfaceReductionRules_RuleSpecificExclusions=@()} -IncludeEntries

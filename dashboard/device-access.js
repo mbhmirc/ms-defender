@@ -109,7 +109,8 @@
             !equal(deviceRights.filter((x,k)=>e.AccessMask&(1<<k)),e.Operations))return false;
         entryIds.add(e.EntryId);
         if(e.EntryKnown){
-          const options=e.Action==='AuditDenied'?['0','1','2','3']:e.Action==='AuditAllowed'?['0','1','2']:['0','4'];
+          const options=e.Action==='AuditDenied'?['0','1','2','3']:e.Action==='AuditAllowed'?['0','1','2']:
+            e.Action==='Allow'?['0','4','8','16']:['0','4'];
           if(!['Allow','Deny','AuditAllowed','AuditDenied'].includes(e.Action)||!e.AccessMask||e.UnknownBits||
               e.Options!==null&&!options.includes(e.Options)||[e.Sid,e.ComputerSid].some(s=>s!==null&&!deviceIdentity(s))||
               e.Restricted!==!!(e.Sid||e.ComputerSid||e.ConditionCount)||

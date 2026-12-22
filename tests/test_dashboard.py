@@ -366,6 +366,12 @@ def insights(page, root):
         expect(page.locator("dialog")).to_contain_text("19")
         page.keyboard.press("Escape")
     assert device_csv[0] == device_csv[1], "Different PowerShell and browser device observations"
+    # Allow entries with file evidence options are evaluated, not unsupported.
+    page.goto((root / "device-evidence.html").as_uri())
+    page.get_by_label("PrimaryId", exact=True).fill("RemovableMediaDevices")
+    page.get_by_role("button", name="Check device scope").click()
+    expect(page.get_by_role("table", name="Device entry evaluation")).to_be_visible()
+    expect(page.locator("main")).not_to_contain_text("Unsupported entry")
     page.goto((root / "device-policy.html").as_uri())
     main = page.locator("main")
     expect(main).to_contain_text("1 unresolved group")
@@ -2709,6 +2715,12 @@ def insights(page, root):
         response_tabs.get_by_role("button", name=section, exact=True).click()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     page.set_viewport_size({"width":1440,"height":920})
+    # A catalog older than the review day cannot rule out a later addition.
+    for name, notes in [("remediation", 0), ("remediation-stale-catalog", 1)]:
+        page.goto((root / f"{name}.html").as_uri())
+        page.get_by_role("group", name="Remediation views").get_by_role("button", name="Evidence", exact=True).click()
+        expect(page.get_by_text("Reference dates", exact=True)).to_have_count(1)
+        expect(page.get_by_text("released before the review day")).to_have_count(notes)
     page.goto((root / "saved-hunting.html").as_uri())
     expect(page.locator("h1")).to_have_text("Remediation review")
     page.get_by_role("group", name="Remediation views").get_by_role("button", name="Evidence", exact=True).click()

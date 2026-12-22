@@ -1004,65 +1004,50 @@ if ($prefs) {
     }
 }
 
-# Method 2: Direct registry read
+# Method 2: Direct registry read, then the Group Policy registry location.
+# Each list is read on its own. A missing or empty key is an empty list. A list
+# that cannot be read is recorded and does not discard the others.
 if ($exclusionSource -eq 'none') {
     Write-Info "Trying direct registry read..."
-    $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
-    try {
-        $regPaths = @((Get-ItemProperty "$regBase\Paths" -ErrorAction Stop).PSObject.Properties |
-            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-            ForEach-Object { $_.Name })
-        $regProcs = @((Get-ItemProperty "$regBase\Processes" -ErrorAction Stop).PSObject.Properties |
-            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-            ForEach-Object { $_.Name })
-        $regExts = @((Get-ItemProperty "$regBase\Extensions" -ErrorAction Stop).PSObject.Properties |
-            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-            ForEach-Object { Normalize-Extension $_.Name } |
-            Where-Object { $_ } |
-            Select-Object -Unique)
-
-        if (($regPaths.Count + $regProcs.Count + $regExts.Count) -gt 0) {
-            $discoveredExcl.Paths = @($regPaths | Where-Object { $_ })
-            $discoveredExcl.Processes = @($regProcs | Where-Object { $_ })
-            $discoveredExcl.Extensions = @($regExts | Where-Object { $_ })
-            $exclusionSource = 'Registry'
-            Write-OK  "Exclusions found in registry ($($regPaths.Count) paths, $($regProcs.Count) procs, $($regExts.Count) exts)"
-        }
-        else {
-            Write-Warn "Registry exclusion keys exist but are empty"
-        }
-    }
-    catch {
-        Write-Warn "Registry keys inaccessible (access denied or not present)"
-    }
-
-    # Also check the Group Policy registry location
-    if ($exclusionSource -eq 'none') {
-        $gpBase = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
-        try {
-            $gpPaths = @((Get-ItemProperty "$gpBase\Paths" -ErrorAction Stop).PSObject.Properties |
-                Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                ForEach-Object { $_.Name })
-            $gpProcs = @((Get-ItemProperty "$gpBase\Processes" -ErrorAction Stop).PSObject.Properties |
-                Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                ForEach-Object { $_.Name })
-            $gpExts = @((Get-ItemProperty "$gpBase\Extensions" -ErrorAction Stop).PSObject.Properties |
-                Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                ForEach-Object { Normalize-Extension $_.Name } |
-                Where-Object { $_ } |
-                Select-Object -Unique)
-
-            if (($gpPaths.Count + $gpProcs.Count + $gpExts.Count) -gt 0) {
-                $discoveredExcl.Paths = @($gpPaths | Where-Object { $_ })
-                $discoveredExcl.Processes = @($gpProcs | Where-Object { $_ })
-                $discoveredExcl.Extensions = @($gpExts | Where-Object { $_ })
-                $exclusionSource = 'GroupPolicy-Registry'
-                Write-OK  "Exclusions found in GP registry ($($gpPaths.Count) paths, $($gpProcs.Count) procs, $($gpExts.Count) exts)"
+    $discoveryEvidence['RegistryLists'] = [ordered]@{}
+    foreach ($store in 'Registry', 'GroupPolicy-Registry') {
+        $regBase = if ($store -eq 'Registry') { 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions' }
+            else { 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions' }
+        $regLists = [ordered]@{}
+        $regStatus = [ordered]@{}
+        foreach ($name in 'Paths', 'Processes', 'Extensions') {
+            $regLists[$name] = @()
+            try {
+                $regKey = Get-ItemProperty "$regBase\$name" -ErrorAction Stop
+                $regLists[$name] = @(if ($regKey) {
+                    $regKey.PSObject.Properties |
+                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                        ForEach-Object { if ($name -eq 'Extensions') { Normalize-Extension $_.Name } else { $_.Name } } |
+                        Where-Object { $_ } |
+                        Select-Object -Unique
+                })
+                $regStatus[$name] = if ($regLists[$name].Count) { 'Reported' } else { 'Empty' }
             }
+            catch [System.Management.Automation.ItemNotFoundException] { $regStatus[$name] = 'Missing' }
+            catch { $regStatus[$name] = 'Unreadable' }
         }
-        catch {
-            Write-Info "No Group Policy exclusion keys found"
+        $discoveryEvidence.RegistryLists[$store] = $regStatus
+        $regUnread = @($regStatus.Keys | Where-Object { $regStatus[$_] -eq 'Unreadable' })
+        $regFound = $regLists.Paths.Count + $regLists.Processes.Count + $regLists.Extensions.Count
+        $regPlace = if ($store -eq 'Registry') { 'registry' } else { 'GP registry' }
+
+        if ($regFound -gt 0) {
+            foreach ($name in 'Paths', 'Processes', 'Extensions') { $discoveredExcl[$name] = $regLists[$name] }
+            $exclusionSource = $store
+            Write-OK  "Exclusions found in $regPlace ($($regLists.Paths.Count) paths, $($regLists.Processes.Count) procs, $($regLists.Extensions.Count) exts)"
+            if ($regUnread.Count) { Write-Warn "Could not read from ${regPlace}: $($regUnread -join ', ')" }
+            break
         }
+        if ($store -ne 'Registry') { Write-Info "No Group Policy exclusions found" }
+        elseif ($regUnread.Count -or $regStatus.Values -notcontains 'Empty') {
+            Write-Warn "Registry keys inaccessible (access denied or not present)"
+        }
+        else { Write-Warn "Registry exclusion keys exist but are empty" }
     }
 }
 

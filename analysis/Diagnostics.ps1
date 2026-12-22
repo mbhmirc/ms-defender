@@ -32,6 +32,7 @@ function Get-DefenderExclusionDiscovery([string]$Source,$Lists,$Preferences,$Cab
             if ($section -and $section.Status -eq 'Reported') { $origin=$Source+' / '+$section.Stores }
             else { $origin=$null }
         } elseif ($Source -in 'none','CAB-MPLog') { $origin=$null }
+        elseif ((Get-ConfigurationSection (Get-ConfigurationSection (Get-ConfigurationSection $Evidence 'RegistryLists') $Source) $key) -eq 'Unreadable') { $list=$null }
         if ($null -eq $list) { $origin=$null }
         $result[$key]=$list
         $result.ListSources[$key]=$origin

@@ -282,7 +282,17 @@ foreach ($bad in 'order','mask','unknown','operation','entry','identity','parame
     catch { $rejected=$_.Exception.Message -like 'Invalid device policy*' }
     Confirm-Device $rejected "reject altered $bad"
 }
+foreach ($evidence in '8','16') {
+    [IO.File]::WriteAllText($accessLog,$access.Replace('<Type>Allow</Type><AccessMask>9</AccessMask>',"<Type>Allow</Type><AccessMask>18</AccessMask><Options>$evidence</Options>"))
+    $snapshot=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+    $model=& $module {param($p) Read-DefenderReport $p} $snapshot.JsonReport
+    $v=$model.Endpoint.DeviceControlPolicy
+    Confirm-Device ($v.Unparsed -eq 0 -and $v.Entries[0].EntryKnown -and $v.Entries[0].Options -ceq $evidence) "Allow with file evidence option $evidence"
+}
+Copy-Item -LiteralPath $snapshot.HtmlReport -Destination (Join-Path $OutputRoot 'device-evidence.html') -Force
 $unknowns=@(
+    $access.Replace('<Type>Deny</Type><AccessMask>11</AccessMask><Options>4</Options>','<Type>Deny</Type><AccessMask>11</AccessMask><Options>8</Options>')
+    $access.Replace('<Type>AuditAllowed</Type><AccessMask>9</AccessMask><Options>2</Options>','<Type>AuditAllowed</Type><AccessMask>9</AccessMask><Options>8</Options>')
     $access.Replace('<VID>0751','<VID>XYZ1')
     $access.Replace('<Network MatchType="MatchAny">','<Network MatchType="Other">')
     $access.Replace('<Sid>S-1-5-21-1-2-3-444</Sid>','<Sid/>')

@@ -147,6 +147,13 @@ Reject-Period { Export-MsDefenderWorkbook -ReportPath $out.JsonReport -OutputPat
 $one=Save-Period 'conflict.json' ('['+$valid+','+$valid.Replace('Critical','Low')+']')
 $ep=Save-Period 'score.csv' ('#model_version:v1,score_date:2025-01-01'+[char]10+'cve,epss,percentile'+[char]10+'CVE-2099-0011,0.75,0.90')
 $mutual=Import-MsDefenderRemediation @q -Path $one -EpssPath $ep -KevPath $kev
+foreach ($case in @(@('2024-04-29',0),@('2024-04-30',1))) {
+    $dated=$p.Clone();$dated.AsOf=$case[0]
+    $notes=$null
+    $stale=Import-MsDefenderRemediation @dated -WarningVariable notes -WarningAction SilentlyContinue
+    Check-Period (@($notes | Where-Object { $_ -match 'KEV catalog was released before' }).Count -eq $case[1]) "stale catalog warning for $($case[0])"
+}
+Copy-Item -LiteralPath $stale.HtmlReport -Destination (Join-Path $OutputRoot 'remediation-stale-catalog.html') -Force
 $c=([IO.File]::ReadAllText($mutual.JsonReport)|ConvertFrom-Json).Remediation
 Check-Period ($c.Summary.Conflicts -eq 1 -and $c.Summary.Comparison -eq 1 -and $c.Findings[0].Conflict) 'contradictory duplicates'
 Check-Period ($c.Findings[0].Severity -eq 'Unknown' -and $null -eq $c.Findings[0].Update -and $c.Actions.Count -eq 0) 'no invented update or severity'
