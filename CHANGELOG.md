@@ -4,7 +4,7 @@ Notable changes to this project are summarised here by theme.  The format follow
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-15
+## [0.4.0] - 2026-12-22
 
 This release merges the investigations branch and a review of it.  Defaults for output locations changed; see **Changed**.
 
