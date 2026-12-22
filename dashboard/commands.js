@@ -152,8 +152,9 @@
           if(pairs>=4&&odd>=.6*pairs&&even<=.1*pairs) encoding='utf-16le';
           if(pairs>=4&&even>=.6*pairs&&odd<=.1*pairs) encoding='utf-16be';
         }
-        const body=new TextDecoder(encoding,{fatal:true}).decode(bytes);
-        let line=0,output='',offset=0;
+        // The index keeps records read before a decode error. Show that text and mark damaged lines.
+        const body=new TextDecoder(encoding).decode(bytes);
+        let line=0,output='',offset=0,marked=0;
         const sep=/\r\n|[\r\n]/g;
         while(offset<body.length&&line<x.LastLine){
           if(line-x.HeaderLine+1>=1000||output.length>=128*1024) break;
@@ -173,9 +174,12 @@
           const hidden=!service&&line===x.HeaderLine||plain.length>8192||
             service&&/command line|lowfi:|threat:|quarantine|\u0000/i.test(plain)||/command line:|accesskey|password|credential|bearer|privatekey|secret|token/i.test(plain);
           if(!service&&line===x.HeaderLine&&!/^\s*MpCmdRun:\s*Command Line:/i.test(plain)) throw Error();
-          output+=line+'    '+(hidden?'[line withheld]':plain)+'\n';
+          const damaged=!hidden&&plain.includes('\ufffd');
+          if(damaged) marked++;
+          output+=line+'    '+(hidden?'[line withheld]':(damaged?'[U+FFFD] ':'')+plain)+'\n';
         }
         status.textContent='Source digest matches. '+(line<x.LastLine?'Showing a limited excerpt. ':'')+
+          (marked?'Lines marked [U+FFFD] contain text that could not be decoded. ':'')+
           'The excerpt can contain sensitive paths and other details. Close this panel to discard it.';
         preview.textContent=output;
       } catch {

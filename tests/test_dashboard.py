@@ -209,6 +209,53 @@ def check_rejected(page, source, message, changes):
         page.reload()
 
 
+def check_damaged_source(page, root):
+    """A log that stops decoding after its indexed lines still shows them, with replacement characters marked.
+
+    The importer keeps the records it read before a decode error and reports the source as Failed. This copy
+    of the saved service log has U+FFFD in its damaged line and an unpaired surrogate far past the last line.
+    """
+    import hashlib
+
+    source = (root / "service-example.log").read_bytes()
+    report = (root / "service-log.json").read_text(encoding="utf-8-sig")
+    text = source[2:].decode("utf-16-le")
+    assert source[:2] == b"\xff\xfe" and text.count("broken\x00line") == 1 and text.endswith("\n")
+    # The importer treats U+FFFD like NUL, and it drops the whole block it was reading when decoding fails.
+    # One long unfinished line keeps that block clear of the indexed lines, so only the fields below change.
+    damaged = (b"\xff\xfe" + (text.replace("broken\x00line", "broken\ufffdline") + "p" * 150000).encode("utf-16-le")
+               + b"\x00\xdc" + " tail".encode("utf-16-le"))
+    digest = hashlib.sha256(source).hexdigest().upper()
+    assert report.count(digest) >= 2
+    changed = json.loads(report.replace(digest, hashlib.sha256(damaged).hexdigest().upper()))
+    index = changed["SupportBundle"]["ServiceLogs"]
+    assert index["Sources"][0]["Status"] == "Parsed"
+    index["Sources"][0]["Status"] = "Failed"
+    for files in (changed["SupportBundle"]["Files"], changed["CABIntelligence"]["Manifest"]["Files"]):
+        assert len(files) == 1 and files[0]["Bytes"] == len(source)
+        files[0]["Bytes"] = len(damaged)
+    line = next(x for x in index["Entries"] if "|Malformed|" in x).split("|")[1]
+    chosen = {"name": "MPLog-Example.log", "mimeType": "text/plain", "buffer": damaged}
+    page.goto((root / "service-log.html").as_uri())
+    page.locator("#files").set_input_files({"name": "damaged.json", "mimeType": "application/json", "buffer": json.dumps(changed).encode()})
+    expect(page.locator("#run option")).to_have_count(2)
+    expect(page.get_by_role("table", name="Service log sources", exact=True)).to_contain_text("Failed")
+    records = page.get_by_role("table", name="Service records", exact=True)
+    page.get_by_label("Service record type", exact=True).select_option("Malformed")
+    records.get_by_text("Malformed", exact=True).click()
+    page.get_by_label("Choose matching service log", exact=True).set_input_files(chosen)
+    expect(page.locator("dialog")).to_contain_text("Source digest matches. Lines marked [U+FFFD] contain text that could not be decoded.")
+    expect(page.locator("dialog pre")).to_have_text(line + "    [U+FFFD] broken\ufffdline")
+    page.keyboard.press("Escape")
+    page.get_by_label("Service record type", exact=True).select_option("Process impact")
+    records.get_by_text("Process impact", exact=True).click()
+    page.get_by_label("Choose matching service log", exact=True).set_input_files(chosen)
+    expect(page.locator("dialog")).to_contain_text("Source digest matches. The excerpt can contain")
+    expect(page.locator("dialog pre")).to_contain_text("ProcessImageName:")
+    expect(page.locator("dialog pre")).not_to_contain_text("U+FFFD")
+    page.keyboard.press("Escape")
+
+
 def insights(page, root):
     root = root.parent / "insights"
     page.goto((root / "operational-report.html").as_uri())
@@ -4025,6 +4072,7 @@ def insights(page, root):
     expect(page.locator("dialog")).to_contain_text("Showing a limited excerpt.")
     expect(page.locator("dialog pre")).not_to_contain_text("1001    End Scan")
     page.keyboard.press("Escape")
+    check_damaged_source(page, root)
     page.goto((root / "cmd-attempts.html").as_uri())
     page.get_by_role("button", name="Command logs", exact=True).click()
     cmd = page.get_by_role("table", name="Recorded commands", exact=True)
