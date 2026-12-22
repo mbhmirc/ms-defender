@@ -396,7 +396,9 @@ function Add-FolderAggregateObservation {
         [void]$entry.ExamplePaths.Add($ExamplePath)
     }
 
-    if (($FolderPath -notmatch 'DefenderWorkload_') -and ($ExamplePath -notmatch 'DefenderWorkload_')) {
+    # Same rule as Get-RecommendationEvidenceSource: a whole path segment.
+    $workload='(?:^|[\\/])DefenderWorkload_[^\\/]+(?:[\\/]|$)'
+    if ($FolderPath -notmatch $workload -and $ExamplePath -notmatch $workload) {
         $entry.SyntheticOnly = $false
     }
 }
