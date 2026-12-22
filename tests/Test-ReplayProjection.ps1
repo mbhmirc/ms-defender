@@ -10,10 +10,17 @@ if ($env:OS -ne 'Windows_NT' -or [IntPtr]::Size -ne 8) {
     return
 }
 if (!$First) {
-    $shell=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    # A GUI or custom host is not a console shell, so take the shell from PSHOME.
+    $shell=Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') {'pwsh.exe'} else {'powershell.exe'})
+    if (![IO.File]::Exists($shell)) {throw "No console shell at $shell"}
     foreach ($order in 'Summary','Full','Provider') {
-        & $shell -NoProfile -NonInteractive -File $PSCommandPath -First $order
+        $global:LASTEXITCODE=-1
+        $lines=@(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -First $order)
+        $lines | Write-Host
         if ($LASTEXITCODE) {throw "Replay reader load order failed for $order"}
+        if (@($lines -match "^\[PASS\] [1-9]\d* summary reader checks starting with $order\.$").Count -ne 1) {
+            throw "Replay reader load order did not finish for $order"
+        }
     }
     return
 }
