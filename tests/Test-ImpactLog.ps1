@@ -109,11 +109,13 @@ $foreign=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot 'impact-digits')
     'fDeviceControlPolicyPresent[99999999999]'
 ),[Text.Encoding]::Unicode)
 [IO.File]::WriteAllLines((Join-Path $foreign 'MPStateInfo.txt'),[string[]]@("Threat Stats: Threats($digit) Suspicious(1)"),[Text.Encoding]::Unicode)
+[IO.File]::WriteAllLines((Join-Path $foreign 'FltmcInfo.txt'),[string[]]@("OddFilter $digit 328000 0",'LongFilter 99999999999 328001 0','WdFilter 7 328010 0'),[Text.Encoding]::Unicode)
 $foreignCab=Get-MsDefenderCabIntelligence -ExtractedDirectory $foreign
 $odd=$foreignCab.MPLogHighlights
 Check-Impact ($odd.ImpactCoverage.Rejected -eq 6 -and $odd.ImpactCoverage.Retained -eq 1 -and $odd.ImpactRecords[0].Line -eq 9) 'non-ASCII digits rejected without stopping the import'
 Check-Impact ($foreignCab.DeviceControl.EnabledByPolicy -and -not $foreignCab.DeviceControl.PSObject.Properties['Available'] -and
     -not $foreignCab.DeviceControl.PSObject.Properties['PolicyPresent']) 'unreadable device control numbers left unknown'
+Check-Impact ((@($foreignCab.FilterDrivers.Name) -join ',') -ceq 'WdFilter' -and $foreignCab.FilterDrivers[0].Instances -eq 7) 'filter driver counts use bounded ASCII digits'
 $report=[pscustomobject]@{
     ReportMetadata=@{Kind='Audit';ComputerName='Sample';Demo=$true;GeneratedAt='2026-03-06'}
     PerformanceImpactTable=@()

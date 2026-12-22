@@ -1851,7 +1851,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     if ($fltmcFile) {
         $drivers = [System.Collections.Generic.List[object]]::new()
         foreach ($line in (Get-Content -LiteralPath $fltmcFile.FullName -ErrorAction SilentlyContinue)) {
-            if ($line -match '^\S+\s+\d+\s+\d+') {
+            if ($line -match '^\S+\s+[0-9]{1,9}\s+[0-9]+') {
                 $parts = $line.Trim() -split '\s+'
                 $drivers.Add([PSCustomObject][ordered]@{
                         Name      = $parts[0]
