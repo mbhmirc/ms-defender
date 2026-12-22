@@ -54,6 +54,8 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
         # A parameter default runs before the first statement.
         if ($tree.ParamBlock.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -or
             $n -is [Management.Automation.Language.InvokeMemberExpressionAst]},$true)) { return $false }
+        # A trap could swallow the refusal and continue into the live test.
+        if ($tree.EndBlock.Traps) { return $false }
         $body=@($tree.EndBlock.Statements)
         $at=0
         foreach ($setup in '$ErrorActionPreference=''Stop''','Set-StrictMode -Version Latest') {
@@ -73,6 +75,7 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
         @('removed',$line,''),
         @('relaxed','if (-not $Eicar)','if (-not $Eicar -and -not $ScanIfPresent)'),
         @('moved',$line,('Get-MpComputerStatus'+[Environment]::NewLine+$line)),
+        @('trapped',$line,($line+[Environment]::NewLine+'trap { continue }')),
         @('warning only','{ throw ''Live EICAR','{ Write-Warning ''Live EICAR'),
         @('default on','[switch]$Eicar,','[switch]$Eicar=$true,'),
         @('default command','[string]$SaveEventLog)','[string]$SaveEventLog=(Get-MpComputerStatus))')
