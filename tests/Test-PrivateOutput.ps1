@@ -63,6 +63,47 @@ try {
     Check-Output (-not [IO.Directory]::Exists($sync)) 'nothing created in the sync root'
     Expect-Refused { New-PrivateOutputDirectory -Path '\\unavailable.invalid\share\out' -Repository $fakeRepo } 'network path refused'
 
+    # Synced libraries sit outside the OneDrive environment roots. The registry
+    # is replaced with synthetic mount points and the profile is a test folder.
+    $cloud=[IO.Directory]::CreateDirectory((Join-Path $dir 'cloud-profile')).FullName
+    $cloudLocal=[IO.Directory]::CreateDirectory((Join-Path $cloud 'AppData\Local')).FullName
+    $null=[IO.Directory]::CreateDirectory((Join-Path $cloud 'Dropbox (Example)'))
+    $null=[IO.Directory]::CreateDirectory((Join-Path $cloudLocal 'Dropbox'))
+    $moved=Join-Path $dir 'moved-dropbox'
+    [IO.File]::WriteAllText((Join-Path $cloudLocal 'Dropbox\info.json'),(ConvertTo-Json @{business=@{path=$moved}}))
+    $savedProfile=$env:USERPROFILE
+    try {
+        $env:USERPROFILE=$cloud
+        $env:LOCALAPPDATA=$cloudLocal
+        function Get-ChildItem {
+            param($LiteralPath,$ErrorAction)
+            if ($LiteralPath -ne 'HKCU:\Software\SyncEngines\Providers\OneDrive') { throw "Unexpected lookup: $LiteralPath" }
+            foreach ($mount in (Join-Path $cloud 'Example Org\IT - Documents'),$null,'','not a path') {
+                [pscustomobject]@{Mount=$mount} | Add-Member ScriptMethod GetValue { param($Name) if ($Name -eq 'MountPoint') { $this.Mount } } -PassThru
+            }
+        }
+        foreach ($leaf59 in 'Example Org\IT - Documents\fw','Dropbox\x','Dropbox (Example)\x','Google Drive\x','My Drive\x','iCloudDrive\x','Pictures\iCloud Photos\x') {
+            $synced=Join-Path $cloud $leaf59
+            Expect-Refused { Resolve-LocalEvidencePath -Path $synced } "synced folder refused: $leaf59"
+            Expect-Refused { Resolve-ValidationOutput -Path $synced -Repository $fakeRepo } "validation output refused: $leaf59"
+            Expect-Refused { New-PrivateOutputDirectory -Path $synced -Repository $fakeRepo } "private output refused: $leaf59"
+            Check-Output (-not [IO.Directory]::Exists($synced)) "nothing created in $leaf59"
+        }
+        Expect-Refused { Resolve-LocalEvidencePath -Path (Join-Path $moved 'x') } 'moved Dropbox folder refused'
+        $plain=Join-Path $cloud 'Example Org\Local\fw'
+        Check-Output ((Resolve-LocalEvidencePath -Path $plain) -ceq $plain) 'folder beside a synced library allowed'
+        [IO.File]::WriteAllText((Join-Path $cloudLocal 'Dropbox\info.json'),'{broken')
+        Check-Output ((Resolve-LocalEvidencePath -Path $plain) -ceq $plain) 'unreadable Dropbox settings do not block local output'
+    } finally {
+        Remove-Item Function:\Get-ChildItem -ErrorAction SilentlyContinue
+        $env:USERPROFILE=$savedProfile
+        $env:LOCALAPPDATA=$savedLocal
+    }
+    foreach ($name in 'analysis/ScanBatch.ps1','dashboard/Export-Dashboard.ps1','extract_cab.ps1') {
+        $text=[IO.File]::ReadAllText((Join-Path $repo $name))
+        Check-Output ($text -match 'Get-DefenderSyncRoots' -and $text -notmatch 'OneDriveCommercial') "$name uses the shared sync folder list"
+    }
+
     # Every folder the helper creates gets SYSTEM, Administrators and the
     # current user only, with inheritance from the parent turned off.
     $target=Join-Path $dir 'Defender2\runs\single_run_1'

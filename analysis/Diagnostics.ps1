@@ -192,7 +192,7 @@ function Export-MsDefenderDiagnostics {
         Optionally include policy metadata from an existing Purview PowerShell session.
     .PARAMETER Detailed
         Add recent event messages, proxy settings and firewall details. The
-        report is private evidence: OutputPath must be outside the checkout and OneDrive.
+        report is private evidence: OutputPath must be outside the checkout and cloud sync folders.
     .PARAMETER IncludeFirewallRules
         Read the local active and persistent rule stores with their port,
         program, address, service and interface conditions. No settings change.

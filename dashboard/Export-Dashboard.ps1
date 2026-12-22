@@ -758,7 +758,7 @@ function Test-PrivateEvidenceOutput($Reports,[switch]$IgnoreExclusionLists) {
 
 function Resolve-PrivateEvidenceFile([string]$Path,[switch]$OutsideCheckout) {
     . (Join-Path $PSScriptRoot '../analysis/LocalOutput.ps1')
-    $roots=@($env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)
+    $roots=@(Get-DefenderSyncRoots)
     if ($OutsideCheckout) { $roots+=Split-Path -Parent $PSScriptRoot }
     Resolve-LocalEvidencePath -Path $Path -OutputFile -Blocked $roots
 }

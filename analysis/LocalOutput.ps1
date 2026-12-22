@@ -1,9 +1,40 @@
+# Known cloud sync folders of the current user. Reads HKCU, the Dropbox settings
+# file and folder names only. A client with a custom location may be missed.
+function Get-DefenderSyncRoots {
+    $env:OneDrive;$env:OneDriveCommercial;$env:OneDriveConsumer
+    if ($env:OS -ne 'Windows_NT') { return }
+    # SharePoint and Teams libraries sync outside the OneDrive folder.
+    $mounts=@(foreach ($entry in @(Get-ChildItem -LiteralPath 'HKCU:\Software\SyncEngines\Providers\OneDrive' -ErrorAction SilentlyContinue)) {
+        [string]$entry.GetValue('MountPoint')
+    })
+    if ($env:LOCALAPPDATA) {
+        try {
+            $info=ConvertFrom-Json ([IO.File]::ReadAllText([IO.Path]::Combine($env:LOCALAPPDATA,'Dropbox\info.json')))
+            $mounts+=@($info.PSObject.Properties | ForEach-Object { $_.Value.PSObject.Properties | Where-Object Name -eq 'path' | ForEach-Object { [string]$_.Value } })
+        } catch { Write-Debug 'No readable Dropbox settings.' }
+    }
+    if ($env:USERPROFILE) {
+        foreach ($name in 'Dropbox','Google Drive','My Drive','iCloudDrive','iCloud Drive','iCloudPhotos','Pictures\iCloud Photos') {
+            $mounts+=[IO.Path]::Combine($env:USERPROFILE,$name)
+        }
+        # Work accounts use names such as Dropbox (Example).
+        try { $mounts+=@([IO.Directory]::GetDirectories($env:USERPROFILE,'Dropbox (*')) } catch { Write-Debug 'Profile folder not listed.' }
+    }
+    # Google Drive for desktop normally mounts its own volume.
+    foreach ($volume in [IO.DriveInfo]::GetDrives()) {
+        try { if ($volume.IsReady -and $volume.VolumeLabel -like 'Google Drive*') { $mounts+=$volume.Name } }
+        catch { Write-Debug 'Volume label not readable.' }
+    }
+    # Ignore values that are not absolute local paths.
+    $mounts | Where-Object { $_ -match '\A[a-z]:\\[^:*?"<>|]*\z' }
+}
+
 # Windows validation outputs may contain raw traces, identities and event data.
 # Reject remote providers before looking up any files. Walk from the drive
 # root so a redirected ancestor is never used to open the next component.
 function Resolve-ValidationOutput {
     param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][string]$Repository,
-        [string[]]$SyncRoots=@($env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer))
+        [string[]]$SyncRoots=@(Get-DefenderSyncRoots))
     Resolve-LocalEvidencePath -Path $Path -Blocked (@($Repository)+@($SyncRoots))
 }
 
@@ -11,7 +42,7 @@ function Resolve-ValidationOutput {
 # the checkout, while live validation additionally blocks the repository.
 function Resolve-LocalEvidencePath {
     param([Parameter(Mandatory)][string]$Path,[switch]$InputFile,[switch]$OutputFile,[switch]$InputEntry,
-        [string[]]$Blocked=@($env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer))
+        [string[]]$Blocked=@(Get-DefenderSyncRoots))
     if ($Path -match '^[\\/]{2}|::|^(?![a-z]:[\\/])[^\\/]+:') {throw 'Use a private local filesystem path.'}
     $base=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     if ($env:OS -ne 'Windows_NT') {
@@ -26,7 +57,7 @@ function Resolve-LocalEvidencePath {
         if (-not $skip) {continue}
         $prefix=[IO.Path]::GetFullPath($skip).TrimEnd('\')+'\'
         if (($base.TrimEnd('\')+'\').StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Keep evidence outside the blocked directories and OneDrive.'
+            throw 'Keep evidence outside the blocked directories and cloud sync folders.'
         }
     }
     $parent=$drive
@@ -103,7 +134,7 @@ function Get-BroadOutputAccess {
 # readable by a broad local group produces a warning.
 function New-PrivateOutputDirectory {
     param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][string]$Repository,
-        [string[]]$SyncRoots=@($env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer))
+        [string[]]$SyncRoots=@(Get-DefenderSyncRoots))
     $target=Resolve-ValidationOutput -Path $Path -Repository $Repository -SyncRoots $SyncRoots
     if ($env:OS -ne 'Windows_NT') { return [IO.Directory]::CreateDirectory($target).FullName }
     $drive=[IO.Path]::GetPathRoot($target)
