@@ -30,7 +30,7 @@ function Read-ScanBatchSource($Work,$Top) {
 function Save-ScanBatchCsv($Report,[string]$Path,[switch]$Rounded) {
     # Reuse the loaded local path guard and block the checkout at each
     # file boundary, even if a different caller bypassed the outer guard.
-    $guard=@{OutputFile=$true;Blocked=@($script:RepositoryRoot,$env:OneDrive,$env:OneDriveCommercial,$env:OneDriveConsumer)}
+    $guard=@{OutputFile=$true;Blocked=@($script:RepositoryRoot)+@(Get-DefenderSyncRoots)}
     $destination=Resolve-LocalEvidencePath -Path $Path @guard
     $temp=Resolve-LocalEvidencePath -Path ($destination+'.'+[guid]::NewGuid().ToString('N')+'.part') @guard
     $stream=[IO.File]::Open($temp,'CreateNew','Write','None')

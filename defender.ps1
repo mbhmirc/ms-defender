@@ -45,7 +45,7 @@
     Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
     Directory where reports are saved. Defaults to %LOCALAPPDATA%\Defender2\reports.
-    The checkout, OneDrive and network paths are refused. New folders are
+    The checkout, known sync folders and network paths are refused. New folders are
     created for SYSTEM, Administrators and the current user only.
 
 .PARAMETER StartAt
@@ -153,6 +153,7 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 . (Join-Path $PSScriptRoot 'analysis/TraceProfile.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
+. (Join-Path $PSScriptRoot 'analysis/AiExport.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Firewall.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ExclusionValidation.ps1')
 . (Join-Path $PSScriptRoot 'dashboard\Export-Dashboard.ps1')
@@ -1374,6 +1375,7 @@ $jsonData = [ordered]@{
     Endpoint = $endpoint
     ReportMetadata     = [ordered]@{
         SchemaVersion      = 3
+        ModuleVersion      = Get-DefenderModuleVersion
         RecordingStartUnixMs = $traceStartMs
         LogicalProcessors  = $logicalProcessors
         SampleIntervalSeconds = $SampleIntervalSeconds
@@ -1727,134 +1729,9 @@ Write-OK "Updated JSON report: $jsonFile"
 if ($AIMode) {
     Write-Section "5b - Generating AI Handoff Artifacts"
 
-    $aiExportData = [ordered]@{
-        HandoffVersion      = 1
-        Purpose             = 'Validate whether Microsoft Defender Antivirus exclusion suggestions from this run are appropriate, narrow enough, supported by real workload evidence, and aligned to MDAV performance tuning rather than broader MDE policy problems.'
-        OperationalContext  = [ordered]@{
-            PreferredUsage              = 'Run during a real workload or performance issue, especially on servers where exclusions should be avoided unless evidence clearly supports a narrow change.'
-            NoActionIsValid             = $true
-            ServerBias                  = 'Bias toward no exclusion on servers unless a narrow, defensible recommendation is strongly supported by evidence.'
-            SyntheticWorkloadPresent    = [bool]$ValidateLoad
-            RealWorkloadEvidencePreferred = $true
-        }
-        ReferenceGuidance   = [ordered]@{
-            UseExclusionGuidanceSources = $true
-            MicrosoftDocsPriority       = 'Use Microsoft documentation in ExclusionGuidance.Sources for syntax, platform behavior, scope, and feature support.'
-            CloudbrothersPriority       = 'Use the Cloudbrothers reference in ExclusionGuidance.Sources for practical exclusion-scope guidance, caution principles, and real-world Defender tuning judgment.'
-            ConflictHandling            = 'If the run evidence conflicts with the reference guidance, call out the conflict explicitly instead of smoothing it over.'
-        }
-        ReviewRules         = @(
-            'Treat exclusions as a last resort.'
-            'A valid outcome is that no Microsoft Defender Antivirus exclusion should be recommended from this run.'
-            'Prefer evidence gathered during a real workload issue over synthetic validation activity.'
-            'If the run contains synthetic workload evidence, do not promote synthetic-only candidates into live exclusions.'
-            'On servers, bias toward avoiding exclusions unless the evidence strongly supports a narrow and defensible recommendation.'
-            'Prefer exact third-party process paths over broader controls when the issue is process-specific.'
-            'Prefer contextual exclusions when supported and the exact process path is trusted.'
-            'When one extension in one safe folder is the issue, prefer file-pattern path exclusions such as C:\App\Cache\*.cache over excluding the whole folder.'
-            'Use full folder exclusions only when multiple relevant file types in one safe folder justify that broader scope.'
-            'Do not propose global extension exclusions.'
-            'Do not recommend process or contextual exclusions for Windows or other system binaries.'
-            'Do not recommend exclusions based solely on Windows/system processes, system folders, temporary validation paths, or synthetic-only evidence.'
-            'If the issue is really automated investigation, ASR, CFA, or indicator related, say MDAV exclusions are the wrong control.'
-            'Protect excluded folders with restrictive ACLs and avoid local admin merge in managed environments.'
-        )
-        ReportMetadata      = $jsonData.ReportMetadata
-        ExclusionValidation = $jsonData.ExclusionValidationDetails
-        ExclusionDiscovery  = $jsonData.ExclusionDiscovery
-        ExclusionGuidance   = $jsonData.ExclusionGuidance
-        CABIntelligence     = [ordered]@{
-            EffectiveConfig      = Get-Prop $cabIntel 'EffectiveConfig'
-            PlatformVersions     = Get-Prop $cabIntel 'PlatformVersions'
-            HealthState          = Get-Prop $cabIntel 'HealthState'
-            NetworkProtection    = Get-Prop $cabIntel 'NetworkProtection'
-            DeviceControl        = Get-Prop $cabIntel 'DeviceControl'
-            MPLogHighlights      = Get-Prop $cabIntel 'MPLogHighlights'
-            SignatureUpdateStub  = Get-Prop $cabIntel 'SignatureUpdateStub'
-            ScanSkips            = Get-Prop $cabIntel 'ScanSkips'
-            RecentDetections     = Get-Prop $cabIntel 'RecentDetections'
-        }
-        ResourceSummary = $resourceSummary
-        ResourcePressure = $pressure
-        ExclusionSuggestions = $jsonData.ExclusionSuggestions
-        SuppressedCandidates = $jsonData['SuppressedCandidates']
-        TopScanContexts      = @($script:topScanContexts | Select-Object -First 12)
-        ExtensionHotspots    = @($script:extensionHotspots | Select-Object -First 12)
-        PerformanceImpact    = @($script:impactTableRows | Sort-Object DurationMs -Descending | Select-Object -First 25 | ForEach-Object {
-                [ordered]@{
-                    Category   = $_.Category
-                    Item       = $_.Item
-                    Duration   = $_.Duration
-                    DurationMs = $_.DurationMs
-                    Count      = $_.Count
-                    Impact     = $_.Impact
-                }
-            })
-    }
-
-    $aiPrompt = @"
-# Defender AI Review Prompt
-
-Use the attached AI export JSON as the source of truth for this run.
-
-Primary objective:
-Validate whether each Microsoft Defender Antivirus exclusion suggestion is appropriate for the actual purpose of this tool: diagnosing Defender performance hotspots during a real workload issue and proposing the narrowest safe MDAV-compatible fix only when justified.
-
-Review rules:
-1. Treat exclusions as a last resort.
-2. A valid conclusion is that no Microsoft Defender Antivirus exclusion should be recommended from this run.
-3. Reject suggestions that are broader than the evidence supports.
-4. Prefer a contextual file-pattern candidate when supported. Do not propose global extension exclusions.
-5. Do not recommend process or contextual exclusions for Windows/system binaries or Windows/system folders.
-6. If synthetic workload data is present, use the whole run for validation only.
-7. On servers, bias toward avoiding exclusions unless the evidence strongly supports a narrow and defensible recommendation.
-8. If the underlying issue is better solved by Defender for Endpoint automation exclusions, indicators, ASR configuration, CFA configuration, or some non-MDAV control, say so explicitly.
-9. For every accepted MDAV exclusion, explain why the scope is narrow enough and cite the exact supporting evidence from the export.
-10. If the export only supports investigation and not an exclusion, say that explicitly.
-
-Reference guidance:
-11. Use `ExclusionGuidance.Sources` from the export as review references.
-12. Prioritize Microsoft documentation for syntax, platform behavior, and feature scope.
-13. Use the Cloudbrothers reference for practical exclusion-scope judgment and caution principles.
-14. If the export evidence conflicts with the guidance sources, say so explicitly.
-
-Return format:
-## Executive Verdict
-State one of:
-- No MDAV exclusion recommended
-- MDAV exclusion may be justified
-- Better solved by non-MDAV control
-
-## Findings
-## Validated Exclusions
-## Rejected Or Unsafe Suggestions
-## Better Non-MDAV Controls
-## Open Questions
-
-For each accepted or rejected suggestion, include:
-- verdict
-- confidence (`high`, `medium`, or `low`)
-- evidence cited from the export
-- whether the evidence came from real workload behavior, synthetic validation activity, or both
-
-When proposing PowerShell:
-- Use only concrete paths present in the export.
-- Prefer `Add-MpPreference -ExclusionPath 'C:\Folder\*.ext'` over excluding the whole folder when the evidence is extension-specific.
-- Use exact process paths only.
-- Do not invent commands when the correct answer is to make no exclusion change.
-
-Reference sources from the export:
-$((@($jsonData.ExclusionGuidance.Sources) -join "`n"))
-
-Attached export file:
-$aiExportFile
-
-Main report JSON:
-$jsonFile
-
-HTML report:
-$htmlFile
-"@
+    Write-Warn 'The AI export holds file, folder and process paths from this scan. It leaves out the computer name, account names, report locations and existing exclusion entries. Review both files before you share them.'
+    $aiExportData = New-DefenderAiExport $jsonData
+    $aiPrompt = New-DefenderAiPrompt ([IO.Path]::GetFileName($aiExportFile)) @($jsonData.ExclusionGuidance.Sources)
 
     try {
         $aiExportData | ConvertTo-Json -Depth 15 | Out-File -FilePath $aiExportFile -Encoding UTF8 -Force

@@ -138,7 +138,7 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
     if ($env:OS -eq 'Windows_NT') {
         $reason=''
         try { $null=Write-RecordedText $script:RepositoryRoot 'never.json' '{}' } catch { $reason=$_.Exception.Message }
-        Check-Recorded ($reason -eq 'Keep evidence outside the blocked directories and OneDrive.') 'checkout refused before any write'
+        Check-Recorded ($reason -eq 'Keep evidence outside the blocked directories and cloud sync folders.') 'checkout refused before any write'
         $reason=''
         try { $null=Write-RecordedText '\\example.invalid\evidence' 'never.json' '{}' } catch { $reason=$_.Exception.Message }
         Check-Recorded ($reason -eq 'Use a private local filesystem path.') 'non-local location refused before any write'
