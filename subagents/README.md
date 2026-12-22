@@ -19,7 +19,7 @@ For unattended or low-touch maintenance, use `orchestrator-subagent.md` to run o
 Use `orchestrator-subagent.md` when you want an hourly unattended pass. It should:
 
 - avoid live Defender recordings and any UAC-triggering path
-- run parser, module import, fixture, compare, and safe synthetic workload checks
+- run the full `tests/Invoke-OfflineChecks.ps1` gate in both PowerShell editions, and a safe synthetic workload check
 - review repo drift and subagent docs
 - consolidate findings into one status summary for the next interactive session
 
@@ -27,7 +27,7 @@ Use `orchestrator-subagent.md` when you want an hourly unattended pass. It shoul
 
 - `latest-info` validates current Microsoft Defender guidance and flags repo logic that may be stale.
 - `audit` reviews code quality, correctness, safety, and recommendation logic.
-- `document` checks README/help/examples against the code as it exists today.
+- `document` checks README, `docs`, help and examples against the code as it exists today.
 - `test` validates module import, fixtures, compare mode, and live or synthetic checks where safe.
 - `idea` proposes worthwhile new capabilities based on the repo, current guidance, and observed gaps.
 

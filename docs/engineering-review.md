@@ -40,17 +40,16 @@ A gap in the top scans can reflect the collection threshold.  Earlier versions f
 
 ## Verification
 
-Run the following from the repository root in both Windows PowerShell 5.1 and PowerShell 7.  No Defender access or administrator rights are needed.  The isolation test compiles the helper with the Windows .NET Framework compiler and creates temporary files.
+Run the full offline gate from the repository root in both Windows PowerShell 5.1 and PowerShell 7.  No Defender access or administrator rights are needed.  It includes the 0.2.0 fixture, isolation and sample checks and creates every fixture that the browser test opens.  The isolation test compiles the helper with the Windows .NET Framework compiler and creates temporary files.
 
 ```powershell
-.\defender-offline-fixture-tests.ps1 -OutputRoot .\tests\results\ci
-.\tests\Test-WorkloadIsolation.ps1
-.\examples\New-SampleDashboard.ps1
+pwsh -NoProfile -File .\tests\Invoke-OfflineChecks.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-OfflineChecks.ps1
 ```
 
 The fixture verdict is in `tests\results\ci\offline_fixture_test_result.json`.  The isolation test hashes an existing file in a parent folder and checks the contents after each workload mode.  The sample can be regenerated independently of CI.
 
-The browser test requires Python, Playwright and installed Chrome.  Run it after the commands above.
+The browser test requires Python, Playwright and installed Chrome.  Run it after the gate.
 
 ```powershell
 python -m pip install playwright==1.66.0

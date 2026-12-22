@@ -7,6 +7,9 @@
     The separate custom scan is limited to generated data. EICAR is off unless
     explicitly requested. -EicarEventLog checks an existing two-record EVTX.
     Logs, reports and a SHA-256 manifest stay under a new local directory.
+    Each completed run returns an object with Status, Directory, Report and
+    ManifestSha256. A Status other than Passed also writes an error and sets
+    exit code 1. A failed prerequisite throws and returns nothing.
 .EXAMPLE
     .\tests\Invoke-WindowsValidation.ps1 -Mode Mixed,NativeExe,PowerShell -IncludeCustomScan
 .EXAMPLE
@@ -178,5 +181,9 @@ finally {
     Write-Host "Local validation report at $page"
     Write-Host "Verified $($verification.Files) files. Manifest SHA-256 $digest"
 }
-if ($summary.Status -ne 'Passed') {throw 'Validation incomplete or protection changed. Inspect the local report.'}
 [pscustomobject]@{Directory=$dir;Report=$page;ManifestSha256=$digest;VerifiedFiles=$verification.Files;Status=$summary.Status}
+if ($summary.Status -ne 'Passed') {
+    # A throw would discard the object above before the caller's assignment.
+    Write-Error 'Validation incomplete or protection changed. Inspect the local report.' -ErrorAction Continue
+    exit 1
+}

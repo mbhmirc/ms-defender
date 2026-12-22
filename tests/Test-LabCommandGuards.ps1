@@ -170,4 +170,23 @@ foreach ($doc in @('AGENTS.md', 'docs\windows-validation.md')) {
     }
 }
 
+# The live CAB check replaces Defender's support CAB, so it needs an explicit
+# switch before any other statement. Only its parsed first statement runs here.
+$cabCheck = Join-Path $repo 'tests\Test-CabStructure.ps1'
+$cabErrors = $null
+$cabTree = [System.Management.Automation.Language.Parser]::ParseFile($cabCheck, [ref]$null, [ref]$cabErrors)
+Confirm-Guard (@($cabErrors).Count -eq 0) 'Test-CabStructure.ps1 parses'
+$cabSwitch = @($cabTree.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'ReplaceSupportCab' })
+Confirm-Guard ($cabSwitch.Count -eq 1 -and $cabSwitch[0].StaticType -eq [switch] -and $null -eq $cabSwitch[0].DefaultValue) 'Test-CabStructure.ps1 has an opt-in switch that is off by default'
+$firstStep = $cabTree.EndBlock.Statements[0]
+$firstCommands = @($firstStep.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+Confirm-Guard ($firstStep -is [System.Management.Automation.Language.IfStatementAst] -and $firstCommands.Count -eq 0) 'Test-CabStructure.ps1 checks the switch first and calls nothing'
+$guardOnly = [scriptblock]::Create('param([switch]$ReplaceSupportCab)' + "`n" + $firstStep.Extent.Text)
+$refusal = $null
+try { & $guardOnly } catch { $refusal = $_.Exception.Message }
+Confirm-Guard ($refusal -match '-ReplaceSupportCab' -and $refusal -match 'MpSupportFiles\.cab') 'Test-CabStructure.ps1 refuses without the switch and says why'
+& $guardOnly -ReplaceSupportCab
+$guide = [System.IO.File]::ReadAllText((Join-Path $repo 'docs\windows-validation.md'))
+Confirm-Guard ($guide.Contains('Test-CabStructure.ps1 -ReplaceSupportCab')) 'the validation guide documents the CAB check'
+
 Write-Host "[PASS] $checks lab command guard checks."
