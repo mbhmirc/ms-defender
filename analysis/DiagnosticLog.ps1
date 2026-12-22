@@ -1,12 +1,14 @@
 # Parse saved text only. Compile lazily for standalone scripts and module users.
+. (Join-Path $PSScriptRoot 'ReaderSource.ps1')
 function Initialize-DefenderDiagnosticLog {
-    if ('DefenderEvidence.SignatureHistory' -as [type]) {return}
-    $code=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerOptions.cs','OptionValidation.cs','AnalyzerComponents.cs','SensorIdentity.cs','SensorValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
+    $files=@(foreach ($part in 'DiagnosticLog.cs','LogValidation.cs','AnalyzerInventory.cs','AnalyzerOptions.cs','OptionValidation.cs','AnalyzerComponents.cs','SensorIdentity.cs','SensorValidation.cs','SettingOrigins.cs','OriginValidation.cs','ExclusionTrail.cs','SignatureHistory.cs','SignatureValidation.cs','CommandHistory.cs','CommandValidation.cs','ServiceHistory.cs','ServiceValidation.cs','RegistryHistory.cs','RegistryValidation.cs',
         'OperationalLog.cs','OperationalFields.cs','OperationalChanges.cs','OperationalValidation.cs','ChangeSources.cs','ChangeValidation.cs',
         'ArchiveJournal.cs','JournalValidation.cs','FirewallLog.cs','FirewallValidation.cs','FirewallPreview.cs','FirewallRules.cs',
         'PreferenceField.cs','Preferences.cs','PreferenceEvent.cs','PreferenceWindows.cs') {
-        [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
-    }) -join [environment]::NewLine
+        Join-Path $PSScriptRoot $part
+    })
+    if (Test-DefenderReaderLoaded 'DefenderEvidence.SignatureHistory' DiagnosticLog $files) { return }
+    $code=(@(foreach ($file in $files) { [IO.File]::ReadAllText($file) }) -join [environment]::NewLine)+(Get-DefenderReaderStamp DiagnosticLog $files)
     if ($PSVersionTable.PSVersion.Major -ge 7) {
         Add-Type -TypeDefinition $code -CompilerOptions '/optimize+' -ErrorAction Stop
     } else {

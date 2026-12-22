@@ -24,6 +24,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','ScanBreakdown','TrialTrace','TrialCapture','DeveloperBaseline','BuildTimings','Workstation','WorkstationCapture','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
+Assert-DefenderReaderVersion
 
 function Get-MsDefenderHostExecutable {
     if ($PSVersionTable.PSEdition -eq 'Desktop') {

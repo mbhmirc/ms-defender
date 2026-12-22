@@ -1,5 +1,6 @@
 # Local files only. Hash and read the same open stream. Free each shard
 # before moving to the next one and never retain the original inventory.
+. (Join-Path $PSScriptRoot 'ReaderSource.ps1')
 function Read-ExposureSource {
     param([string]$Path,[string]$Kind,[Collections.Generic.List[object]]$Inputs,[scriptblock]$Read,[switch]$Bytes)
     $resolved=Resolve-LocalEvidencePath -Path $Path -InputFile
@@ -13,8 +14,9 @@ function Read-ExposureSource {
         $Inputs.Add([pscustomobject]@{Kind=$Kind;Bytes=$stream.Length;Sha256=$hash})
         $stream.Position=0
         if ($source.Extension -eq '.gz') {
-            if (-not ('DefenderEvidence.SingleGzipStream' -as [type])) {
-                $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SingleGzip.cs'))
+            $gzipSource=Get-DefenderReaderFile SingleGzip
+            if (-not (Test-DefenderReaderLoaded 'DefenderEvidence.SingleGzipStream' SingleGzip $gzipSource)) {
+                $code=[IO.File]::ReadAllText($gzipSource)+(Get-DefenderReaderStamp SingleGzip $gzipSource)
                 Add-Type -TypeDefinition $code -ErrorAction Stop
             }
             $stream=[DefenderEvidence.SingleGzipStream]::new($original)

@@ -1,8 +1,10 @@
 . (Join-Path $PSScriptRoot 'ProcessorCount.ps1')
+. (Join-Path $PSScriptRoot 'ReaderSource.ps1')
 function Initialize-DefenderCounterReader {
     param([ValidateSet('FleetResources','WindowsInterval','BuildCosts')][string]$Name)
-    if ("DefenderEvidence.$Name" -as [type]) { return }
-    $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "$Name.cs"))
+    $file=Join-Path $PSScriptRoot "$Name.cs"
+    if (Test-DefenderReaderLoaded "DefenderEvidence.$Name" $Name $file) { return }
+    $code=[IO.File]::ReadAllText($file)+(Get-DefenderReaderStamp $Name $file)
     if ($PSVersionTable.PSVersion.Major -ge 7) {
         Add-Type -TypeDefinition $code -CompilerOptions '/optimize+' -ErrorAction Stop
     } else {
