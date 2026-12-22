@@ -39,7 +39,8 @@ function Get-DefenderSkipHistory([object[]]$Files,[int]$GroupLimit=10000) {
                 }
                 $reason=$fields['reason'].Value.Trim()
                 if (-not $counts.ContainsKey($reason) -and $counts.Count -ge 255) { $reason='Other reasons' }
-                $code=$fields['code'].Value.ToUpperInvariant()
+                # Use the 0x spelling of the other views so one code forms one group.
+                $code=$fields['code'].Value.ToUpperInvariant() -creplace '^0X','0x'
                 $target=if (-not $fields['target'].Success) { 'Unspecified' }
                     elseif ($fields['target'].Value -match '^pid:\d+(?:,|$)') { 'Process reference' }
                     else { 'Other target' }

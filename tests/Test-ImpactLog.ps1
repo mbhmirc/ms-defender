@@ -88,6 +88,34 @@ Check-Impact (@($items|Where-Object { $_.EstimatedImpact -eq '77%' -or ($_.PSObj
     Add-ImpactObservation $state 'EstimatedImpact: Low' '' 'sample' 2
     if ($state.Rows.Count -or $state.Coverage.Block -ne 1 -or $state.Coverage.Omitted -ne 1) {throw 'Field budget failed.'}
 } $a
+# .NET matches any Unicode decimal digit with \d, but the casts accept ASCII only.
+$digit=[string][char]0x0665
+$foreign=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot 'impact-digits')).FullName
+[IO.File]::WriteAllLines((Join-Path $foreign 'MPLog-Digits.log'),[string[]]@(
+    "$clock $($a.Replace('Pid: 177',"Pid: $digit"))"
+    "$clock $($a.Replace('270',"27$digit"))"
+    "$clock $($a.Replace('Count: 9',"Count: $digit"))"
+    "$clock $($a.Replace('MaxTime: 150',"MaxTime: $digit"))"
+    "$clock $($a.Replace('56%',"$digit%"))"
+    '2026-03-05T12:15:12.000Z'
+    'ProcessImageName: legacy.exe'
+    "EstimatedImpact: $digit%"
+    "$clock $a"
+),[Text.Encoding]::Unicode)
+[IO.File]::WriteAllText((Join-Path $foreign 'DeviceControlInfo.txt'),'State: Enabled',[Text.Encoding]::Unicode)
+[IO.File]::WriteAllLines((Join-Path $foreign 'MPDeviceControl-1.log'),[string[]]@(
+    "IsAvailable[$digit]"
+    'fDeviceControlEnabled[1]'
+    'fDeviceControlPolicyPresent[99999999999]'
+),[Text.Encoding]::Unicode)
+[IO.File]::WriteAllLines((Join-Path $foreign 'MPStateInfo.txt'),[string[]]@("Threat Stats: Threats($digit) Suspicious(1)"),[Text.Encoding]::Unicode)
+[IO.File]::WriteAllLines((Join-Path $foreign 'FltmcInfo.txt'),[string[]]@("OddFilter $digit 328000 0",'LongFilter 99999999999 328001 0','WdFilter 7 328010 0'),[Text.Encoding]::Unicode)
+$foreignCab=Get-MsDefenderCabIntelligence -ExtractedDirectory $foreign
+$odd=$foreignCab.MPLogHighlights
+Check-Impact ($odd.ImpactCoverage.Rejected -eq 6 -and $odd.ImpactCoverage.Retained -eq 1 -and $odd.ImpactRecords[0].Line -eq 9) 'non-ASCII digits rejected without stopping the import'
+Check-Impact ($foreignCab.DeviceControl.EnabledByPolicy -and -not $foreignCab.DeviceControl.PSObject.Properties['Available'] -and
+    -not $foreignCab.DeviceControl.PSObject.Properties['PolicyPresent']) 'unreadable device control numbers left unknown'
+Check-Impact ((@($foreignCab.FilterDrivers.Name) -join ',') -ceq 'WdFilter' -and $foreignCab.FilterDrivers[0].Instances -eq 7) 'filter driver counts use bounded ASCII digits'
 $report=[pscustomobject]@{
     ReportMetadata=@{Kind='Audit';ComputerName='Sample';Demo=$true;GeneratedAt='2026-03-06'}
     PerformanceImpactTable=@()

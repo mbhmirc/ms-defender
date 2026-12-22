@@ -43,6 +43,15 @@ $source=$skips.Sources|Where-Object File -eq 'MPScanSkip-Sample.log'
 Check-Skips ($source.Count -eq 6 -and $source.Sha256 -eq (Get-FileHash -LiteralPath $path).Hash) 'source digest and count'
 $findings=@($cab.Findings|Where-Object FindingId -eq 'ScanSkips.Present')
 Check-Skips (($findings|Measure-Object Count -Sum).Sum -eq 7) 'same counts in findings and log review'
+$codes=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot 'scan-skip-codes')).FullName
+[IO.File]::WriteAllLines((Join-Path $codes 'MPScanSkip-Codes.log'),[string[]]@(
+    'Reason [Scan Error]. Error Code [0x8007000a].'
+    'Reason [Scan Error]. Error Code [0X8007000A].'
+    'Reason [Scan Error]. Error Code [8007000a].'
+))
+$spelled=(Get-MsDefenderCabIntelligence -ExtractedDirectory $codes).ScanSkips
+Check-Skips ((@($spelled.Groups.ErrorCode|Sort-Object) -join ',') -ceq '0x8007000A,8007000A' -and
+    ($spelled.Groups|Where-Object ErrorCode -ceq '0x8007000A').Count -eq 2) 'lower-case prefix and upper-case hex digits'
 $example=[pscustomobject]@{
     ReportMetadata=@{Kind='Audit';ComputerName='Sample';Demo=$true;GeneratedAt='2026-03-06'}
     PerformanceImpactTable=@()

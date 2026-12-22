@@ -1482,7 +1482,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
         $mpStateContent = Read-NormalizedTextFile $mpStateFile.FullName
         $healthState = [ordered]@{}
 
-        if ($mpStateContent -match 'Threat Stats\s*:\s*Threats\((\d+)\)\s*Suspicious\((\d+)\)') {
+        if ($mpStateContent -match 'Threat Stats\s*:\s*Threats\(([0-9]{1,9})\)\s*Suspicious\(([0-9]{1,9})\)') {
             $healthState['ThreatCount'] = [int]$Matches[1]
             $healthState['SuspiciousCount'] = [int]$Matches[2]
         }
@@ -1566,13 +1566,13 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
             Select-Object -First 1
         if ($deviceControlLog) {
             $deviceControlLogContent = Read-NormalizedTextFile $deviceControlLog.FullName
-            if ($deviceControlLogContent -match 'IsAvailable\[(\d+)\]') {
+            if ($deviceControlLogContent -match 'IsAvailable\[([0-9]{1,9})\]') {
                 $deviceControl['Available'] = ([int]$Matches[1] -ne 0)
             }
-            if ($deviceControlLogContent -match 'fDeviceControlEnabled\[(\d+)\]') {
+            if ($deviceControlLogContent -match 'fDeviceControlEnabled\[([0-9]{1,9})\]') {
                 $deviceControl['EnabledByPolicy'] = ([int]$Matches[1] -ne 0)
             }
-            if ($deviceControlLogContent -match 'fDeviceControlPolicyPresent\[(\d+)\]') {
+            if ($deviceControlLogContent -match 'fDeviceControlPolicyPresent\[([0-9]{1,9})\]') {
                 $deviceControl['PolicyPresent'] = ([int]$Matches[1] -ne 0)
             }
         }
@@ -1669,7 +1669,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
                 continue
             }
 
-            if ($trimmedLine -match '^productState = \[(\d+)\]$') {
+            if ($trimmedLine -match '^productState = \[([0-9]{1,9})\]$') {
                 if ($currentProduct.Count -gt 0) {
                     $currentProduct['ProductState'] = [int]$Matches[1]
                     $rawProducts.Add([PSCustomObject]$currentProduct)
@@ -1851,7 +1851,7 @@ function Get-DefenderCabIntelligenceFromExtractedDirectory {
     if ($fltmcFile) {
         $drivers = [System.Collections.Generic.List[object]]::new()
         foreach ($line in (Get-Content -LiteralPath $fltmcFile.FullName -ErrorAction SilentlyContinue)) {
-            if ($line -match '^\S+\s+\d+\s+\d+') {
+            if ($line -match '^\S+\s+[0-9]{1,9}\s+[0-9]+') {
                 $parts = $line.Trim() -split '\s+'
                 $drivers.Add([PSCustomObject][ordered]@{
                         Name      = $parts[0]

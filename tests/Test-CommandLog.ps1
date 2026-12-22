@@ -146,6 +146,27 @@ Check-CommandLog ($variant.Attempts[0].Seconds -eq 2 -and $variant.Attempts[0].C
 Check-CommandLog ($variant.Attempts[1].Seconds -eq 60 -and $variant.Attempts[1].Clock -eq 'Local') 'unprefixed footer and unpadded date'
 Check-CommandLog ($variant.Attempts[2].Clock -eq 'Invalid' -and $null -eq $variant.Attempts[2].Seconds) 'invalid leap day'
 Check-CommandLog ($variant.Attempts[3].Seconds -eq 3) 'a footer in the command does not close the record'
+$typed=[IO.Directory]::CreateDirectory((Join-Path $dir 'typed')).FullName
+$forms=@(
+    'MpCmdRun -Scan -ScanType 1'
+    '"C:\Program Files\Windows Defender\MpCmdRun" -Scan -ScanType 1'
+    'C:\Program Files\Windows Defender\MpCmdRun.exe -Scan -ScanType 1'
+    'C:\Program Files\Windows Defender\mpcmdrun -Scan -ScanType 1'
+    '\\server\share name\MpCmdRun.exe -Scan -ScanType 1'
+    '.\MpCmdRun -Scan -ScanType 1'
+    'NotMpCmdRun -Scan -ScanType 1'
+    'C:\Program Files\NotMpCmdRun.exe -Scan -ScanType 1'
+    'C:\Program Files\My MpCmdRun.exe -Scan -ScanType 1'
+    'MpCmdRun.exe.bak -Scan -ScanType 1'
+    'MpCmdRunner -Scan -ScanType 1'
+    'C:\Tools\other.exe -File C:\Tools\MpCmdRun.exe -Scan -ScanType 1'
+    'C:\Tools\other.exe Tools\MpCmdRun.exe -Scan -ScanType 1'
+    'C:\Tools\other C:\Tools\MpCmdRun.exe -Scan -ScanType 1'
+)
+[IO.File]::WriteAllLines((Join-Path $typed 'MpCmdRun.log'),[string[]]@($forms|ForEach-Object {"MpCmdRun: Command Line: $_"}))
+$spoken=(Get-MsDefenderCabIntelligence -ExtractedDirectory $typed).CommandHistory.Attempts
+Check-CommandLog ((@($spoken.Command) -join ',') -ceq ((@('Scan')*6+@('Other')*8) -join ',')) 'extension optional and unquoted paths with spaces, separator required'
+Check-CommandLog (@($spoken[0..5]|Where-Object Options -cne 'ScanType').Count -eq 0) 'switches kept for every accepted spelling'
 $edge=[IO.Directory]::CreateDirectory((Join-Path $dir 'boundary')).FullName
 $untrusted=@(
     "$header -Scan"
