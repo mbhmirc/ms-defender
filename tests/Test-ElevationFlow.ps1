@@ -31,18 +31,30 @@ foreach ($case in @(
 }
 function New-Object {
     param([string]$TypeName,[object[]]$ArgumentList)
-    if ($TypeName -ne 'Security.AccessControl.DirectorySecurity') { throw "Unexpected type $TypeName" }
-    $acl=[Security.AccessControl.DirectorySecurity]::new()
-    $acl.SetSecurityDescriptorSddlForm($script:folderSddl)
+    if ($TypeName -eq 'Security.AccessControl.FileSecurity') {
+        $acl=[Security.AccessControl.FileSecurity]::new()
+        $sddl=if ((Split-Path -Leaf $ArgumentList[0]) -eq 'DiagnosticLog.cs') { $script:fileSddl } else { 'O:BAD:(A;;FA;;;BA)' }
+    }
+    elseif ($TypeName -eq 'Security.AccessControl.DirectorySecurity') {
+        $acl=[Security.AccessControl.DirectorySecurity]::new()
+        $sddl=$script:folderSddl
+    }
+    else { throw "Unexpected type $TypeName" }
+    $acl.SetSecurityDescriptorSddlForm($sddl)
     return $acl
 }
 try {
+    $script:fileSddl='O:BAD:(A;;FA;;;BA)'
     $script:folderSddl='O:BAD:(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)'
     $text=@(Get-ScriptFolderWarning -Path $repo)
     $name=([Security.Principal.SecurityIdentifier]'S-1-5-11').Translate([Security.Principal.NTAccount]).Value
     Check-Flow ($text.Count -eq 1 -and $text[0].Contains($name) -and $text[0].Contains($repo) -and $text[0].Contains('Program Files')) "one warning names the group, folder and a safer place, got [$text]"
     $script:folderSddl='O:BAD:(A;OICI;FA;;;BA)'
     Check-Flow (-not (Get-ScriptFolderWarning -Path $repo)) 'no warning for an administrator-only folder'
+    # A file moved within a drive keeps its old permissions in a protected folder.
+    $script:fileSddl='O:BAD:(A;;FA;;;BA)(A;ID;0x1301bf;;;AU)'
+    $text=@(Get-ScriptFolderWarning -Path $repo)
+    Check-Flow ($text.Count -eq 1 -and $text[0].Contains($name)) "warn about a writable file in an administrator-only folder, got [$text]"
 }
 finally { Remove-Item -LiteralPath function:New-Object }
 Check-Flow (-not (Get-ScriptFolderWarning -Path (Join-Path $repo ([guid]::NewGuid().ToString('N'))))) 'an unreadable folder never stops the run'

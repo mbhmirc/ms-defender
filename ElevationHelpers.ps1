@@ -21,7 +21,7 @@ function Test-IsAdministrator {
 # SIDs that can change a folder or its files, other than administrators, the
 # system and the current user, who is an administrator when this check runs.
 function Get-NonAdministratorWriter {
-    param([Parameter(Mandatory)][Security.AccessControl.DirectorySecurity]$Security)
+    param([Parameter(Mandatory)][Security.AccessControl.FileSystemSecurity]$Security)
 
     # Write, append, delete child, delete, change permissions, take ownership, generic all and generic write.
     $mask = 0x2 -bor 0x4 -bor 0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
@@ -58,13 +58,17 @@ function Get-ScriptFolderWarning {
     $sids = foreach ($folder in @($Path) + @('analysis', 'dashboard', 'MSDefender' | ForEach-Object { Join-Path $Path $_ })) {
         if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
         try { Get-NonAdministratorWriter -Security (New-Object Security.AccessControl.DirectorySecurity $folder, $sections) } catch { }
+        # A file moved within a drive keeps its old permissions, so the folder alone is not enough.
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File -Force -ErrorAction SilentlyContinue)) {
+            try { Get-NonAdministratorWriter -Security (New-Object Security.AccessControl.FileSecurity $file.FullName, $sections) } catch { }
+        }
     }
     $names = @(foreach ($sid in @($sids | Sort-Object -Unique)) {
         try { ([Security.Principal.SecurityIdentifier]$sid).Translate([Security.Principal.NTAccount]).Value } catch { $sid }
     })
     if (-not $names.Count) { return }
 
-    return "These scripts run as administrator, but non-administrators can change files in $Path ($($names -join ', ')). Move the folder to a place that only administrators can change, such as C:\Program Files."
+    return "These scripts run as administrator, but non-administrators can change files in $Path ($($names -join ', ')). Copy the folder to a place that only administrators can change, such as C:\Program Files. Moving it keeps the old permissions."
 }
 
 # File associations include per-user entries that any process of the user can change.

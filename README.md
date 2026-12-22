@@ -29,7 +29,7 @@ The tool supports Microsoft Defender Antivirus performance tuning.  It does not 
 - Windows 10, Windows 11 or Windows Server with Microsoft Defender Antivirus active.  A live capture needs the `New-MpPerformanceRecording` and `Get-MpPerformanceReport` cmdlets.
 - Windows PowerShell 5.1 or PowerShell 7.  Keep the repository folders together and run commands from the repository root.
 - **Live capture requires elevation.**  Start PowerShell with **Run as administrator** before running `defender.ps1`.  The demo, dashboard export and most saved-evidence imports run without administrator rights.
-- **Use a protected folder for elevated runs.**  Scripts run as administrator, so keep the repository where only administrators can change files, such as a folder under `C:\Program Files`.  A new folder directly under `C:\` usually lets every signed-in user change its contents.  Elevated runs of `defender.ps1`, its wrappers and `defender-monitor.ps1` print a warning that names these groups, then continue.
+- **Use a protected folder for elevated runs.**  Scripts run as administrator, so keep the repository where only administrators can change files, such as a folder under `C:\Program Files`.  A new folder directly under `C:\` usually lets every signed-in user change its contents.  Copy the folder there from an elevated session; a move on the same drive keeps the old permissions.  Elevated runs of `defender.ps1`, its wrappers and `defender-monitor.ps1` print a warning that names these groups, then continue.
 - **Execution policy.**  Windows PowerShell 5.1 on Windows client editions blocks scripts by default.  Allow scripts for the current session only, without changing the machine or user policy:
 
   ```powershell
@@ -276,7 +276,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Use `NativeExe` to exercise attribution to a compiled process. |
 | `-ValidateExclusions` | `switch` | off | Creates a temporary exclusion inside a new administrator-only folder, checks discovery methods, and verifies cleanup.  Warns about test exclusions and administrator-only folders left by earlier runs. |
 | `-VerboseCAB` | `switch` | off | Print more details from the parsed support CAB. |
-| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically.  An elevated run opens the report through Windows Explorer, in your normal desktop session. |
+| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically.  An elevated run opens the report through Windows Explorer, in your normal desktop session.  If UAC used a different account, that session may not be allowed to read the report; its path is printed at the end of the run. |
 | `-AIMode` | `switch` | off | Generates an AI export JSON and review prompt alongside the normal report outputs. |
 
 ### [`defender-single-run.ps1`](defender-single-run.ps1)
