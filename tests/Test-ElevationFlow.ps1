@@ -28,8 +28,8 @@ $oldLine=$env:MSDEFENDER_FLOW_LINE
 $oldExit=Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
 try {
     $app=[IO.Directory]::CreateDirectory((Join-Path $dir 'app')).FullName
-    $null=[IO.Directory]::CreateDirectory((Join-Path $app 'analysis'))
-    foreach ($name in 'defender-single-run.ps1','defender-validation-loop.ps1','Resolve-ScheduledStart.ps1','analysis/LocalOutput.ps1','defender-report-lib.ps1') {
+    Copy-Item -LiteralPath (Join-Path $repo 'analysis') -Destination $app -Recurse
+    foreach ($name in 'defender-single-run.ps1','defender-validation-loop.ps1','Resolve-ScheduledStart.ps1','defender-report-lib.ps1') {
         Copy-Item -LiteralPath (Join-Path $repo $name) -Destination (Join-Path $app $name)
     }
     # The fakes replace the real relaunch, so no UAC prompt is possible.
@@ -60,7 +60,40 @@ exit 0
         $line=[IO.File]::ReadAllText($env:MSDEFENDER_FLOW_LINE)
         Check-Flow ($line -match '-StartAt 2099-01-02T23:30:00' -and $line -notmatch '-StartAtTime') "$name passes an exact -StartAt, got [$line]"
     }
-#LOOP
+
+    # Brackets in the output folder are literal, for the loop and the harness.
+    $env:MSDEFENDER_FLOW_ADMIN='1'
+    $loopRoot=Join-Path $dir 'Loop[1]'
+    & (Join-Path $app 'defender-validation-loop.ps1') -OutputRoot $loopRoot -Iterations 1 -WaitMinutes 0 *> $null
+    $code=$global:LASTEXITCODE
+    $summaryFile=Join-Path $loopRoot 'loop_summary.json'
+    Check-Flow (Test-Path -LiteralPath $summaryFile) 'write the loop summary to a folder with brackets'
+    $summary=Get-Content -LiteralPath $summaryFile -Raw -Encoding UTF8|ConvertFrom-Json
+    $cycle=@($summary.Cycles)[0]
+    Check-Flow ($code -eq 0 -and $cycle.Verdict -eq 'PASS' -and $cycle.ResultFile) "read the cycle result from a folder with brackets, got [$($cycle.Exception)]"
+#EDITION
+
+    $harness=Join-Path $app 'harness.ps1'
+    [IO.File]::WriteAllText($harness,([IO.File]::ReadAllText((Join-Path $repo 'defender-test.ps1')) -replace '#Requires -RunAsAdministrator',''),(New-Object Text.UTF8Encoding $true))
+    [IO.File]::WriteAllText((Join-Path $app 'defender.ps1'),@'
+param($ReportPath,[Parameter(ValueFromRemainingArguments=$true)]$Rest)
+[IO.File]::WriteAllText([IO.Path]::Combine($ReportPath,'DefenderPerf_1.json'),'{"Synthetic":true}')
+[IO.File]::WriteAllText([IO.Path]::Combine($ReportPath,'DefenderPerf_1.html'),'<html></html>')
+[IO.File]::WriteAllText([IO.Path]::Combine($ReportPath,'DefenderPerf_1.ai-export.json'),'{}')
+[IO.File]::WriteAllText([IO.Path]::Combine($ReportPath,'DefenderPerf_1.ai-prompt.md'),'synthetic')
+'Synthetic audit output. '*10
+exit 0
+'@)
+    $testRoot=Join-Path $dir 'Test[1]'
+    & { Set-StrictMode -Off; & $harness -OutputRoot $testRoot -AIMode -NoAutoClose -NoOpenReport } *> $null
+    $results=@(Get-ChildItem -LiteralPath $testRoot -Filter 'test_result_*.json' -File)
+    Check-Flow ($results.Count -eq 1) 'write the harness result to a folder with brackets'
+    $result=Get-Content -LiteralPath $results[0].FullName -Raw -Encoding UTF8|ConvertFrom-Json
+    foreach ($name in 'Script execution','Log file created','Log encoding is UTF-8','JSON report valid','HTML report created','AI export created','AI prompt created') {
+        $row=@($result.Tests|Where-Object Name -eq $name)
+        Check-Flow ($row.Count -eq 1 -and $row[0].Result -eq 'PASS') "harness check [$name] works with brackets, got [$($row|ConvertTo-Json -Compress)]"
+    }
+#RESULT
 }
 finally {
     $env:MSDEFENDER_FLOW_ADMIN=$oldAdmin

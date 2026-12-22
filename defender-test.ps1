@@ -105,7 +105,7 @@ try {
     }
 
     $LASTEXITCODE = 0
-    & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
+    & $defenderScript @defenderParams *>&1 | Tee-Object -LiteralPath $logFile
     if ($LASTEXITCODE -ne 0) { $scriptError = "Audit exited with code $LASTEXITCODE" }
 }
 catch {
@@ -150,8 +150,8 @@ else {
 }
 
 # ── Test 2: Log file exists and has content ─────────────────────────────────
-if ((Test-Path $logFile) -and (Get-Item $logFile).Length -gt 100) {
-    Add-Test "Log file created" "PASS" "$([math]::Round((Get-Item $logFile).Length / 1KB, 1)) KB"
+if ((Test-Path -LiteralPath $logFile) -and (Get-Item -LiteralPath $logFile).Length -gt 100) {
+    Add-Test "Log file created" "PASS" "$([math]::Round((Get-Item -LiteralPath $logFile).Length / 1KB, 1)) KB"
 }
 else {
     Add-Test "Log file created" "FAIL" "Missing or empty"
@@ -167,12 +167,12 @@ if ($defenderSource) {
 }
 
 # ── Test 3: JSON report exists and is valid ─────────────────────────────────
-$jsonFiles = Get-ChildItem $reportDir -Filter "*.json" -ErrorAction SilentlyContinue |
+$jsonFiles = Get-ChildItem -LiteralPath $reportDir -Filter "*.json" -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike '*.ai-export.json' }
 if ($jsonFiles -and $jsonFiles.Count -gt 0) {
     $jsonFile = $jsonFiles | Select-Object -First 1
     try {
-        $jsonContent = Get-Content $jsonFile.FullName -Raw | ConvertFrom-Json
+        $jsonContent = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json
         Add-Test "JSON report valid" "PASS" "$([math]::Round($jsonFile.Length / 1KB, 1)) KB"
     }
     catch {
@@ -186,7 +186,7 @@ else {
 }
 
 # ── Test 4: HTML report exists ──────────────────────────────────────────────
-$htmlFiles = Get-ChildItem $reportDir -Filter "*.html" -ErrorAction SilentlyContinue
+$htmlFiles = Get-ChildItem -LiteralPath $reportDir -Filter "*.html" -ErrorAction SilentlyContinue
 if ($htmlFiles -and $htmlFiles.Count -gt 0) {
     $markup = Get-Content -LiteralPath ($htmlFiles | Select-Object -First 1).FullName -Raw -Encoding UTF8
     Add-Test "Dashboard payload and script present" $(if ($markup.Contains('id="report-data"') -and $markup.Contains('script-src')) { 'PASS' } else { 'FAIL' }) ""
@@ -215,11 +215,11 @@ if ($jsonContent) {
 }
 
 if ($AIMode) {
-    $aiExportFiles = Get-ChildItem $reportDir -Filter "*.ai-export.json" -ErrorAction SilentlyContinue
+    $aiExportFiles = Get-ChildItem -LiteralPath $reportDir -Filter "*.ai-export.json" -ErrorAction SilentlyContinue
     if ($aiExportFiles -and $aiExportFiles.Count -gt 0) {
         Add-Test "AI export created" "PASS" "$([math]::Round(($aiExportFiles | Select-Object -First 1).Length / 1KB, 1)) KB"
         try {
-            $aiExportContent = Get-Content ($aiExportFiles | Select-Object -First 1).FullName -Raw | ConvertFrom-Json
+            $aiExportContent = Get-Content -LiteralPath ($aiExportFiles | Select-Object -First 1).FullName -Raw | ConvertFrom-Json
             $hasRules = @($aiExportContent.ReviewRules).Count -gt 0
             $hasPurpose = -not [string]::IsNullOrWhiteSpace([string]$aiExportContent.Purpose)
             $hasSuppressedField = [bool]$aiExportContent.PSObject.Properties['SuppressedCandidates']
@@ -233,11 +233,11 @@ if ($AIMode) {
         Add-Test "AI export created" "FAIL" "No AI export file in report directory"
     }
 
-    $aiPromptFiles = Get-ChildItem $reportDir -Filter "*.ai-prompt.md" -ErrorAction SilentlyContinue
+    $aiPromptFiles = Get-ChildItem -LiteralPath $reportDir -Filter "*.ai-prompt.md" -ErrorAction SilentlyContinue
     if ($aiPromptFiles -and $aiPromptFiles.Count -gt 0) {
         $aiPromptFile = $aiPromptFiles | Select-Object -First 1
         Add-Test "AI prompt created" "PASS" "$([math]::Round($aiPromptFile.Length / 1KB, 1)) KB"
-        $aiPromptContent = Get-Content $aiPromptFile.FullName -Raw -ErrorAction SilentlyContinue
+        $aiPromptContent = Get-Content -LiteralPath $aiPromptFile.FullName -Raw -ErrorAction SilentlyContinue
         $promptIsUseful = $aiPromptContent -match 'Validate whether each Microsoft Defender Antivirus exclusion suggestion is appropriate' -and
             $aiPromptContent -match 'file-pattern'
         Add-Test "AI prompt includes exclusion-review guidance" $(if ($promptIsUseful) { "PASS" } else { "FAIL" }) ""
@@ -608,8 +608,8 @@ else {
     Add-Test "Structured exclusion validation details" "FAIL" "Missing from JSON"
 }
 
-if (Test-Path $logFile) {
-    $logContent = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $logFile) {
+    $logContent = Get-Content -LiteralPath $logFile -Raw -ErrorAction SilentlyContinue
     if ($logContent -match 'Exclusion validation:.*(\d+)/(\d+)') {
         $working = [int]$Matches[1]
         $total = [int]$Matches[2]
@@ -660,7 +660,7 @@ if (Test-Path $logFile) {
 }
 
 # ── Test 14: Log is UTF-8 (not UTF-16 double-spaced) ───────────────────────
-if (Test-Path $logFile) {
+if (Test-Path -LiteralPath $logFile) {
     $rawBytes = [System.IO.File]::ReadAllBytes($logFile)
     $hasNullBytes = $false
     for ($i = 0; $i -lt [math]::Min(200, $rawBytes.Length); $i++) {
@@ -710,7 +710,7 @@ $resultData = [ordered]@{
         [ordered]@{ Name = $_.Name; Result = $_.Result; Details = $_.Details }
     })
 }
-$resultData | ConvertTo-Json -Depth 5 | Out-File -FilePath $resultFile -Encoding UTF8
+$resultData | ConvertTo-Json -Depth 5 | Out-File -LiteralPath $resultFile -Encoding UTF8
 
 Write-Host ""
 Write-Host "  Results JSON : $resultFile" -ForegroundColor Gray

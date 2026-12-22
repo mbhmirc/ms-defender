@@ -99,7 +99,7 @@ function Get-LatestFilePath {
         [Parameter(Mandatory)][string]$Filter
     )
 
-    $item = Get-ChildItem -Path $Path -Filter $Filter -File -ErrorAction SilentlyContinue |
+    $item = Get-ChildItem -LiteralPath $Path -Filter $Filter -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
 
@@ -120,7 +120,7 @@ function Save-LoopSummary {
         Cycles      = @($History)
     }
 
-    $payload | ConvertTo-Json -Depth 8 | Out-File -FilePath $Path -Encoding UTF8 -Force
+    $payload | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $Path -Encoding UTF8 -Force
 }
 
 $OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
@@ -135,7 +135,7 @@ catch {
 }
 $scheduledWaitSeconds = 0
 
-if (-not (Test-Path $testHarness)) {
+if (-not (Test-Path -LiteralPath $testHarness)) {
     throw "Test harness not found: $testHarness"
 }
 
@@ -272,7 +272,7 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
     $resultFile = Get-LatestFilePath -Path $cycleDir -Filter 'test_result_*.json'
     if ($resultFile) {
         try {
-            $resultData = Get-Content -Path $resultFile -Raw | ConvertFrom-Json
+            $resultData = Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json
         }
         catch {
             $parseMessage = "Could not parse result JSON '$resultFile': $_"

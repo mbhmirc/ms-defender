@@ -535,7 +535,7 @@ catch {
 }
 
 try {
-    Start-Transcript -Path $script:transcriptFile -Force | Out-Null
+    Start-Transcript -LiteralPath $script:transcriptFile -Force | Out-Null
     $script:transcriptStarted = $true
     Write-Info "Full PowerShell transcript: $script:transcriptFile"
 }
@@ -1076,7 +1076,7 @@ if ($exclusionSource -eq 'none') {
 
     if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
         try {
-            Write-OK  "Using CAB snapshot: $cabPath ($([math]::Round((Get-Item $cabPath).Length / 1MB, 1)) MB)"
+            Write-OK  "Using CAB snapshot: $cabPath ($([math]::Round((Get-Item -LiteralPath $cabPath).Length / 1MB, 1)) MB)"
 
             # Extract to temp directory
             $extractDir = Join-Path $env:TEMP "DefenderCAB_$([guid]::NewGuid().ToString('N'))"
@@ -1286,7 +1286,7 @@ try {
             New-MpPerformanceRecording -RecordTo $etlFile -Seconds $RecordingSeconds -ErrorAction Stop
             $recordingSucceeded = $true
             Write-OK "Recording completed successfully"
-            $etlSize = (Get-Item $etlFile -ErrorAction SilentlyContinue).Length
+            $etlSize = (Get-Item -LiteralPath $etlFile -ErrorAction SilentlyContinue).Length
             if ($etlSize) { Write-Info "File size  : $([math]::Round($etlSize / 1MB, 2)) MB" }
         }
         catch {
@@ -1874,7 +1874,7 @@ $htmlFile
 "@
 
     try {
-        $aiExportData | ConvertTo-Json -Depth 15 | Out-File -FilePath $aiExportFile -Encoding UTF8 -Force
+        $aiExportData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $aiExportFile -Encoding UTF8 -Force
         Write-OK "AI export saved   : $aiExportFile"
     }
     catch {
@@ -1882,7 +1882,7 @@ $htmlFile
     }
 
     try {
-        $aiPrompt | Out-File -FilePath $aiPromptFile -Encoding UTF8 -Force
+        $aiPrompt | Out-File -LiteralPath $aiPromptFile -Encoding UTF8 -Force
         Write-OK "AI prompt saved   : $aiPromptFile"
     }
     catch {

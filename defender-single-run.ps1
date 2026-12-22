@@ -209,7 +209,7 @@ try {
     }
 
     $global:LASTEXITCODE = 0
-    & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
+    & $defenderScript @defenderParams *>&1 | Tee-Object -LiteralPath $logFile
     $exitCode = $global:LASTEXITCODE
 }
 catch {
@@ -251,7 +251,7 @@ if (-not $exitCode -and -not $result.JsonReport) {
     $exitCode = 1
     $result.ExitCode = $exitCode
 }
-$result | ConvertTo-Json -Depth 8 | Out-File -FilePath $summaryFile -Force
+$result | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $summaryFile -Force
 Write-Stage -Stage 'DONE' -Message "Summary written: $summaryFile" -Color Green
 
 if ($exitCode -ne 0) {
