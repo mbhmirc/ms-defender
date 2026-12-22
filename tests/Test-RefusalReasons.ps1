@@ -64,4 +64,39 @@ Check-Refusal ($seen -notmatch 'Close-RunTranscript|transcriptStarted') "the ref
 Check-Refusal ($seen.Contains($reason)) "the user sees the refusal reason: $seen"
 Check-Refusal ($seen -notmatch 'REACHED-END' -and $code -ne 0) 'the refusal still ends the run with an error'
 
+# defender-monitor.ps1: a history folder that defender.ps1 would refuse turns
+# Record now off at start-up and says why.
+$monitorFile=Join-Path $repo 'defender-monitor.ps1'
+$monitor=Get-ScriptAst $monitorFile
+$capture=@($monitor.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-MonitorCapture' },$false))
+Check-Refusal ($capture.Count -eq 1) 'one Start-MonitorCapture'
+. ([scriptblock]::Create($capture[0].Extent.Text))
+$script:started=0
+function Start-Job { $script:started++;'synthetic job' }
+$admin=$true;$SelfTest=$false;$scriptFile='unused';$base='C:\Synthetic';$RecordingSeconds=15
+$record=New-Object psobject -Property @{Enabled=$true;Text='Record now'}
+$state=@{Capture=$null;Exit=$false}
+$captureBlock=$reason
+Start-MonitorCapture
+Check-Refusal ($script:started -eq 0 -and $null -eq $state.Capture -and $record.Enabled) 'no capture starts for a refused folder'
+$captureBlock=$null
+Start-MonitorCapture
+Check-Refusal ($script:started -eq 1 -and $state.Capture -eq 'synthetic job' -and -not $record.Enabled) 'a capture still starts for a private folder'
+Remove-Item Function:\Start-Job
+
+if ($env:OS -eq 'Windows_NT') {
+    $blocked=@(& $monitorFile -SelfTest -HistoryDirectory (Join-Path $repo 'synthetic-history') 3>&1 6>&1 | ForEach-Object { "$_" }) -join ' '
+    Check-Refusal ($blocked.Contains($reason)) "the monitor names the refusal reason: $blocked"
+    Check-Refusal ($blocked -match 'Record now' -and $blocked -match '-HistoryDirectory') "the monitor says what is off and what to change: $blocked"
+    Check-Refusal ($blocked -match '\[PASS\]') 'the monitor still starts with a refused history folder'
+    Check-Refusal (-not (Test-Path -LiteralPath (Join-Path $repo 'synthetic-history'))) 'the start-up check creates nothing'
+    # The default folder is under the local application data folder.
+    $clean=@(& $monitorFile -SelfTest 3>&1 6>&1 | ForEach-Object { "$_" }) -join ' '
+    Check-Refusal ($clean -match '\[PASS\]' -and $clean -notmatch 'Record now') "the default history folder raises no warning: $clean"
+    # Scheduled recordings into a refused folder would fail every time.
+    $scheduled=$null
+    try { & $monitorFile -SelfTest -RecordEveryMinutes 5 -HistoryDirectory (Join-Path $repo 'synthetic-history') 3>$null 6>$null }
+    catch { $scheduled=$_.Exception.Message }
+    Check-Refusal ($null -ne $scheduled -and ($scheduled.Contains($reason) -or $scheduled -match 'elevated')) "scheduled recordings refuse the folder at start-up: $scheduled"
+}
 Write-Host "[PASS] $script:checks refusal reason checks."
