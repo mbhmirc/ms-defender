@@ -106,9 +106,15 @@ $spelling=([IO.File]::ReadAllText($old.JsonReport)|ConvertFrom-Json).WatchHistor
 Check-Watch ($spelling.Summary.AmsiTicks -eq 663785 -and $spelling.Series[2].PeakTicks -eq 140037) 'recover the original tick for legacy serializer spellings'
 $bad=Join-Path $folder 'broken.json'
 $cpuBad=Join-Path $folder 'broken.jsonl'
-function Reject-Watch([string]$Case,[scriptblock]$Operation) {
+# Any other failure, such as an unreachable network path, is not a refusal.
+function Reject-Watch([string]$Case,[scriptblock]$Operation,
+    [string]$Expected='Invalid window history\.|well-formed JSON|numeric range or precision|Expected an array|Expected a text field|Repeated JSON key') {
     $rejected=$false
-    try { & $Operation | Out-Null } catch { $rejected=$true }
+    try { & $Operation | Out-Null }
+    catch {
+        $rejected=$_.Exception.Message -match $Expected
+        if (!$rejected) {throw}
+    }
     Check-Watch $rejected "reject $Case"
 }
 foreach($case in 'schema','early','unspecified','precision','fraction','proportion','maximum','absent','type','depth','label','line','null','range','near','duplicate','malformed','trailing','conflict') {
@@ -146,10 +152,10 @@ foreach($p in 'null','-0.01','100.0000000000000001','"10"','10.005','NaN','[50]'
 }
 [IO.File]::WriteAllText($cpuBad,('{"t":"'+$raw.start+'","pct":10}'+(' '*4096)),$utf8)
 Reject-Watch 'oversize CPU entry' {Import-MsDefenderWatchHistory -WindowPath $a -CpuPath $cpuBad -OutputPath $folder}
-Reject-Watch 'remote input' {Import-MsDefenderWatchHistory -WindowPath '\\example.invalid\test\a.json' -OutputPath $folder}
-Reject-Watch 'remote folder' {Import-MsDefenderWatchHistory -DataDirectory '//example.invalid/test' -OutputPath $folder}
-Reject-Watch 'remote output' {Import-MsDefenderWatchHistory -WindowPath $a -OutputPath '\\example.invalid\test'}
-Reject-Watch 'no windows' {Import-MsDefenderWatchHistory -DataDirectory $journal -OutputPath $folder}
+Reject-Watch 'remote input' {Import-MsDefenderWatchHistory -WindowPath '\\example.invalid\test\a.json' -OutputPath $folder} '\AUse a private local filesystem path'
+Reject-Watch 'remote folder' {Import-MsDefenderWatchHistory -DataDirectory '//example.invalid/test' -OutputPath $folder} '\AUse a private local filesystem path'
+Reject-Watch 'remote output' {Import-MsDefenderWatchHistory -WindowPath $a -OutputPath '\\example.invalid\test'} '\AUse a private local filesystem path'
+Reject-Watch 'no windows' {Import-MsDefenderWatchHistory -DataDirectory $journal -OutputPath $folder} 'cpu[\\/]windows'
 foreach ($case in 'empty','kind','stamps','clock','counts','id','ids','long','total','cpu','state','peak','span','hash','samples','counters','combined','supplied') {
     $copy=& $module { param($path) Read-DefenderReport $path } $run.JsonReport
     $w=$copy.WatchHistory

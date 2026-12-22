@@ -159,7 +159,10 @@ foreach ($invalid in @(
     [IO.File]::WriteAllText($log,$invalid)
     $refused=$false
     try {Import-MsDefenderPolicy -Path $log -Format DeviceControl -OutputPath $root | Out-Null}
-    catch { $refused=$true }
+    catch {
+        $refused=$_.Exception.Message -match 'device (policy|group identifier|access mask)|policy identifier'
+        if (!$refused) {throw}
+    }
     Confirm-Device $refused 'invalid input cannot yield an apparent match'
     [IO.File]::Open($log,'Open','ReadWrite','None').Dispose()
 }
@@ -306,7 +309,7 @@ $null=Export-MsDefenderWorkbook -ReportPath $preview.JsonReport -OutputPath (Joi
 foreach($extra in '<Rules/>','<Rules />','<PolicyGroups/>','<Groups></Groups>') {
     [IO.File]::WriteAllText($accessLog,($access+[Environment]::NewLine+$extra))
     $refused=$false
-    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$true}
+    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$_.Exception.Message -like 'Multiple device policy snapshots*'}
     Confirm-Device $refused 'contradictory empty snapshot rejected'
 }
 [IO.File]::WriteAllText($accessLog,('<Groups/>'+$access.Substring($access.IndexOf('<Rules>'))))
@@ -409,7 +412,7 @@ Copy-Item -LiteralPath $hardware.HtmlReport -Destination (Join-Path $OutputRoot 
 foreach ($large in $blank.Replace('MatchAny',('a'*2049)),$blank.Replace('MatchType=',('Type="'+('b'*2049)+'" MatchType='))) {
     [IO.File]::WriteAllText($accessLog,$large)
     $refused=$false
-    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$true}
+    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$_.Exception.Message -like 'Device group attribute limit*'}
     Confirm-Device $refused 'oversized attributes rejected on input'
 }
 Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

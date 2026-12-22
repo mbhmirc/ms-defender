@@ -40,7 +40,7 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
     Check ($control.CustomScan -and $control.Verdict -eq 'Inconclusive') 'custom scan alone cannot prove attribution'
     $receipt.CleanupVerified=$false
     $blocked=$false
-    try { Get-LoadEvidence $receipt @($scan) 1000 2 | Out-Null } catch { $blocked=$true }
+    try { Get-LoadEvidence $receipt @($scan) 1000 2 | Out-Null } catch { $blocked=$_.Exception.Message -like '*workload completion record*' }
     Check $blocked 'cleanup required'
 
     # Never run the live script here. Parse it: only these exact statements may
