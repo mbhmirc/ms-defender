@@ -94,6 +94,24 @@ Check-Registry ($rows[15].Value -ceq '2' -and $rows[21].Line -eq $rows[21].KeyLi
 Check-Registry (($index|ConvertTo-Json -Depth 10) -notmatch 'Private|956705|Secret|Password|Credential|Unscoped') 'no path, free text, secret or missing context'
 Check-Registry (@($rows|Where-Object {$_.State -ne 'Read' -and $null -ne $_.Value}).Count -eq 0) 'only numeric results retained'
 Check-Registry ($rows[-2].Comparison -eq 'Outside policy' -and $null -eq $rows[-1].Name) 'non-Defender stores isolated'
+$asr=Join-Path ([IO.Directory]::CreateDirectory((Join-Path $dir 'asr')).FullName) 'MPRegistry.txt'
+$guard='Windows Defender Exploit Guard\ASR'
+[IO.File]::WriteAllLines($asr,[string[]]@(
+    'Current configuration options for location "system policy"'
+    "[$guard\ASROnlyExclusions]"
+    '    tool.exe [REG_DWORD] : 0'
+    "[$guard\ASROnlyPerRuleExclusions]"
+    '    build.exe [REG_DWORD] : 0'
+    "[$guard\AttackSurfaceReductionOnlyPerRuleExclusions]"
+    '    link.exe [REG_DWORD] : 0'
+    "[$guard]"
+    '    ExploitGuard_ASR_ASROnlyExclusions [REG_DWORD] : 1'
+    '[Features]'
+    '    TPExclusions [REG_DWORD] : 1'
+),[Text.Encoding]::Unicode)
+$asrRows=(Read-RegistryTest (Import-MsDefenderSupportBundle -Path $asr -OutputPath (Join-Path $dir 'asr-only'))).SupportBundle.Registry.Values
+Check-Registry ((@($asrRows.State) -join ',') -ceq 'Withheld,Withheld,Withheld,Read,Read' -and ($asrRows|ConvertTo-Json) -notmatch 'tool|build|link') 'ASR-only exclusion entries withheld'
+Check-Registry ($asrRows[3].Name -ceq 'ExploitGuard_ASR_ASROnlyExclusions' -and $asrRows[4].Name -ceq 'TPExclusions') 'exclusion policy switches remain'
 $basic=Read-RegistryTest (Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'light'))
 Check-Registry (-not $basic.SupportBundle.PSObject.Properties['Registry']) 'small profile'
 $deep=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'deep') -DeepArchive

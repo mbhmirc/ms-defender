@@ -24,7 +24,7 @@ namespace DefenderEvidence
         static readonly Regex location=Pattern(@"^Current configuration options for location ""([^""]{1,32})""$");
         static readonly Regex label=Pattern(@"^(?:[a-z][a-z0-9 _.-]{0,90}|[0-9]{1,8}|\(default\))$");
         static readonly Regex segment=Pattern(@"^[a-z][a-z0-9 _.-]{0,90}$");
-        static readonly Regex sensitive=Pattern(@"password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|attacksurfacereductiononlyexclusions)(?:\\|$)");
+        static readonly Regex sensitive=Pattern(@"password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|(?:asr|attacksurfacereduction)only(?:perrule)?exclusions)(?:\\|$)");
         static readonly Regex value=Pattern(@"^(.+?)[ \t]+\[(REG_[A-Z0-9_]{1,28})\][ \t]*:[ \t]*(.*)$");
         static readonly Regex decimalValue=Pattern(@"^([0-9]{1,20})(?:[ \t]*\(0x([0-9a-f]{1,16})\))?$");
         static readonly Regex hexValue=Pattern(@"^0x([0-9a-f]{1,16})$");

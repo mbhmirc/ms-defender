@@ -11,7 +11,7 @@
     const files=stagedLogFiles(report.SupportBundle,parser,pattern);
     return files?.size===sources.length&&sources.every(x=>files.get(x.File)===x.Sha256);
   }
-  const sensitiveRegistryLabel=/password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|attacksurfacereductiononlyexclusions)(?:\\|$)/i;
+  const sensitiveRegistryLabel=/password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|(?:asr|attacksurfacereduction)only(?:perrule)?exclusions)(?:\\|$)/i;
   const registryAscii=v=>typeof v==='string'&&v.length>0&&v.length<=256&&v.trim()===v&&!/[^\x20-\x7e]/.test(v);
   function registryKey(k,outside){
     if(!registryAscii(k)||/^(?:HKEY_|HK(?:LM|CU|CR|CC|U|PD|DD)(?:$|\\|:)|\\)/i.test(k)!==outside)return false;
