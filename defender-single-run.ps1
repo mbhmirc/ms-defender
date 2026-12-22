@@ -113,8 +113,15 @@ if (-not (Test-IsAdministrator)) {
 
     if ($scheduleRequest) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
-        $argList += '-StartAt'
-        $argList += $scheduleRequest.StartAt.ToString('o')
+        # A late UAC approval can pass a time of day, so the elevated run resolves it again.
+        if ($startAtTimeSpecified) {
+            $argList += '-StartAtTime'
+            $argList += $StartAtTime
+        }
+        else {
+            $argList += '-StartAt'
+            $argList += $scheduleRequest.StartAt.ToString('o')
+        }
     }
 
     if ($ScanGeneratedFiles) { $argList += '-ScanGeneratedFiles' }

@@ -50,7 +50,9 @@
 
 .PARAMETER StartAt
     Exact future date and time to begin the run. Use this when you want a
-    one-off scheduled start such as 2026-04-03 23:30.
+    one-off scheduled start such as 2026-04-03T23:30.  Text is read as
+    ISO 8601 or month/day/year, never day/month/year, whatever the regional
+    settings.  A UTC value is converted to local time.
 
 .PARAMETER StartAtTime
     Daily time-of-day to begin the run in the local time zone, using the next
