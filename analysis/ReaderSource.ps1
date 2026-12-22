@@ -14,6 +14,12 @@ function Get-DefenderReaderStamp([string]$Set,[string[]]$Path) {
         ' { public const string Sha256="'+(Get-DefenderReaderHash $Path)+'"; } }'
 }
 
+# The platform replay and gzip readers compile on their own.
+function Get-DefenderReaderFile([ValidateSet('PlatformReader','ReplayProjection','SingleGzip')][string]$Set) {
+    $parts=if ($Set -eq 'ReplayProjection') { 'ReferenceFeed.cs','ReplayFields.cs','ReplaySummary.cs' } else { "$Set.cs" }
+    foreach ($part in $parts) { Join-Path $PSScriptRoot $part }
+}
+
 # True for a current type, false if it still has to be compiled.
 function Test-DefenderReaderLoaded([string]$Type,[string]$Set,[string[]]$Path) {
     if (-not ($Type -as [type])) { return $false }

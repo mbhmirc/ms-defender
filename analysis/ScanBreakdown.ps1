@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'ReaderSource.ps1')
 function New-ScanBreakdownOptions {
     param([string]$Category,[string]$Path,[int]$Top,[int]$Inner,[int]$Scans,[int]$Depth,[int]$Threshold)
     $keys=@{Path=$Path;TopScans=$Top;Raw=$true;Overview=$true;MinDuration="$($Threshold)ms"}
@@ -28,8 +29,10 @@ function Read-ScanBreakdownPart($Options) {
 function Initialize-ScanPlatformReader {
     param([switch]$Summary)
     if ($env:OS -ne 'Windows_NT' -or [IntPtr]::Size -ne 8) { throw 'Provider details require 64-bit Windows.' }
-    $native=-not ('DefenderProvider.SavedReader' -as [type])
-    $project=$Summary -and !('DefenderEvidence.ScanBreakdown' -as [type]) -and !('DefenderReplay.ScanBreakdown' -as [type])
+    $reader=@(Get-DefenderReaderFile PlatformReader)
+    $parts=@(Get-DefenderReaderFile ReplayProjection)
+    $native=-not (Test-DefenderReaderLoaded 'DefenderProvider.SavedReader' PlatformReader $reader)
+    $project=$Summary -and !('DefenderEvidence.ScanBreakdown' -as [type]) -and !(Test-DefenderReaderLoaded 'DefenderReplay.ScanBreakdown' ReplayProjection $parts)
     if (!$native -and !$project) { return }
     # The first short replay should not have to build unrelated analyses.
     # Compile a distinct namespace from the same validation source so either
@@ -37,11 +40,11 @@ function Initialize-ScanPlatformReader {
     $source=@(
         if ($project) {
             '#define DEFENDER_REPLAY'
-            foreach ($part in 'ReferenceFeed.cs','ReplayFields.cs','ReplaySummary.cs') {
-                [IO.File]::ReadAllText((Join-Path $PSScriptRoot $part))
-            }
+            foreach ($file in $parts) { [IO.File]::ReadAllText($file) }
         }
-        if ($native) { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlatformReader.cs')) }
+        if ($native) { [IO.File]::ReadAllText($reader[0]) }
+        if ($project) { Get-DefenderReaderStamp ReplayProjection $parts }
+        if ($native) { Get-DefenderReaderStamp PlatformReader $reader }
     ) -join [Environment]::NewLine
     $compile=@{}
     if ($PSVersionTable.PSVersion.Major -lt 6) { $compile.ReferencedAssemblies=@('System','System.Core') }

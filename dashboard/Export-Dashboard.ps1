@@ -55,6 +55,10 @@ function Assert-DefenderReaderVersion {
         . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
         Initialize-DefenderDiagnosticLog
     }
+    . (Join-Path $PSScriptRoot '../analysis/ReaderSource.ps1')
+    $null=Test-DefenderReaderLoaded 'DefenderProvider.SavedReader' PlatformReader (Get-DefenderReaderFile PlatformReader)
+    $null=Test-DefenderReaderLoaded 'DefenderReplay.ScanBreakdown' ReplayProjection (Get-DefenderReaderFile ReplayProjection)
+    $null=Test-DefenderReaderLoaded 'DefenderEvidence.SingleGzipStream' SingleGzip (Get-DefenderReaderFile SingleGzip)
 }
 
 function ConvertFrom-DefenderLiteralJson([string]$Text) {

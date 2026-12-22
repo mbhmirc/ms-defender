@@ -23,7 +23,9 @@ if (!('DefenderProvider.SavedReader' -as [type])) {
     $refs=@{}
     if ($PSVersionTable.PSVersion.Major -lt 6) { $refs.ReferencedAssemblies=@('System','System.Core') }
     $source=Join-Path $PSScriptRoot '../analysis/PlatformReader.cs'
-    Add-Type -TypeDefinition ([IO.File]::ReadAllText($source)) -ErrorAction Stop @refs
+    # Stamp it like the module does, or a later import in this process stops.
+    . (Join-Path $PSScriptRoot '../analysis/ReaderSource.ps1')
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($source)+(Get-DefenderReaderStamp PlatformReader $source)) -ErrorAction Stop @refs
 }
 $reader=[DefenderProvider.SavedReader]
 $builder=$reader.GetMethod('SummaryArguments',[Reflection.BindingFlags]'Static,NonPublic')

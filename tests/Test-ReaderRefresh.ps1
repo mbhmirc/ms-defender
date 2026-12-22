@@ -2,12 +2,12 @@
 # A loaded C# type cannot be replaced. Each case needs its own process, so the
 # parent only starts the same shell again. Synthetic types and copies only.
 [CmdletBinding()]
-param([ValidateSet('Import','Report','Diagnostics','Source')][string]$Case)
+param([ValidateSet('Import','Report','Diagnostics','Platform','Replay','Gzip','Source')][string]$Case)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if (!$Case) {
     $shell=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    foreach ($name in 'Import','Report','Diagnostics','Source') {
+    foreach ($name in 'Import','Report','Diagnostics','Platform','Replay','Gzip','Source') {
         & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Case $name
         if ($LASTEXITCODE) {throw "Reader refresh failed for $name"}
     }
@@ -33,6 +33,11 @@ if ($Case -eq 'Import') {
     Add-Type -TypeDefinition 'namespace DefenderEvidence { public static class SignatureHistory {} }'
     $why=Get-RefreshError { Import-Module $module -Force }
     Confirm-Refresh ($why -like $expected) "older diagnostic readers at import: $why"
+} elseif ($Case -in 'Platform','Replay','Gzip') {
+    $older=@{Platform='DefenderProvider SavedReader';Replay='DefenderReplay ScanBreakdown';Gzip='DefenderEvidence SingleGzipStream'}[$Case].Split(' ')
+    Add-Type -TypeDefinition ('namespace '+$older[0]+' { public static class '+$older[1]+' {} }')
+    $why=Get-RefreshError { Import-Module $module -Force }
+    Confirm-Refresh ($why -like $expected) "older $Case reader at import: $why"
 } elseif ($Case -eq 'Report') {
     # The standalone scripts load the exporter without the module.
     . (Join-Path $root 'defender-report-lib.ps1')
