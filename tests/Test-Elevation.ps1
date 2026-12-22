@@ -169,7 +169,11 @@ exit $Code
         }
     }
 } finally {
-    if ($lingerId) { Stop-Process -Id $lingerId -Force -ErrorAction SilentlyContinue }
+    if ($lingerId) {
+        Stop-Process -Id $lingerId -Force -ErrorAction SilentlyContinue
+        # Stopping is asynchronous, and the process holds its working folder until it has gone.
+        Wait-Process -Id $lingerId -Timeout 15 -ErrorAction SilentlyContinue
+    }
     $env:MSDEFENDER_ELEVATION_ECHO=$oldEcho
     $made=Get-Item -LiteralPath $dir -Force
     if ($made.Parent.FullName -ne $parent -or $made.Name -ne $leaf -or ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
