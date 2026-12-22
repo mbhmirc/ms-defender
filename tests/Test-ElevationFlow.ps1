@@ -12,6 +12,43 @@ function Check-Flow([bool]$Pass,[string]$Label) {
     $script:checks++
 }
 . (Join-Path $repo 'Resolve-ScheduledStart.ps1')
+. (Join-Path $repo 'ElevationHelpers.ps1')
+
+# Folder permissions, from descriptors in memory. No ACL is changed.
+$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+foreach ($case in @(
+    @{Label='administrator-only folder';Sddl='O:BAD:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;GA;;;CO)(A;OICI;0x1200a9;;;BU)';Expected=@()},
+    @{Label='Authenticated Users modify';Sddl='O:BAD:(A;OICI;FA;;;BA)(A;;0x1301bf;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;OICI;0x1200a9;;;BU)';Expected=@('S-1-5-11')},
+    @{Label='inherited write to files only';Sddl='O:BAD:(A;OICI;FA;;;BA)(A;OICIIO;GW;;;BU)';Expected=@('S-1-5-32-545')},
+    @{Label='ownership or permission rights';Sddl='O:BAD:(A;OICI;WD;;;WD)(A;OICI;WO;;;BU)';Expected=@('S-1-1-0','S-1-5-32-545')},
+    @{Label='another owner';Sddl='O:S-1-5-21-1-2-3-1234D:(A;OICI;FA;;;BA)';Expected=@('S-1-5-21-1-2-3-1234')},
+    @{Label='current user and domain administrators';Sddl="O:${me}D:(A;OICI;FA;;;$me)(A;OICI;FA;;;S-1-5-21-1-2-3-512)";Expected=@()}
+)) {
+    $acl=New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm($case.Sddl)
+    $found=@(Get-NonAdministratorWriter -Security $acl)
+    Check-Flow ((@($found|Sort-Object) -join ',') -ceq (@($case.Expected|Sort-Object) -join ',')) "$($case.Label), got [$($found -join ',')]"
+}
+function New-Object {
+    param([string]$TypeName,[object[]]$ArgumentList)
+    if ($TypeName -ne 'Security.AccessControl.DirectorySecurity') { throw "Unexpected type $TypeName" }
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm($script:folderSddl)
+    return $acl
+}
+try {
+    $script:folderSddl='O:BAD:(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;AU)'
+    $text=@(Get-ScriptFolderWarning -Path $repo)
+    $name=([Security.Principal.SecurityIdentifier]'S-1-5-11').Translate([Security.Principal.NTAccount]).Value
+    Check-Flow ($text.Count -eq 1 -and $text[0].Contains($name) -and $text[0].Contains($repo) -and $text[0].Contains('Program Files')) "one warning names the group, folder and a safer place, got [$text]"
+    $script:folderSddl='O:BAD:(A;OICI;FA;;;BA)'
+    Check-Flow (-not (Get-ScriptFolderWarning -Path $repo)) 'no warning for an administrator-only folder'
+}
+finally { Remove-Item -LiteralPath function:New-Object }
+Check-Flow (-not (Get-ScriptFolderWarning -Path (Join-Path $repo ([guid]::NewGuid().ToString('N'))))) 'an unreadable folder never stops the run'
+foreach ($name in 'defender.ps1','defender-monitor.ps1') {
+    Check-Flow ([IO.File]::ReadAllText((Join-Path $repo $name)) -match 'Get-ScriptFolderWarning -Path \$PSScriptRoot') "$name warns about its folder"
+}
 
 # A UTC start is the same instant in local time. Offset-free input stays local.
 $utc=[datetime]::UtcNow.AddDays(2)

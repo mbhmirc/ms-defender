@@ -21,6 +21,9 @@ if ($env:OS -ne 'Windows_NT') { throw 'The notification area requires Windows.' 
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $admin=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($RecordEveryMinutes -and -not $admin) { throw 'Scheduled recordings require an elevated session.' }
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
+$folderWarning=if ($admin) { Get-ScriptFolderWarning -Path $PSScriptRoot }
+if ($folderWarning) { Write-Warning $folderWarning }
 $base=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HistoryDirectory)
 $page=Join-Path $base ('DefenderHistory\DefenderDashboard_Live_'+[Environment]::MachineName+'.html')
 $menu=[Windows.Forms.ContextMenuStrip]::new()

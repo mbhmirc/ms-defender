@@ -148,6 +148,7 @@ param(
 Set-StrictMode -Version Latest
 if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Bundle.ps1')
@@ -542,6 +543,9 @@ try {
 catch {
     Write-Warn "Could not start transcript logging: $($_.Exception.Message)"
 }
+
+$folderWarning = Get-ScriptFolderWarning -Path $PSScriptRoot
+if ($folderWarning) { Write-Warn $folderWarning }
 
 if ($script:scheduledStartAt) {
     $script:scheduledWaitSeconds = Wait-UntilScheduledStart -StartAt $script:scheduledStartAt -Mode $script:scheduleMode -InputText $script:scheduleInput

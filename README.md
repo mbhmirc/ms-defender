@@ -29,6 +29,7 @@ The tool supports Microsoft Defender Antivirus performance tuning.  It does not 
 - Windows 10, Windows 11 or Windows Server with Microsoft Defender Antivirus active.  A live capture needs the `New-MpPerformanceRecording` and `Get-MpPerformanceReport` cmdlets.
 - Windows PowerShell 5.1 or PowerShell 7.  Keep the repository folders together and run commands from the repository root.
 - **Live capture requires elevation.**  Start PowerShell with **Run as administrator** before running `defender.ps1`.  The demo, dashboard export and most saved-evidence imports run without administrator rights.
+- **Use a protected folder for elevated runs.**  Scripts run as administrator, so keep the repository where only administrators can change files, such as a folder under `C:\Program Files`.  A new folder directly under `C:\` usually lets every signed-in user change its contents.  Elevated runs of `defender.ps1`, its wrappers and `defender-monitor.ps1` print a warning that names these groups, then continue.
 - **Execution policy.**  Windows PowerShell 5.1 on Windows client editions blocks scripts by default.  Allow scripts for the current session only, without changing the machine or user policy:
 
   ```powershell
