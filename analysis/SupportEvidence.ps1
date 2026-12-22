@@ -296,7 +296,8 @@ function Get-SupportBundleDetails {
                         }
                         if ($parts.Count) { $row.Signals+=", recognised ranking rows $($parts.Count)" }
                     }
-                    if ($row.Parser -eq 'Binary metadata') { $row.Status='Header only' }
+                    if ($row.Parser -eq 'Network capture' -and $row.Signals -like 'Block limit reached*') { $row.Status='Truncated' }
+                    elseif ($row.Parser -eq 'Binary metadata') { $row.Status='Header only' }
                     elseif ($row.Parser -eq 'File metadata') { $row.Status='Metadata only' }
                     elseif ($row.Parser -eq 'Counter log') { $row.Status='Sampled' }
                     elseif ($row.Parser -eq 'Text signals' -and $row.Signals -match '^Lines \d+$') { $row.Status='Line count only' }

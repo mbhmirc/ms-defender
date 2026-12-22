@@ -204,6 +204,26 @@ foreach ($name in 'test.pcap','ConvertedTrace.pcapng') {
     Check ((Member "NetTraces/$name").Signals -eq 'Interfaces 1, packets 1, captured bytes 4') "packet header $name"
 }
 Check ((Member 'NetTraces/broken.pcapng').Status -eq 'Unreadable or malformed') 'truncated capture rejected'
+$prefixes=[ordered]@{'mzone=1'='Text-like prefix';'REGFILE notes'='Text-like prefix';'pml_notes'='Text-like prefix'
+    "MZ$([char]0x90)"='Windows executable';'regf0000'='Registry hive';'PML_0000'='Process Monitor'}
+foreach ($prefix in $prefixes.Keys) {
+    $probe=Join-Path $OutputRoot ('prefix-'+[guid]::NewGuid().ToString('N')+'.bin')
+    [IO.File]::WriteAllText($probe,$prefix)
+    try { $hint=& (Get-Module MSDefender) { param($p) Get-DefenderFileHint $p } $probe }
+    finally { Remove-Item -LiteralPath $probe -Force }
+    Check ($hint -eq $prefixes[$prefix]) "file magic is case-sensitive for $prefix"
+}
+# Three one-byte packets against a limit of two, then exactly three.
+$many=[byte[]]::new(24+3*17)
+[Array]::Copy($pcap,$many,24)
+foreach ($i in 0..2) { $many[24+17*$i+8]=1;$many[24+17*$i+12]=1 }
+$probe=Join-Path $OutputRoot ('packets-'+[guid]::NewGuid().ToString('N')+'.pcap')
+[IO.File]::WriteAllBytes($probe,$many)
+try {
+    $bounded=& (Get-Module MSDefender) { param($p) try { Get-NetworkCaptureSummary $p 2 } catch { $_.Exception.Message };Get-NetworkCaptureSummary $p 3 } $probe
+} finally { Remove-Item -LiteralPath $probe -Force }
+Check ($bounded[0] -eq 'Block limit reached. At least: Interfaces 1, packets 2, captured bytes 2') 'packet limit keeps bounded counts'
+Check ($bounded[1] -eq 'Interfaces 1, packets 3, captured bytes 3') 'exact packet limit is complete'
 foreach ($name in 'FullSenseClient.etl','perf.blg','EventLogs/Example.evtx') {
     Check ((Member $name).Status -in 'Unreadable or malformed','Requires Windows','Requires Import-Counter') "missing platform or invalid $name"
 }
