@@ -536,7 +536,7 @@ For a separate synthetic comparison, two XML reports used the 88 component calls
 
 ## Reproduce
 
-Run `tests/Invoke-OfflineChecks.ps1` on Windows.  Install the Playwright version listed in the [workflow](../.github/workflows/ci.yml) and run `python tests/test_dashboard.py --fixtures tests/results/ci`.  The default browser channel is Chrome.  The tests accept an absolute browser executable path with `--channel`.  Use an isolated output directory.  The original documents for the 0.2 baseline remain in the [engineering review](engineering-review.md).
+Run `tests/Invoke-OfflineChecks.ps1` on Windows.  Install the Playwright version listed in the [workflow](../.github/workflows/ci.yml) and run `python tests/test_dashboard.py --fixtures tests/results/ci`.  The default browser channel is Chrome.  The tests accept an absolute browser executable path with `--channel`.  When a dashboard check fails, the test prints the recorded browser errors and saves them with the page HTML and a screenshot in `tests/results/browser`; CI uploads that folder.  On Windows the test stops if the skipped-event or combined firewall fixtures are missing.  Both Python tests refuse to run with `python -O`.  Use an isolated output directory.  The original documents for the 0.2 baseline remain in the [engineering review](engineering-review.md).
 
 The large synthetic test is separate because the importer can require several GiB of memory. It creates a temporary dataset, runs the local module and checks the resulting HTML and CSV in an offline browser. It makes no Defender calls. Use one shell at a time from a session authorised to run the local module. The Python process passes that session's environment to the shell.
 

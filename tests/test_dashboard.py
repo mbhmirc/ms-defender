@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -5397,13 +5398,51 @@ def check_public_preview(page):
     expect(page.locator(".comparison")).to_contain_text("+31.58%")
 
 
+# Windows test runs always write these. Their checks may be skipped elsewhere.
+WINDOWS_FIXTURES = ("skipped-events.html", "firewall-combined.html", "firewall-combined.json")
+FAILURE_FILES = ("errors.txt", "page.html", "page.png")
+
+
+def require_fixtures(root, platform=sys.platform):
+    if platform != "win32":
+        return
+    folder = root.parent / "insights"
+    missing = [name for name in WINDOWS_FIXTURES if not (folder / name).is_file()]
+    if missing:
+        raise RuntimeError(f"Missing Windows fixtures in {folder}: {', '.join(missing)}. Run tests/Invoke-OfflineChecks.ps1 first.")
+
+
+def report_failure(page, errors, requests, folder):
+    """Show recorded browser errors even when an earlier check stopped the run."""
+    lines = [f"Browser error: {item}" for item in errors] + [f"HTTP request: {item}" for item in requests]
+    lines = lines or ["No browser errors or HTTP requests were recorded before the failure."]
+    print("\n".join(lines).encode("ascii", "backslashreplace").decode(), file=sys.stderr, flush=True)
+    # A broken page must not hide the original failure.
+    for step in (lambda: folder.mkdir(parents=True, exist_ok=True),
+                 lambda: (folder / "errors.txt").write_text("\n".join(lines) + "\n", encoding="utf-8"),
+                 lambda: (folder / "page.html").write_text(page.content(), encoding="utf-8"),
+                 lambda: page.screenshot(path=folder / "page.png")):
+        try:
+            step()
+        except Exception as err:
+            print(f"Could not save failure evidence ({type(err).__name__}).", file=sys.stderr)
+
+
 def main():
+    if not __debug__:
+        raise RuntimeError("Enable Python assertions for the test. Do not use -O or PYTHONOPTIMIZE.")
     parser = argparse.ArgumentParser()
     parser.add_argument("--channel", default="chrome")
     parser.add_argument("--demo", type=Path, default=Path("tests/results/demo/DefenderDashboard-Demo.html"))
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--failure-output", type=Path, default=Path("tests/results/browser"),
+                        help="Folder for browser errors, page HTML and a screenshot when a check fails")
     args = parser.parse_args()
+    if args.fixtures:
+        require_fixtures(args.fixtures.resolve())
+    for name in FAILURE_FILES:
+        (args.failure_output / name).unlink(missing_ok=True)
     errors, requests = [], []
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, **({"executable_path": args.channel} if Path(args.channel).is_absolute() else {"channel": args.channel}))
@@ -5414,20 +5453,24 @@ def main():
         page.on("request", lambda r: requests.append(r.url) if r.url.startswith(("http:", "https:")) else None)
         page.context.set_offline(True)
         demo = args.demo.resolve()
-        exercise(page, demo, Path(tmp))
-        check_host_clock(page, demo)
-        if args.fixtures:
-            check_fixtures(page, args.fixtures.resolve())
-            insights(page, args.fixtures.resolve())
-        check_public_preview(page)
-        if args.screenshot:
-            page.goto(demo.as_uri())
-            expect(page.locator("h1")).to_have_text("Scan performance")
-            page.set_viewport_size({"width": 1440, "height": 1200})
-            page.screenshot(path=args.screenshot)
+        try:
+            exercise(page, demo, Path(tmp))
+            check_host_clock(page, demo)
+            if args.fixtures:
+                check_fixtures(page, args.fixtures.resolve())
+                insights(page, args.fixtures.resolve())
+            check_public_preview(page)
+            if args.screenshot:
+                page.goto(demo.as_uri())
+                expect(page.locator("h1")).to_have_text("Scan performance")
+                page.set_viewport_size({"width": 1440, "height": 1200})
+                page.screenshot(path=args.screenshot)
+            assert not errors, errors
+            assert not requests, requests
+        except Exception:
+            report_failure(page, errors, requests, args.failure_output)
+            raise
         browser.close()
-    assert not errors, errors
-    assert not requests, requests
     print("Dashboard browser checks passed offline with no HTTP requests or page errors.")
 
 
