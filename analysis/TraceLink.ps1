@@ -67,7 +67,9 @@ function New-DefenderTraceProjection {
         }
     } else {
         if (-not $MatchLegacyScans) { throw 'Audit lacks a recording digest. Use -MatchLegacyScans only for an older audit.' }
-        $name=[IO.Path]::GetFileName([string]$a.RecordingFile)
+        # A saved Windows audit may be joined on a host with a different separator.
+        $auditFile=[string]$a.RecordingFile
+        $name=if ([IO.Path]::DirectorySeparatorChar -eq '/') { Get-ReportLeaf $auditFile } else { [IO.Path]::GetFileName($auditFile) }
         if (-not $name -or $name -ne $b.RecordingFile -or $name -ne $replay.SourceInfo.Name) { throw 'Recording file name mismatch.' }
         if ($a.MinDurationMs -ne $b.MinDurationMs) { throw 'Scan duration filters differ.' }
         $old=$audit.TopScanContexts
