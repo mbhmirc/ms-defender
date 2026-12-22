@@ -69,3 +69,14 @@ jobs:
           $page = Export-MsDefenderHistory -HistoryDirectory $out -Since ([datetimeoffset]::UtcNow.AddMinutes(-1))
           if (-not (Test-Path -LiteralPath $page.HtmlReport)) { throw 'History export failed' }
           Write-Host '[PASS] macOS process sampling and history. Defender-specific counters depend on endpoint availability.'
+
+  ubuntu-portable-tests:
+    name: Portable offline tests (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run the offline tests that do not need Windows
+        run: pwsh -NoProfile -File tests/Invoke-PortableChecks.ps1
