@@ -9,7 +9,7 @@ Read [AGENTS.md](AGENTS.md) first.  It holds the validation rules for this repos
 - **Synthetic fixtures only.**  Committed fixtures, screenshots and demos must use invented data.  Never commit host names, user names, paths, tenant identifiers or anything else taken from a real machine.
 - **Keep evidence local.**  Real recordings, ETL files, support CABs, Client Analyzer results, event logs and generated reports stay on the machine that produced them, outside the checkout and synced folders.  In issues and pull requests, report only aggregate counts and test outcomes.
 - **Small, focused pull requests.**  Change one thing at a time, match the surrounding style and avoid unrelated reformatting.  Keep source files ASCII.
-- **Tests first.**  Add or extend an offline test that fails before the change and passes after it.  Add a new `tests/Test-*.ps1` script to `tests/Invoke-OfflineChecks.ps1`.
+- **Tests first.**  Add or extend an offline test that fails before the change and passes after it.  Add a new `tests/Test-*.ps1` script to `tests/Invoke-OfflineChecks.ps1` and to one of the two lists in `tests/Invoke-PortableChecks.ps1`.
 - **Documentation.**  Update the README, the [field guide](docs/field-guide.md) and [CHANGELOG.md](CHANGELOG.md) when behaviour changes.  Regenerate the redacted `docs/demo.html` if the embedded dashboard changes.
 
 ## Run the offline checks
@@ -19,6 +19,12 @@ Run the gate from the repository root in both editions.  It needs no administrat
 ```powershell
 pwsh -NoProfile -File .\tests\Invoke-OfflineChecks.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Invoke-OfflineChecks.ps1
+```
+
+Off Windows, the portable list runs the offline tests that need no Windows facility.  CI runs it on Ubuntu.  It does not replace the gate on Windows.
+
+```powershell
+pwsh -NoProfile -File tests/Invoke-PortableChecks.ps1
 ```
 
 The browser test needs Python, installed Chrome and the Playwright version pinned in [the CI workflow](.github/workflows/ci.yml).  Run it after the offline checks, which create its fixtures.
