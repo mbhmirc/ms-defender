@@ -366,6 +366,12 @@ def insights(page, root):
         expect(page.locator("dialog")).to_contain_text("19")
         page.keyboard.press("Escape")
     assert device_csv[0] == device_csv[1], "Different PowerShell and browser device observations"
+    # Allow entries with file evidence options are evaluated, not unsupported.
+    page.goto((root / "device-evidence.html").as_uri())
+    page.get_by_label("PrimaryId", exact=True).fill("RemovableMediaDevices")
+    page.get_by_role("button", name="Check device scope").click()
+    expect(page.get_by_role("table", name="Device entry evaluation")).to_be_visible()
+    expect(page.locator("main")).not_to_contain_text("Unsupported entry")
     page.goto((root / "device-policy.html").as_uri())
     main = page.locator("main")
     expect(main).to_contain_text("1 unresolved group")
