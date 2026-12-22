@@ -224,6 +224,16 @@ try {
 } finally { Remove-Item -LiteralPath $probe -Force }
 Check ($bounded[0] -eq 'Block limit reached. At least: Interfaces 1, packets 2, captured bytes 2') 'packet limit keeps bounded counts'
 Check ($bounded[1] -eq 'Interfaces 1, packets 3, captured bytes 3') 'exact packet limit is complete'
+# The import marks such a capture Truncated. A small limit stands in for the real one.
+$capture=New-TestArchive (,@('NetTraces/many.pcap',$many))
+& (Get-Module MSDefender) {
+    $script:captureReader=${function:Get-NetworkCaptureSummary}
+    ${function:script:Get-NetworkCaptureSummary}={ param([string]$Path) & $script:captureReader $Path 2 }
+}
+try { $large=Import-MsDefenderSupportBundle -Path $capture -OutputPath $dir -SourceHost 'demo' }
+finally { & (Get-Module MSDefender) { ${function:script:Get-NetworkCaptureSummary}=$script:captureReader } }
+$large=@((Get-Content -LiteralPath $large.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).SupportBundle.Files | Where-Object File -eq 'NetTraces/many.pcap')
+Check ($large.Count -eq 1 -and $large[0].Status -eq 'Truncated' -and $large[0].Signals -like 'Block limit reached*packets 2,*') 'a capture over the limit is truncated, not malformed'
 foreach ($name in 'FullSenseClient.etl','perf.blg','EventLogs/Example.evtx') {
     Check ((Member $name).Status -in 'Unreadable or malformed','Requires Windows','Requires Import-Counter') "missing platform or invalid $name"
 }
