@@ -98,6 +98,8 @@ try {
     $script = Join-Path $copy.FullName 'defender-workload.ps1'
     $proof = & $script -DurationSeconds 3 -WorkDir $parent.FullName -Mode Mixed -PassThru 3>$null
     if ($proof.Mode -ne 'Mixed' -or $proof.NativeHelper -or $proof.Files.Count -lt 1 -or -not $proof.CleanupVerified) { throw 'Mixed mode did not fall back.' }
+    # The refused program is not part of the generated load.
+    if (@($proof.Files | Where-Object { $_ -like '*.exe' }).Count) { throw 'A refused helper was counted as a workload file.' }
     $message = $null
     try { $null = & $script -DurationSeconds 3 -WorkDir $parent.FullName -Mode NativeExe -PassThru 3>$null }
     catch { $message = $_.Exception.Message }
@@ -105,7 +107,7 @@ try {
 } finally { Remove-Item -LiteralPath $copy.FullName -Recurse -Force }
 Write-Host '[PASS] Native helper is protected, started once and refused when blocked'
 foreach ($mode in 'PowerShell', 'Mixed', 'NativeExe') {
-    $proof = & (Join-Path $PSScriptRoot '..\defender-workload.ps1') -DurationSeconds 4 -WorkDir $parent.FullName -Mode $mode -PassThru
+    $proof = & (Join-Path $PSScriptRoot '..\defender-workload.ps1') -DurationSeconds 6 -WorkDir $parent.FullName -Mode $mode -PassThru
     if ($proof.Mode -ne $mode -or $proof.Children -lt 1 -or $proof.Files.Count -lt 1 -or
         $proof.Bytes -lt 1 -or $proof.StartMs -ge $proof.EndMs -or $proof.CleanupVerified -ne $true -or
         ($proof.NativeHelper -ne ($mode -ne 'PowerShell')) -or

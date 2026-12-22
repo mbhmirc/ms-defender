@@ -429,7 +429,9 @@ try {
     $endedMs=[datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
 
     # Summary
-    $generated=@(Get-ChildItem -LiteralPath $WorkDir -Recurse -File | Where-Object FullName -ne $nativeHelperExe)
+    # Leave out the helper even when it was compiled but could not be used.
+    $helperPath=Join-Path $WorkDir 'defender-workload-helper.exe'
+    $generated=@(Get-ChildItem -LiteralPath $WorkDir -Recurse -File | Where-Object FullName -ne $helperPath)
     $totalFiles=$generated.Count
     if (-not $totalFiles) { throw 'Workload produced no data files.' }
     $totalBytes=[long]($generated | Measure-Object -Property Length -Sum).Sum
