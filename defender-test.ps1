@@ -695,6 +695,8 @@ Write-Host "================================================================" -F
 $resultData = [ordered]@{
     RunId        = $runId
     Timestamp    = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+    PSEdition    = [string]$PSVersionTable.PSEdition
+    PSVersion    = $PSVersionTable.PSVersion.ToString()
     ElapsedSec   = [math]::Round($totalElapsed.TotalSeconds, 1)
     ScheduleMode = if ($PSBoundParameters.ContainsKey('StartAt')) { 'DateTime' } elseif ($PSBoundParameters.ContainsKey('StartAtTime')) { 'TimeOfDay' } else { 'Immediate' }
     ScheduleInput = if ($PSBoundParameters.ContainsKey('StartAt')) { $StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } elseif ($PSBoundParameters.ContainsKey('StartAtTime')) { $StartAtTime } else { $null }

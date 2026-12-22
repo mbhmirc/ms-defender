@@ -196,7 +196,10 @@ if (-not (Test-IsAdministrator)) {
 $OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
 $summaryFile = Join-Path $OutputRoot 'loop_summary.json'
+$cycleHost = Get-PowerShellHostExecutable
 $settings = [ordered]@{
+    PSEdition        = [string]$PSVersionTable.PSEdition
+    PSVersion        = $PSVersionTable.PSVersion.ToString()
     Iterations       = $Iterations
     RecordingSeconds = $RecordingSeconds
     TopN             = $TopN
@@ -260,7 +263,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
         }
 
         if ($AIMode) { $testArgs += '-AIMode' }
-        & powershell.exe @testArgs
+        # The same edition as this loop, so its result counts for the edition that ran it.
+        & $cycleHost @testArgs
         $exitCode = $LASTEXITCODE
     }
     catch {
@@ -292,6 +296,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
         Cycle      = $iteration
         StartedAt  = $cycleStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         FinishedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+        PSEdition  = if ($resultData -and $resultData.PSObject.Properties['PSEdition']) { $resultData.PSEdition } else { $null }
+        PSVersion  = if ($resultData -and $resultData.PSObject.Properties['PSVersion']) { $resultData.PSVersion } else { $null }
         ExitCode   = $exitCode
         Verdict    = if ($resultData) { $resultData.Verdict } else { 'ERROR' }
         Passed     = if ($resultData) { $resultData.Passed } else { $null }

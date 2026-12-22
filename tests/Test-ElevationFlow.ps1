@@ -71,7 +71,10 @@ exit 0
     $summary=Get-Content -LiteralPath $summaryFile -Raw -Encoding UTF8|ConvertFrom-Json
     $cycle=@($summary.Cycles)[0]
     Check-Flow ($code -eq 0 -and $cycle.Verdict -eq 'PASS' -and $cycle.ResultFile) "read the cycle result from a folder with brackets, got [$($cycle.Exception)]"
-#EDITION
+    $edition=[string]$PSVersionTable.PSEdition
+    $version=$PSVersionTable.PSVersion.ToString()
+    Check-Flow ($cycle.PSEdition -eq $edition -and $cycle.PSVersion -eq $version) "run each cycle in $edition $version, got [$($cycle.PSEdition) $($cycle.PSVersion)]"
+    Check-Flow ($summary.Settings.PSEdition -eq $edition -and $summary.Settings.PSVersion -eq $version) 'record the loop edition and version'
 
     $harness=Join-Path $app 'harness.ps1'
     [IO.File]::WriteAllText($harness,([IO.File]::ReadAllText((Join-Path $repo 'defender-test.ps1')) -replace '#Requires -RunAsAdministrator',''),(New-Object Text.UTF8Encoding $true))
@@ -93,7 +96,7 @@ exit 0
         $row=@($result.Tests|Where-Object Name -eq $name)
         Check-Flow ($row.Count -eq 1 -and $row[0].Result -eq 'PASS') "harness check [$name] works with brackets, got [$($row|ConvertTo-Json -Compress)]"
     }
-#RESULT
+    Check-Flow ($result.PSEdition -eq $edition -and $result.PSVersion -eq $version) 'record the harness edition and version'
 }
 finally {
     $env:MSDEFENDER_FLOW_ADMIN=$oldAdmin
