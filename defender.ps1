@@ -144,6 +144,15 @@ param(
 )
 
 Set-StrictMode -Version Latest
+# Any refusal below ends the run through the script-wide trap, which closes the
+# transcript. Define that state and function first so the refusal is what shows.
+$script:transcriptStarted = $false
+function Close-RunTranscript {
+    if (-not $script:transcriptStarted) { return }
+
+    try { Stop-Transcript | Out-Null } catch { }
+    $script:transcriptStarted = $false
+}
 if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
@@ -162,16 +171,6 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 # ===============================================================================
 # The transcript and reports list exclusions that Defender hides from standard
 # users. Keep them in a private local folder, never the checkout or OneDrive.
-# A refused folder ends the run through the script-wide trap, which closes the
-# transcript. Define that state and function first so the refusal is what shows.
-$script:transcriptStarted = $false
-function Close-RunTranscript {
-    if (-not $script:transcriptStarted) { return }
-
-    try { Stop-Transcript | Out-Null } catch { }
-    $script:transcriptStarted = $false
-}
-
 if (-not $ReportPath) { $ReportPath = Get-DefenderPrivateOutputRoot 'reports' }
 $ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot
 

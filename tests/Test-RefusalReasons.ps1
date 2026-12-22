@@ -64,6 +64,35 @@ Check-Refusal ($seen -notmatch 'Close-RunTranscript|transcriptStarted') "the ref
 Check-Refusal ($seen.Contains($reason)) "the user sees the refusal reason: $seen"
 Check-Refusal ($seen -notmatch 'REACHED-END' -and $code -ne 0) 'the refusal still ends the run with an error'
 
+# The same trap hides every earlier refusal too, such as a parameter
+# combination the script rejects, so the helper must come before the first throw.
+$firstThrow=@($top | Where-Object { $_.Find({ param($node) $node -is [Management.Automation.Language.ThrowStatementAst] },$false) })[0]
+Check-Refusal ($null -ne $firstThrow -and $firstThrow.Extent.Text -match 'IncludeProcesses requires resource sampling') 'the first refusal is the parameter check'
+Check-Refusal ($close[0].Extent.StartOffset -lt $firstThrow.Extent.StartOffset -and $flag[0].Extent.StartOffset -lt $firstThrow.Extent.StartOffset) 'the transcript helper exists before the first refusal'
+$early=New-Object System.Collections.Generic.List[string]
+$early.Add('$IncludeProcesses=$true;$NoResourceSampling=$true')
+foreach ($statement in $top) {
+    if ($statement.Extent.EndOffset -gt $firstThrow.Extent.EndOffset) { break }
+    if ($statement.Extent.Text -notmatch '^\s*\.\s') { $early.Add($statement.Extent.Text) }
+}
+$early.Add($traps[0].Extent.Text)
+$early.Add("'REACHED-END'")
+$work=Join-Path ([IO.Path]::GetTempPath()) ('RefusalReasons_'+[guid]::NewGuid().ToString('N'))
+$null=New-Item -ItemType Directory -Path $work
+try {
+    $child=Join-Path $work 'early.ps1'
+    Set-Content -LiteralPath $child -Value $early -Encoding ASCII
+    $previous=$ErrorActionPreference
+    $ErrorActionPreference='Continue'
+    try { $seen=(& $shell -NoProfile -ExecutionPolicy Bypass -File $child 2>&1 | Out-String) }
+    finally { $ErrorActionPreference=$previous }
+    $code=$LASTEXITCODE
+} finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+$seen=$seen -replace '\s+',' '
+Check-Refusal ($seen -notmatch 'Close-RunTranscript|transcriptStarted') "a parameter refusal is not replaced by a missing transcript helper: $seen"
+Check-Refusal ($seen.Contains('IncludeProcesses requires resource sampling.')) "the user sees the parameter refusal: $seen"
+Check-Refusal ($seen -notmatch 'REACHED-END' -and $code -ne 0) 'the parameter refusal still ends the run with an error'
+
 # defender-monitor.ps1: a history folder that defender.ps1 would refuse turns
 # Record now off at start-up and says why.
 $monitorFile=Join-Path $repo 'defender-monitor.ps1'
