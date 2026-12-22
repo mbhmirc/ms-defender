@@ -45,7 +45,7 @@
     Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
     Directory where reports are saved. Defaults to %LOCALAPPDATA%\Defender2\reports.
-    The checkout, OneDrive and network paths are refused. New folders are
+    The checkout, known sync folders and network paths are refused. New folders are
     created for SYSTEM, Administrators and the current user only.
 
 .PARAMETER StartAt

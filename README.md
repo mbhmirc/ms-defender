@@ -51,7 +51,7 @@ $out = Join-Path $env:LOCALAPPDATA 'Defender2\reports'
 .\defender.ps1 -RecordingSeconds 300 -TopN 30 -ReportPath $out
 ```
 
-Without `-ReportPath`, the audit writes to `%LOCALAPPDATA%\Defender2\reports`.  The reports and transcript list exclusions that Defender hides from standard users, so the audit and its wrappers refuse the checkout, OneDrive and network paths.  A folder the script creates is readable only by SYSTEM, Administrators and the current user.  An existing folder keeps its permissions, and the script warns if Users, Authenticated Users, Interactive or Everyone can read it.  Before recording, the audit reviews exclusion visibility and Defender settings and collects support diagnostics, which can take some time.  Start or repeat the affected workload when the console shows **3 - Capturing Performance Recording**.
+Without `-ReportPath`, the audit writes to `%LOCALAPPDATA%\Defender2\reports`.  The reports and transcript list exclusions that Defender hides from standard users, so the audit and its wrappers refuse the checkout, known sync folders and network paths.  A folder the script creates is readable only by SYSTEM, Administrators and the current user.  An existing folder keeps its permissions, and the script warns if Users, Authenticated Users, Interactive or Everyone can read it.  Before recording, the audit reviews exclusion visibility and Defender settings and collects support diagnostics, which can take some time.  Start or repeat the affected workload when the console shows **3 - Capturing Performance Recording**.
 
 The audit includes short scans by default so frequent low-cost operations are represented.  Use `-MinDurationMs 100` to match the previous filter when comparing with an older run.  The audit records a trace and writes a timestamped JSON report, HTML dashboard and transcript.  The ETL is retained for investigation in `%TEMP%`, and its path is printed at the end.  Use `-NoOpenReport` for unattended runs.
 
@@ -139,7 +139,7 @@ The `DefenderPerfCompare_*.json` output includes changes to exclusion discovery,
 
 Treat the original JSON, HTML, ETL, CAB, logs, CSV and optional AI files as sensitive.  They can include hostnames, file paths, policy details and commands.  The ordinary HTML contains embedded data even when a section is hidden on screen.  `-AIMode` writes an export and a prompt for review by an AI service.  The export is built from a fixed list of fields.  It leaves out the computer name, report, trace and transcript locations, raw log text and existing exclusion entries, which become counts.  Account names, server names and SIDs inside paths are replaced with labels such as `<user-1>`.  Other folder, file and process names remain because the review needs them, so read both files before you share them.  The prompt tells the model to treat every name in the export as untrusted data and to flag any that read like instructions.
 
-`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  An unredacted export of a report that lists exclusions refuses network paths and known sync folders: OneDrive, synced SharePoint and Teams libraries, and the usual Dropbox, Google Drive and iCloud folders.  Other sync clients and custom locations are not detected.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
+`-Redact` builds a separate dashboard from a limited set of numeric and status fields.  It aliases hosts, processes, files, folders and extensions consistently within that export and omits original dates, scan details, diagnostics, exclusion data and commands.  The redacted view disables further file imports.  An unredacted export of a report that lists exclusions refuses network paths and known sync folders: OneDrive, synced SharePoint and Teams libraries, and the usual Dropbox, Google Drive and iCloud folders.  Other sync clients and custom locations are not detected.  The check uses the settings of the account that runs the command, so an administrator account does not see the sync folders of another user.  The originals remain untouched.  Distinctive numbers may still identify a workload.  Inspect the exported file before sharing it.
 
 ## Investigate a saved recording
 
@@ -266,7 +266,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
 | `-IncludeProcesses` | `switch` | off | Save all sampled process names and grouped counters.  Requires resource sampling. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
-| `-ReportPath` | `string` | `%LOCALAPPDATA%\Defender2\reports` | Directory where JSON, HTML, transcript, and related outputs are written.  The checkout, OneDrive and network paths are refused.  New folders get a private DACL. |
+| `-ReportPath` | `string` | `%LOCALAPPDATA%\Defender2\reports` | Directory where JSON, HTML, transcript, and related outputs are written.  The checkout, known sync folders and network paths are refused.  New folders get a private DACL. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for a one-off scheduled start. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next occurrence, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Forces the run to bind itself to one fresh `MpSupportFiles.cab` snapshot and stop if only stale CAB data is available.  With or without it, only a CAB in Defender's support folder or `SupportLogLocation` that SYSTEM, Administrators, TrustedInstaller or the Defender service owns is used, and the reason for rejecting one (such as its owner SID) is reported.  A CAB in `%TEMP%` is never used. |
@@ -290,7 +290,7 @@ Request elevation, run one audit and write a UTF-8 log and `run_summary.json`.  
 | `-SampleIntervalSeconds` | `int` | `2` | Resource sampling interval, 1 to 60 seconds. |
 | `-NoResourceSampling` | `switch` | off | Skip the sampling job.  The CPU gate cannot be evaluated, so every candidate is withheld and listed in Step 7 with the reason. |
 | `-IncludeDiagnostics` | `switch` | off | Add recent event, proxy, management and firewall evidence. |
-| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Root folder for the run log, summary, and reports.  The checkout, OneDrive and network paths are refused. |
+| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Root folder for the run log, summary, and reports.  The checkout, known sync folders and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled run, such as `23:30`. |
 | `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to the main script. |
@@ -345,7 +345,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | `-RecordingSeconds` | `int` | `20` | Recording duration for the test run. |
 | `-TopN` | `int` | `15` | Top item count for the test run. |
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
-| `-OutputRoot` | `string` | `%LOCALAPPDATA%\Defender2\runs` | Root folder for test logs, reports, and validation result JSON.  The checkout, OneDrive and network paths are refused. |
+| `-OutputRoot` | `string` | `%LOCALAPPDATA%\Defender2\runs` | Root folder for test logs, reports, and validation result JSON.  The checkout, known sync folders and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time to pass into the main script. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next scheduled validation run. |
 | `-StrictCAB` | `switch` | off | Runs the validation harness against strict fresh-CAB enforcement. |
@@ -365,7 +365,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 | `-TopN` | `int` | `25` | Top item count per cycle. |
 | `-MinDurationMs` | `int` | `0` | Minimum scan duration in milliseconds, from 0 to 900,000.  Zero includes short scans. |
 | `-WaitMinutes` | `int` | `15` | Delay between validation runs. Valid range: `0` to `240`. |
-| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Folder where cycle subfolders and `loop_summary.json` are written.  The checkout, OneDrive and network paths are refused. |
+| `-OutputRoot` | `string` | timestamped folder under `%LOCALAPPDATA%\Defender2\runs` | Folder where cycle subfolders and `loop_summary.json` are written.  The checkout, known sync folders and network paths are refused. |
 | `-StartAt` | `datetime` | immediate | Exact future local date and time for the first validation cycle. |
 | `-StartAtTime` | `string` | immediate | Daily local time-of-day for the next first-cycle start. |
 | `-StrictCAB` | `switch` | off | Passes `-StrictCAB` through to each validation cycle. |
@@ -380,7 +380,7 @@ Extract and inventory a Defender support CAB in a temporary directory.  The cabi
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `-CabPath` | `string` | `C:\ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab` | CAB file to extract. |
-| `-LogPath` | `string` | `%LOCALAPPDATA%\Defender2\cab\cab_contents.log` | Output log file for the extraction report.  The checkout, OneDrive and network paths are refused. |
+| `-LogPath` | `string` | `%LOCALAPPDATA%\Defender2\cab\cab_contents.log` | Output log file for the extraction report.  The checkout, known sync folders and network paths are refused. |
 
 ## Maintenance
 
