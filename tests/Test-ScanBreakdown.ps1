@@ -65,7 +65,8 @@ Confirm-Drill ($b.Scope.Format -ceq 'Raw' -and $b.Scope.Sha256 -ceq (Get-FileHas
     $b.Scope.Bytes -eq (Get-Item -LiteralPath $source).Length -and $b.Scope.FileName -ceq 'rankings.json') 'raw identity'
 Confirm-Drill ($b.Scope.Sections -ceq 'File|Process|Extension|Folder|Scan' -and $null -eq $b.Scope.TopN -and $null -eq $b.Scope.MinDurationMs) 'raw does not invent query parameters'
 Confirm-Drill ($b.Queries.Count -eq 1 -and $b.Queries[0].Name -ceq 'Raw' -and $null -eq $b.Queries[0].DuplicateStartWarnings) 'raw unknown warnings'
-Confirm-Drill (-not $text.Contains($dir)) 'no source parent path'
+# Saved text escapes backslashes, so look for the unique folder name.
+Confirm-Drill ($text.IndexOf([IO.Path]::GetFileName($dir),[StringComparison]::OrdinalIgnoreCase) -lt 0) 'no source parent path'
 Confirm-Drill ($b.Groups.Count -eq 14 -and @($b.Groups|Where-Object ParentId -eq 0).Count -eq 4) 'retain all group relationships'
 Confirm-Drill ($b.Groups[0].Dimension -ceq 'File' -and $b.Groups[0].Label -ceq $first.Path -and
     $b.Groups[0].TotalTicks -ceq '100004' -and $b.Groups[0].MeanTicks -ceq '50002' -and

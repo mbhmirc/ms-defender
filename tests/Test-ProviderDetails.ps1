@@ -63,7 +63,8 @@ Confirm-Provider ($p.Activities[0].ScanType -ceq 'ProcessScan' -and $p.Activitie
 Confirm-Provider ($p.Activities[1].Kind -ceq 'Operation' -and $p.Activities[1].Message -ceq 'Read' -and $p.Activities[1].Ticks -ceq '40') 'nested operation'
 Confirm-Provider ($p.Messages[0].ActivityId -eq 2 -and $p.Messages[1].Position -eq 2 -and $p.Messages[0].Text -ceq $p.Messages[1].Text) 'repeated details'
 Confirm-Provider ($b.Notes.Count -eq 1 -and $b.Notes[0].ScanId -eq 0) 'provider hint only'
-Confirm-Provider (-not $text.Contains($dir)) 'no private source parent path'
+# Saved text escapes backslashes, so look for the unique folder name.
+Confirm-Provider ($text.IndexOf([IO.Path]::GetFileName($dir),[StringComparison]::OrdinalIgnoreCase) -lt 0) 'no private source parent path'
 Copy-Item -LiteralPath $good.JsonReport -Destination (Join-Path $OutputRoot 'provider.json') -Force
 Copy-Item -LiteralPath $good.HtmlReport -Destination (Join-Path $OutputRoot 'provider.html') -Force
 $unavailable=Invoke-ProviderFixture $format.Replace('ProcessId:100','ProcessId:-1')

@@ -192,7 +192,8 @@ Confirm-Batch ($r.Top -eq 2 -and -not $r.LocalDrives) 'capture settings'
 Confirm-Batch ($r.Recordings[1].State -ceq 'Unreadable' -and $r.Recordings[3].State -ceq 'No pairs') 'empty result distinct from failed read'
 Confirm-Batch ($null -eq $r.Recordings[1].Ticks -and $r.Recordings[3].Ticks -ceq '0' -and $null -eq $r.Recordings[3].P95Ticks) 'retain unknowns'
 Confirm-Batch ($r.Recordings[2].Sha256 -ceq (Get-FileHash -LiteralPath $files[2]).Hash) 'hash read input'
-Confirm-Batch (-not $text.Contains($dir) -and $text -notmatch 'private-string') 'omit containing path and exception payload'
+# Saved text escapes backslashes, so look for the unique folder name.
+Confirm-Batch ($text.IndexOf([IO.Path]::GetFileName($dir),[StringComparison]::OrdinalIgnoreCase) -lt 0 -and $text -notmatch 'private-string') 'omit containing path and exception payload'
 $csv=@(Import-Csv -LiteralPath $result.SummaryCsv -Delimiter ';')
 Confirm-Batch ($csv.Count -eq 4 -and $csv[0].FileName -ceq "'=demo;one.etl") 'formula-safe filename and quote separator'
 Confirm-Batch ($csv[0].MatchedEvents -eq '7' -and $csv[0].TopProcess -ceq 'worker.exe' -and $csv[0].TopProcessSeconds -ceq '7.0000000') 'summary columns'
