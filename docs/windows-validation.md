@@ -112,6 +112,18 @@ A second run can explicitly request an on-demand scan of the new project tree.  
 
 This control also requires a Defender 1000 start event for the project and a 1001 completion with the same scan ID.  A completed folder scan alone cannot satisfy file attribution.
 
+### Optional support CAB check
+
+`Test-CabStructure.ps1` compares an imported support CAB with a separate `expand.exe` extraction. It checks the file count, every setting source, the scalar values and the digest. Run it after a Defender platform update or a change to the CAB reader. The combined run and the offline suite do not include it.
+
+**It replaces the existing `MpSupportFiles.cab`**, so it refuses to start without `-ReplaceSupportCab`. [Copy a CAB you need to keep](../README.md#capture-a-real-workload) first. It needs an elevated session, changes no Defender settings and removes its extracted copy.
+
+```powershell
+.\tests\Test-CabStructure.ps1 -ReplaceSupportCab
+```
+
+The output holds counts and coverage only. A failure names the stage, not the values.
+
 ## 3. Optional live EICAR check
 
 **This can trigger endpoint security alerts and automated incident handling.**  Use an authorised test endpoint.  The script requires active real-time protection and logging.  It retrieves the [official EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) over HTTPS, verifies its length and SHA-256 and writes it as text in a unique temporary directory.  It never executes the file.
