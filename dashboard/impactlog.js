@@ -6,7 +6,7 @@
     const view=row=>{
       const source=arr(s.Sources).find(x=>x.File===row.File);
       detail(text(row.Reason),
-        group('Recorded group',descriptions([['Count',row.Count],['Reason',row.Reason],['Code as logged',row.ErrorCode],['Target type',row.TargetType]])),
+        group('Recorded group',descriptions([['Count',row.Count],['Reason',row.Reason],['Error code',row.ErrorCode],['Target type',row.TargetType]])),
         group('Source locations',descriptions([['First in file',row.FirstRecorded],['First line',row.FirstLine],['Last in file',row.LastRecorded],
           ['Last line',row.LastLine],['Member',row.File],['SHA-256',source?.Sha256]])),
         hint('Lines between these locations may belong to other groups. Inspect the original log for individual entries.'));
