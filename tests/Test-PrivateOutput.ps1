@@ -167,7 +167,10 @@ try {
         $workerBody=$global:WorkerReport
         $leftAfterRead=@([IO.Directory]::GetFileSystemEntries($workerTemp))
         $noReport=& $collect $workerRoot 10 6 $false $false
+        $traceAfterFailure=[IO.File]::Exists((Join-Path $workerTemp 'DefenderPerf_1.etl'))
         $leftAfterFailure=@([IO.Directory]::GetDirectories($workerTemp))
+        [IO.File]::WriteAllText((Join-Path $workerTemp 'DefenderPerf_2.etl'),'older trace')
+        $olderTrace=& $collect $workerRoot 10 5 $false $false
         $otherTrace=& $collect $workerRoot 10 7 $false $false
         $leftOther=@([IO.Directory]::GetFileSystemEntries($workerTemp,'unrelated.etl'))
     } finally {
@@ -178,6 +181,8 @@ try {
     Check-Output ($worker.Stage -ceq 'Complete' -and $worker.Body -ceq $workerBody) "fleet worker captures with a short TEMP path [$shortTemp], got stage [$($worker.Stage)]"
     Check-Output (-not $leftAfterRead.Count) 'fleet worker removes its report folder and recording'
     Check-Output ($noReport.Stage -ceq 'Read report' -and -not $leftAfterFailure.Count) 'fleet worker removes its report folder after a failure'
+    Check-Output ($traceAfterFailure -and $noReport.Removed -eq $false) 'fleet worker reports a recording left by a failed capture'
+    Check-Output ($olderTrace.Stage -ceq 'Complete' -and $olderTrace.Removed -eq $true) 'a recording from an earlier run is not reported'
     Check-Output ($otherTrace.Stage -ceq 'Complete' -and $leftOther.Count -eq 1) 'fleet worker keeps files it does not own'
     Check-Output ($worker.Removed -eq $true -and $otherTrace.Removed -eq $true) 'fleet worker reports the cleanup'
 }

@@ -35,7 +35,7 @@ function Invoke-MsDefenderFleet {
             param($Root,$Seconds,$Limit,$Detailed,$Families)
             $ErrorActionPreference='Stop'
             $stage='Preflight'
-            $folder=$null;$trace=$null
+            $folder=$null;$trace=$null;$temp=$null;$earlier=@()
             $reply=[pscustomobject]@{Body=$null;Stage=$null;Removed=$true}
             try {
                 $scriptFile=Join-Path $Root 'defender.ps1'
@@ -47,6 +47,7 @@ function Invoke-MsDefenderFleet {
                 # defender.ps1 refuses 8.3 names such as ADMINI~1. Use the long form of TEMP.
                 $temp=(Get-Item -LiteralPath $env:TEMP).FullName
                 $folder=Join-Path $temp ('DefenderAudit_'+[guid]::NewGuid().ToString('N'))
+                $earlier=@([IO.Directory]::GetFiles($temp,'DefenderPerf_*.etl'))
                 $LASTEXITCODE=0
                 $options=@{}
                 if ($Families) { $options.IncludeProcesses=$true }
@@ -71,6 +72,12 @@ function Invoke-MsDefenderFleet {
                 foreach ($item in $folder,$trace) {
                     if (-not $item -or -not (Test-Path -LiteralPath $item)) { continue }
                     try { Remove-Item -LiteralPath $item -Recurse -Force -ErrorAction Stop }
+                    catch { $reply.Removed=$false }
+                }
+                # No report names the recording of a failed capture. Leave it
+                # for the operator, but say that it is there.
+                if ($folder) {
+                    try { if (@([IO.Directory]::GetFiles($temp,'DefenderPerf_*.etl') | Where-Object { $_ -notin $earlier }).Count) { $reply.Removed=$false } }
                     catch { $reply.Removed=$false }
                 }
             }
