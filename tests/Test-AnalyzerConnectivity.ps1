@@ -108,6 +108,8 @@ Copy-Item -LiteralPath $saved.HtmlReport -Destination (Join-Path $OutputRoot 'an
 $reimport=Import-MsDefenderSupportBundle -Path $members.FullName -OutputPath (Join-Path $dir 'directory')
 $other=(Get-Content $reimport.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json).SupportBundle.Connectivity
 Confirm-Connectivity ($other.Tests.Count -eq 5 -and $other.Attempts.Count -eq 13 -and $other.Certificates.Count -eq 6) 'directory and ZIP behaviour'
+$trailing=Join-Path $dir 'MDEClientAnalyzer.txt'
+[IO.File]::WriteAllText($trailing,"Testing URL : https://one.example.test/a`n1 - Default proxy: Succeeded (200)`nTesting URL : https://two.example.test/b`n`nTesting URL : file:///unusable`n### END ###`n`n")
 & (Get-Module MSDefender) {
     param($InputFile)
     $state=New-AnalyzerConnectivity -RowLimit 2
@@ -116,6 +118,20 @@ Confirm-Connectivity ($other.Tests.Count -eq 5 -and $other.Attempts.Count -eq 13
     $result=Complete-AnalyzerConnectivity $state
     if(-not $result.Limited -or $result.Tests.Count+$result.Attempts.Count+$result.Certificates.Count+$result.SecurityCenter.Count -gt 2) {throw 'Expected bounded input.'}
 } $file
+# Later headings, blank lines and unusable addresses are not dropped rows.
+$exact=& (Get-Module MSDefender) {
+    param($InputFile)
+    $all=New-AnalyzerConnectivity
+    $null=Read-AnalyzerConnectivity $all $InputFile 'MDEClientAnalyzer.txt' 'A100'
+    $rows=$all.RowLimit-$all.Remaining
+    foreach ($limit in $rows,($rows-1)) {
+        $state=New-AnalyzerConnectivity -RowLimit $limit
+        $complete=Read-AnalyzerConnectivity $state $InputFile 'MDEClientAnalyzer.txt' 'A100'
+        [pscustomobject]@{Complete=$complete;Limited=$state.Limited;Remaining=$state.Remaining;Lost=$all.Aliases.Count-$state.Aliases.Count}
+    }
+} $trailing
+Confirm-Connectivity ($exact[0].Complete -and -not $exact[0].Limited -and $exact[0].Remaining -eq 0) 'a run that uses exactly the row budget is complete'
+Confirm-Connectivity (-not $exact[1].Complete -and $exact[1].Limited -and $exact[1].Remaining -eq 0 -and $exact[1].Lost -eq 1) 'one row over the budget is limited and leaves no orphan target'
 $limits=Join-Path $dir 'limited'
 [void][IO.Directory]::CreateDirectory($limits)
 $notes=@'
