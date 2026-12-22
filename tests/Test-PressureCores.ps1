@@ -64,4 +64,44 @@ foreach ($bad in 0,-4,2.5,'32',[double]::NaN,$null) {
 $p=(Get-Review ([pscustomobject]@{Status='Elevated';Cores=32;MeanThresholdCores=-1;PeakThresholdCores='x';DefenderCpuMeanCores=[double]::NaN})).ResourcePressure
 Confirm-Cores ((Get-Names $p) -eq $new -and $p.Cores -eq 32) 'partial core fields keep the count'
 Confirm-Cores ($null -eq $p.MeanThresholdCores -and $null -eq $p.PeakThresholdCores -and $null -eq $p.DefenderCpuMeanCores -and $null -eq $p.DefenderCpuPeakCores) 'unusable core values are blank'
+# A live history judges the same readings as the audit does, when every
+# reading carries the same processor count.
+function New-Readings([object]$Cores,[switch]$Bare) {
+    & (Get-Module MSDefender) {
+        param($Cores,$Bare)
+        $memory=@{TotalVisibleMemorySize=8192;FreePhysicalMemory=2048}
+        foreach ($i in 0..29) {
+            $row=ConvertTo-DefenderSample -AtMs (1700000000000L+2000*$i) -Cores 8 -Cpu 10 -Memory $memory -Processes @()
+            $row.DefenderCpu=if ($i -eq 7) { 9.0 } else { 3.8 }
+            $row.Cores=$Cores
+            if ($Bare) { $row.PSObject.Properties.Remove('Cores') }
+            $row | Add-Member NoteProperty CounterElapsedMs 2000 -PassThru
+        }
+    } $Cores $Bare
+}
+function Get-History([array]$Rows) { & (Get-Module MSDefender) { param($r) New-ResourceReport $r 'Server-A' 2 } $Rows }
+$server=Get-History (New-Readings 32)
+$p=$server.ResourcePressure
+Confirm-Cores ($server.ResourceSummary.DefenderCpuMean -lt 15 -and $server.ResourceSummary.DefenderCpuPeak -eq 9) 'history precondition'
+Confirm-Cores ($p.Status -eq 'Elevated' -and (Get-Names $p) -eq $new -and $p.Cores -eq 32 -and $p.DefenderCpuPeakCores -eq 2.88) 'history counts busy cores'
+$audit=& (Get-Module MSDefender) { param($d) Get-DefenderPressure $d.ResourceSummary $d.ReportMetadata.RecordDuration 2 -Cores 32 } $server
+Confirm-Cores (($p | ConvertTo-Json -Compress) -eq ($audit | ConvertTo-Json -Compress)) 'history agrees with the audit'
+$p=(Get-History (New-Readings 4)).ResourcePressure
+Confirm-Cores ($p.Status -eq 'Below threshold' -and $p.Cores -eq 4 -and (Get-Names $p) -eq $new) 'small machine stays below threshold'
+$copy=@((New-Readings 32) | ForEach-Object { $_ | ConvertTo-Json -Depth 6 | ConvertFrom-Json })
+Confirm-Cores ((Get-History $copy).ResourcePressure.Cores -eq 32) 'count read from saved readings'
+
+# Without one agreed count the processor count is not guessed.
+$p=(Get-History (New-Readings 32 -Bare)).ResourcePressure
+Confirm-Cores ($p.Status -eq 'Below threshold' -and (Get-Names $p) -eq $old) 'readings without a count keep the percentage gate'
+foreach ($bad in 0,-1,2.5,'32',$null) {
+    Confirm-Cores ((Get-Names (Get-History (New-Readings $bad)).ResourcePressure) -eq $old) "unusable reading count ignored: $bad"
+}
+$mixed=@(New-Readings 32)
+$mixed[12].Cores=16
+Confirm-Cores ((Get-Names (Get-History $mixed).ResourcePressure) -eq $old) 'changed processor count is not guessed'
+
+# The workstation review keeps its saved shape, which the page verifies exactly.
+$station=& (Get-Module MSDefender) { param($r) New-StationHistory $r 2 } (New-Readings 32)
+Confirm-Cores ((Get-Names $station.ResourcePressure) -eq $old -and $station.ReportMetadata.Kind -eq 'WorkstationHistory') 'workstation review shape unchanged'
 Write-Host "[PASS] $checks pressure core checks."
