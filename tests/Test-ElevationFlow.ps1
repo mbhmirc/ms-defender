@@ -151,6 +151,14 @@ exit 0
         Check-Flow ($row.Count -eq 1 -and $row[0].Result -eq 'PASS') "harness check [$name] works with brackets, got [$($row|ConvertTo-Json -Compress)]"
     }
     Check-Flow ($result.PSEdition -eq $edition -and $result.PSVersion -eq $version) 'record the harness edition and version'
+
+    # The single-run wrapper logs, finds its reports and saves a summary in the same kind of folder.
+    $runRoot=Join-Path $dir 'Run[1]'
+    & (Join-Path $app 'defender-single-run.ps1') -OutputRoot $runRoot -NoOpenReport *> $null
+    $summaryFile=Join-Path $runRoot 'run_summary.json'
+    Check-Flow (Test-Path -LiteralPath $summaryFile) 'write the single-run summary to a folder with brackets'
+    $run=Get-Content -LiteralPath $summaryFile -Raw -Encoding UTF8|ConvertFrom-Json
+    Check-Flow ($run.ExitCode -eq 0 -and $run.JsonReport -and $run.HtmlReport -and (Get-Item -LiteralPath $run.LogFile).Length -gt 100) "single run works with brackets, got [$($run.Error)]"
 }
 finally {
     $env:MSDEFENDER_FLOW_ADMIN=$oldAdmin
