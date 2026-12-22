@@ -552,7 +552,7 @@ Labels are recorded. Script text and output are omitted. Use a stable label for 
 
 Windows PowerShell 5.1 buffers ordinary output from each script block in memory to handle native warnings. For verbose builds, discard unneeded output inside the block or send it to a private local log. This also applies to `Measure-MsDefenderWorkload`.
 
-On Windows, `-TrialTarget` adds [timing boundaries and counter readings](#link-trials-to-scan-requests) for each step. Each distinct label has its own series. The same target and output folder are checked for all steps. Add `-TrialFolder` to select a separate output tree and `-RecordTrials` for one dedicated performance recording across the entire sequence. Use no more than 32 labels of up to 256 characters and 2,000 total trial intervals, each at most one hour. Select a consistent recording mode for comparisons.
+On Windows, `-TrialTarget` adds [timing boundaries and counter readings](#link-trials-to-scan-requests) for each step. Each distinct label has its own series. The same target and output folder are checked for all steps. Add `-TrialFolder` to select a separate output tree and `-RecordTrials` for one dedicated performance recording across the entire sequence. Use no more than 32 labels of up to 256 characters and 2,000 total trial intervals, each at most one hour. A longer step stops the trial log with a warning. The sequence continues, every timing is saved and the log keeps the earlier trials. Select a consistent recording mode for comparisons.
 
 ## Link trials to scan requests
 
