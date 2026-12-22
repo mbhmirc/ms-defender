@@ -181,6 +181,34 @@ def check_fixtures(page, root):
     expect(page.locator("main")).to_contain_text("NetworkProtection.Mode")
 
 
+def change_once(source, target, value):
+    """Return a JSON report source that differs from the original in exactly one place.
+
+    A str target is source text that must occur once. It is replaced by value as text, which keeps
+    duplicate keys, key casing and number formats that a JSON round trip would lose. A tuple target
+    is the path of one value in the parsed report, for values whose text repeats in the source.
+    """
+    if isinstance(target, str):
+        assert source.count(target) == 1, (target, source.count(target))
+        return source.replace(target, value)
+    report = json.loads(source)
+    parent = report
+    for step in target[:-1]:
+        parent = parent[step]
+    assert json.dumps(parent[target[-1]]) != json.dumps(value), target
+    parent[target[-1]] = value
+    return json.dumps(report, separators=(",", ":"))
+
+
+def check_rejected(page, source, message, changes):
+    """Import each single change on its own and expect the message of the validator that owns the rule."""
+    for target, value in changes:
+        changed = change_once(source, target, value)
+        page.locator("#files").set_input_files({"name": "bad.json", "mimeType": "application/json", "buffer": changed.encode()})
+        expect(page.locator("#message")).to_contain_text(message)
+        page.reload()
+
+
 def insights(page, root):
     root = root.parent / "insights"
     page.goto((root / "operational-report.html").as_uri())
@@ -2000,9 +2028,11 @@ def insights(page, root):
     page.set_viewport_size({"width":1440,"height":920})
     raw_trial = (root / "launch.json").read_text(encoding="utf-8-sig")
     page.reload()
-    for previous, modified in [
-        ("\"Ordinal\":2,", "\"Ordinal\":6,"),
-        ("\"Coverage\":\"Covered\"", "\"Coverage\":\"Unverified\""),
+    check_rejected(page, raw_trial, "Invalid scan breakdown. Check grouping and durations.", [
+        (("ScanBreakdown", "TrialLink", "Trials", 1, "Ordinal"), 6),
+        (("ScanBreakdown", "TrialLink", "Windows", 1, "Ordinal"), 6),
+        (("ScanBreakdown", "TrialLink", "Links", 4, "Ordinal"), 6),
+        (("ScanBreakdown", "TrialLink", "Windows", 0, "Coverage"), "Unverified"),
         ("\"Clock mismatch\"", "\"Covered\""),
         ("\"Related\":4", "\"Related\":5"),
         ("\"AllRequests\":5", "\"AllRequests\":6"),
@@ -2013,8 +2043,8 @@ def insights(page, root):
         ("\"MeasuredSumTicks\":140000", "\"MeasuredSumTicks\":100000"),
         ("\"CoveredTicks\":50000", "\"CoveredTicks\":90000"),
         ("\"Ordinal\":1,\"ScanId\":1", "\"Ordinal\":1,\"ScanId\":2"),
-        ("\"Target\":true", "\"Target\":false"),
-        ("\"Caller\":true", "\"Caller\":false"),
+        (("ScanBreakdown", "TrialLink", "Links", 0, "Target"), False),
+        (("ScanBreakdown", "TrialLink", "Links", 1, "Caller"), False),
         ("\"OverlapTicks\":90000", "\"OverlapTicks\":50000"),
         ("\"RepeatMedianTicks\":30000", "\"RepeatMedianTicks\":60000"),
         ("\"MeasuredWindows\":1", "\"MeasuredWindows\":0"),
@@ -2024,14 +2054,11 @@ def insights(page, root):
         ("\"TrialLink\":", "\"triallink\":"),
         ("\"TrialRaw\"", "\"Raw\""),
         ("\"FileName\":\"rounds.json\"", "\"FileName\":\"..\\\\x.json\""),
+    ])
+    check_rejected(page, raw_trial, "Invalid scan breakdown keys or numbers.", [
         ("\"CounterTicks\":100000", "\"CounterTicks\":1.0e5"),
         ("\"FolderHits\":3", "\"FolderHits\":3,\"FolderHits\":3"),
-    ]:
-        invalid_trial = raw_trial.replace(previous, modified)
-        assert invalid_trial != raw_trial, previous
-        page.locator("#files").set_input_files({"name":"run.json", "mimeType":"application/json","buffer":invalid_trial.encode()})
-        expect(page.locator("#message")).to_contain_text("Invalid")
-        page.reload()
+    ])
     page.goto((root / "build-timings.html").as_uri())
     expect(page.locator("h1")).to_have_text("Build timings")
     build_view = page.get_by_role("group",name="Build views",exact=True)
@@ -2192,9 +2219,8 @@ def insights(page, root):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width":1440,"height":920})
     page.reload()
-    for previous, modified in [
+    check_rejected(page, raw_dev, "Invalid developer baseline. Check the context, samples and timings.", [
         ("\"SchemaVersion\":3", "\"schemaVersion\":3"),
-        ("\"DeveloperBaseline\":", "\"developerBaseline\":"),
         ("\"ComputerName\":\"DEV-EXAMPLE\"", "\"ComputerName\":\"OTHER\""),
         ("\"Iterations\":5", "\"Iterations\":6"),
         ("\"Volume\":\"C:\\\\\"", "\"Volume\":\"bad\""),
@@ -2203,33 +2229,35 @@ def insights(page, root):
         ("\"Frequency\":10000000", "\"Frequency\":9990000"),
         ("\"Runtime\":\"8.0.0\"", "\"Runtime\":\"\""),
         ("\"Ordinal\":1,", "\"Ordinal\":2,"),
-        ("\"Warmup\":true", "\"Warmup\":false"),
-        ("\"Cycle\":2,", "\"Cycle\":3,"),
-        ("\"ExitCode\":0", "\"ExitCode\":9"),
-        ("\"AlreadyLoaded\":true", "\"AlreadyLoaded\":false"),
-        ("\"ElapsedNs\":12000000", "\"ElapsedNs\":11999999"),
+        (("DeveloperBaseline", "Samples", 0, "Warmup"), False),
+        (("DeveloperBaseline", "Samples", 3, "Cycle"), 3),
+        (("DeveloperBaseline", "Samples", 48, "ExitCode"), 9),
+        (("DeveloperBaseline", "Samples", 19, "AlreadyLoaded"), False),
+        (("DeveloperBaseline", "Samples", 0, "ElapsedNs"), 11999999),
         ("\"OffsetQpc\":120000", "\"OffsetQpc\":1"),
-        ("\"ElapsedQpc\":3000", "\"ElapsedQpc\":3001"),
-        ("\"ElapsedQpc\":0,", "\"ElapsedQpc\":0.0,"),
+        (("DeveloperBaseline", "Samples", 5, "ElapsedQpc"), 3001),
         ("\"Count\":25", "\"Count\":24"),
-        ("\"FirstNs\":300000", "\"FirstNs\":1"),
-        ("\"MadNs\":20000", "\"MadNs\":20001"),
+        (("DeveloperBaseline", "Summary", 0, "FirstNs"), 1),
+        (("DeveloperBaseline", "Summary", 0, "MadNs"), 20001),
         ("\"Point\":\"After\"", "\"Point\":\"Before\""),
-        ("\"Behavior\":false", "\"Behavior\":\"no\""),
-        ("\"Platform\":\"4.18.10.0\"", "\"Platform\":\"error\""),
+        (("DeveloperBaseline", "Status", 0, "Behavior"), "no"),
+        (("DeveloperBaseline", "Status", 0, "Platform"), "error"),
         ("b03f5f7f11d50a3a", "b77a5c561934e089"),
-        ("\"Operation\":\"Read\"", "\"Operation\":\"Write\""),
-        ("\"MeanNs\":92000", "\"MeanNs\":92001"),
-        ("\"SizeBytes\":10240", "\"SizeBytes\":10240,\"SizeBytes\":10240"),
+        (("DeveloperBaseline", "Summary", 1, "Operation"), "Write"),
+        (("DeveloperBaseline", "Samples", 1, "Operation"), "Write"),
+        (("DeveloperBaseline", "Summary", 0, "MeanNs"), 92001),
         ("\"OffsetQpc\":120000,", "\"OffsetQpc\":120001,"),
         ("\"AtUnixMs\":1791000001000", "\"AtUnixMs\":1790999999999"),
         ("\"ClockCheck\":\"Consistent\"", "\"ClockCheck\":\"Reversed\""),
-    ]:
-        invalid_dev = raw_dev.replace(previous,modified)
-        assert invalid_dev != raw_dev, previous
-        load_dev(invalid_dev)
-        expect(page.locator("#message")).to_contain_text("Invalid")
-        page.reload()
+    ])
+    check_rejected(page, raw_dev, "Invalid developer baseline keys or numbers.", [
+        # A float keeps the value and is written as 0.0, which only the number format rule rejects.
+        (("DeveloperBaseline", "Samples", 15, "ElapsedQpc"), 0.0),
+        ("\"SizeBytes\":10240", "\"SizeBytes\":10240,\"SizeBytes\":10240"),
+    ])
+    check_rejected(page, raw_dev, "Invalid Defender evidence field casing.", [
+        ("\"DeveloperBaseline\":", "\"developerBaseline\":"),
+    ])
     page.goto((root / "provider.html").as_uri())
     expect(page.locator("h1")).to_have_text("Scan breakdown")
     details_tabs = page.get_by_role("group", name="Breakdown views")
@@ -2450,32 +2478,33 @@ def insights(page, root):
     page.locator("#files").set_input_files(root / "scan-batch.json")
     expect(page.get_by_label("Active report", exact=True)).to_be_visible()
     raw_batch = (root / "scan-batch.json").read_text(encoding="utf-8-sig")
-    for previous, modified in [
-        ('"Rank":1','"Rank":2'),
-        ('"Peak":2','"Peak":1'),
-        ('"Peak":2','"Peak":3'),
-        ('"P95Ticks":"40000000"','"P95Ticks":"39000000"'),
-        ('"Starts":7','"Starts":8'),
-        ('"Stops":7','"Stops":8'),
-        ('"Ordinal":1','"Ordinal":0'),
-        ('"Top":2','"Top":2,"Top":2'),
+    # Recordings 1 and 3 are the same file, so their values repeat and are addressed by path.
+    check_rejected(page, raw_batch, "Invalid scan batch. Check recording totals and rankings.", [
+        (("ScanBatch", "Rankings", 0, "Rank"), 2),
+        (("ScanBatch", "Recordings", 0, "Peak"), 1),
+        (("ScanBatch", "Recordings", 0, "Peak"), 3),
+        (("ScanBatch", "Recordings", 0, "P95Ticks"), "39000000"),
+        (("ScanBatch", "Recordings", 0, "Starts"), 8),
+        (("ScanBatch", "Recordings", 0, "Stops"), 8),
+        (("ScanBatch", "Rankings", 8, "Ordinal"), 0),
         ('"State":"No pairs"','"State":"Unreadable"'),
         ('"OrphanStops":1','"OrphanStops":2'),
-        ('"Dimension":"Folder"','"Dimension":"File"'),
-        ('"InputIndex":1','"InputIndex":3'),
-        ('"Ticks":"91000000"','"Ticks":"91000001"'),
-        ('"Ticks":"91000000"','"Ticks":91000000'),
-        ('"Mapped":0','"Mapped":1'),
-        ('"SpanTicks":"76000000"','"SpanTicks":"76000001"'),
-        ('"OtherTicks":"10000000"','"OtherTicks":"0"'),
-        ('"OverlapTicks":"25000000"','"OverlapTicks":"25000001"'),
+        (("ScanBatch", "Groups", 16, "Dimension"), "File"),
+        (("ScanBatch", "Rankings", 8, "Dimension"), "File"),
+        # The unreadable recording has no groups or rankings that would also disagree with its index.
+        (("ScanBatch", "Recordings", 1, "InputIndex"), 3),
+        (("ScanBatch", "Groups", 0, "InputIndex"), 3),
+        (("ScanBatch", "Rankings", 0, "InputIndex"), 3),
+        (("ScanBatch", "Recordings", 0, "Ticks"), "91000001"),
+        (("ScanBatch", "Recordings", 0, "Ticks"), 91000000),
+        (("ScanBatch", "Recordings", 0, "Mapped"), 1),
+        (("ScanBatch", "Recordings", 0, "SpanTicks"), "76000001"),
+        (("ScanBatch", "Groups", 0, "OtherTicks"), "0"),
+        (("ScanBatch", "Recordings", 0, "OverlapTicks"), "25000001"),
         ('"SchemaVersion":3','"schemaVersion":3'),
-        ('"ScanBatch":','"scanBatch":'),
-    ]:
-        assert previous in raw_batch
-        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":raw_batch.replace(previous, modified).encode()})
-        expect(page.locator("#message")).to_contain_text("Invalid")
-        page.reload()
+    ])
+    check_rejected(page, raw_batch, "Invalid scan batch keys or numbers.", [('"Top":2','"Top":2,"Top":2')])
+    check_rejected(page, raw_batch, "Invalid Defender evidence field casing.", [('"ScanBatch":','"scanBatch":')])
     complete_batch = (root / "scan-batch-all.json").read_text(encoding="utf-8-sig")
     for previous, modified in [
         ('"Key":"worker.exe"','"Key":"unrelated.exe"'),
@@ -2681,28 +2710,35 @@ def insights(page, root):
     page.locator("#files").set_input_files(root / "response.json")
     expect(case_table.locator("tbody tr")).to_have_count(10)
     raw_response = (root / "response.json").read_text(encoding="utf-8-sig")
-    for previous, modified in [
-        ('"Corroborated":1', '"Corroborated":2'),
-        ('"DelayMs":"1250.0000"', '"DelayMs":"1250.0001"'),
-        ('"Additional":', '"Additional":null,"Additional":'),
-        ('"Additional":', '"Extra":"private","Additional":'),
+    # A record or event without a detection ID joins no case, so only its own value rule reads it.
+    response_rows = json.loads(raw_response)["ResponseHistory"]
+    loose_record = ("ResponseHistory", "Detections", next(i for i, x in enumerate(response_rows["Detections"]) if x["DetectionId"] is None))
+    loose_event = ("ResponseHistory", "Events", next(i for i, x in enumerate(response_rows["Events"]) if x["DetectionId"] is None))
+    check_rejected(page, raw_response, "Invalid response history. Check source counts and event links.", [
+        (("ResponseHistory", "Summary", "Corroborated"), 2),
+        (("ResponseHistory", "Activity", 0, "Corroborated"), 2),
+        (("ResponseHistory", "Cases", 0, "DelayMs"), "1250.0001"),
+        ('"Additional":"0x0000801C"', '"Extra":"private","Additional":"0x0000801C"'),
         ('"Events":"Available"', '"Events":"Unavailable"'),
-        ('"Label":"EICAR label"', '"Label":"private"'),
+        (loose_event + ("Label",), "private"),
+        (("ResponseHistory", "Threats", 1, "Label"), "private"),
         ('"Record":"9007199254740996"', '"Record":"9007199254740995"'),
-        ('"ThreatId":"9007199254740993"', '"ThreatId":"18446744073709551616"'),
+        (loose_record + ("ThreatId",), "18446744073709551616"),
+        (loose_event + ("ThreatId",), "18446744073709551616"),
+        (("ResponseHistory", "Threats", 0, "ThreatId"), "18446744073709551616"),
         ('"Assessment":"Conflicting results"', '"Assessment":"Corroborated"'),
-        ('"DetectedUtc":"2026-01-01', '"DetectedUtc":"2026-02-31'),
+        (loose_record + ("DetectedUtc",), "2026-02-31T00:00:01.0000000Z"),
+        (("ResponseHistory", "Cases", 0, "DetectedUtc"), "2026-02-31T00:00:01.0000000Z"),
         ('"Active":false', '"Active":true'),
         ('"Kind":"Response"', '"kind":"Response"'),
         ('"SchemaVersion":3', '"schemaVersion":3'),
-        ('"Success":true', '"success":true'),
+        ('"Success":null', '"success":null'),
         ('"Kind":"Response"', '"Kind":"Performance"'),
-        ('"ExecutionId":1', '"ExecutionId":1e0'),
-    ]:
-        assert previous in raw_response
-        page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":raw_response.replace(previous, modified).encode()})
-        expect(page.locator("#message")).to_contain_text("Invalid")
-        page.reload()
+    ])
+    check_rejected(page, raw_response, "Invalid response keys or numbers.", [
+        ('"Additional":"0x0000801C"', '"Additional":null,"Additional":"0x0000801C"'),
+        ('"ExecutionId":3', '"ExecutionId":3e0'),
+    ])
     page.goto((root / "response.html").as_uri())
     page.set_viewport_size({"width":390,"height":844})
     for section in ["Cases","Service records","Events","Threat summaries","Sources"]:
