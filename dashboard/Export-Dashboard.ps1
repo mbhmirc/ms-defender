@@ -415,11 +415,16 @@ function Get-ReportAlias {
     param([hashtable]$Aliases, [string]$Group, $Value)
 
     if ([string]::IsNullOrWhiteSpace([string]$Value)) { return $null }
-    if (-not $Aliases.ContainsKey($Group)) { $Aliases[$Group] = @{} }
+    # File I/O and scan stream rows number their items in the same maps.
+    if (-not $Aliases.ContainsKey($Group)) { $Aliases[$Group] = [hashtable]::new([StringComparer]::OrdinalIgnoreCase) }
     $map = $Aliases[$Group]
     $key = [string]$Value
     if ($Group -eq 'Host') { $key=$key.Trim() }
     if ($Group -eq 'Extension') { $key=$key.Trim().TrimStart('.').ToLowerInvariant() }
+    if ($Group -eq 'Folder') {
+        $cut=$key.TrimEnd([char[]]'\/')
+        if ($cut -and -not $cut.EndsWith(':')) { $key=$cut }
+    }
     if (-not $map.ContainsKey($key)) { $map[$key] = '{0} {1:00}' -f $Group, ($map.psbase.Count + 1) }
     return $map[$key]
 }
@@ -437,13 +442,8 @@ function ConvertTo-RedactedFileIo {
     if ($Source.Rows -isnot [array] -or $Source.Groups -isnot [array] -or $Source.Rows.Count -gt 100000 -or $Source.Groups.Count -gt 50000) {
         throw 'Expected bounded operation and group arrays.'
     }
-    if (-not $Aliases.ContainsKey('FileIo')) {
-        $Aliases.FileIo=@{}
-        foreach ($kind in 'Directory','File','Process','Suffix') {
-            $Aliases.FileIo[$kind]=[hashtable]::new([StringComparer]::Ordinal)
-        }
-    }
-    $keys=$Aliases.FileIo
+    . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+    Initialize-DefenderJsonReader
     $operations=@('Create','Read','Write','Cleanup','Close','Other')
     $stats=@('Requests','TotalUs','MinUs','MeanUs','P50Us','P95Us','P99Us','MaxUs','Success','Informational','Warnings','Errors',
         'BaselineUs','AboveBaselineUs','Ratio','LegacyMeanUs','LegacyRatio')
@@ -459,13 +459,13 @@ function ConvertTo-RedactedFileIo {
         $key=if ($type -eq 'Operation') {
             if ($g.Key -cnotin $operations) { throw 'Invalid operation name.' }
             $g.Key
-        } elseif ($type -eq 'Extension') { [DefenderEvidence.FileIoTrace]::Alias($keys,'Suffix',$g.Key) }
-        else { [DefenderEvidence.FileIoTrace]::Alias($keys,$type,$g.Key) }
+        } elseif ($type -eq 'Directory') { [DefenderEvidence.FileIoTrace]::SharedAlias($Aliases,'Folder',$g.Key) }
+        else { [DefenderEvidence.FileIoTrace]::SharedAlias($Aliases,$type,$g.Key) }
         $item=[ordered]@{Dimension=$type;Key=$key}
         foreach ($k in $stats+@('Rank','SourceRatio')) { $item[$k]=Get-ReportNumber (Get-Prop $g $k) }
         [pscustomobject]$item
     })
-    $rows=[DefenderEvidence.FileIoTrace]::AliasRows($Source.Rows,$keys)
+    $rows=[DefenderEvidence.FileIoTrace]::AliasRows($Source.Rows,$Aliases)
     $answer=[ordered]@{Summary=[pscustomobject]$summary;Rows=$rows;Groups=$groups;Filters=@()}
     $capture=Get-Prop $Source Capture
     if ($capture) {
@@ -632,12 +632,8 @@ function ConvertTo-RedactedReport {
         if ($stream.Rows -isnot [array] -or $stream.Rows.Count -gt 100000) {throw 'Expected a bounded set of stream rows.'}
         # A Windows trace may include a case-sensitive directory. Preserve
         # exact file, path and process groups when assigning aliases.
-        if (-not $Aliases.ContainsKey('Stream')) {
-            $Aliases.Stream=@{}
-            foreach ($k in 'Process','File','Folder','Extension') {
-                $Aliases.Stream[$k]=[hashtable]::new([StringComparer]::Ordinal)
-            }
-        }
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
         $projected.Rows=@(foreach ($row in $stream.Rows) {
             $at=Get-ReportNumber $row.AtMs
             $ms=Get-ReportNumber $row.DurationMs
@@ -648,10 +644,10 @@ function ConvertTo-RedactedReport {
             $extension=if ($row.Path -match '[^\\/](\.[^\\/.]+)$') { $Matches[1].ToLowerInvariant() }
             [pscustomobject]@{
                 AtMs=([double]$at-$origin)
-                Process=Get-ReportAlias $Aliases.Stream Process $row.Process
-                Path=Get-ReportAlias $Aliases.Stream File $row.Path
-                Folder=Get-ReportAlias $Aliases.Stream Folder $folder
-                Extension=Get-ReportAlias $Aliases.Stream Extension $extension
+                Process=[DefenderEvidence.FileIoTrace]::SharedAlias($Aliases,'Process',$row.Process)
+                Path=[DefenderEvidence.FileIoTrace]::SharedAlias($Aliases,'File',$row.Path)
+                Folder=[DefenderEvidence.FileIoTrace]::SharedAlias($Aliases,'Folder',$folder)
+                Extension=[DefenderEvidence.FileIoTrace]::SharedAlias($Aliases,'Extension',$extension)
                 DurationMs=$ms
                 DurationTicks=$ticks
             }
@@ -919,8 +915,13 @@ function Export-MsDefenderDashboard {
         No elevation, trace collection, Defender cmdlets or web server required.
         The final report is selected initially. Use -Force to replace existing HTML.
     .PARAMETER Redact
-        Alias identifiers consistently across this export and omit free text,
-        timestamps, scan context, CAB, validation and exclusion details.
+        Replace identifiers with numbered aliases and omit free text, timestamps,
+        scan context, CAB, validation and exclusion details. Within one export a
+        label such as 'Process 01' always means the same item in every report and
+        table. File I/O and scan stream rows keep spellings that differ only in
+        case apart, as 'Process 01 (variant 2)'. An item listed under two kinds,
+        such as File and Scan, has a label for each. Watch history aliases each
+        path segment under its own 'Segment' and 'Suffix' labels.
     .PARAMETER VersionReference
         Compare each report with the supplied release page readings in this export only.
     .EXAMPLE

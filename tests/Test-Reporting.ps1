@@ -184,6 +184,33 @@ $sanitized = [IO.File]::ReadAllText($redacted)
 $views = (Read-Payload $redacted).Reports
 Add-TestResult 'No host, paths, commands or unknown fields in redacted HTML' ($sanitized -notmatch 'PRIVATE-HOST|private-tenant-value|@@DATA@@|BackupCache|Add-MpPreference|SERVER01')
 Add-TestResult 'Aliases stable within multi-run export' ($views.Count -eq 3 -and $views[0].PerformanceImpactTable[0].Item -eq 'Process 01' -and $views[1].PerformanceImpactTable[0].Item -eq 'Process 01' -and $views[2].ReportMetadata.ComputerName -eq 'Host 02')
+# One label must name one item, whichever table or report it comes from.
+$mixed = & (Get-Module MSDefender) {
+    param($Impact)
+    $aliases = @{}
+    $row = { param($Name,$File) [pscustomobject]@{AtMs=1;DurationMs=1;DurationTicks=10000;Process=$Name;Path=$File} }
+    $io = { param($Name,$File,$Folder,$Extension) [pscustomobject]@{Ordinal=1;Path=$File;ProcessName=$Name;Directory=$Folder;Extension=$Extension;Operation='Read';Status='Success';DurationUs=5;OffsetTicks=$null;DurationTicks=$null} }
+    $meta = [pscustomobject]@{ComputerName='Synthetic'}
+    $first = [pscustomobject]@{ReportMetadata=$meta;PerformanceImpactTable=@(
+        [pscustomobject]@{Category='Process';Item='D:\Demo\Alpha.exe'},[pscustomobject]@{Category='File';Item='D:\Demo\one.obj'},[pscustomobject]@{Category='Extension';Item='obj'})
+        ExtensionHotspots=@([pscustomobject]@{Extension='.OBJ';DominantFolderPath='D:\Demo\';DominantProcessPath='d:\demo\alpha.exe'})}
+    $second = [pscustomobject]@{ReportMetadata=$meta;TraceStream=[pscustomobject]@{Mode='Replay';Rows=@(
+        (& $row 'D:\Demo\beta.exe' 'D:\Demo\two.tlog'),(& $row 'D:\demo\alpha.exe' 'D:\Demo\one.obj'),(& $row 'D:\Demo\ALPHA.exe' 'D:\Demo\one.obj'))}}
+    $third = [pscustomobject]@{ReportMetadata=$meta;IoTrace=[pscustomobject]@{Summary=[pscustomobject]@{};Groups=@([pscustomobject]@{Dimension='Extension';Key='.pdb'},[pscustomobject]@{Dimension='Directory';Key='D:\Demo'})
+        Rows=@((& $io 'gamma.exe' 'D:\Demo\three.pdb' 'D:\Demo' '.pdb'),(& $io 'D:\Demo\beta.exe' 'D:\Demo\two.tlog' 'D:\Demo' '.tlog'))}}
+    $i = 0
+    foreach ($report in $first,$second,$third) { $i++; ConvertTo-RedactedReport $report $aliases $i }
+}
+$streamRows = $mixed[1].TraceStream.Rows
+$ioRows = $mixed[2].IoTrace.Rows
+Add-TestResult 'Different processes never share an alias across report types' ($mixed[0].PerformanceImpactTable[0].Item -ceq 'Process 01' -and
+    $streamRows[0].Process -ceq 'Process 02' -and $ioRows[0].ProcessName -ceq 'Process 03')
+Add-TestResult 'The same item keeps its alias across report types' ($ioRows[1].ProcessName -ceq 'Process 02' -and $streamRows[1].Process -ceq 'Process 01' -and
+    $mixed[0].ExtensionHotspots[0].DominantProcessPath -ceq 'Process 01' -and $streamRows[1].Path -ceq 'File 01' -and $ioRows[1].Path -ceq $streamRows[0].Path -and $ioRows[0].Path -ceq 'File 03')
+Add-TestResult 'Folders and extensions share one numbering' ($mixed[0].ExtensionHotspots[0].DominantFolderPath -ceq 'Folder 01' -and $streamRows[0].Folder -ceq 'Folder 01' -and
+    $ioRows[0].Directory -ceq 'Folder 01' -and $mixed[2].IoTrace.Groups[1].Key -ceq 'Folder 01' -and $streamRows[1].Extension -ceq 'Extension 01' -and
+    $streamRows[0].Extension -ceq 'Extension 02' -and $mixed[2].IoTrace.Groups[0].Key -ceq 'Extension 03' -and $ioRows[1].Extension -ceq 'Extension 02')
+Add-TestResult 'Spellings that differ only in case stay separate and linked' ($streamRows[2].Process -ceq 'Process 01 (variant 2)')
 $emptyPath = Join-Path $dir.FullName 'empty.json'
 '{"ReportMetadata":{"ComputerName":"NoData"},"PerformanceImpactTable":[]}' | Set-Content -LiteralPath $emptyPath -Encoding UTF8
 $emptyPage = Export-MsDefenderDashboard -ReportPath $emptyPath -OutputPath (Join-Path $dir.FullName 'empty.html') -Force
