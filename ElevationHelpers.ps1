@@ -18,14 +18,85 @@ function Test-IsAdministrator {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# SIDs that can change a folder or its files, other than administrators, the
+# system and the current user, who is an administrator when this check runs.
+function Get-NonAdministratorWriter {
+    param([Parameter(Mandatory)][Security.AccessControl.FileSystemSecurity]$Security)
+
+    # Write, append, delete child, delete, change permissions, take ownership, generic all and generic write.
+    $mask = 0x2 -bor 0x4 -bor 0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $trusted = @(
+        'S-1-5-18'        # SYSTEM
+        'S-1-5-32-544'    # Administrators
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'    # TrustedInstaller
+        'S-1-3-0'         # CREATOR OWNER and OWNER RIGHTS depend on the owner, checked below.
+        'S-1-3-4'
+        [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    )
+
+    # Inherit-only entries count, because they give access to the script files.
+    $writers = @(
+        $owner = $Security.GetOwner($sidType)
+        if ($owner) { $owner.Value }
+        foreach ($rule in $Security.GetAccessRules($true, $true, $sidType)) {
+            if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and ([int]$rule.FileSystemRights -band $mask)) {
+                $rule.IdentityReference.Value
+            }
+        }
+    )
+    # The last pattern is the built-in Administrator, Domain Admins and Enterprise Admins.
+    return @($writers | Where-Object { $trusted -notcontains $_ -and $_ -notmatch '^S-1-5-21-.+-(500|512|519)$' } | Sort-Object -Unique)
+}
+
+# One warning when non-administrators can change scripts that run elevated.
+# It never stops the run: a folder that cannot be read gives no warning.
+function Get-ScriptFolderWarning {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $sections = [Security.AccessControl.AccessControlSections]'Access, Owner'
+    $sids = foreach ($folder in @($Path) + @('analysis', 'dashboard', 'MSDefender' | ForEach-Object { Join-Path $Path $_ })) {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        try { Get-NonAdministratorWriter -Security (New-Object Security.AccessControl.DirectorySecurity $folder, $sections) } catch { }
+        # A file moved within a drive keeps its old permissions, so the folder alone is not enough.
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -File -Force -ErrorAction SilentlyContinue)) {
+            try { Get-NonAdministratorWriter -Security (New-Object Security.AccessControl.FileSecurity $file.FullName, $sections) } catch { }
+        }
+    }
+    $names = @(foreach ($sid in @($sids | Sort-Object -Unique)) {
+        try { ([Security.Principal.SecurityIdentifier]$sid).Translate([Security.Principal.NTAccount]).Value } catch { $sid }
+    })
+    if (-not $names.Count) { return }
+
+    return "These scripts run as administrator, but non-administrators can change files in $Path ($($names -join ', ')). Copy the folder to a place that only administrators can change, such as C:\Program Files. Moving it keeps the old permissions."
+}
+
+# File associations include per-user entries that any process of the user can change.
+# When elevated, the desktop's own Explorer opens the report without the administrator token.
+function Open-ReportFile {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [bool]$Administrator = (Test-IsAdministrator)
+    )
+
+    if ($Administrator) {
+        $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
+        Start-Process -FilePath $explorer -ArgumentList ('"{0}"' -f $Path)
+        return
+    }
+    Start-Process -FilePath $Path
+}
+
 # Relaunch with a console host.  Other hosts, such as the ISE, cannot run -File.
 function Get-PowerShellHostExecutable {
     $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue
-    if ($currentProcess -and $currentProcess.Path -and (Split-Path -Leaf $currentProcess.Path) -in 'powershell.exe', 'pwsh.exe') {
+    if ($currentProcess -and $currentProcess.Path -and (Split-Path -Leaf $currentProcess.Path) -in 'powershell.exe', 'pwsh.exe', 'pwsh') {
         return $currentProcess.Path
     }
 
-    $consoleName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $consoleName = if ($PSVersionTable.PSEdition -ne 'Core') { 'powershell.exe' }
+        elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' }
+        else { 'pwsh' }
     $candidate = Join-Path $PSHOME $consoleName
     if (Test-Path -LiteralPath $candidate) {
         return $candidate

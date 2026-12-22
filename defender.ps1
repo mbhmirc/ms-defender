@@ -50,7 +50,9 @@
 
 .PARAMETER StartAt
     Exact future date and time to begin the run. Use this when you want a
-    one-off scheduled start such as 2026-04-03 23:30.
+    one-off scheduled start such as 2026-04-03T23:30.  Text is read as
+    ISO 8601 or month/day/year, never day/month/year, whatever the regional
+    settings.  A UTC value is converted to local time.
 
 .PARAMETER StartAtTime
     Daily time-of-day to begin the run in the local time zone, using the next
@@ -146,6 +148,7 @@ param(
 Set-StrictMode -Version Latest
 if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Bundle.ps1')
@@ -534,13 +537,16 @@ catch {
 }
 
 try {
-    Start-Transcript -Path $script:transcriptFile -Force | Out-Null
+    Start-Transcript -LiteralPath $script:transcriptFile -Force | Out-Null
     $script:transcriptStarted = $true
     Write-Info "Full PowerShell transcript: $script:transcriptFile"
 }
 catch {
     Write-Warn "Could not start transcript logging: $($_.Exception.Message)"
 }
+
+$folderWarning = Get-ScriptFolderWarning -Path $PSScriptRoot
+if ($folderWarning) { Write-Warn $folderWarning }
 
 if ($script:scheduledStartAt) {
     $script:scheduledWaitSeconds = Wait-UntilScheduledStart -StartAt $script:scheduledStartAt -Mode $script:scheduleMode -InputText $script:scheduleInput
@@ -1060,7 +1066,7 @@ if ($exclusionSource -eq 'none') {
 
     if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
         try {
-            Write-OK  "Using CAB snapshot: $cabPath ($([math]::Round((Get-Item $cabPath).Length / 1MB, 1)) MB)"
+            Write-OK  "Using CAB snapshot: $cabPath ($([math]::Round((Get-Item -LiteralPath $cabPath).Length / 1MB, 1)) MB)"
 
             # Extract to temp directory
             $extractDir = Join-Path $env:TEMP "DefenderCAB_$([guid]::NewGuid().ToString('N'))"
@@ -1270,7 +1276,7 @@ try {
             New-MpPerformanceRecording -RecordTo $etlFile -Seconds $RecordingSeconds -ErrorAction Stop
             $recordingSucceeded = $true
             Write-OK "Recording completed successfully"
-            $etlSize = (Get-Item $etlFile -ErrorAction SilentlyContinue).Length
+            $etlSize = (Get-Item -LiteralPath $etlFile -ErrorAction SilentlyContinue).Length
             if ($etlSize) { Write-Info "File size  : $([math]::Round($etlSize / 1MB, 2)) MB" }
         }
         catch {
@@ -1734,7 +1740,7 @@ if ($AIMode) {
     $aiPrompt = New-DefenderAiPrompt ([IO.Path]::GetFileName($aiExportFile)) @($jsonData.ExclusionGuidance.Sources)
 
     try {
-        $aiExportData | ConvertTo-Json -Depth 15 | Out-File -FilePath $aiExportFile -Encoding UTF8 -Force
+        $aiExportData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $aiExportFile -Encoding UTF8 -Force
         Write-OK "AI export saved   : $aiExportFile"
     }
     catch {
@@ -1742,7 +1748,7 @@ if ($AIMode) {
     }
 
     try {
-        $aiPrompt | Out-File -FilePath $aiPromptFile -Encoding UTF8 -Force
+        $aiPrompt | Out-File -LiteralPath $aiPromptFile -Encoding UTF8 -Force
         Write-OK "AI prompt saved   : $aiPromptFile"
     }
     catch {
@@ -1810,7 +1816,7 @@ Write-Host ""
 
 # Open HTML report in default browser
 if (-not $NoOpenReport) {
-    try { Start-Process $htmlFile } catch {}
+    try { Open-ReportFile -Path $htmlFile } catch {}
 }
 
 # ETL trace is kept for deeper analysis -- uncomment below to auto-clean:

@@ -29,6 +29,7 @@ The tool supports Microsoft Defender Antivirus performance tuning.  It does not 
 - Windows 10, Windows 11 or Windows Server with Microsoft Defender Antivirus active.  A live capture needs the `New-MpPerformanceRecording` and `Get-MpPerformanceReport` cmdlets.
 - Windows PowerShell 5.1 or PowerShell 7.  Keep the repository folders together and run commands from the repository root.
 - **Live capture requires elevation.**  Start PowerShell with **Run as administrator** before running `defender.ps1`.  The demo, dashboard export and most saved-evidence imports run without administrator rights.
+- **Use a protected folder for elevated runs.**  Scripts run as administrator, so keep the repository where only administrators can change files, such as a folder under `C:\Program Files`.  A new folder directly under `C:\` usually lets every signed-in user change its contents.  Copy the folder there from an elevated session; a move on the same drive keeps the old permissions.  Elevated runs of `defender.ps1`, its wrappers and `defender-monitor.ps1` print a warning that names these groups, then continue.
 - **Execution policy.**  Windows PowerShell 5.1 on Windows client editions blocks scripts by default.  Allow scripts for the current session only, without changing the machine or user policy:
 
   ```powershell
@@ -62,7 +63,7 @@ For an overnight recording, the single-run wrapper can prompt for elevation imme
 .\defender-single-run.ps1 -StartAtTime '23:30' -RecordingSeconds 300 -TopN 30 -OutputRoot (Join-Path $env:LOCALAPPDATA 'Defender2\runs\night')
 ```
 
-Use `-StartAt` for one specific future local date and time.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
+Use `-StartAt` for one specific future local date and time.  Write it in ISO 8601 form, such as `-StartAt '2027-02-01T23:30'`.  PowerShell reads `01/02/2027` as 2 January in every region.  UTC values are converted to local time.  With `-StartAtTime`, a UAC approval after the chosen time schedules the next day.  Choose only one scheduling option per invocation.  For recurring capture, use Windows Task Scheduler with an appropriate account.
 
 > [!IMPORTANT]
 > The standard audit never applies suggested exclusions.  **`-ValidateExclusions` temporarily changes Defender configuration.**  The live test harness and validation loop enable this option automatically, including their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`.  These two commands ask for confirmation before they start, and `Invoke-MsDefenderPerformanceAudit` and `Invoke-MsDefenderSingleRun` ask when you pass `-ValidateExclusions`; use `-WhatIf` to see what would run.  Reserve these tests for an approved lab.  The test exclusion is a random path inside a new folder under `%ProgramData%` that only SYSTEM and Administrators can change, and its name is not printed.  Removal runs even after an error or Ctrl+C, but not if the process is killed.  That folder is deleted once removal is verified, or when the add was refused and the exclusion is not listed; otherwise keep it until the exclusion is gone.  A run warns about test exclusions and `DefenderPerfTest-*` folders left by an earlier run and prints cleanup commands, but never removes them itself; `tests/Test-LabValidation.ps1` refuses to start while any remain.  Hidden exclusions can make discovery inconclusive.
@@ -276,7 +277,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Use `NativeExe` to exercise attribution to a compiled process. |
 | `-ValidateExclusions` | `switch` | off | Creates a temporary exclusion inside a new administrator-only folder, checks discovery methods, and verifies cleanup.  Warns about test exclusions and administrator-only folders left by earlier runs. |
 | `-VerboseCAB` | `switch` | off | Print more details from the parsed support CAB. |
-| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically. |
+| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically.  An elevated run opens the report through Windows Explorer, in your normal desktop session.  If UAC used a different account, that session may not be allowed to read the report; its path is printed at the end of the run. |
 | `-AIMode` | `switch` | off | Generates an AI export JSON and review prompt alongside the normal report outputs. |
 
 ### [`defender-single-run.ps1`](defender-single-run.ps1)
@@ -357,7 +358,7 @@ Generate test files inside a newly created `DefenderWorkload_<GUID>` child of th
 
 ### [`defender-validation-loop.ps1`](defender-validation-loop.ps1)
 
-**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.  Like the single-run wrapper, the original window exits with the elevated loop's exit code, or 1223 if UAC is cancelled.
+**Lab only.**  Requests elevation and runs the live test harness repeatedly, including its temporary exclusion change.  Each cycle has a separate directory.  The loop writes `loop_summary.json`.  Cycles run in the PowerShell edition that started the loop, and the summary records the edition and version of each cycle.  Run the loop from both Windows PowerShell and PowerShell 7 to validate both.  Like the single-run wrapper, the original window exits with the elevated loop's exit code, or 1223 if UAC is cancelled.
 
 | Parameter | Type | Default | Purpose |
 | --- | --- | --- | --- |

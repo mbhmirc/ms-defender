@@ -99,7 +99,7 @@ function Get-LatestFilePath {
         [Parameter(Mandatory)][string]$Filter
     )
 
-    $item = Get-ChildItem -Path $Path -Filter $Filter -File -ErrorAction SilentlyContinue |
+    $item = Get-ChildItem -LiteralPath $Path -Filter $Filter -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
 
@@ -120,7 +120,7 @@ function Save-LoopSummary {
         Cycles      = @($History)
     }
 
-    $payload | ConvertTo-Json -Depth 8 | Out-File -FilePath $Path -Encoding UTF8 -Force
+    $payload | ConvertTo-Json -Depth 8 | Out-File -LiteralPath $Path -Encoding UTF8 -Force
 }
 
 $OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
@@ -135,7 +135,7 @@ catch {
 }
 $scheduledWaitSeconds = 0
 
-if (-not (Test-Path $testHarness)) {
+if (-not (Test-Path -LiteralPath $testHarness)) {
     throw "Test harness not found: $testHarness"
 }
 
@@ -168,8 +168,15 @@ if (-not (Test-IsAdministrator)) {
 
     if ($scheduleRequest) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled first cycle resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
-        $argList += '-StartAt'
-        $argList += $scheduleRequest.StartAt.ToString('o')
+        # A late UAC approval can pass a time of day, so the elevated run resolves it again.
+        if ($startAtTimeSpecified) {
+            $argList += '-StartAtTime'
+            $argList += $StartAtTime
+        }
+        else {
+            $argList += '-StartAt'
+            $argList += $scheduleRequest.StartAt.ToString('o')
+        }
     }
     if ($StrictCAB) {
         $argList += '-StrictCAB'
@@ -189,7 +196,10 @@ if (-not (Test-IsAdministrator)) {
 $OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
 $summaryFile = Join-Path $OutputRoot 'loop_summary.json'
+$cycleHost = Get-PowerShellHostExecutable
 $settings = [ordered]@{
+    PSEdition        = [string]$PSVersionTable.PSEdition
+    PSVersion        = $PSVersionTable.PSVersion.ToString()
     Iterations       = $Iterations
     RecordingSeconds = $RecordingSeconds
     TopN             = $TopN
@@ -253,7 +263,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
         }
 
         if ($AIMode) { $testArgs += '-AIMode' }
-        & powershell.exe @testArgs
+        # The same edition as this loop, so its result counts for the edition that ran it.
+        & $cycleHost @testArgs
         $exitCode = $LASTEXITCODE
     }
     catch {
@@ -265,7 +276,7 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
     $resultFile = Get-LatestFilePath -Path $cycleDir -Filter 'test_result_*.json'
     if ($resultFile) {
         try {
-            $resultData = Get-Content -Path $resultFile -Raw | ConvertFrom-Json
+            $resultData = Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json
         }
         catch {
             $parseMessage = "Could not parse result JSON '$resultFile': $_"
@@ -285,6 +296,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
         Cycle      = $iteration
         StartedAt  = $cycleStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         FinishedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+        PSEdition  = if ($resultData -and $resultData.PSObject.Properties['PSEdition']) { $resultData.PSEdition } else { $null }
+        PSVersion  = if ($resultData -and $resultData.PSObject.Properties['PSVersion']) { $resultData.PSVersion } else { $null }
         ExitCode   = $exitCode
         Verdict    = if ($resultData) { $resultData.Verdict } else { 'ERROR' }
         Passed     = if ($resultData) { $resultData.Passed } else { $null }

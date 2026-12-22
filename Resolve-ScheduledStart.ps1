@@ -30,6 +30,8 @@ function Resolve-ScheduledStart {
     }
 
     if ($ExplicitStartSpecified) {
+        # Comparisons and waits use local ticks, so a UTC value needs converting first.
+        if ($ExplicitStart.Kind -eq [DateTimeKind]::Utc) { $ExplicitStart = $ExplicitStart.ToLocalTime() }
         if ($ExplicitStart -le (Get-Date).AddSeconds(5)) {
             throw "StartAt must be in the future. Use -StartAtTime for the next daily occurrence."
         }

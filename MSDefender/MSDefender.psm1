@@ -26,14 +26,6 @@ foreach ($component in 'Resources','Mac','History','Verification','Diagnostics',
 }
 Assert-DefenderReaderVersion
 
-function Get-MsDefenderHostExecutable {
-    if ($PSVersionTable.PSEdition -eq 'Desktop') {
-        return 'powershell.exe'
-    }
-
-    return 'pwsh.exe'
-}
-
 function ConvertTo-MsDefenderScriptArguments {
     param(
         [Parameter(Mandatory)][hashtable]$Parameters
@@ -75,7 +67,7 @@ function Invoke-MsDefenderScript {
         [Parameter()][hashtable]$Parameters = @{}
     )
 
-    $hostExecutable = Get-MsDefenderHostExecutable
+    $hostExecutable = Get-PowerShellHostExecutable
     $scriptArguments = @(ConvertTo-MsDefenderScriptArguments -Parameters $Parameters)
 
     $nativeArguments = @(ConvertTo-NativeCommandArguments -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $scriptArguments))

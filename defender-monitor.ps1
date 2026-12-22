@@ -21,6 +21,9 @@ if ($env:OS -ne 'Windows_NT') { throw 'The notification area requires Windows.' 
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $admin=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($RecordEveryMinutes -and -not $admin) { throw 'Scheduled recordings require an elevated session.' }
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
+$folderWarning=if ($admin) { Get-ScriptFolderWarning -Path $PSScriptRoot }
+if ($folderWarning) { Write-Warning $folderWarning }
 $base=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HistoryDirectory)
 $page=Join-Path $base ('DefenderHistory\DefenderDashboard_Live_'+[Environment]::MachineName+'.html')
 $menu=[Windows.Forms.ContextMenuStrip]::new()
@@ -72,9 +75,9 @@ try {
     $open.Enabled=$false
     $record.Enabled=$admin
     if (-not $admin) { $record.Text='Recording requires elevation' }
-    $open.add_Click({ if (Test-Path -LiteralPath $page) { Invoke-Item -LiteralPath $page } })
+    $open.add_Click({ if (Test-Path -LiteralPath $page) { Open-ReportFile -Path $page -Administrator $admin } })
     $record.add_Click({ Start-MonitorCapture })
-    $last.add_Click({ if ($state.Latest) { Invoke-Item -LiteralPath $state.Latest } })
+    $last.add_Click({ if ($state.Latest) { Open-ReportFile -Path $state.Latest -Administrator $admin } })
     $quit.add_Click({
         $state.Exit=$true
         if ($state.Capture) { Show-MonitorMessage 'Exiting when the active recording finishes.' }
