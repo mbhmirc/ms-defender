@@ -1,0 +1,24 @@
+{
+  "Rules": [
+    {"Option":"-n","Scenario":"Network trace","Aliases":["netTrace"],"Output":"NetTrace\\.etl|[^/]+\\.pcap(ng)?","Related":"NetStatOutputAt(Start|Stop)\\.txt|netsh\\.log|pfirewall\\.log"},
+    {"Option":"-w","Scenario":"Windows Filtering Platform","Aliases":["wfp","wfpTrace"],"Output":"WfpDiag\\.cab|wfpstate\\.xml","Related":"NetStatOutputAt(Start|Stop)\\.txt"},
+    {"Option":"-h","Scenario":"General performance","Aliases":["wprpTraceH"],"Output":"FullSenseClient\\.etl","Related":""},
+    {"Option":"-l","Scenario":"Performance counters","Aliases":["wprpTraceL"],"Output":"[^/]+\\.blg","Related":""},
+    {"Option":"-c","Scenario":"Process activity","Aliases":["AppCompatC"],"Output":"[^/]+\\.pml|Procmon[^/]*\\.csv","Related":"Psr\\.zip"},
+    {"Option":"-b","Scenario":"Boot activity","Aliases":["BootTraceB"],"Output":"FullSenseClient\\.etl","Related":"[^/]+\\.pml|Procmon[^/]*\\.csv|Psr\\.zip"},
+    {"Option":"-i","Scenario":"Network diagnostics","Aliases":["NetTraceI"],"Output":"NetTrace\\.etl|[^/]+\\.pcap(ng)?|WfpDiag\\.cab|wfpstate\\.xml","Related":"NetStatOutputAt(Start|Stop)\\.txt|netsh\\.log|pfirewall\\.log"},
+    {"Option":"-e","Scenario":"Antivirus client tracing","Aliases":["WDLiteTraceE"],"Output":"merged\\.etl","Related":"MpSupportFiles\\.cab"},
+    {"Option":"-a","Scenario":"Antivirus performance","Aliases":["WDPerfTraceA"],"Output":"merged\\.etl|PerfReport\\.txt","Related":""},
+    {"Option":"-v","Scenario":"Verbose antivirus tracing","Aliases":["WDVerboseTraceV"],"Output":"MP[^/]*\\.etl","Related":"MpSupportFiles\\.cab"},
+    {"Option":"-t","Scenario":"DLP tracing","Aliases":["DlpT"],"Output":"dlp[^/]*\\.etl","Related":"DLPDiagnosing\\.log|dlppol[^/]*\\.txt|NoDlp\\.txt|FileEAs\\.txt|AadUserInfo\\.txt|MpSupportFiles\\.cab"},
+    {"Option":"-q","Scenario":"DLP checks","Aliases":["DlpQ"],"Output":"DLPDiagnosing\\.log|dlppol\\.txt","Related":"dlpPolicy\\.txt|NoDlp\\.txt"},
+    {"Option":"-cfa","Scenario":"Controlled folder access","Aliases":["DoCfaDiagnostics"],"Output":"CfaDiags\\.txt","Related":"CfaTrustChecks\\.txt"},
+    {"Option":"-d","Scenario":"Process dump","Aliases":["CrashDumpD"],"Output":"[^/]+\\.m?dmp","Related":""},
+    {"Option":"-z","Scenario":"System dump preparation","Aliases":["FullCrashDumpZ"],"Output":"","Related":"WerRegBackup\\.reg"},
+    {"Option":"-k","Scenario":"Crash diagnostics","Aliases":["NotMyFault"],"Output":"[^/]+\\.m?dmp","Related":""},
+    {"Option":"-o","Scenario":"Onboarding connectivity","Aliases":["OnboardingScriptPath"],"Output":"Connectivity","Related":""},
+    {"Option":"-g","Scenario":"Regional connectivity","Aliases":["Geo","GeoRegion"],"Output":"Connectivity","Related":""},
+    {"Option":"-r","Scenario":"Non-interactive","Aliases":["RemoteRun"],"Output":"","Related":""},
+    {"Option":"-m","Scenario":"Duration","Aliases":["MinutesToRun"],"Output":"","Related":""}
+  ]
+}

@@ -79,27 +79,35 @@ $paths = foreach ($run in 0..2) {
             $rating = if ($duration -ge 1000) { 'MEDIUM' } else { 'LOW' }
             $contexts += [ordered]@{
                 TargetPath=$file; ProcessPath=$processes[$i]; ScanType=$scanType; DurationMs=$duration
-                EstimatedImpact=$rating; Reason='RealTime'
+                EstimatedImpact=$rating; Reason='RealTime'; ScanState='Measured'; SkipReason='Not skipped'
                 StartUnixMs=$origin+1000*(3+($i*9)+($j*58))
-                StartTimeLocal=$time.AddSeconds(-$seconds[$run]+3+($i*9)+($j*58)).ToString('yyyy-MM-dd HH:mm:ss')
+                StartTimeLocal=$time.AddSeconds(-$seconds[$run]+3+($i*9)+($j*58)).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             }
             $impact += [ordered]@{ Category='Scan'; Item="$scanType | $file"; DurationMs=$duration; Count=1; Impact=$rating }
         }
     }
+    # Keep both observations stable on the two comparable builds. The first
+    # machine illustrates why a version shift prevents a timing verdict.
+    $signature=if ($run -eq 0) { '1.447.120.0' } else { '1.447.121.0' }
     $report = [ordered]@{
         ReportMetadata=[ordered]@{
             Demo=$true; ComputerName=@('BUILD-SRV-02','BUILD-SRV-04','BUILD-SRV-04')[$run]
             RecordingStartUnixMs=$origin; SampleIntervalSeconds=5; LogicalProcessors=8; Platform='Demo'
-            WorkloadId='Example build'; WorkloadHash=('A'*64); GeneratedAt=$time.ToString('yyyy-MM-dd HH:mm:ss')
+            WorkloadId='Example build'; WorkloadHash=('A'*64); GeneratedAt=$time.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             RecordDuration=$seconds[$run]; TopN=25; MinDurationMs=0; SyntheticWorkload=$false
-            RealTimeProtection=$true; DefenderEngine='4.18.26020.6'; SignatureVersion="1.447.12$run.0"
-            CABSnapshot=@{Fresh=$true; LastWriteTime=$time.AddMinutes(-6).ToString('yyyy-MM-dd HH:mm:ss')}
+            RealTimeProtection=$true; RealTimeProtectionEnd=$true
+            VersionCheck=1; VersionStartUnixMs=$origin-1000; VersionEndUnixMs=$origin+1000*$seconds[$run]+1000
+            DefenderEngine='4.18.26020.6'; DefenderEngineEnd='4.18.26020.6'
+            DefenderCoreEngine='1.1.26020.3'; DefenderCoreEngineEnd='1.1.26020.3'
+            SignatureVersion=$signature; SignatureVersionEnd=$signature
+            CABSnapshot=@{Fresh=$true; LastWriteTime=$time.AddMinutes(-6).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)}
         }
         ResourceSamples=$samples; ResourceSummary=$summary
         ResourcePressure=& (Get-Module MSDefender) {param($s,$t) Get-DefenderPressure $s $t 5} $summary $seconds[$run]
         WorkloadMeasurement=@{Succeeded=$true;Warmup=1;ElapsedMs=@(@(26000,26800,26400),@(32000,32400,31900),@(38200,39700,39100))[$run]}
         Endpoint=@{
-            Status=@{AMRunningMode='Normal';AntivirusSignatureAge=0;AntivirusSignatureVersion="1.447.12$run.0"}
+            Status=@{AMRunningMode='Normal';AntivirusSignatureAge=0;AntivirusSignatureVersion=$signature
+                AMProductVersion='4.18.26020.6';AMEngineVersion='1.1.26020.3';RealTimeProtectionEnabled=$true}
             Preferences=@{EnableNetworkProtection=if ($run) { 1 } else { 2 }}
             ASR=@(@{RuleId='Example rule';Action=if ($run) { 'Block' } else { 'Audit' }})
             Detailed=$true; Events=@(@{When='2026-04-06';Area='ASR';Id=1122;Level='Information';Source='Antivirus';Message='Illustrative audit event'})

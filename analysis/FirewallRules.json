@@ -1,0 +1,9 @@
+[
+  {"Kind":"Rule","Label":"Rule","Fields":["InstanceId","Name","DisplayName","DisplayGroup","Enabled","Direction","Action","Profile","PrimaryStatus","EnforcementStatus","EdgeTraversalPolicy","PolicyStoreSource","PolicyStoreSourceType","StatusCode"]},
+  {"Kind":"PortFilter","Label":"Port","Fields":["InstanceId","Protocol","LocalPort","RemotePort","IcmpType","DynamicTarget"]},
+  {"Kind":"ApplicationFilter","Label":"Application","Fields":["InstanceId","Program","Package"]},
+  {"Kind":"AddressFilter","Label":"Address","Fields":["InstanceId","LocalAddress","RemoteAddress"]},
+  {"Kind":"ServiceFilter","Label":"Service","Fields":["InstanceId","Service"]},
+  {"Kind":"InterfaceFilter","Label":"Interface","Fields":["InstanceId","InterfaceAlias"]},
+  {"Kind":"InterfaceTypeFilter","Label":"InterfaceType","Fields":["InstanceId","InterfaceType"]}
+]

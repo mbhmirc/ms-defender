@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 # Exercise real file and pipeline paths. Inject deterministic data at OS boundaries.
 [CmdletBinding()]
-param([string]$OutputRoot=(Join-Path $PSScriptRoot 'results/insights'))
+param([string]$OutputRoot)
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
 $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().ToString('N'))))
@@ -38,6 +39,12 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check ($s.DefenderCpuMean -eq 20 -and $s.DefenderCpuSamples -eq 3) 'means ignore missing samples'
     $p=Get-DefenderPressure $s 8 2
     Check ($p.Status -eq 'Elevated' -and $p.CoveragePct -eq 75) 'high CPU with coverage'
+    $fraction=Get-DefenderPressure $s 9 2
+    Check ($fraction.Status -eq 'Unknown' -and $fraction.CoveragePct -eq 66.7) 'four and a half expected intervals do not round to four'
+    $near=Get-DefenderPressure $s 8.575 2
+    Check ($near.Status -eq 'Unknown' -and $near.CoveragePct -eq 70 -and !$near.CoverageMet) 'rounded display does not grant coverage'
+    $exact=Get-DefenderPressure @{DefenderCpuSamples=7;DefenderCpuMean=20;DefenderCpuPeak=30} 20 2
+    Check ($exact.Status -eq 'Elevated' -and $exact.CoveragePct -eq 70 -and $exact.CoverageMet) 'include exactly seventy percent'
     $sparse=Get-DefenderPressure $s 10 2
     Check ($sparse.Status -eq 'Unknown') 'insufficient coverage'
     $suggestions=@(foreach ($v in 1,2,3) { @{EvidenceMs=1000*$v;RelativeSharePercent=50-11*$v;Value="sample$v"} })
@@ -101,17 +108,28 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check (($e.ASR.Action -join ',') -eq 'Disabled,Block,Audit,Warn,Unknown') 'ASR pairing'
     Check ($e.Status.AMRunningMode -eq 'Passive') 'status projection'
     function Get-MpComputerStatus { @{AMRunningMode='Normal';RealTimeProtectionEnabled=$true} }
-    function Get-MpPreference { @{ExclusionIpAddress=@('192.0.2.1');EnableNetworkProtection=1} }
+    function Get-MpPreference { @{ExclusionIpAddress=@('192.0.2.1');ExclusionProcess=@();EnableNetworkProtection=1} }
     function Get-DlpCompliancePolicy { [pscustomobject]@{Name='Example DLP'} }
     function Get-DlpComplianceRule { [pscustomobject]@{Name='Review';BlockAccess=$true} }
     $diag=Export-MsDefenderDiagnostics -OutputPath $dir -IncludePurview
     $snapshot=Read-DefenderReport $diag.JsonReport
     Check ($snapshot.Endpoint.Purview.Policies[0].Name -eq 'Example DLP' -and $snapshot.ExclusionDiscovery.IpAddresses.Count -eq 1) 'existing DLP session and IPs'
+    Check ($null -eq $snapshot.ExclusionDiscovery.Paths -and $snapshot.ExclusionDiscovery.Processes -is [array] -and
+        $snapshot.ExclusionDiscovery.Processes.Count -eq 0) 'absent preferences do not become empty exclusion lists'
+    $lists=Get-EndpointPreferenceLists @{}
+    Check ($null -eq $lists.ASRExceptions -and $lists.ControlledFolderState -eq 'Not reported' -and
+        $snapshot.Endpoint.ASRReview.AssignmentState -eq 'Not reported') 'absent detailed lists and assignments'
+    $partial=Get-EndpointPreferenceLists @{ControlledFolderAccessProtectedFolders=@('Test');AttackSurfaceReductionOnlyExclusions=@()}
+    Check ($partial.ControlledFolders.Count -eq 1 -and $partial.ControlledFolderState -eq 'Partial' -and
+        $partial.ASRExceptions -is [array] -and $partial.ASRExceptions.Count -eq 0) 'readable folder entries retained with partial coverage'
     $source=Join-Path $dir 'input.etl'
     Set-Content -LiteralPath $source -Value 'fixture'
     function Get-MpPerformanceReport {
         [CmdletBinding()]
-        param($Path,$TopFiles,$TopProcesses,$TopExtensions,$TopScans,$TopScansPerFile,$TopScansPerProcess,$TopScansPerExtension,$TopPaths,$MinDuration,[switch]$Raw)
+        param($Path,$TopFiles,$TopProcesses,$TopExtensions,$TopScans,$TopScansPerFile,$TopScansPerProcess,$TopScansPerExtension,$TopPaths,$TopFilesPerPath,$TopProcessesPerFile,$MinDuration,[switch]$Raw)
+        if ($TopScansPerExtension -ne 3 -or $TopScansPerFile -or $TopScansPerProcess -or $TopFilesPerPath -or $TopProcessesPerFile) {
+            throw 'Request only the nested extension rows used for attribution.'
+        }
         if (-not $Raw -or $MinDuration -ne '0ms' -or $TopPaths -ne 25) { throw 'Incorrect replay options.' }
         [pscustomobject]@{TopFiles=@();TopExtensions=@();TopProcesses=@();TopPaths=@([pscustomobject]@{Path='D:\sample';Count=1;TotalDuration=1234500})
           TopScans=@([pscustomobject]@{Path='D:\sample\file.txt';Duration=1234500;StartTime=$now.ToFileTime();ProcessPath='D:\test.exe'})}

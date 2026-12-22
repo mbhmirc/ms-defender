@@ -37,7 +37,8 @@ param(
     [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
     [ValidateRange(1,60)][int]$SampleIntervalSeconds=2,
     [switch]$NoResourceSampling,
-    [switch]$IncludeDiagnostics
+    [switch]$IncludeDiagnostics,
+    [switch]$IncludeProcesses
 )
 
 Set-StrictMode -Version Latest
@@ -48,49 +49,9 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $selfPath = $MyInvocation.MyCommand.Path
 $defenderScript = Join-Path $scriptDir 'defender.ps1'
 
-function Write-Stage {
-    param(
-        [string]$Stage,
-        [string]$Message,
-        [ConsoleColor]$Color = [ConsoleColor]::Cyan
-    )
-
-    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-    Write-Host "[$timestamp] " -NoNewline -ForegroundColor DarkGray
-    Write-Host "[$Stage] " -NoNewline -ForegroundColor $Color
-    Write-Host $Message
-}
-
-function Test-IsAdministrator {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Get-PowerShellHostExecutable {
-    $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue
-    if ($currentProcess -and $currentProcess.Path) {
-        return $currentProcess.Path
-    }
-
-    $candidate = Join-Path $PSHOME 'powershell.exe'
-    if (Test-Path -LiteralPath $candidate) {
-        return $candidate
-    }
-
-    return 'powershell.exe'
-}
-
-function Get-SafeElevationWorkingDirectory {
-    $systemDirectory = Join-Path $env:SystemRoot 'System32'
-    if (Test-Path -LiteralPath $systemDirectory -PathType Container) {
-        return $systemDirectory
-    }
-
-    return (Get-Location).Path
-}
-
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
+. (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
 
 function Get-LatestFilePath {
     param(
@@ -111,11 +72,12 @@ if (-not (Test-Path -LiteralPath $defenderScript)) {
     throw "Main script not found: $defenderScript"
 }
 
+# Reports, logs and transcripts list exclusions. Keep them out of the checkout and OneDrive.
 if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("single_run_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("single_run_{0}" -f ((Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)))
 }
 
-$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+$OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
 $startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
 $startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
 try {
@@ -136,7 +98,7 @@ if (-not (Test-IsAdministrator)) {
         '-ExecutionPolicy'
         'Bypass'
         '-File'
-        ('"{0}"' -f $selfPath)
+        $selfPath
         '-RecordingSeconds'
         $RecordingSeconds
         '-TopN'
@@ -146,17 +108,18 @@ if (-not (Test-IsAdministrator)) {
         '-MinDurationMs'
         $MinDurationMs
         '-OutputRoot'
-        ('"{0}"' -f $OutputRoot)
+        $OutputRoot
     )
 
     if ($scheduleRequest) {
-        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
+        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled start resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
         $argList += '-StartAt'
-        $argList += ('"{0}"' -f $scheduleRequest.StartAt.ToString('o'))
+        $argList += $scheduleRequest.StartAt.ToString('o')
     }
 
     if ($ScanGeneratedFiles) { $argList += '-ScanGeneratedFiles' }
     if ($IncludeDiagnostics) { $argList += '-IncludeDiagnostics' }
+    if ($IncludeProcesses) { $argList += '-IncludeProcesses' }
     if ($NoResourceSampling) { $argList += '-NoResourceSampling' }
     if ($ValidateLoad) {
         $argList += '-ValidateLoad'
@@ -176,23 +139,20 @@ if (-not (Test-IsAdministrator)) {
         $argList += '-NoOpenReport'
     }
 
-    try {
-        Start-Process -FilePath $hostExecutable -Verb RunAs -WorkingDirectory $workingDirectory -ArgumentList $argList | Out-Null
-        Write-Stage -Stage 'ELEVATE' -Message 'Elevated run started in a new PowerShell window.' -Color Green
-        return
-    }
-    catch {
-        throw "Elevation was cancelled or failed: $_"
-    }
+    $argumentLine = Join-CommandLineArguments -Arguments $argList
+    $elevatedExitCode = Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $workingDirectory }
+    Write-Stage -Stage 'ELEVATE' -Message ("Elevated run finished with exit code {0}." -f $elevatedExitCode) -Color $(if ($elevatedExitCode -eq 0) { 'Green' } else { 'Yellow' })
+    exit $elevatedExitCode
 }
 
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# Hosts without a console, such as the ISE, refuse this.  The log files still use UTF-8.
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 $PSDefaultParameterValues['Tee-Object:Encoding'] = 'utf8'
 
-New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss'
+$runId = (Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)
 $logFile = Join-Path $OutputRoot "single_run_$runId.log"
 $summaryFile = Join-Path $OutputRoot 'run_summary.json'
 $startedUtc = [DateTime]::UtcNow
@@ -200,7 +160,7 @@ $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 Write-Stage -Stage 'START' -Message "Output root: $OutputRoot"
 if ($scheduleRequest) {
-    Write-Stage -Stage 'SCHEDULE' -Message ("Passing scheduled start {0} into defender.ps1" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
+    Write-Stage -Stage 'SCHEDULE' -Message ("Passing scheduled start {0} into defender.ps1" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
 }
     Write-Stage -Stage 'RUN' -Message "Launching defender.ps1 for ${RecordingSeconds}s"
 
@@ -215,6 +175,7 @@ try {
         ReportPath       = $OutputRoot
         SampleIntervalSeconds = $SampleIntervalSeconds
         IncludeDiagnostics = $IncludeDiagnostics
+        IncludeProcesses = $IncludeProcesses
         NoResourceSampling = $NoResourceSampling
     }
 
@@ -240,9 +201,9 @@ try {
         $defenderParams['NoOpenReport'] = $true
     }
 
-    $LASTEXITCODE = 0
+    $global:LASTEXITCODE = 0
     & $defenderScript @defenderParams *>&1 | Tee-Object -FilePath $logFile
-    $exitCode = $LASTEXITCODE
+    $exitCode = $global:LASTEXITCODE
 }
 catch {
     $scriptError = $_.ToString()
@@ -253,13 +214,13 @@ catch {
 $stopwatch.Stop()
 
 $result = [ordered]@{
-    GeneratedAt         = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    GeneratedAt         = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
     OutputRoot          = $OutputRoot
     RecordingSeconds    = $RecordingSeconds
     MinDurationMs       = $MinDurationMs
     ScheduleMode        = if ($scheduleRequest) { $scheduleRequest.Mode } else { 'Immediate' }
     ScheduleInput       = if ($scheduleRequest) { $scheduleRequest.InputText } else { $null }
-    ScheduledStartAt    = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+    ScheduledStartAt    = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
     StrictCAB           = [bool]$StrictCAB
     ValidateLoad        = [bool]$ValidateLoad
     SyntheticWorkloadMode = if ($ValidateLoad) { $SyntheticWorkloadMode } else { $null }
@@ -278,6 +239,11 @@ $result = [ordered]@{
     Error               = $scriptError
 }
 
+if (-not $exitCode -and -not $result.JsonReport) {
+    $result.Error = 'Audit completed without a fresh JSON report.'
+    $exitCode = 1
+    $result.ExitCode = $exitCode
+}
 $result | ConvertTo-Json -Depth 8 | Out-File -FilePath $summaryFile -Force
 Write-Stage -Stage 'DONE' -Message "Summary written: $summaryFile" -Color Green
 

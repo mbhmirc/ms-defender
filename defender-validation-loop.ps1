@@ -45,53 +45,14 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $selfPath = $MyInvocation.MyCommand.Path
 $testHarness = Join-Path $scriptDir 'defender-test.ps1'
 
-if (-not $OutputRoot) {
-    $OutputRoot = Join-Path $scriptDir ("validation_loop_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
-}
-
-function Write-Stage {
-    param(
-        [string]$Stage,
-        [string]$Message,
-        [ConsoleColor]$Color = [ConsoleColor]::Cyan
-    )
-
-    $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-    Write-Host "[$timestamp] " -NoNewline -ForegroundColor DarkGray
-    Write-Host "[$Stage] " -NoNewline -ForegroundColor $Color
-    Write-Host $Message
-}
-
-function Test-IsAdministrator {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Get-PowerShellHostExecutable {
-    $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue
-    if ($currentProcess -and $currentProcess.Path) {
-        return $currentProcess.Path
-    }
-
-    $candidate = Join-Path $PSHOME 'powershell.exe'
-    if (Test-Path -LiteralPath $candidate) {
-        return $candidate
-    }
-
-    return 'powershell.exe'
-}
-
-function Get-SafeElevationWorkingDirectory {
-    $systemDirectory = Join-Path $env:SystemRoot 'System32'
-    if (Test-Path -LiteralPath $systemDirectory -PathType Container) {
-        return $systemDirectory
-    }
-
-    return (Get-Location).Path
-}
-
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
+. (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
+
+# Cycle reports list exclusions. Keep them out of the checkout and OneDrive.
+if (-not $OutputRoot) {
+    $OutputRoot = Join-Path (Get-DefenderPrivateOutputRoot 'runs') ("validation_loop_{0}" -f ((Get-Date).ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture)))
+}
 
 function Wait-UntilScheduledStart {
     param(
@@ -117,7 +78,7 @@ function Wait-UntilScheduledStart {
     if ($InputText) {
         Write-Stage -Stage 'SCHEDULE' -Message ("Requested input: {0}" -f $InputText) -Color Yellow
     }
-    Write-Stage -Stage 'SCHEDULE' -Message ("Waiting until {0} ({1})" -f $StartAt.ToString('yyyy-MM-dd HH:mm:ss'), $waitDescription) -Color Yellow
+    Write-Stage -Stage 'SCHEDULE' -Message ("Waiting until {0} ({1})" -f $StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture), $waitDescription) -Color Yellow
 
     while ($true) {
         $remaining = $StartAt - (Get-Date)
@@ -154,7 +115,7 @@ function Save-LoopSummary {
     )
 
     $payload = [ordered]@{
-        GeneratedAt = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        GeneratedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         Settings    = $Settings
         Cycles      = @($History)
     }
@@ -162,7 +123,7 @@ function Save-LoopSummary {
     $payload | ConvertTo-Json -Depth 8 | Out-File -FilePath $Path -Encoding UTF8 -Force
 }
 
-$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+$OutputRoot = Resolve-ValidationOutput $OutputRoot $scriptDir
 $startAtSpecified = $PSBoundParameters.ContainsKey('StartAt')
 $startAtTimeSpecified = $PSBoundParameters.ContainsKey('StartAtTime')
 try {
@@ -188,7 +149,7 @@ if (-not (Test-IsAdministrator)) {
         '-ExecutionPolicy'
         'Bypass'
         '-File'
-        ('"{0}"' -f $selfPath)
+        $selfPath
         '-Iterations'
         $Iterations
         '-RecordingSeconds'
@@ -200,15 +161,15 @@ if (-not (Test-IsAdministrator)) {
         '-WaitMinutes'
         $WaitMinutes
         '-OutputRoot'
-        ('"{0}"' -f $OutputRoot)
+        $OutputRoot
         '-SyntheticWorkloadMode'
         $SyntheticWorkloadMode
     )
 
     if ($scheduleRequest) {
-        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled first cycle resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss'))
+        Write-Stage -Stage 'SCHEDULE' -Message ("Scheduled first cycle resolved to {0}" -f $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))
         $argList += '-StartAt'
-        $argList += ('"{0}"' -f $scheduleRequest.StartAt.ToString('o'))
+        $argList += $scheduleRequest.StartAt.ToString('o')
     }
     if ($StrictCAB) {
         $argList += '-StrictCAB'
@@ -219,17 +180,13 @@ if (-not (Test-IsAdministrator)) {
         $argList += '-StopOnFailure'
     }
 
-    try {
-        Start-Process -FilePath $hostExecutable -Verb RunAs -WorkingDirectory $workingDirectory -ArgumentList $argList | Out-Null
-        Write-Stage -Stage 'ELEVATE' -Message 'Elevated loop started in a new PowerShell window.' -Color Green
-        return
-    }
-    catch {
-        throw "Elevation was cancelled or failed: $_"
-    }
+    $argumentLine = Join-CommandLineArguments -Arguments $argList
+    $elevatedExitCode = Invoke-ElevatedRelaunch -StartProcess { Start-PowerShellRelaunch -FilePath $hostExecutable -Arguments $argumentLine -WorkingDirectory $workingDirectory }
+    Write-Stage -Stage 'ELEVATE' -Message ("Elevated loop finished with exit code {0}." -f $elevatedExitCode) -Color $(if ($elevatedExitCode -eq 0) { 'Green' } else { 'Yellow' })
+    exit $elevatedExitCode
 }
 
-New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+$OutputRoot = New-PrivateOutputDirectory -Path $OutputRoot -Repository $scriptDir
 
 $summaryFile = Join-Path $OutputRoot 'loop_summary.json'
 $settings = [ordered]@{
@@ -240,7 +197,7 @@ $settings = [ordered]@{
     WaitMinutes      = $WaitMinutes
     ScheduleMode     = if ($scheduleRequest) { $scheduleRequest.Mode } else { 'Immediate' }
     ScheduleInput    = if ($scheduleRequest) { $scheduleRequest.InputText } else { $null }
-    ScheduledStartAt = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+    ScheduledStartAt = if ($scheduleRequest) { $scheduleRequest.StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
     ScheduledWaitSeconds = $scheduledWaitSeconds
     StrictCAB        = [bool]$StrictCAB
     SyntheticWorkloadMode = $SyntheticWorkloadMode
@@ -261,8 +218,8 @@ if ($scheduleRequest) {
 
 for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
     $cycleStartedAt = Get-Date
-    $cycleDir = Join-Path $OutputRoot ("cycle_{0:00}_{1}" -f $iteration, $cycleStartedAt.ToString('yyyyMMdd_HHmmss'))
-    New-Item -ItemType Directory -Path $cycleDir -Force | Out-Null
+    $cycleDir = Join-Path $OutputRoot ("cycle_{0:00}_{1}" -f $iteration, $cycleStartedAt.ToString('yyyyMMdd_HHmmss',[Globalization.CultureInfo]::InvariantCulture))
+    $cycleDir = New-PrivateOutputDirectory -Path $cycleDir -Repository $scriptDir
 
     Write-Stage -Stage 'CYCLE' -Message "Starting cycle $iteration of $Iterations" -Color Yellow
 
@@ -326,8 +283,8 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
 
     $historyEntry = [ordered]@{
         Cycle      = $iteration
-        StartedAt  = $cycleStartedAt.ToString('yyyy-MM-dd HH:mm:ss')
-        FinishedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        StartedAt  = $cycleStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+        FinishedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         ExitCode   = $exitCode
         Verdict    = if ($resultData) { $resultData.Verdict } else { 'ERROR' }
         Passed     = if ($resultData) { $resultData.Passed } else { $null }
@@ -356,7 +313,7 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
 
     if ($iteration -lt $Iterations) {
         $nextRun = (Get-Date).AddMinutes($WaitMinutes)
-        Write-Stage -Stage 'WAIT' -Message "Sleeping $WaitMinutes minute(s) until $($nextRun.ToString('yyyy-MM-dd HH:mm:ss'))" -Color Yellow
+        Write-Stage -Stage 'WAIT' -Message "Sleeping $WaitMinutes minute(s) until $($nextRun.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))" -Color Yellow
         Start-Sleep -Seconds ($WaitMinutes * 60)
     }
 }

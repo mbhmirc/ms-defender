@@ -35,12 +35,18 @@
 
 .PARAMETER SampleIntervalSeconds
     Sample resource counters at this interval. Default 2 seconds.
+.PARAMETER IncludeProcesses
+    Save all sampled process names and grouped counters. The default retains only the leading active instances.
 .PARAMETER NoResourceSampling
-    Disable concurrent performance counter collection.
+    Disable concurrent performance counter collection. Without Defender CPU readings
+    the CPU gate cannot be evaluated, so every exclusion candidate is withheld and
+    listed in Step 7 with the reason.
 .PARAMETER IncludeDiagnostics
     Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
-    Directory where reports are saved. Defaults to the script directory.
+    Directory where reports are saved. Defaults to %LOCALAPPDATA%\Defender2\reports.
+    The checkout, OneDrive and network paths are refused. New folders are
+    created for SYSTEM, Administrators and the current user only.
 
 .PARAMETER StartAt
     Exact future date and time to begin the run. Use this when you want a
@@ -54,7 +60,9 @@
 .PARAMETER StrictCAB
     Generate and bind the report to one fresh MpSupportFiles.cab snapshot for
     this run. If a fresh CAB cannot be produced, the script stops instead of
-    silently falling back to an older CAB.
+    silently falling back to an older CAB. Only a CAB in Defender's support
+    folder or SupportLogLocation owned by SYSTEM, Administrators or the
+    Defender service is used; a CAB in TEMP never is.
 
 .PARAMETER ValidateLoad
     Generate synthetic file/process workload during the recording period to
@@ -72,6 +80,9 @@
 .PARAMETER ValidateExclusions
     Add a temporary test exclusion and verify each discovery method can find it,
     then clean up. Tests the reliability of the exclusion discovery pipeline.
+    The test path is random, inside a new folder under ProgramData that only
+    SYSTEM and Administrators can change. Removal also runs after an error or
+    Ctrl+C. Test exclusions left by earlier runs are reported, not removed.
 
 .PARAMETER VerboseCAB
     Extract and display full diagnostic details from the MpSupportFiles.cab,
@@ -128,29 +139,33 @@ param(
     [ValidateRange(0, 900000)][int]$MinDurationMs = 0,
     [ValidateRange(1,60)][int]$SampleIntervalSeconds = 2,
     [switch]$NoResourceSampling,
-    [switch]$IncludeDiagnostics
+    [switch]$IncludeDiagnostics,
+    [switch]$IncludeProcesses
 )
 
 Set-StrictMode -Version Latest
+if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
+. (Join-Path $PSScriptRoot 'analysis/Bundle.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Resources.ps1')
+. (Join-Path $PSScriptRoot 'analysis/TraceProfile.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
+. (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
+. (Join-Path $PSScriptRoot 'analysis/Firewall.ps1')
+. (Join-Path $PSScriptRoot 'analysis/ExclusionValidation.ps1')
 . (Join-Path $PSScriptRoot 'dashboard\Export-Dashboard.ps1')
 
 # ===============================================================================
 #  RESOLVE REPORT PATH
 # ===============================================================================
-if (-not $ReportPath) {
-    $ReportPath = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-}
-if (-not (Test-Path -LiteralPath $ReportPath)) {
-    New-Item -ItemType Directory -Path $ReportPath -Force -ErrorAction Stop | Out-Null
-}
-$ReportPath = (Resolve-Path -LiteralPath $ReportPath -ErrorAction Stop).Path
+# The transcript and reports list exclusions that Defender hides from standard
+# users. Keep them in a private local folder, never the checkout or OneDrive.
+if (-not $ReportPath) { $ReportPath = Get-DefenderPrivateOutputRoot 'reports' }
+$ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot
 
-$script:sessionId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$script:sessionId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $script:transcriptFile = Join-Path $ReportPath "DefenderPerf_$($script:sessionId).transcript.log"
 $script:transcriptStarted = $false
 
@@ -234,8 +249,8 @@ function Wait-UntilScheduledStart {
     if ($InputText) {
         Write-Info "Requested input : $InputText"
     }
-    Write-Info "Scheduled start : $($StartAt.ToString('yyyy-MM-dd HH:mm:ss'))"
-    Write-Info "Current time    : $($waitStartedAt.ToString('yyyy-MM-dd HH:mm:ss'))"
+    Write-Info "Scheduled start : $($StartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))"
+    Write-Info "Current time    : $($waitStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture))"
     Write-Info "Waiting         : $waitDescription"
 
     while ($true) {
@@ -316,26 +331,69 @@ function Stop-BackgroundJob {
     return $output
 }
 
+# MpCmdRun -GetFiles writes MpSupportFiles.cab to Defender's support folder,
+# or to SupportLogLocation when that is set. The elevated user's TEMP is
+# writable by their unelevated processes, so a CAB there is never used.
+function Get-MpSupportCabCandidates {
+    $candidates = @(Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows Defender\Support\MpSupportFiles.cab')
+    try {
+        $location = Get-Prop (Get-MpPreference -ErrorAction Stop) 'SupportLogLocation'
+        if ($location -is [string] -and -not [string]::IsNullOrWhiteSpace($location) -and [System.IO.Path]::IsPathRooted($location)) {
+            $candidates += [System.IO.Path]::Combine($location, 'MpSupportFiles.cab')
+        }
+    }
+    catch { }
+    return @($candidates | Select-Object -Unique)
+}
+
+# A CAB counts only if it is a plain file that SYSTEM, Administrators,
+# TrustedInstaller or the Defender service owns. A file a standard user
+# planted is owned by that user. A rejection reason goes into $Diagnostics, so
+# a legitimate CAB with an unexpected owner can be diagnosed.
+function Get-DefenderOwnedSupportCab([string]$Path, [hashtable]$Diagnostics = @{}) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $Diagnostics['Rejected'] = "$Path is not a plain file"
+        return $null
+    }
+    try { $owner = (Get-Acl -LiteralPath $item.FullName -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+    catch {
+        $Diagnostics['Rejected'] = "the owner of $Path could not be read: $($_.Exception.Message)"
+        return $null
+    }
+    $trusted = 'S-1-5-18', 'S-1-5-32-544',
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+        'S-1-5-80-1913148863-3492339771-4165695881-2087618961-4109116736'
+    if ($trusted -notcontains $owner) {
+        $Diagnostics['Rejected'] = "$Path is owned by $owner, not SYSTEM, Administrators, TrustedInstaller or the Defender service"
+        return $null
+    }
+    # A timestamp well in the future is not evidence of any run.
+    if ($item.LastWriteTime -gt (Get-Date).AddMinutes(2)) {
+        $Diagnostics['Rejected'] = "$Path has a future timestamp"
+        return $null
+    }
+    return $item
+}
+
 function Get-MpSupportCabPath {
     param(
         [datetime]$NewerThan = [datetime]::MinValue,
         [int]$TimeoutSeconds = 15,
-        [switch]$AllowStaleFallback = $true
+        [switch]$AllowStaleFallback = $true,
+        # Receives 'Rejected' with the last reason a CAB was refused.
+        [hashtable]$Diagnostics = @{}
     )
 
-    $candidatePaths = @(
-        "$env:ProgramData\Microsoft\Windows Defender\Support\MpSupportFiles.cab",
-        (Join-Path $env:TEMP 'MpSupportFiles.cab')
-    ) | Select-Object -Unique
+    $candidatePaths = @(Get-MpSupportCabCandidates)
 
     $timeoutSeconds = [Math]::Max(0, $TimeoutSeconds)
     $deadline = (Get-Date).AddSeconds($timeoutSeconds)
 
     do {
         foreach ($candidate in $candidatePaths) {
-            if (-not (Test-Path -LiteralPath $candidate)) { continue }
-
-            $item = Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue
+            $item = Get-DefenderOwnedSupportCab $candidate $Diagnostics
             if ($item -and $item.LastWriteTime -ge $NewerThan) {
                 return $item.FullName
             }
@@ -347,9 +405,8 @@ function Get-MpSupportCabPath {
 
     if ($AllowStaleFallback) {
         foreach ($candidate in $candidatePaths) {
-            if (Test-Path -LiteralPath $candidate) {
-                return (Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue).FullName
-            }
+            $item = Get-DefenderOwnedSupportCab $candidate $Diagnostics
+            if ($item) { return $item.FullName }
         }
     }
 
@@ -376,7 +433,7 @@ function New-ReportCabSnapshot {
     $snapshot = [ordered]@{
         Purpose            = $Purpose
         StrictMode         = [bool]$Strict
-        RequestedAt        = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        RequestedAt        = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         GenerateExitCode   = $null
         Path               = $null
         LastWriteTime      = $null
@@ -402,7 +459,7 @@ function New-ReportCabSnapshot {
     }
 
     $requestedAt = Get-Date
-    $snapshot['RequestedAt'] = $requestedAt.ToString('yyyy-MM-dd HH:mm:ss')
+    $snapshot['RequestedAt'] = $requestedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
 
     try {
         $getFilesResult = Invoke-ExternalTool -FilePath $mpCmdRun -ArgumentList @('-GetFiles') -IgnoreExitCode
@@ -415,11 +472,13 @@ function New-ReportCabSnapshot {
         }
     }
 
-    $cabPath = Get-MpSupportCabPath -NewerThan $requestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:(-not $Strict)
+    $cabDiagnostics = @{}
+    $cabPath = Get-MpSupportCabPath -NewerThan $requestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:(-not $Strict) -Diagnostics $cabDiagnostics
     if (-not $cabPath) {
-        $snapshot['Error'] = if ($Strict) { 'No fresh CAB snapshot found' } else { 'No CAB snapshot found' }
+        $rejected = if ($cabDiagnostics['Rejected']) { " Rejected: $($cabDiagnostics['Rejected'])." } else { '' }
+        $snapshot['Error'] = $(if ($Strict) { 'No fresh CAB snapshot found' } else { 'No CAB snapshot found' }) + $rejected
         if ($Strict) {
-            throw "StrictCAB is enabled and no fresh MpSupportFiles.cab snapshot was produced for this run."
+            throw "StrictCAB is enabled and no fresh MpSupportFiles.cab snapshot was produced for this run.$rejected"
         }
 
         return [PSCustomObject]$snapshot
@@ -429,7 +488,7 @@ function New-ReportCabSnapshot {
     $isFresh = [bool]($cabItem -and $cabItem.LastWriteTime -ge $requestedAt.AddSeconds(-1))
 
     $snapshot['Path'] = $cabPath
-    $snapshot['LastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+    $snapshot['LastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
     $snapshot['FileSizeBytes'] = if ($cabItem) { [int64]$cabItem.Length } else { $null }
     $snapshot['SHA256'] = Get-FileSha256Hex $cabPath
     $snapshot['Fresh'] = $isFresh
@@ -440,16 +499,6 @@ function New-ReportCabSnapshot {
     }
 
     return [PSCustomObject]$snapshot
-}
-
-$script:impactTableRows = [System.Collections.Generic.List[PSObject]]::new()
-
-function Add-ImpactRow {
-    param([string]$Category, [string]$Item, [string]$Duration, [double]$DurationMs, [int]$Count, [string]$Impact)
-    $script:impactTableRows.Add([PSCustomObject]@{
-            Category = $Category; Item = $Item; Duration = $Duration
-            DurationMs = $DurationMs; Count = $Count; Impact = $Impact
-        })
 }
 
 # Impact classification
@@ -519,6 +568,7 @@ if (-not (Get-Command New-MpPerformanceRecording -ErrorAction SilentlyContinue))
 }
 
 $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+$versionStart = New-DefenderStatusPoint $status
 $prefs = Get-MpPreference     -ErrorAction SilentlyContinue
 
 $contextualMinPlatformVersion = '4.18.2205.7'
@@ -539,7 +589,7 @@ $exclusionGuidance = [ordered]@{
         'Prefer exact process paths and contextual file or folder exclusions over broad folder or extension exclusions when the platform supports them.'
         'When the issue is limited to one file type in one directory, prefer a file-pattern path exclusion such as C:\App\Logs\*.log over excluding the whole folder.'
         'Folder and extension exclusions are broad and can affect real-time, scheduled, and on-demand scanning.'
-        'Process exclusions only affect files opened by that process during real-time scanning; the process binary itself is still scanned, and scheduled or on-demand scans can still inspect those files.'
+        'Process exclusions cover every file the process opens in any folder, and attack surface reduction rules and network protection also stop inspecting that process; the process binary itself is still scanned.'
         'Microsoft Defender Antivirus exclusions do not automatically replace separate controls such as ASR, CFA, or Defender for Endpoint indicators.'
         'Defender for Endpoint automated investigation can still inspect items in Microsoft Defender Antivirus exclusions, so exclusions are not a substitute for investigation or containment controls.'
         'Protect excluded folders with restrictive NTFS ACLs and change control so only the intended trusted processes can write there.'
@@ -584,18 +634,7 @@ if ($null -ne $disableLocalAdminMerge) {
 Write-OK "Pre-flight checks passed"
 
 $requestedValidateExclusions = [bool]$ValidateExclusions
-$exclusionValidationDetails = [ordered]@{
-    Requested       = $requestedValidateExclusions
-    Executed        = $false
-    TemporaryPath   = $null
-    Results         = [ordered]@{}
-    Evidence        = [ordered]@{}
-    WorkingMethods  = 0
-    TotalMethods    = 0
-    BestMethod      = $null
-    CleanupVerified = $null
-    SkippedReason   = $null
-}
+$exclusionValidationDetails = New-ExclusionValidationDetails $requestedValidateExclusions
 
 # ===============================================================================
 #  STEP 1b - EXCLUSION VALIDATION TEST (optional)
@@ -603,199 +642,287 @@ $exclusionValidationDetails = [ordered]@{
 if ($ValidateExclusions) {
     Write-Section "1b - Validating Exclusion Discovery Methods"
 
-    # Use a unique, obviously-test path that cannot conflict with real exclusions
-    $testExclRoot = if (-not [string]::IsNullOrWhiteSpace($env:SystemDrive)) {
-        $env:SystemDrive
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
-        [System.IO.Path]::GetPathRoot($env:SystemRoot).TrimEnd('\')
-    }
-    else {
-        [System.IO.Path]::GetPathRoot((Get-Location).Path).TrimEnd('\')
-    }
-    $testExclPath = Join-Path $testExclRoot "DefenderPerfTest_$([guid]::NewGuid().ToString('N').Substring(0,8))"
-    $exclusionValidationDetails['TemporaryPath'] = $testExclPath
-    Write-Info "Test exclusion path: $testExclPath"
-
-    # Add a temporary path exclusion
+    # A killed earlier run can leave its test exclusion behind. Report it for
+    # review without naming it. Never remove it here: a name is not proof.
+    $knownExclusionPaths = @()
+    if ($prefs) { $knownExclusionPaths += @(Get-Prop $prefs 'ExclusionPath') }
     try {
-        Add-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
-        Write-OK "Test exclusion added successfully"
+        $knownExclusionPaths += @((Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths' -ErrorAction Stop).GetValueNames())
     }
-    catch {
-        Write-Bad "Failed to add test exclusion: $_"
-        Write-Warn "Exclusion validation skipped -- Tamper Protection may be blocking changes"
-        $exclusionValidationDetails['SkippedReason'] = "Failed to add temporary exclusion: $($_.Exception.Message)"
-        $ValidateExclusions = $false
+    catch { }
+    $staleTestExclusions = @(Find-StaleValidationExclusion $knownExclusionPaths)
+    $exclusionValidationDetails['StaleTestExclusions'] = $staleTestExclusions.Count
+    if ($staleTestExclusions.Count) {
+        Write-Warn "$($staleTestExclusions.Count) test exclusion(s) from an earlier validation run are still present. Review them, then remove them in an elevated PowerShell:"
+        Write-Warn "  $(Get-StaleValidationCleanupCommand)"
+    }
+    # A killed or blocked run can also leave its administrator-only folder.
+    $staleTestDirectories = @(Find-StaleValidationDirectory ([Environment]::GetFolderPath('CommonApplicationData')))
+    $exclusionValidationDetails['StaleTestDirectories'] = $staleTestDirectories.Count
+    if ($staleTestDirectories.Count) {
+        Write-Warn "$($staleTestDirectories.Count) administrator-only folder(s) from an earlier validation run remain in ProgramData. Once no test exclusion remains, delete them in an elevated PowerShell:"
+        Write-Warn "  $(Get-StaleValidationDirectoryCleanupCommand)"
     }
 
-    if ($ValidateExclusions) {
-        $exclusionValidationDetails['Executed'] = $true
-        $m1Found = $m2Found = $false
-        $removalFailed = $false
+    # The test path is random and sits inside a new folder that only SYSTEM and
+    # Administrators can change, so no other user can create the excluded path.
+    # Its name stays out of the console and transcript.
+    $testExclDir = $null
+    $testExclPath = $null
+    $exclusionRequested = $false
+    $exclusionAdded = $false
+    $exclusionRemoved = $false
+    $removalFailed = $false
+    $m1Found = $m2Found = $false
+    $cleanup = $null
+    try {
         try {
-            Start-Sleep -Seconds 2  # Allow propagation
-
-            $validationResults = [ordered]@{}
-            $validationEvidence = [ordered]@{}
-
-            # Method 1: Get-MpPreference
-            Write-Info "Testing Method 1: Get-MpPreference..."
-            $m1Found = $false
             try {
-                $m1Prefs = Get-MpPreference -ErrorAction Stop
-                $m1Paths = @($m1Prefs.ExclusionPath | Where-Object { $_ })
-                $m1Found = $m1Paths -contains $testExclPath
+                $testExclDir = New-ValidationProtectedDirectory ([Environment]::GetFolderPath('CommonApplicationData'))
+                $testExclPath = Join-Path $testExclDir "DefenderPerfTest_$([guid]::NewGuid().ToString('N'))"
+                $exclusionValidationDetails['TemporaryPath'] = $testExclPath
             }
-            catch { }
-            $validationResults['Get-MpPreference'] = $m1Found
-            if ($m1Found) { Write-OK  "Method 1 (Get-MpPreference)    : FOUND" }
-            else          { Write-Warn "Method 1 (Get-MpPreference)    : NOT VISIBLE (likely hidden)" }
-
-            # Method 2: Direct registry read
-            Write-Info "Testing Method 2: Registry direct read..."
-            $m2Found = $false
-            try {
-                $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
-                $regProps = (Get-ItemProperty "$regBase\Paths" -ErrorAction Stop).PSObject.Properties |
-                    Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                    ForEach-Object { $_.Name }
-                $m2Found = $regProps -contains $testExclPath
+            catch {
+                Write-Bad "Could not create the protected test folder: $($_.Exception.Message)"
+                Write-Warn "Exclusion validation skipped -- no exclusion was added"
+                $exclusionValidationDetails['SkippedReason'] = "Failed to create the protected test folder: $($_.Exception.Message)"
+                $ValidateExclusions = $false
             }
-            catch { }
-            $validationResults['Registry'] = $m2Found
-            if ($m2Found) { Write-OK  "Method 2 (Registry)            : FOUND" }
-            else          { Write-Warn "Method 2 (Registry)            : NOT VISIBLE (access blocked)" }
-
-            # Method 2b: Group Policy registry
-            Write-Info "Testing Method 2b: GP registry..."
-            $m2bFound = $false
-            try {
-                $gpBase = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
-                $gpProps = (Get-ItemProperty "$gpBase\Paths" -ErrorAction Stop).PSObject.Properties |
-                    Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                    ForEach-Object { $_.Name }
-                $m2bFound = $gpProps -contains $testExclPath
-            }
-            catch { }
-            $validationResults['GroupPolicy-Registry'] = $m2bFound
-            if ($m2bFound) { Write-OK  "Method 2b (GP Registry)        : FOUND" }
-            else          { Write-Info "Method 2b (GP Registry)        : NOT PRESENT (expected if not GP-managed)" }
-
-            # Method 3: CAB extraction (expensive, so just test if MpCmdRun works)
-            Write-Info "Testing Method 3: MpCmdRun CAB extraction..."
-            $m3Found = $false
-            $method3Evidence = [ordered]@{
-                GetFilesExitCode = $null
-                CabPath          = $null
-                CabLastWriteTime = $null
-                RegistryFileFound = $false
-                MatchFound       = $false
-                Error            = $null
-            }
-            $mpCmdRun = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-            if (-not (Test-Path $mpCmdRun)) { $mpCmdRun = "${env:ProgramW6432}\Windows Defender\MpCmdRun.exe" }
-            if (Test-Path $mpCmdRun) {
+            if ($ValidateExclusions) {
                 try {
-                    $cabRequestedAt = Get-Date
-                    $getFilesResult = Invoke-ExternalTool -FilePath $mpCmdRun -ArgumentList @('-GetFiles') -IgnoreExitCode
-                    $method3Evidence['GetFilesExitCode'] = $getFilesResult.ExitCode
-                    $cabPath = Get-MpSupportCabPath -NewerThan $cabRequestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:$false
-                    if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
-                        $cabItem = Get-Item -LiteralPath $cabPath -ErrorAction SilentlyContinue
-                        $method3Evidence['CabPath'] = $cabPath
-                        $method3Evidence['CabLastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
-                        $method3Evidence['CabSha256'] = Get-FileSha256Hex $cabPath
-                        $method3Evidence['FreshCab'] = [bool]($cabItem -and $cabItem.LastWriteTime -ge $cabRequestedAt.AddSeconds(-1))
-                        $extractDir = Join-Path $env:TEMP "DefenderCAB_Validate_$([guid]::NewGuid().ToString('N'))"
-                        New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
-                        try {
-                            Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $extractDir) | Out-Null
+                    Write-Info "Test exclusion: a random path in a new folder only SYSTEM and Administrators can change"
+                    # Set before the call, so a partial add is still removed below.
+                    $exclusionRequested = $true
+                    Add-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
+                    $exclusionAdded = $true
+                    Write-OK "Test exclusion added successfully"
+                }
+                catch {
+                    Write-Bad "Failed to add test exclusion: $($_.Exception.Message)"
+                    Write-Warn "Exclusion validation skipped -- Tamper Protection may be blocking changes"
+                    $exclusionValidationDetails['SkippedReason'] = "Failed to add temporary exclusion: $($_.Exception.Message)"
+                    $ValidateExclusions = $false
+                }
+            }
 
-                            $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                            if ($mpRegFile) {
-                                $method3Evidence['RegistryFileFound'] = $true
-                                $regContent = Get-Content -LiteralPath $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
-                                if ($regContent -match [regex]::Escape($testExclPath)) {
+            if ($ValidateExclusions) {
+                $exclusionValidationDetails['Executed'] = $true
+                Start-Sleep -Seconds 2  # Allow propagation
+
+                $validationStates = [ordered]@{}
+                $validationElapsed = [ordered]@{}
+                $validationEvidence = [ordered]@{}
+
+                # Method 1: Get-MpPreference
+                Write-Info "Testing Method 1: Get-MpPreference..."
+                $m1Found = $false
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $m1Prefs = Get-MpPreference -ErrorAction Stop
+                    $m1Paths = @($m1Prefs.ExclusionPath | Where-Object { $_ })
+                    $m1Found = $m1Paths -contains $testExclPath
+                }
+                catch { }
+                $validationElapsed['Get-MpPreference'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['Get-MpPreference'] = if ($m1Found) { 'Found' } else { 'NotFound' }
+                if ($m1Found) { Write-OK  "Method 1 (Get-MpPreference)    : FOUND" }
+                else          { Write-Warn "Method 1 (Get-MpPreference)    : NOT VISIBLE (likely hidden)" }
+
+                # Method 2: Direct registry read
+                Write-Info "Testing Method 2: Registry direct read..."
+                $m2Found = $false
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
+                    $regProps = (Get-ItemProperty "$regBase\Paths" -ErrorAction Stop).PSObject.Properties |
+                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                        ForEach-Object { $_.Name }
+                    $m2Found = $regProps -contains $testExclPath
+                }
+                catch { }
+                $validationElapsed['Registry'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['Registry'] = if ($m2Found) { 'Found' } else { 'NotFound' }
+                if ($m2Found) { Write-OK  "Method 2 (Registry)            : FOUND" }
+                else          { Write-Warn "Method 2 (Registry)            : NOT VISIBLE (access blocked)" }
+
+                # Method 2b: Group Policy registry
+                Write-Info "Testing Method 2b: GP registry..."
+                $m2bFound = $false
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $gpBase = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
+                    $gpProps = (Get-ItemProperty "$gpBase\Paths" -ErrorAction Stop).PSObject.Properties |
+                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                        ForEach-Object { $_.Name }
+                    $m2bFound = $gpProps -contains $testExclPath
+                }
+                catch { }
+                # A local Add-MpPreference entry never appears under Policies, so a
+                # miss here does not count against discovery.
+                $validationElapsed['GroupPolicy-Registry'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['GroupPolicy-Registry'] = if ($m2bFound) { 'Found' } else { 'NotApplicable' }
+                if ($m2bFound) { Write-OK  "Method 2b (GP Registry)        : FOUND" }
+                else          { Write-Info "Method 2b (GP Registry)        : NOT APPLICABLE (local test entry is not GP-managed)" }
+
+                # Method 3: CAB extraction (expensive, so just test if MpCmdRun works)
+                Write-Info "Testing Method 3: MpCmdRun CAB extraction..."
+                $m3Found = $false
+                $method3Evidence = [ordered]@{
+                    GetFilesExitCode = $null
+                    CabPath          = $null
+                    CabLastWriteTime = $null
+                    RegistryFileFound = $false
+                    ExtractionStatus = 'CabUnavailable'
+                    SectionStatus    = $null
+                    MatchFound       = $false
+                    Error            = $null
+                    SkipReason       = $null
+                }
+                $methodTimer = [Diagnostics.Stopwatch]::StartNew()
+                $mpCmdRun = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+                if (-not (Test-Path $mpCmdRun)) { $mpCmdRun = "${env:ProgramW6432}\Windows Defender\MpCmdRun.exe" }
+                if (-not (Test-Path $mpCmdRun)) { $method3Evidence['SkipReason'] = 'MpCmdRun.exe not found' }
+                else {
+                    $cabDiagnostics = @{}
+                    try {
+                        $cabRequestedAt = Get-Date
+                        $getFilesResult = Invoke-ExternalTool -FilePath $mpCmdRun -ArgumentList @('-GetFiles') -IgnoreExitCode
+                        $method3Evidence['GetFilesExitCode'] = $getFilesResult.ExitCode
+                        $cabPath = Get-MpSupportCabPath -NewerThan $cabRequestedAt.AddSeconds(-1) -TimeoutSeconds 20 -AllowStaleFallback:$false -Diagnostics $cabDiagnostics
+                        if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
+                            $cabItem = Get-Item -LiteralPath $cabPath -ErrorAction SilentlyContinue
+                            $method3Evidence['CabPath'] = $cabPath
+                            $method3Evidence['CabLastWriteTime'] = if ($cabItem) { $cabItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
+                            $method3Evidence['CabSha256'] = Get-FileSha256Hex $cabPath
+                            $method3Evidence['FreshCab'] = [bool]($cabItem -and $cabItem.LastWriteTime -ge $cabRequestedAt.AddSeconds(-1))
+                            $extractDir = Join-Path $env:TEMP "DefenderCAB_Validate_$([guid]::NewGuid().ToString('N'))"
+                            New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
+                            try {
+                                # Same validated extraction and parser as discovery. No substring match.
+                                $cabRegistry = Read-DefenderCabRegistry $cabPath $extractDir
+                                $method3Evidence['ExtractionStatus'] = $cabRegistry.Status
+                                $method3Evidence['SectionStatus'] = $cabRegistry.SectionStatus
+                                if ($cabRegistry.Error) { $method3Evidence['Error'] = $cabRegistry.Error }
+                                if ($cabRegistry.Status -in 'Parsed','Unreadable') { $method3Evidence['RegistryFileFound'] = $true }
+                                if (Test-DefenderCabExclusion $cabRegistry.Exclusions 'Paths' $testExclPath) {
                                     $m3Found = $true
                                     $method3Evidence['MatchFound'] = $true
                                 }
                             }
+                            finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
                         }
-                        finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
+                    }
+                    catch {
+                        $method3Evidence['Error'] = $_.Exception.Message
+                    }
+                    if (-not $method3Evidence['CabPath']) {
+                        $method3Evidence['SkipReason'] = 'No fresh support CAB was generated'
+                        if ($cabDiagnostics['Rejected']) { $method3Evidence['SkipReason'] += ". Rejected: $($cabDiagnostics['Rejected'])" }
                     }
                 }
-                catch {
-                    $method3Evidence['Error'] = $_.Exception.Message
-                }
+                $validationElapsed['CAB-MpRegistry'] = $methodTimer.ElapsedMilliseconds
+                $validationStates['CAB-MpRegistry'] = if ($m3Found) { 'Found' } elseif ($method3Evidence['SkipReason']) { 'Skipped' } else { 'NotFound' }
+                $validationEvidence['CAB-MpRegistry'] = $method3Evidence
+                if ($m3Found) { Write-OK  "Method 3 (CAB MpRegistry.txt)  : FOUND" }
+                elseif ($method3Evidence['SkipReason']) { Write-Warn "Method 3 (CAB MpRegistry.txt)  : SKIPPED ($($method3Evidence['SkipReason']))" }
+                else          { Write-Warn "Method 3 (CAB MpRegistry.txt)  : NOT VISIBLE (may need fresh CAB)" }
             }
-            $validationResults['CAB-MpRegistry'] = $m3Found
-            $validationEvidence['CAB-MpRegistry'] = $method3Evidence
-            if ($m3Found) { Write-OK  "Method 3 (CAB MpRegistry.txt)  : FOUND" }
-            else          { Write-Warn "Method 3 (CAB MpRegistry.txt)  : NOT VISIBLE (may need fresh CAB)" }
         }
         finally {
-            try {
-                Remove-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
-                Write-OK "Test exclusion removal requested"
-            }
-            catch {
-                $removalFailed = $true
-                Write-Bad "Manual cleanup required for '$testExclPath'. Removal failed. $_"
-            }
-        }
-
-        Start-Sleep -Seconds 1
-        $checks = @(
-            if ($m1Found) {
+            # Runs after errors and Ctrl+C too. Once an add was attempted, always
+            # ask for removal; a failure only counts if the add had succeeded.
+            if ($exclusionRequested) {
                 try {
-                    $postPrefs = Get-MpPreference -ErrorAction Stop
-                    if ($postPrefs -and $postPrefs.PSObject.Properties['ExclusionPath']) {
-                        @($postPrefs.ExclusionPath) -notcontains $testExclPath
+                    Remove-MpPreference -ExclusionPath $testExclPath -ErrorAction Stop
+                    $exclusionRemoved = $true
+                    if ($exclusionAdded) { Write-OK "Test exclusion removal requested" }
+                }
+                catch {
+                    if ($exclusionAdded) {
+                        $removalFailed = $true
+                        Write-Bad "Manual cleanup required for '$testExclPath'. Removal failed. $($_.Exception.Message)"
                     }
                 }
-                catch { Write-Warn "Preference verification unavailable. $_" }
             }
-            if ($m2Found) {
-                try {
-                    $postKey = Get-Item -LiteralPath "$regBase\Paths" -ErrorAction Stop
-                    $postKey.GetValueNames() -notcontains $testExclPath
-                }
-                catch { Write-Warn "Registry verification unavailable. $_" }
-            }
-        )
-        if ($removalFailed -or $checks -contains $false) {
-            $exclusionValidationDetails.CleanupVerified = $false
-            Write-Bad "Verify removal of '$testExclPath' before continuing."
-            Exit-Script 1
-        }
-        elseif ($checks.Count) {
-            $exclusionValidationDetails.CleanupVerified = $true
-            Write-OK 'The test exclusion is no longer visible.'
-        }
-        else {
-            Write-Warn "Could not verify removal of '$testExclPath'. Check managed policy."
         }
 
-        # Summary
-        $workingMethods = @($validationResults.GetEnumerator() | Where-Object { $_.Value }).Count
-        $totalMethods = $validationResults.Count
-        foreach ($entry in $validationResults.GetEnumerator()) {
-            $exclusionValidationDetails['Results'][$entry.Key] = [bool]$entry.Value
+        if ($ValidateExclusions) {
+            # Policy refresh can lag removal: retry with backoff, then fail closed.
+            # Each probe failure is reported once, not on every retry.
+            $cleanupWarned = @{}
+            $cleanupProbe = {
+                if ($m1Found) {
+                    try {
+                        $postPrefs = Get-MpPreference -ErrorAction Stop
+                        if ($postPrefs -and $postPrefs.PSObject.Properties['ExclusionPath']) {
+                            @($postPrefs.ExclusionPath) -notcontains $testExclPath
+                        }
+                    }
+                    catch { if (-not $cleanupWarned['Preference']) { $cleanupWarned['Preference'] = $true; Write-Warn "Preference verification unavailable. $_" } }
+                }
+                if ($m2Found) {
+                    try {
+                        $postKey = Get-Item -LiteralPath "$regBase\Paths" -ErrorAction Stop
+                        $postKey.GetValueNames() -notcontains $testExclPath
+                    }
+                    catch { if (-not $cleanupWarned['Registry']) { $cleanupWarned['Registry'] = $true; Write-Warn "Registry verification unavailable. $_" } }
+                }
+            }
+            $cleanup = if ($removalFailed) { [pscustomobject]@{ Verified = $false; Attempts = 0; WaitMs = 0 } }
+                       else { Invoke-ExclusionCleanupCheck -Probe $cleanupProbe }
+            $exclusionValidationDetails['CleanupVerificationAttempts'] = $cleanup.Attempts
+            $exclusionValidationDetails['CleanupVerificationWaitMs'] = $cleanup.WaitMs
+            if ($cleanup.Verified -eq $false) {
+                $exclusionValidationDetails.CleanupVerified = $false
+                Write-Bad "Verify removal of '$testExclPath' before continuing ($($cleanup.Attempts) check(s) over $($cleanup.WaitMs) ms)."
+                Exit-Script 1
+            }
+            elseif ($cleanup.Verified) {
+                $exclusionValidationDetails.CleanupVerified = $true
+                Write-OK "The test exclusion is no longer visible (check $($cleanup.Attempts), $($cleanup.WaitMs) ms)."
+            }
+            else {
+                Write-Warn "Could not verify removal of '$testExclPath'. Check managed policy."
+            }
+
+            # Summary: score only the methods that apply and could run.
+            $score = Update-ExclusionValidationDetails -Details $exclusionValidationDetails -States $validationStates -ElapsedMs $validationElapsed
+            $exclusionValidationDetails['Evidence'] = $validationEvidence
+            $workingMethods = $score.WorkingMethods
+            $totalMethods = $score.TotalMethods
+            foreach ($entry in $validationElapsed.GetEnumerator()) {
+                Write-Info ("{0,-21}: {1} ({2} ms)" -f $entry.Key, $validationStates[$entry.Key], $entry.Value)
+            }
+            Write-Host ""
+            if ($workingMethods -gt 0) {
+                Write-OK  "Exclusion validation: $workingMethods/$totalMethods discovery methods can detect exclusions"
+                $bestMethod = $score.BestMethod
+                Write-Info "Best working method: $bestMethod"
+            }
+            else {
+                Write-Bad "Exclusion validation: NO discovery methods could detect the test exclusion"
+                Write-Warn "All exclusion data in this report may be incomplete"
+            }
         }
-        $exclusionValidationDetails['Evidence'] = $validationEvidence
-        $exclusionValidationDetails['WorkingMethods'] = $workingMethods
-        $exclusionValidationDetails['TotalMethods'] = $totalMethods
-        Write-Host ""
-        if ($workingMethods -gt 0) {
-            Write-OK  "Exclusion validation: $workingMethods/$totalMethods discovery methods can detect exclusions"
-            $bestMethod = ($validationResults.GetEnumerator() | Where-Object { $_.Value } | Select-Object -First 1).Key
-            $exclusionValidationDetails['BestMethod'] = $bestMethod
-            Write-Info "Best working method: $bestMethod"
-        }
-        else {
-            Write-Bad "Exclusion validation: NO discovery methods could detect the test exclusion"
-            Write-Warn "All exclusion data in this report may be incomplete"
+    }
+    finally {
+        # Delete the folder only when no exclusion can still point into it. While
+        # it exists, nobody but SYSTEM and Administrators can create the test path.
+        # Runs after errors, Ctrl+C and Exit-Script too.
+        if ($testExclDir) {
+            $folderFree = -not $exclusionRequested -or (-not $exclusionAdded -and $exclusionRemoved) -or ($cleanup -and $cleanup.Verified -eq $true)
+            if (-not $folderFree -and -not $exclusionAdded) {
+                # The add was refused and so was the removal. Delete the folder
+                # unless the exclusion list shows the add applied after all.
+                try { $folderFree = @((Get-MpPreference -ErrorAction Stop).ExclusionPath) -notcontains $testExclPath }
+                catch { $folderFree = $false }
+            }
+            if ($folderFree) {
+                Remove-Item -LiteralPath $testExclDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            else {
+                Write-Warn "Keeping the administrator-only folder '$testExclDir' until the test exclusion is confirmed gone. Delete it afterwards."
+            }
         }
     }
 }
@@ -837,6 +964,8 @@ catch {
 Write-Section "2b - Discovering Exclusions (Hidden-Exclusion Aware)"
 
 $exclusionSource = 'none'
+$cabListCoverage = $null
+$discoveryEvidence = [ordered]@{}
 $discoveredExcl = [ordered]@{
     Paths      = @()
     Processes  = @()
@@ -846,11 +975,24 @@ $discoveredExcl = [ordered]@{
 # Method 1: Get-MpPreference (fastest, but may be hidden)
 Write-Info "Trying Get-MpPreference..."
 if ($prefs) {
-    $mpPaths = @(Get-Prop $prefs 'ExclusionPath' | Where-Object { $_ })
-    $mpProcs = @(Get-Prop $prefs 'ExclusionProcess' | Where-Object { $_ })
-    $mpExts = @(Get-Prop $prefs 'ExclusionExtension' | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ } | Select-Object -Unique)
+    # An 'N/A: ...' placeholder marks a hidden list. It is never an exclusion.
+    $mpVisible = [ordered]@{}
+    foreach ($name in 'ExclusionPath','ExclusionProcess','ExclusionExtension') {
+        $mpVisible[$name] = Get-DefenderVisibleExclusionList (Get-Prop $prefs $name)
+    }
+    $hiddenLists = @($mpVisible.Keys | Where-Object { $mpVisible[$_].Hidden })
+    if ($hiddenLists.Count) { $discoveryEvidence['HiddenPreferenceLists'] = $hiddenLists }
+    $mpPaths = @($mpVisible.ExclusionPath.Values)
+    $mpProcs = @($mpVisible.ExclusionProcess.Values)
+    $mpExts = @($mpVisible.ExclusionExtension.Values | ForEach-Object { Normalize-Extension $_ } | Where-Object { $_ } | Select-Object -Unique)
 
-    if (($mpPaths.Count + $mpProcs.Count + $mpExts.Count) -gt 0) {
+    # Each later source replaces all lists and labels them as one source, so a
+    # partly hidden result is not mixed in. HideExclusionsFromLocalAdmins hides
+    # every list together, so visible values are rarely discarded.
+    if ($hiddenLists.Count) {
+        Write-Warn "Get-MpPreference hides $($hiddenLists -join ', ') (N/A placeholder). Trying other sources."
+    }
+    elseif (($mpPaths.Count + $mpProcs.Count + $mpExts.Count) -gt 0) {
         $discoveredExcl.Paths = $mpPaths
         $discoveredExcl.Processes = $mpProcs
         $discoveredExcl.Extensions = $mpExts
@@ -938,32 +1080,35 @@ if ($exclusionSource -eq 'none') {
             $extractDir = Join-Path $env:TEMP "DefenderCAB_$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $extractDir -ErrorAction Stop | Out-Null
             try {
-                Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $extractDir) | Out-Null
-                Write-Info "Extracted CAB to: $extractDir"
+                # Validated extraction. expand.exe alone reports success for a non-cabinet file.
+                $cabRegistry = Read-DefenderCabRegistry $cabPath $extractDir
+                $discoveryEvidence['CabExtractionStatus'] = $cabRegistry.Status
+                $discoveryEvidence['CabSectionStatus'] = $cabRegistry.SectionStatus
+                if ($cabRegistry.Error) { $discoveryEvidence['CabError'] = $cabRegistry.Error }
 
-                # Parse MpRegistry.txt for exclusion entries
-                $mpRegFile = Get-ChildItem -Path $extractDir -Filter "MpRegistry.txt" -Recurse -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-
-                if ($mpRegFile) {
-                    Write-OK  "Found MpRegistry.txt -- parsing exclusions..."
-                    $regContent = Get-Content -LiteralPath $mpRegFile.FullName -Raw -ErrorAction SilentlyContinue
-
-                    $entries = Get-DefenderCabExclusions -Content $regContent
+                if ($cabRegistry.Status -in 'InvalidCabinet','ExtractFailed','Unreadable') {
+                    Write-Warn "CAB exclusion discovery: $($cabRegistry.Status). $($cabRegistry.Error)"
+                }
+                elseif ($cabRegistry.Status -eq 'Parsed') {
+                    $entries = $cabRegistry.Exclusions
+                    $sectionText = @($cabRegistry.SectionStatus.Keys | ForEach-Object { "$_=$($cabRegistry.SectionStatus[$_])" }) -join ', '
+                    Write-OK  "Parsed MpRegistry.txt from CAB ($sectionText)"
+                    if (@($cabRegistry.SectionStatus.Values) -contains 'Partial') {
+                        Write-Warn "Some MpRegistry.txt exclusion lines were not recognised. Partial lists are not treated as complete."
+                    }
                     if (($entries.Paths.Count + $entries.Processes.Count + $entries.Extensions.Count) -gt 0) {
                         $discoveredExcl.Paths = $entries.Paths
                         $discoveredExcl.Processes = $entries.Processes
                         $discoveredExcl.Extensions = $entries.Extensions
+                        $cabListCoverage = $entries.Sections
                         $exclusionSource = 'CAB-MpRegistry.txt'
                         Write-OK  "Extracted exclusions from CAB ($($entries.Paths.Count) paths, $($entries.Processes.Count) procs, $($entries.Extensions.Count) exts)"
                     }
+                    elseif ($requestedValidateExclusions -and $exclusionValidationDetails.Results['CAB-MpRegistry']) {
+                        Write-Info "No exclusion entries were read from this CAB snapshot ($sectionText). CAB discovery was validated earlier with the temporary test exclusion."
+                    }
                     else {
-                        if ($requestedValidateExclusions -and $exclusionValidationDetails.Results['CAB-MpRegistry']) {
-                            Write-Info "MpRegistry.txt parsed successfully but this fresh CAB snapshot contains no persistent exclusions. CAB discovery itself was already validated earlier with the temporary test exclusion."
-                        }
-                        else {
-                            Write-Info "MpRegistry.txt parsed successfully but contains no persistent exclusion entries in this CAB snapshot"
-                        }
+                        Write-Info "No exclusion entries were read from this CAB snapshot ($sectionText). NotFound or Partial lists are not evidence of an empty list."
                     }
                 }
                 else {
@@ -995,10 +1140,13 @@ if ($exclusionSource -eq 'none') {
             finally { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
         catch {
+            if (-not $discoveryEvidence.Contains('CabExtractionStatus')) { $discoveryEvidence['CabExtractionStatus'] = 'ExtractFailed' }
+            $discoveryEvidence['CabError'] = $_.Exception.Message
             Write-Warn "CAB extraction failed: $_"
         }
     }
     else {
+        $discoveryEvidence['CabExtractionStatus'] = 'CabUnavailable'
         Write-Warn "No report CAB snapshot is available for CAB-based exclusion discovery"
     }
 }
@@ -1051,7 +1199,8 @@ if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
     New-Item -ItemType Directory -Path $cabExtractDir -ErrorAction Stop | Out-Null
 
     try {
-        Invoke-ExternalTool -FilePath 'expand.exe' -ArgumentList @($cabPath, '-F:*', $cabExtractDir) | Out-Null
+        $intelExtraction = Invoke-DefenderCabExtraction $cabPath $cabExtractDir
+        if ($intelExtraction.Status -ne 'Extracted') { throw "$($intelExtraction.Status). $($intelExtraction.Error)" }
         Write-OK "CAB extracted for intelligence gathering"
 
         $cabIntel = Get-DefenderCabIntelligenceFromExtractedDirectory -ExtractedDirectory $cabExtractDir
@@ -1084,7 +1233,7 @@ else {
 # ===============================================================================
 Write-Section "3 - Capturing Performance Recording ($RecordingSeconds s)"
 
-$etlFile = Join-Path $env:TEMP "DefenderPerf_$(Get-Date -Format 'yyyyMMdd_HHmmss_fff').etl"
+$etlFile = Join-Path $env:TEMP "DefenderPerf_$((Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)).etl"
 
 Write-Info "Trace file : $etlFile"
 Write-Info "Duration   : $RecordingSeconds seconds"
@@ -1092,6 +1241,7 @@ Write-Info "Preparing Defender performance recording..."
 Write-Host ""
 
 $sampler=$null
+$samplerFailed=$false
 $resourceSamples=@()
 $traceStartMs=0
 $workloadJob=$null
@@ -1102,8 +1252,11 @@ $maxRecordingAttempts = 2
 $recordingError = $null
 try {
     if (-not $NoResourceSampling) {
-        try { $sampler = Start-DefenderSampler -IntervalSeconds $SampleIntervalSeconds -Detail }
-        catch { Write-Warn 'Resource counters unavailable. Continuing with scan evidence only.' }
+        try { $sampler = Start-DefenderSampler -IntervalSeconds $SampleIntervalSeconds -Detail -IncludeProcesses:$IncludeProcesses }
+        catch {
+            $samplerFailed=$true
+            Write-Warn 'Resource counters unavailable. Exclusion candidates will be withheld because the CPU gate needs Defender CPU readings.'
+        }
     }
     if ($ValidateLoad) {
         $workloadScript = Join-Path (Split-Path $MyInvocation.MyCommand.Path -Parent) 'defender-workload.ps1'
@@ -1188,21 +1341,19 @@ finally {
 # ===============================================================================
 #  STEP 4 - GENERATE PERFORMANCE REPORT FROM RECORDING
 # ===============================================================================
+$versionEnd = Read-DefenderStatusPoint
 Write-Section "4 - Generating Performance Report"
 Write-Info "Minimum scan duration: $MinDurationMs ms. Top items per category: $TopN."
 
 try {
-    $perfReport = Get-MpPerformanceReport -Path $etlFile `
-        -TopFiles $TopN `
-        -TopScansPerFile 3 `
-        -TopProcesses $TopN `
-        -TopScansPerProcess 3 `
-        -TopExtensions $TopN `
-        -TopScansPerExtension 3 `
-        -TopScans $TopN `
-        -MinDuration "${MinDurationMs}ms" `
-        -Raw -ErrorAction Stop
-    if ($null -eq $perfReport) { throw 'Defender returned no report.' }
+    $optionalReportFields=@{}
+    if ((Get-Command Get-MpPerformanceReport).Parameters.ContainsKey('Overview')) { $optionalReportFields.Overview=$true }
+    $optionalReportFields += @{
+        Path=$etlFile;TopFiles=$TopN;TopScansPerFile=3;TopProcesses=$TopN;TopScansPerProcess=3
+        TopExtensions=$TopN;TopScansPerExtension=3;TopScans=$TopN
+        MinDuration="$($MinDurationMs)ms";Raw=$true
+    }
+    $perfReport = Get-DefenderNativeReport $optionalReportFields
     Write-OK "Performance report generated (with -Raw for clean JSON)"
 }
 catch {
@@ -1218,26 +1369,30 @@ catch {
 # ===============================================================================
 Write-Section "5 - Converting Report to JSON"
 
-$timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+$runId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $htmlFile = Join-Path $ReportPath "DefenderPerf_$runId.html"
 $aiExportFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-export.json" } else { $null }
 $aiPromptFile = if ($AIMode) { Join-Path $ReportPath "DefenderPerf_$runId.ai-prompt.md" } else { $null }
 
-$resourceSummary = Get-DefenderResourceSummary -Samples $resourceSamples
-$pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds
+$resourceReview = Get-DefenderResourceReview -Samples $resourceSamples -IntervalSeconds $SampleIntervalSeconds -IncludeGroups
+$resourceSummary = $resourceReview.Summary
+$logicalProcessors = Get-DefenderLogicalProcessorCount
+$pressure = Get-DefenderPressure $resourceSummary $RecordingSeconds $SampleIntervalSeconds -Cores $logicalProcessors
 Write-Info "Defender CPU evidence: $($pressure.Status). Samples: $($resourceSummary.DefenderCpuSamples)."
 $endpoint = Get-DefenderEndpointEvidence -Status $status -Preferences $prefs -Detailed:$IncludeDiagnostics
 $jsonData = [ordered]@{
     ResourceSamples = $resourceSamples
     ResourceSummary = $resourceSummary
+    ResourceActivity = $resourceReview.Activity
     ResourcePressure = $pressure
     Endpoint = $endpoint
     ReportMetadata     = [ordered]@{
         SchemaVersion      = 3
         RecordingStartUnixMs = $traceStartMs
-        LogicalProcessors  = [Environment]::ProcessorCount
+        LogicalProcessors  = $logicalProcessors
         SampleIntervalSeconds = $SampleIntervalSeconds
+        ProcessBreakdown   = [bool]$IncludeProcesses
         Kind               = 'Audit'
         RawDurationUnit    = 'ticks'
         TopN               = $TopN
@@ -1248,8 +1403,11 @@ $jsonData = [ordered]@{
         ComputerName       = $env:COMPUTERNAME
         OSVersion          = [System.Environment]::OSVersion.VersionString
         RecordingFile      = $etlFile
+        RecordingSha256    = Get-FileSha256Hex $etlFile
+        DuplicateStartWarnings = $perfReport.DuplicateStartWarnings
+        RankedDurationDecimals = 4
         RecordDuration     = $RecordingSeconds
-        RecordingStartedAt = $traceStartedAt.ToString('yyyy-MM-dd HH:mm:ss')
+        RecordingStartedAt = $traceStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
         TranscriptLog      = $script:transcriptFile
         DefenderEngine     = if ($status) { $status.AMProductVersion } else { 'N/A' }
         DefenderCoreEngine = if ($engineVersion) { $engineVersion } else { 'N/A' }
@@ -1264,8 +1422,8 @@ $jsonData = [ordered]@{
         AIPromptFile       = $aiPromptFile
         ScheduleMode       = $script:scheduleMode
         ScheduleInput      = $script:scheduleInput
-        ScheduledStartAt   = if ($script:scheduledStartAt) { $script:scheduledStartAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
-        ActualRunStartedAt = if ($script:actualRunStartedAt) { $script:actualRunStartedAt.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+        ScheduledStartAt   = if ($script:scheduledStartAt) { $script:scheduledStartAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
+        ActualRunStartedAt = if ($script:actualRunStartedAt) { $script:actualRunStartedAt.ToString('yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture) } else { $null }
         ScheduledWaitSeconds = $script:scheduledWaitSeconds
         StrictCAB          = [bool]$StrictCAB
         CABSnapshot        = $script:reportCabSnapshot
@@ -1273,21 +1431,17 @@ $jsonData = [ordered]@{
         DisableLocalAdminMerge = $disableLocalAdminMerge
     }
     ExclusionValidationDetails = $exclusionValidationDetails
-    ExclusionDiscovery = [ordered]@{
-        Source     = $exclusionSource
-        Paths      = $discoveredExcl.Paths
-        Processes  = $discoveredExcl.Processes
-        Extensions = $discoveredExcl.Extensions
-        IpAddresses = @(Get-Prop $prefs ExclusionIpAddress | Where-Object { $_ })
-    }
+    ExclusionDiscovery = Get-DefenderExclusionDiscovery $exclusionSource $discoveredExcl $prefs $cabListCoverage $discoveryEvidence
     ExclusionGuidance  = $exclusionGuidance
     CABIntelligence    = $cabIntel
     TopFiles           = $perfReport.TopFiles
     TopProcesses       = $perfReport.TopProcesses
     TopExtensions      = $perfReport.TopExtensions
     TopScans           = $perfReport.TopScans
+    ScanProfile        = Get-DefenderScanProfile -Scans @(Get-Prop $perfReport TopScans) -Overview (Get-Prop $perfReport Overview) -Limit $TopN -MinDurationMs $MinDurationMs
 }
 
+Add-DefenderVersionFields $jsonData.ReportMetadata $versionStart $versionEnd
 $jsonFile = Join-Path $ReportPath "DefenderPerf_$runId.json"
 Write-OK "JSON data prepared (will be saved after analysis)"
 
@@ -1307,77 +1461,21 @@ $script:suppressedSuggestions = $analysis.SuppressedCandidates
 # ===============================================================================
 Write-Section "6 - Performance Impact Analysis"
 
-# Top Files
-if ($perfReport.TopFiles) {
-    Write-Host ""
-    Write-Host "  +-- Top Files by Scan Time ------------------------------------------" -ForegroundColor White
-    foreach ($f in $perfReport.TopFiles) {
-        $durationMs = Get-DurationMs -RawTicks $f
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-        $count = if (Get-Prop $f 'Count') { $f.Count } else { 1 }
-        $filePath = if (Get-Prop $f 'Path') { $f.Path }
-        elseif (Get-Prop $f 'File') { $f.File }
-        else { '<unresolved file path>' }
-
-        Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, (Truncate $filePath)) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "File" -Item $filePath `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count $count -Impact $impact
+$script:impactTableRows=@(Get-DefenderImpactTable $perfReport -Display)
+foreach ($category in 'File','Process','Extension','Scan','Path') {
+    $section=@($script:impactTableRows | Where-Object Category -eq $category)
+    if (-not $section.Count) { continue }
+    $title=switch ($category) {
+        'File' {'Top Files'} 'Process' {'Top Processes'} 'Extension' {'Top Extensions'}
+        'Scan' {'Top Individual Scans'} 'Path' {'Top Paths'}
     }
-    Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
-}
-
-# Top Processes
-if ($perfReport.TopProcesses) {
     Write-Host ""
-    Write-Host "  +-- Top Processes by Scan Time --------------------------------------" -ForegroundColor White
-    $skippedProcessEntries = 0
-    foreach ($p in $perfReport.TopProcesses) {
-        $durationMs = Get-DurationMs -RawTicks $p
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-        $count = if (Get-Prop $p 'Count') { $p.Count } else { 1 }
-        $procPath = if ((Get-Prop $p 'Process') -and $p.Process) { $p.Process }
-        elseif ((Get-Prop $p 'ProcessPath') -and $p.ProcessPath) { $p.ProcessPath }
-        else { $null }
-
-        if (-not $procPath) {
-            $skippedProcessEntries++
-            continue
-        }
-
-        $procDisplay = $procPath
-        Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, (Truncate $procDisplay)) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "Process" -Item $procDisplay `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count $count -Impact $impact
-    }
-    if ($skippedProcessEntries -gt 0) {
-        Write-Info "Skipped $skippedProcessEntries process aggregate(s) with no resolved path"
-    }
-    Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
-}
-
-# Top Extensions
-if ($perfReport.TopExtensions) {
-    Write-Host ""
-    Write-Host "  +-- Top Extensions by Scan Time -------------------------------------" -ForegroundColor White
-    foreach ($e in $perfReport.TopExtensions) {
-        $durationMs = Get-DurationMs -RawTicks $e
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-        $count = if (Get-Prop $e 'Count') { $e.Count } else { 1 }
-        $ext = if (Get-Prop $e 'Extension') { $e.Extension } else { '?' }
-        $extDisplay = if ($ext -eq '?') { $ext } else { Format-ExtensionDisplay $ext }
-
-        Write-Host ("  | {0,-6} {1,10}  x{2,-5}  {3}" -f $impact, (Format-Duration $durationMs), $count, $extDisplay) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "Extension" -Item $extDisplay `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count $count -Impact $impact
+    Write-Host ("  +-- {0} by Scan Time" -f $title) -ForegroundColor White
+    foreach ($row in $section) {
+        $status=if ($row.Impact) { $row.Impact } else { $row.ScanState }
+        $colour=if ($row.Impact) { Get-ImpactColour $row.Impact } else { 'Gray' }
+        $quantity=if ($null -eq $row.Count) { 'n/a' } else { $row.Count }
+        Write-Host ("  | {0,-8} {1,10}  x{2,-5}  {3}" -f $status, $row.Duration, $quantity, (Truncate $row.Item 45)) -ForegroundColor $colour
     }
     Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
 }
@@ -1401,29 +1499,6 @@ if ($script:extensionHotspots -and $script:extensionHotspots.Count -gt 0) {
     Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
 }
 
-# Top Scans
-if ($perfReport.TopScans) {
-    Write-Host ""
-    Write-Host "  +-- Top Individual Scans --------------------------------------------" -ForegroundColor White
-    foreach ($s in $perfReport.TopScans) {
-        $durationMs = Get-DurationMs -RawTicks $s
-        $impact = Get-ImpactLevel $durationMs
-        $colour = Get-ImpactColour $impact
-
-        $scanType = if (Get-Prop $s 'ScanType') { $s.ScanType } else { 'n/a' }
-        $scanPath = if (Get-Prop $s 'Path') { $s.Path }
-        elseif (Get-Prop $s 'Process') { $s.Process }
-        elseif (Get-Prop $s 'File') { $s.File }
-        else { '<unresolved scan target>' }
-
-        Write-Host ("  | {0,-6} {1,10}  [{2,-12}]  {3}" -f $impact, (Format-Duration $durationMs), $scanType, (Truncate $scanPath 45)) -ForegroundColor $colour
-
-        Add-ImpactRow -Category "Scan" -Item "$scanType | $scanPath" `
-            -Duration (Format-Duration $durationMs) -DurationMs $durationMs `
-            -Count 1 -Impact $impact
-    }
-    Write-Host "  +--------------------------------------------------------------------" -ForegroundColor White
-}
 
 if ($script:topScanContexts -and $script:topScanContexts.Count -gt 0) {
     Write-Host ""
@@ -1460,11 +1535,21 @@ if ($contextualExclusionsSupported) {
     Write-Info "Contextual exclusions are supported. Review narrowly scoped candidates first."
 }
 
+# Report the CPU gate and any held candidates before the verdict.
+$script:gateBlocking = Test-DefenderGateBlocking -Screen $screen -Pressure $pressure
+foreach ($note in @(Get-DefenderGateMessages -Screen $screen -Pressure $pressure -Summary $resourceSummary `
+        -SamplingDisabled:$NoResourceSampling -SamplerFailed:$samplerFailed)) {
+    if ($note.Level -eq 'Warn') { Write-Warn $note.Text } else { Write-Info $note.Text }
+}
+
 # Display suggestions
 if ($script:suggestions.Count -eq 0) {
     if ($script:suppressedSuggestions.Count -gt 0) {
         Write-Info "No live exclusion recommendations were promoted from this run."
         Write-Info "Validation-only exclusion candidates were captured for review below."
+    }
+    elseif ($script:gateBlocking) {
+        Write-Warn "No exclusion candidate was promoted from this sample. See the CPU gate notes above."
     }
     else {
         Write-OK "No exclusion change recommended from this sample."
@@ -1555,16 +1640,7 @@ if ($script:suppressedSuggestions.Count -gt 0) {
             }
         }
 
-        $commands = @($s.Commands)
-        if ($commands.Count -gt 0) {
-            Write-Host "     Candidate : $($commands[0])" -ForegroundColor DarkCyan
-            foreach ($extraCommand in ($commands | Select-Object -Skip 1)) {
-                Write-Host "                 $extraCommand" -ForegroundColor DarkCyan
-            }
-        }
-        else {
-            Write-Host "     Candidate : <none recorded>" -ForegroundColor DarkGray
-        }
+        Write-Host "     Observed  : $(Format-Duration $s.EvidenceMs) - $($s.EvidenceBasis)" -ForegroundColor DarkGray
 
         Write-Host ""
     }
@@ -1592,8 +1668,9 @@ if ($script:impactTableRows.Count -gt 0) {
     Write-Host ("  " + ("-" * 78)) -ForegroundColor DarkGray
 
     foreach ($row in ($script:impactTableRows | Sort-Object DurationMs -Descending)) {
-        $colour = Get-ImpactColour $row.Impact
-        Write-Host ($fmt -f $row.Category, $row.Impact, $row.Duration, $row.Count, (Truncate $row.Item 40)) -ForegroundColor $colour
+        $status=if ($row.Impact) { $row.Impact } else { $row.ScanState }
+        $colour=if ($row.Impact) { Get-ImpactColour $row.Impact } else { 'Gray' }
+        Write-Host ($fmt -f $row.Category, $status, $row.Duration, $row.Count, (Truncate $row.Item 40)) -ForegroundColor $colour
     }
     Write-Host ""
 }
@@ -1613,6 +1690,8 @@ $jsonData['ExclusionSuggestions'] = @($script:suggestions | ForEach-Object {
             Impact = $_.Impact; Command = $_.Command
             Risk = $_.Risk; Advisory = $_.Advisory; Scope = $_.Scope; Preference = $_.Preference
             EvidenceMs = $_.EvidenceMs; TierOrder = $_.TierOrder; Fallbacks = @($_.Fallbacks)
+            EvidenceSource = $_.EvidenceSource; EvidenceBasis = $_.EvidenceBasis
+            CategoryMs = $_.CategoryMs; TotalRankedMs = $_.TotalRankedMs
             RelativeSharePercent = $_.RelativeSharePercent; RelativeShareBasis = $_.RelativeShareBasis
             ConcentrationPercent = $_.ConcentrationPercent; ConcentrationBasis = $_.ConcentrationBasis
         }
@@ -1624,6 +1703,10 @@ $jsonData['SuppressedCandidates'] = @($script:suppressedSuggestions | ForEach-Ob
             Impact            = $_.Impact
             Reason            = $_.Reason
             SuppressedBecause = $_.SuppressedBecause
+            EvidenceSource    = $_.EvidenceSource
+            EvidenceBasis     = $_.EvidenceBasis
+            EvidenceMs        = $_.EvidenceMs
+            CategoryMs        = $_.CategoryMs
             Commands          = @($_.Commands)
             Scope             = $_.Scope
             Evidence          = $_.Evidence
@@ -1638,25 +1721,22 @@ $jsonData['SuppressedCandidates'] = @($script:suppressedSuggestions | ForEach-Ob
 $jsonData['ExtensionHotspots'] = @($script:extensionHotspots)
 $jsonData['TopScanContexts'] = @($script:topScanContexts)
 if ($ValidateLoad) {
-    $proof=Get-LoadEvidence -Receipt $workloadOutput -Scans $script:topScanContexts -TraceStart $traceStartMs -Seconds $RecordingSeconds
+    $inventory=New-DefenderWorkloadInventory $workloadOutput
+    $jsonData['WorkloadInventory']=$inventory
+    $proof=Get-LoadEvidence -Receipt $workloadOutput -Scans $script:topScanContexts -TraceStart $traceStartMs -Seconds $RecordingSeconds -Inventory $inventory -Processes @(Get-Prop $perfReport TopProcesses)
     $jsonData['LoadEvidence']=$proof
     Write-Info "Workload files=$($proof.Files), children=$($proof.Children), matching timed scans=$($proof.MatchedCount)."
     if (-not $proof.MatchedCount) { Write-Warn 'No ranked scan matched a generated file within the workload window. Attribution is inconclusive.' }
     $workloadOutput=$null
 }
-$jsonData['PerformanceImpactTable'] = @($script:impactTableRows | ForEach-Object {
-        [ordered]@{
-            Category = $_.Category; Item = $_.Item; Duration = $_.Duration
-            DurationMs = $_.DurationMs; Count = $_.Count; Impact = $_.Impact
-        }
-    })
+$jsonData['PerformanceImpactTable'] = $script:impactTableRows
 
 $jsonData.ReportMetadata['RankedRows']=$script:impactTableRows.Count
 $jsonData.ReportMetadata['AttributionStatus']=if ($ValidateLoad) { $proof.Verdict }
     elseif ($script:topScanContexts -and $script:topScanContexts.Count) { 'Scan contexts available' }
     elseif ($script:impactTableRows.Count) { 'Rankings only' }
     else { 'Inconclusive' }
-$jsonData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
+$jsonData | ConvertTo-Json -Depth 15 -Compress:($null -ne (Get-Prop $cabIntel CommandHistory)) | Out-File -LiteralPath $jsonFile -Encoding UTF8 -Force -ErrorAction Stop
 Write-OK "Updated JSON report: $jsonFile"
 
 if ($AIMode) {
@@ -1853,6 +1933,9 @@ elseif ($script:suggestions.Count -gt 0) {
 }
 elseif ($script:suppressedSuggestions.Count -gt 0) {
     Write-Info "No live exclusions were promoted, but validation-only candidates were captured for review."
+}
+elseif ($script:gateBlocking) {
+    Write-Warn "No exclusion change was promoted. Candidates were held or the CPU gate could not be evaluated -- see Step 7."
 }
 else {
     Write-OK  "No exclusion change recommended. Verify that the workload was captured."

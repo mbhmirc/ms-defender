@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
-param([string]$OutputRoot=(Join-Path $PSScriptRoot 'results/insights'))
+param([string]$OutputRoot)
+if (-not $OutputRoot) { $OutputRoot=Join-Path $PSScriptRoot 'results/insights' }
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
 Add-Type -AssemblyName System.IO.Compression
@@ -10,6 +11,45 @@ function Check([bool]$Test,[string]$Label) {
     if (-not $Test) { throw "Support check failed for $Label" }
     $checks.Add($Label)
 }
+$fixtureHeaders=@(& (Get-Module MSDefender) {
+    $time=[datetime]::SpecifyKind([datetime]::new(2026,1,1,12,30,45),[DateTimeKind]::Utc)
+    foreach($suffix in 'Operational','WHC','PrivateChannel') {
+        $event=[pscustomobject]@{
+            LogName='Microsoft-Windows-Windows Defender/'+$suffix;TimeCreated=$time;Level=4
+            ProviderName='Microsoft-Windows-Windows Defender';Id=2000;RecordId=68
+        }
+        ConvertTo-DefenderEventHeader $event 'saved.evtx'
+    }
+})
+Check ($fixtureHeaders.Count -eq 3 -and $fixtureHeaders[0].Channel -ceq 'Microsoft-Windows-Windows Defender/Operational' -and
+    $fixtureHeaders[1].Channel -ceq 'Microsoft-Windows-Windows Defender/WHC' -and $null -eq $fixtureHeaders[2].Channel -and
+    $fixtureHeaders[0].Timestamp -ceq '2026-01-01 12:30:45Z') 'original Defender channels separate from archive name'
+$sampleIndex=[pscustomobject]@{
+    ReportMetadata=[pscustomobject]@{SchemaVersion=3;Kind='Support';ComputerName='Example';BundleType='EVTX';GeneratedAt='2026-01-01 12:30:45'}
+    PerformanceImpactTable=@()
+    SupportBundle=[pscustomobject]@{Files=@();Events=$fixtureHeaders}
+}
+$headers=Join-Path $dir 'headers.json'
+[IO.File]::WriteAllText($headers,(ConvertTo-Json -InputObject $sampleIndex -Depth 10))
+$null=Export-MsDefenderDashboard -ReportPath $headers -OutputPath (Join-Path $dir 'headers.html')
+Copy-Item -LiteralPath (Join-Path $dir 'headers.html') -Destination (Join-Path $OutputRoot 'event-headers.html') -Force
+Copy-Item -LiteralPath $headers -Destination (Join-Path $OutputRoot 'event-headers.json') -Force
+$original=[IO.File]::ReadAllText($headers)
+$channel='Microsoft-Windows-Windows Defender/Operational'
+$token='"'+$channel+'"'
+foreach ($item in '"PrivateChannel"','["Microsoft-Windows-Windows Defender/Operational"]','false','"Microsoft-Windows-Windows Defender/Operational\n"') {
+    $changed=Join-Path $dir 'changed.json'
+    [IO.File]::WriteAllText($changed,$original.Replace($token,$item))
+    $stopped=$false
+    try { Export-MsDefenderWorkbook -ReportPath $changed -OutputPath (Join-Path $dir 'unexpected.xlsx')|Out-Null }
+    catch { $stopped=$_.Exception.Message -like '*event channel*' }
+    Check $stopped 'reject unrecognized archived channels before export'
+}
+$legacy=ConvertFrom-Json -InputObject $original
+foreach ($entry in $legacy.SupportBundle.Events) { $entry.PSObject.Properties.Remove('Channel') }
+[IO.File]::WriteAllText($changed,(ConvertTo-Json -InputObject $legacy -Depth 10))
+$oldBook=Export-MsDefenderWorkbook -ReportPath $changed -OutputPath (Join-Path $dir 'legacy.xlsx')
+Check $oldBook.Exists 'older headers without channels remain readable'
 function New-TestArchive($Members) {
     $path=Join-Path $dir ([guid]::NewGuid().ToString('N')+'.zip')
     $zip=[IO.Compression.ZipArchive]::new([IO.File]::Create($path),[IO.Compression.ZipArchiveMode]::Create)
@@ -209,6 +249,19 @@ foreach ($name in '..\outside.txt','/absolute.txt','C:\x.txt','folder/file:strea
 Test-Blocked @(@('A.txt','one'),@('a.TXT','two')) 'duplicate'
 $unsafeZip=New-TestArchive (,@('../bad.log','x'))
 Test-Blocked (,@('ArcLogs.zip',[IO.File]::ReadAllBytes($unsafeZip))) 'Unsafe'
+if ($env:OS -eq 'Windows_NT') {
+    $clipped=New-TestArchive @(@('large.evtx',[byte[]]::new(1MB+1)),@('empty.evtx',''),@('other.txt','Sample'))
+    $capture=Import-MsDefenderSupportBundle -Path $clipped -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
+    $info=(Get-Content $capture.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json).SupportBundle
+    Check ($info.Activity.Limited -and $info.Activity.Selections.Count -eq 2) 'skipped event logs limit operational coverage'
+    Check ($info.MitigationActivity.Limited -and $info.MitigationActivity.Selections.Count -eq 2) 'skipped event logs limit mitigation coverage'
+    foreach ($review in $info.Activity,$info.MitigationActivity) {
+        Check (@($review.Selections|Where-Object Unavailable).Count -eq 2 -and $review.Selections.Log -contains 'large.evtx' -and
+            $review.Selections.Log -contains 'empty.evtx') 'which sources were skipped'
+    }
+    Check ($s.Activity.Limited -and $s.MitigationActivity.Limited -and $s.MitigationActivity.Selections[0].Unavailable) 'malformed EVTX limits both selections'
+    Copy-Item -LiteralPath $capture.HtmlReport -Destination (Join-Path $OutputRoot 'skipped-events.html') -Force
+}
 $large=New-TestArchive @(@('large.dmp',[byte[]]::new(1MB+1)),@('safe.txt','Error'))
 $small=Import-MsDefenderSupportBundle -Path $large -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
 $l=Get-Content $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
@@ -263,4 +316,14 @@ if ($env:OS -eq 'Windows_NT') {
         Check ($result.CABIntelligence.ExclusionEvidence[0].Assessment -eq 'Multiple stores') 'native CAB and embedded CAB'
     }
 }
+# Run the standalone static reader outside module scope. Missing dependencies
+# must fail here even if a previous test imported the full module.
+$names='wprpTraceH','wprpTraceL','AppCompatC','BootTraceB','NetTraceI','WDLiteTraceE','WDPerfTraceA',
+    'WDVerboseTraceV','DlpT','DlpQ','DoCfaDiagnostics','CrashDumpD','FullCrashDumpZ','NotMyFault',
+    'OnboardingScriptPath','GeoRegion','RemoteRun','MinutesToRun','NetTrace','wfpTrace'
+$parameters=for ($i=0;$i -lt $flags.Count;$i++) { "[Alias('$($flags[$i])')]"+'$'+$names[$i] }
+$synthetic='param('+($parameters -join ',')+')'+[Environment]::NewLine+
+    "throw 'Never execute this file.' # MDE CommandLine usage information"
+$package=New-TestArchive (,@('MDEClientAnalyzer.ps1',$synthetic))
+& (Join-Path $PSScriptRoot 'Test-AnalyzerPackage.ps1') -Path $package
 Write-Host "[PASS] $($checks.Count) support archive, provenance and safety checks."

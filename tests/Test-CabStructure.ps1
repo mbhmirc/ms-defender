@@ -4,6 +4,8 @@
 param([string]$OutputRoot=$env:TEMP)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
+$OutputRoot=Resolve-ValidationOutput $OutputRoot $root
 Import-Module (Join-Path $root 'MSDefender/MSDefender.psd1') -Force
 $started=(Get-Date).AddSeconds(-1)
 $cmd=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
