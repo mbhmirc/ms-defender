@@ -4,6 +4,45 @@ Notable changes to this project are summarised here by theme.  The format follow
 
 ## [Unreleased]
 
+Fixes from the rest of the review and from an independent check of the 0.4.0 release.  None of them changes Defender configuration.
+
+### Security
+
+- **AI export.**  The `-AIMode` files are built from an allowlist and carry `HandoffVersion` 2.  The computer name, the report, trace and transcript paths, scan comments and raw log text are left out.  Existing exclusions become counts.  Account names, server names and SIDs inside scanned paths become labels such as `<user-1>`.  The export and its prompt tell the model that names from the machine are untrusted data.  A notice prints before the files are written.
+- **Sync folders.**  Private output and evidence input are refused in synced SharePoint and Teams libraries and in the usual Dropbox, Google Drive and iCloud folders, as they already were in OneDrive.  The check reads the settings of the account that runs the command.
+- **Diagnostics.**  SENSE and EDP events keep their ID, level and time only.  Their message text is not read into the report.
+- **Remote collection.**  The fleet collector removes its per-run folder from each server, also after a failed capture, and warns when a recording remains there.
+- **Script folder warning.**  An elevated audit or monitor warns when an account outside Administrators owns or can change the scripts it is about to run, and names that account.  The run continues.
+- **Workload helper.**  In an elevated shell the workload folder is created for Administrators and SYSTEM only, and the compiled helper is held open so that it cannot be replaced.  The helper is started once before the timed run.  Mixed mode falls back to PowerShell when it cannot start, and an unused helper is no longer counted as a generated file.
+- **Registry history.**  Entries under every ASR-only exclusion key are withheld when support files are read.
+
+### Changed
+
+- **Scheduling.**  `-StartAtTime` is resolved by the elevated run, so a late UAC approval schedules the next occurrence.  UTC `-StartAt` values are converted to local time, and the README documents ISO 8601 input.
+- **Validation loop.**  Each cycle runs in the PowerShell edition that started the loop, and the edition and version are recorded.
+- **Opening reports.**  An elevated run opens its report through Windows Explorer in the normal desktop session.
+- **Registry exclusion discovery** reads each list on its own.  A list that cannot be read is reported as unknown instead of discarding the others, and discovery then stops at that store.
+- **Updated readers.**  A session that still holds compiled readers from an older copy stops with "Restart PowerShell to load the updated readers".
+- **Dashboard tables** search cell values only, and print at most 1,000 rows with a notice.  Only the two finding worklists limit printed columns, and they say so.  The resource view pauses live updates while you work in it.
+- **Redacted export.**  A label such as **Process 01** means the same item in every report and table of one export.  File I/O labels read **Folder** and **Extension**.
+- **Resource sampling** follows a fixed schedule.  Early or clustered readings are left out one by one and counted, instead of discarding the whole host.
+- **Windows validation.**  `Invoke-WindowsValidation.ps1` returns its result for every completed run and reports a status other than Passed through an error and exit code 1.  `Test-CabStructure.ps1` needs `-ReplaceSupportCab`.
+- Audit and diagnostics reports record the module version.
+- Scan skip codes are shown as `0x` followed by upper-case digits.
+
+### Fixed
+
+- **Refusals say why.**  `defender.ps1` stops with the reason when `-ReportPath` is inside the checkout, a sync folder or a network path, or when two options cannot be combined.  It used to report that `Close-RunTranscript` was not recognized.  `defender-monitor.ps1` checks `-HistoryDirectory` at start-up, turns **Record now** off with the reason, and refuses `-RecordEveryMinutes` for such a folder.
+- **CPU gate.**  A live history applies the audit's core thresholds when every reading carries the same logical processor count, and `Get-MsDefenderRecommendationResult` keeps the core figures in `ResourcePressure`.  The workstation history report still uses the percentages alone.
+- **Log readers.**  Dotted dates such as `17.03.2026` are read day first.  `MpCmdRun` commands are read without `.exe` or quotes.  Digits outside ASCII no longer stop an import.
+- **Evidence readers.**  Device Control Allow entries accept the file evidence options.  ASR action 5 reads "Not configured".  A capture over the block limit reports minimum counts and the status Truncated.  Analyzer connectivity is Limited only when a row was dropped.  File signatures are matched by case.  A KEV catalog older than the review day is flagged.  Synthetic workload folders are matched by whole path segment.
+- **Treemap and scan stream** keep share and extended-length roots such as `\\server\share` as one folder root.
+- **Trials.**  An operation over one hour stops the trial log with a warning.  The CSV, report and earlier trials are still saved.
+- **Export.**  The timestamp fallback rejects every repeated key.
+- Paths with brackets work in the wrappers, harness and loop.  Module commands start the console host by its full path.
+- **Documentation.**  The README says that each audit replaces the Defender support CAB and how to keep a copy, and corrects the monitor exit step, the parameter tables and the Device Control example.  The field guide explains how to stop a leftover trace session.  The validation guide names the real capture folder.
+- **Tests.**  Assertions that could not fail were strengthened across the offline suite.  The browser test prints browser errors when a check fails, saves the page and a screenshot, requires the Windows fixtures and refuses `python -O`.
+
 ## [0.4.0] - 2026-12-22
 
 This release merges the investigations branch and a review of it.  Defaults for output locations changed; see **Changed**.
