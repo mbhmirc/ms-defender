@@ -29,6 +29,10 @@ function Get-MsDefenderHostExecutable {
     if ($PSVersionTable.PSEdition -eq 'Desktop') {
         return 'powershell.exe'
     }
+    # PowerShell 7 has no .exe suffix on Linux and macOS.
+    if ($env:OS -ne 'Windows_NT') {
+        return 'pwsh'
+    }
 
     return 'pwsh.exe'
 }
