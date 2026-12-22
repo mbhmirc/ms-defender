@@ -43,10 +43,43 @@ $dir=[IO.Directory]::CreateDirectory($OutputRoot)
     try { Get-LoadEvidence $receipt @($scan) 1000 2 | Out-Null } catch { $blocked=$true }
     Check $blocked 'cleanup required'
 
-    $guarded=$false
-    try { & (Join-Path $PSScriptRoot 'Test-Detection.ps1') -ScanIfPresent }
-    catch { $guarded=$_.Exception.Message -like '*requires explicit -Eicar*' }
-    Check $guarded 'no live test without opt-in'
+    # Never run the live script here. Parse it: only these exact statements may
+    # come before the guard, and the switch must be off by default.
+    function Test-EicarGuard([string]$Code) {
+        $errors=$null
+        $tree=[Management.Automation.Language.Parser]::ParseInput($Code,[ref]$null,[ref]$errors)
+        if ($errors -or -not $tree.ParamBlock -or $tree.BeginBlock -or $tree.ProcessBlock -or $tree.DynamicParamBlock) { return $false }
+        $switch=@($tree.ParamBlock.Parameters|Where-Object {$_.Name.VariablePath.UserPath -eq 'Eicar'})
+        if ($switch.Count -ne 1 -or $switch[0].StaticType -ne [switch] -or $switch[0].DefaultValue) { return $false }
+        # A parameter default runs before the first statement.
+        if ($tree.ParamBlock.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -or
+            $n -is [Management.Automation.Language.InvokeMemberExpressionAst]},$true)) { return $false }
+        $body=@($tree.EndBlock.Statements)
+        $at=0
+        foreach ($setup in '$ErrorActionPreference=''Stop''','Set-StrictMode -Version Latest') {
+            if ($at -lt $body.Count -and $body[$at].Extent.Text -ceq $setup) { $at++ }
+        }
+        if ($at -ge $body.Count -or $body[$at] -isnot [Management.Automation.Language.IfStatementAst]) { return $false }
+        $guard=$body[$at]
+        if ($guard.Clauses.Count -ne 1 -or $guard.ElseClause -or $guard.Clauses[0].Item1.Extent.Text -cne '-not $Eicar') { return $false }
+        $then=@($guard.Clauses[0].Item2.Statements)
+        $then.Count -eq 1 -and $then[0] -is [Management.Automation.Language.ThrowStatementAst] -and
+            $then[0].Extent.Text -like '*requires explicit -Eicar*'
+    }
+    $live=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Test-Detection.ps1'))
+    Check (Test-EicarGuard $live) 'no live test without opt-in'
+    $line='if (-not $Eicar) { throw ''Live EICAR validation requires explicit -Eicar on an authorised Windows test machine.'' }'
+    foreach ($edit in @(
+        @('removed',$line,''),
+        @('relaxed','if (-not $Eicar)','if (-not $Eicar -and -not $ScanIfPresent)'),
+        @('moved',$line,('Get-MpComputerStatus'+[Environment]::NewLine+$line)),
+        @('warning only','{ throw ''Live EICAR','{ Write-Warning ''Live EICAR'),
+        @('default on','[switch]$Eicar,','[switch]$Eicar=$true,'),
+        @('default command','[string]$SaveEventLog)','[string]$SaveEventLog=(Get-MpComputerStatus))')
+    )) {
+        $changed=$live.Replace($edit[1],$edit[2])
+        Check ($changed -cne $live -and -not (Test-EicarGuard $changed)) "guard check notices $($edit[0]) opt-in"
+    }
     $since=[datetimeoffset]::new(2026,1,1,0,0,0,[timespan]::Zero)
     $id='d73309eb-52d9-4ed1-b915-8599bcc9eb4f'
     $file='C:\Private\demo\eicar.com.txt'
