@@ -134,6 +134,8 @@ function Get-MsDefenderResourceSample {
     if ($env:OS -ne 'Windows_NT') { throw 'Resource sampling requires Windows or macOS.' }
     if ($IncludeProcesses) { return Get-WindowsIntervalSample @{} }
     $query = @{ ErrorAction='Stop'; OperationTimeoutSec=5 }
+    # Stamp before the queries. Their latency varies, the schedule does not.
+    $at = [datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
     $cpu = $memory = $processes = $null
     try { $cpu = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -Property PercentProcessorTime @query).PercentProcessorTime } catch { Write-Verbose $_ }
     try { $memory = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory @query } catch { Write-Verbose $_ }
@@ -144,7 +146,15 @@ function Get-MsDefenderResourceSample {
         }
         $processes = @(Get-CimInstance @params @query)
     } catch { Write-Verbose $_ }
-    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores (Get-DefenderLogicalProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
+    ConvertTo-DefenderSample -AtMs $at -Cores (Get-DefenderLogicalProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
+}
+
+# Milliseconds to wait for the next tick on a T0+k*period schedule. After a
+# slow read, start at once and return to the schedule at the first tick that
+# is more than half a period away, so readings never cluster.
+function Get-DefenderSamplerDelay([long]$StartedMs,[long]$ElapsedMs,[long]$PeriodMs) {
+    $next=[long][math]::Ceiling($StartedMs/[double]$PeriodMs+0.6)*$PeriodMs
+    [int][math]::Max(0,$next-$ElapsedMs)
 }
 
 function Start-DefenderSampler {
@@ -169,10 +179,12 @@ function Start-DefenderSampler {
                 }
             }
         }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $period = $Interval*1000L
         while ($true) {
-            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $started = $clock.ElapsedMilliseconds
             Get-MsDefenderResourceSample -Detail:$Full -IncludeProcesses:$IncludeFamilies | ConvertTo-Json -Compress -Depth 6
-            Start-Sleep -Milliseconds ([math]::Max(50, $Interval*1000 - [int]$clock.ElapsedMilliseconds))
+            Start-Sleep -Milliseconds (Get-DefenderSamplerDelay $started $clock.ElapsedMilliseconds $period)
         }
     } -ArgumentList (Join-Path $PSScriptRoot 'Resources.ps1'),$IntervalSeconds,([bool]$Detail),([bool]$IncludeProcesses) -ErrorAction Stop
     $clock = [Diagnostics.Stopwatch]::StartNew()

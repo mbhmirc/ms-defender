@@ -9,7 +9,7 @@ namespace DefenderEvidence
 
     public sealed class WorkerSummary
     {
-        public int Input, Readings, Pairs, OutsideWindow, Incompatible, GroupConflicts, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
+        public int Input, Readings, Pairs, OutsideWindow, Clustered, Incompatible, GroupConflicts, GroupFrames, ProcessFrames, InvalidGroups, InvalidProcesses;
         public string Host, State, Attention, Leader, ObservedLeader;
         public int ObservedFrames;
         public int? ObservedDefenderRank;
@@ -46,7 +46,7 @@ namespace DefenderEvidence
     {
         public long AtMs, CoveredMs;
         public double? HostCpu, DefenderCpu, CpuSharePct, ObserverCpu, UnassignedCpu;
-        public bool Paired, HasGroups, HasProcesses, CpuConflict, FamilyConflict, OutsideWindow, Observed;
+        public bool Paired, HasGroups, HasProcesses, CpuConflict, FamilyConflict, OutsideWindow, Clustered, Observed;
     }
 
     public sealed class WorkerProfile
@@ -500,7 +500,9 @@ namespace DefenderEvidence
             }
             long window=end-start;
             s.DurationMs=window;
-            long previous=start,lastPair=start,gap=0;
+            // previous ends the last counted interval. lastAt is the last reading.
+            long previous=start,lastAt=0,lastPair=start,gap=0;
+            int early=0;
             bool bad=false,canRank=true;
             object counter=new Row(samples[0]).Get("CounterSource");
             bool unix=Object.Equals(counter,"macOS top / ps");
@@ -528,7 +530,7 @@ namespace DefenderEvidence
                 var point=new Row(sample);
                 if (!Object.Equals(point.Get("CounterSource"),counter)) return result;
                 long at=Int(point.Get("AtMs"),0,LastMs);
-                if (at<firstAllowed || at<=previous || at>end) return result;
+                if (at<=lastAt || at>end || (history && at<firstAllowed)) return result;
                 if ((point.Get("Readings")!=null && Int(point.Get("Readings"),1,1)!=1) ||
                     (point.Get("LastAtMs")!=null && Int(point.Get("LastAtMs"),at,at)!=at))
                 {
@@ -538,6 +540,16 @@ namespace DefenderEvidence
                 int count=(int)Int(point.Get("Cores"),1,65536);
                 if (count<1 || (cores>0 && cores!=count)) return result;
                 cores=count;
+                // Leave out a reading from before the recording. An interval
+                // cannot start before it either.
+                if (at<firstAllowed)
+                {
+                    early++;
+                    s.OutsideWindow++;
+                    timeline.Add(new WorkerTick {AtMs=at,OutsideWindow=true});
+                    lastAt=at;
+                    continue;
+                }
                 long span=Math.Min(period,at-previous);
                 if (windows)
                 {
@@ -545,20 +557,27 @@ namespace DefenderEvidence
                     if (!(ms>=1) || Int(point.Get("ProcessGaps"),0,200000)<0 || Int(point.Get("ProcessPairs"),0,100000)<0) return result;
                     // A missing frame can shorten the measured portion
                     // of a gap. It cannot make two CPU intervals overlap.
-                    if (timeline.Count>0 && ms.Value>at-previous+1.001) return result;
-                    if (!history && timeline.Count==0 && ms.Value>at-start+1.001)
+                    if (timeline.Count>0 && ms.Value>at-lastAt+1.001) return result;
+                    if (!history && timeline.Count==early && ms.Value>at-start+1.001)
                     {
                         s.OutsideWindow++;
                         timeline.Add(new WorkerTick {AtMs=at,OutsideWindow=true});
-                        previous=at;
+                        previous=lastAt=at;
                         continue;
                     }
                     span=Math.Min(span,(long)Math.Floor(ms.Value+0.5));
                 }
-                previous=at;
+                lastAt=at;
+                // Formatted counters can repeat a value when read too soon.
                 // The raw Windows collector times a one-second primer
                 // and any recovery interval independently of its cadence.
-                if (!windows && span*2<period) return result;
+                if (!windows && span*2<period)
+                {
+                    s.Clustered++;
+                    timeline.Add(new WorkerTick {AtMs=at,Clustered=true});
+                    continue;
+                }
+                previous=at;
                 var host=point.Value("HostCpu",100,ref bad);
                 var def=point.Value("DefenderCpu",100,ref bad);
                 var mem=point.Value("DefenderMiB",Maximum,ref bad);
@@ -695,6 +714,7 @@ namespace DefenderEvidence
                 }
                 else canRank=false;
             }
+            if (early==samples.Length) return result;
             if (cores>0) s.Cores=cores;
             s.LongestGapMs=Math.Max(gap,end-lastPair);
             s.CoveragePct=100.0*busy.Part.Ms/window;
@@ -722,7 +742,7 @@ namespace DefenderEvidence
                 if (s.CpuSharePct.HasValue && s.Assigned) s.Attention=s.CpuSharePct+1e-13>=warnAt?"Review":"Within limit";
             }
             foreach (var family in allFamilies.Values)
-                if (family.Cpu.Average.Count!=samples.Length-s.OutsideWindow) canRank=false;
+                if (family.Cpu.Average.Count!=samples.Length-s.OutsideWindow-s.Clustered) canRank=false;
             s.ObservedFrames=observedHost.Count;
             s.ObservedCoveragePct=100.0*observedHost.Ms/window;
             bool observed=adequate && observedHost.Covered(window) && Math.Max(observedGap,end-lastObserved)<=3*period && observedHost.Sum>0;

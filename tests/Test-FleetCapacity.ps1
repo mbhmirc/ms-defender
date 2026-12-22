@@ -113,6 +113,45 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         $s=(Read-Capacity $x).Summary
         Assert-FleetValue ($s.State -ne 'Measured' -and $s.Attention -eq 'Insufficient data' -and $null -eq $s.CpuSharePct) "withhold invalid $case"
     }
+    # Leave out one early or clustered reading, not the whole host.
+    $x=New-CapacityReport 'early'
+    $x.ResourceSamples[0].AtMs=$x.ReportMetadata.RecordingStartUnixMs-5
+    $x.ResourceSamples[0].DefenderCpu=50;$x.ResourceSamples[0].HostCpu=100
+    $w=Read-Capacity $x
+    Assert-FleetValue ($w.Summary.State -eq 'Measured' -and $w.Summary.OutsideWindow -eq 1 -and $w.Summary.Pairs -eq 9 -and
+        $w.Summary.DefenderPeak -eq 10 -and $w.Summary.CpuSharePct -eq 20 -and $w.Timeline[0].OutsideWindow -and
+        $w.Timeline[0].CoveredMs -eq 0 -and $w.Summary.DefenderRank -eq 3) 'leave out one early reading'
+    $x=New-CapacityReport 'clustered'
+    $x.ResourceSamples[4].AtMs-=700
+    $x.ResourceSamples[4].DefenderCpu=50;$x.ResourceSamples[4].HostCpu=100
+    $w=Read-Capacity $x
+    Assert-FleetValue ($w.Summary.State -eq 'Measured' -and $w.Summary.Clustered -eq 1 -and $w.Summary.OutsideWindow -eq 0 -and
+        $w.Summary.Pairs -eq 9 -and $w.Summary.CoveragePct -eq 90 -and $w.Summary.DefenderPeak -eq 10 -and
+        $w.Timeline[4].Clustered -and -not $w.Timeline[4].Paired -and $w.Summary.DefenderRank -eq 3) 'leave out one clustered reading'
+    $x=New-CapacityReport 'start'
+    foreach ($pt in $x.ResourceSamples) { $pt.AtMs-=700 }
+    $w=Read-Capacity $x
+    Assert-FleetValue ($w.Summary.State -eq 'Measured' -and $w.Summary.Clustered -eq 1 -and $w.Summary.CoveragePct -eq 90) 'first reading soon after the start'
+    $x=New-CapacityReport 'dense'
+    for ($i=0;$i -lt 10;$i++) { $x.ResourceSamples[$i].AtMs=$x.ReportMetadata.RecordingStartUnixMs+1000+100*$i }
+    $s=(Read-Capacity $x).Summary
+    Assert-FleetValue ($s.State -eq 'Partial' -and $s.Clustered -eq 8 -and $null -eq $s.CpuSharePct) 'clustered readings cannot add coverage'
+    $x=New-CapacityReport 'before'
+    foreach ($pt in $x.ResourceSamples) { $pt.AtMs-=20000 }
+    Assert-FleetValue ((Read-Capacity $x).Summary.State -eq 'Invalid') 'no reading inside the recording'
+    # Started, finished and expected wait for a two-second schedule.
+    foreach ($t in @(@(0,150,1850),@(2005,2400,1600),@(1990,2100,1900),@(2000,4600,0),@(4600,4700,1300),@(5500,5600,2400))) {
+        Assert-FleetValue ((Get-DefenderSamplerDelay $t[0] $t[1] 2000) -eq $t[2]) "sampler wait after $($t[1]) ms"
+    }
+    # Even with irregular reads, every gap stays over half a period.
+    $now=0L;$prior=-2000L;$least=[long]::MaxValue
+    foreach ($cost in 900,300,1300,1950,100,2600,5100,40,1700,1,3999,10) {
+        $least=[math]::Min($least,$now-$prior)
+        $prior=$now
+        $now+=$cost
+        $now+=Get-DefenderSamplerDelay $prior $now 2000
+    }
+    Assert-FleetValue ($least -gt 1000) 'sampler schedule cannot cluster readings'
     foreach ($case in 'mismatch','duplicate','badName','incomplete','unpaired','extra') {
         $x=New-CapacityReport 'mixed'
         foreach ($pt in $x.ResourceSamples) {

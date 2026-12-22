@@ -291,11 +291,11 @@ function Write-DefenderWorkbookData {
             'LongestGapMs','HostCpu','DefenderCpu','DefenderP95','DefenderPeak','CpuCores','CpuSharePct','RestPerDefender',
             'DefenderMiB','MemorySharePct','DefenderPrivateMiB','PrivateSharePct','DefenderIoMiBs','IoSharePct','ObserverCpu','UnassignedCpu','Leader','LeaderCpu','DefenderRank',
             'ObservedFrames','ObservedCoveragePct','ObservedLeader','ObservedLeaderSeconds','ObservedDefenderRank',
-            'Incompatible','OutsideWindow','GroupConflicts','GroupFrames','InvalidGroups','ProcessFrames','InvalidProcesses')
+            'Incompatible','OutsideWindow','Clustered','GroupConflicts','GroupFrames','InvalidGroups','ProcessFrames','InvalidProcesses')
         $sheets.FleetGroups=@('Group','Readings','CpuReadings','CoveragePct','Cpu','Peak','P95','CpuSharePct','CpuCores','CpuSeconds','MiB',
             'MemorySharePct','PrivateMiB','PrivateSharePct','IoMiBs','IoSharePct','InstancesPeak')
         $sheets.FleetProcesses=@('Name','Rank','ObservedRank','ObservedCpuSeconds','ObservedCoveragePct','ObservedSharePct')+$sheets.FleetGroups
-        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','FamilyConflict','Observed','OutsideWindow','HasGroups',
+        $sheets.FleetTimeline=@('AtMs','CoveredMs','HostCpu','DefenderCpu','CpuSharePct','ObserverCpu','UnassignedCpu','Paired','CpuConflict','FamilyConflict','Observed','OutsideWindow','Clustered','HasGroups',
             'HasProcesses','Defender','Office','Citrix','Browsers','Windows','FSLogix','Other')
         $sheets.FleetMatrix=@('Latest','State','Defender','Citrix','FSLogix','Office','Browsers','Windows','Other')
         $sheets.FleetMetrics=@('Metric','Label','Unit','Hosts','Mean','Median','P95','Minimum','Maximum')
