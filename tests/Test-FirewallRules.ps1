@@ -114,7 +114,7 @@ if ($env:OS -eq 'Windows_NT') {
         $blocked=$false
         $plan=@{Ticket='EXAMPLE-001';Decision='Investigate';Owner='Local fixture';Reason='Review private evidence';ReviewBy=[datetimeoffset]::UtcNow.AddDays(1)}
         try { New-MsDefenderReview @plan -ReportPath $json -OutputPath $blockedDir |Out-Null }
-        catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+        catch { if ($_.Exception.Message -like '*cloud sync folders*') { $blocked=$true } else {throw} }
         Confirm-Rules ($blocked -and -not [IO.Directory]::Exists($blockedDir)) 'refuse synced reviews before writing private JSON'
         foreach ($kind in 'html','xlsx') {
             foreach ($mixed in $true,$false) {
@@ -124,7 +124,7 @@ if ($env:OS -eq 'Windows_NT') {
                 try {
                     if ($kind -eq 'html') { Export-MsDefenderDashboard -ReportPath $sources -OutputPath $destination -Force|Out-Null }
                     else { Export-MsDefenderWorkbook -ReportPath $sources -OutputPath $destination|Out-Null }
-                } catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+                } catch { if ($_.Exception.Message -like '*cloud sync folders*') { $blocked=$true } else {throw} }
                 Confirm-Rules ($blocked -and -not [IO.Directory]::Exists($blockedDir)) "block synced $kind before any write, mixed $mixed"
             }
         }

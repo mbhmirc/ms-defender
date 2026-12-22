@@ -18,7 +18,7 @@ function Get-ScriptAst([string]$Path) {
     if ($errors.Count) { throw "Parse errors in $Path" }
     $ast
 }
-$reason='Keep evidence outside the blocked directories and OneDrive.'
+$reason='Keep evidence outside the blocked directories and cloud sync folders.'
 
 # defender.ps1: the script-wide trap calls Close-RunTranscript, so the function
 # and the state it reads must exist before the report path can be refused.

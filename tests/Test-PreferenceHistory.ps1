@@ -187,7 +187,7 @@ if ($env:OS -eq 'Windows_NT') {
                     } $blockedDir |Out-Null }
                     comparison { Compare-MsDefenderPreference -Path $sample.A.JsonReport,$sample.B.JsonReport -OutputPath $blockedDir|Out-Null }
                 }
-            } catch { if ($_.Exception.Message -like '*OneDrive*') { $blocked=$true } else {throw} }
+            } catch { if ($_.Exception.Message -like '*cloud sync folders*') { $blocked=$true } else {throw} }
             Confirm-History ($blocked -and -not [IO.Directory]::Exists($blockedDir)) "block synced $kind before any write"
         }
     } finally { $env:OneDrive=$oldSync }
