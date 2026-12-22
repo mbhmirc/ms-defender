@@ -324,7 +324,7 @@ function Resolve-DefenderReviewPressure {
     $status=[string](Get-Prop $Pressure Status)
     $minimumMs=Get-ValidCounter (Get-Prop $Pressure MinimumTargetMs)
     $minimumShare=Get-ValidCounter (Get-Prop $Pressure MinimumTargetShare) -Percent
-    [pscustomobject]@{
+    $out=[ordered]@{
         Status=if ([string]::IsNullOrWhiteSpace($status)) { 'Unknown' } else { $status }
         CoveragePct=Get-ValidCounter (Get-Prop $Pressure CoveragePct) -Percent
         CoverageMet=(Get-Prop $Pressure CoverageMet) -eq $true
@@ -333,6 +333,18 @@ function Resolve-DefenderReviewPressure {
         MinimumTargetShare=if ($null -ne $minimumShare -and $minimumShare -gt $floor.MinimumTargetShare) { $minimumShare } else { $floor.MinimumTargetShare }
         MinimumTargetMs=if ($null -ne $minimumMs -and $minimumMs -gt $floor.MinimumTargetMs) { $minimumMs } else { $floor.MinimumTargetMs }
     }
+    # Keep the per-core reason for the status. A report saved before these fields
+    # existed has no processor count and keeps the shape it had.
+    $cores=Get-ValidCounter (Get-Prop $Pressure Cores)
+    if ($null -ne $cores -and $cores -ge 1 -and $cores -le 65536 -and $cores -eq [math]::Floor($cores)) {
+        $out.Cores=[int]$cores
+        foreach ($name in 'MeanThresholdCores','PeakThresholdCores') {
+            $limit=Get-ValidCounter (Get-Prop $Pressure $name)
+            $out[$name]=if ($null -ne $limit -and $limit -gt 0) { $limit } else { $null }
+        }
+        foreach ($name in 'DefenderCpuMeanCores','DefenderCpuPeakCores') { $out[$name]=Get-ValidCounter (Get-Prop $Pressure $name) }
+    }
+    [pscustomobject]$out
 }
 
 function Select-DefenderReviewCandidates {
