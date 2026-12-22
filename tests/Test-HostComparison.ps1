@@ -67,9 +67,15 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Confirm-HostResult ($tail.Outcome -ceq 'Better' -and $tail.TailWorse -and $total.AfterMedian -eq 25 -and $total.AfterP95 -eq 90 -and $total.AfterMean -eq 31.5) 'a lower average can hide a worse tail'
     $tuned=Get-DefenderVerification $a $b -MinCpuImprovementPoints 9 -MinCpuImprovementPct 21 -MaxRamIncreasePoints 4
     Confirm-HostResult ($tuned.HostAssessment.Outcome -ceq 'No clear change' -and $tuned.HostAssessment.Criteria.MinCpuImprovementPoints -eq 9) 'independent user thresholds recorded'
+    Confirm-HostResult ((Compare-CounterTrial (New-CounterTrial 0 40 61 8) $b).Outcome -ceq 'Better') 'untouched pair for the broken cases'
     foreach ($case in 'id','name','hash','unmatched','unknownEnd','unprotected','overlap','kind','processor','cadence','clock','duration','tooShort',
         'sparse','gap','same','reordered','before','after','cores','negative','overflow','string','array','boolean','summary','missing','elapsed','missingInputs') {
-        $test=New-CounterTrial 1 32 61 8
+      foreach ($side in 'Baseline','Current') {
+        # Each side is broken in turn against a valid partner. The untouched
+        # pair is Better, so a missed problem cannot stay Inconclusive.
+        $index=[int]($side -eq 'Current')
+        $level=if ($index) {32} else {40}
+        $test=New-CounterTrial $index $level 61 8
         $meta=$test.ReportMetadata
         $points=$test.ResourceSamples
         switch ($case) {
@@ -79,15 +85,15 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             unmatched { $meta.InputSha256='C'*64 }
             unknownEnd { $meta.Remove('RealTimeProtectionEnd') }
             unprotected { $meta.RealTimeProtection=$false }
-            overlap { $meta.RecordingStartUnixMs-=60000L;foreach ($p in $points) {$p.AtMs-=60000L} }
+            overlap { $move=if ($index) {-60000L} else {60000L};$meta.RecordingStartUnixMs+=$move;foreach ($p in $points) {$p.AtMs+=$move} }
             kind { $meta.Kind='History' }
             processor { $meta.LogicalProcessors='8' }
             cadence { $meta.SampleIntervalSeconds=2 }
             clock { $meta.RecordingStartUnixMs='wrong' }
             duration { $meta.RecordDuration=12 }
-            tooShort { $test=New-CounterTrial 1 32 61 2 }
+            tooShort { $test=New-CounterTrial $index $level 61 2 }
             sparse { $test.ResourceSamples=@($points[0,3,7]);$test.ResourceSummary=$null }
-            gap { $test=New-CounterTrial 1 32 61 10;$test.ResourceSamples=@($test.ResourceSamples[0,1,2,6,7,8,9]);$test.ResourceSummary=$null }
+            gap { $test=New-CounterTrial $index $level 61 10;$test.ResourceSamples=@($test.ResourceSamples[0,1,2,6,7,8,9]);$test.ResourceSummary=$null }
             same { $points[3].AtMs=$points[2].AtMs }
             reordered { $points[3].AtMs=$points[2].AtMs-1 }
             before { $points[0].AtMs=$meta.RecordingStartUnixMs-1 }
@@ -103,9 +109,16 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
             elapsed { $test.WorkloadMeasurement.ElapsedMs[0]=10000 }
             missingInputs { $meta.Remove('InputCount');$meta.Remove('InputSha256') }
         }
-        $r=Compare-CounterTrial $a $test
+        $r=if ($index) { Compare-CounterTrial $a $test } else { Compare-CounterTrial $test $b }
         Confirm-HostResult ($r.Outcome -ceq 'Inconclusive' -and $r.Reasons.Count -gt 0 -and $null -eq $r.CpuDropPoints -and
-            -not $r.TradeOff -and -not $r.TailWorse) "withhold unsupported comparison $case"
+            -not $r.TradeOff -and -not $r.TailWorse) "withhold unsupported comparison $case on $side"
+        if ($case -notin 'id','name','hash','unmatched','unprotected','overlap','cadence','missingInputs') {
+            # Problems inside one recording name the side they came from.
+            $partner=if ($index) {'Baseline'} else {'Current'}
+            Confirm-HostResult (@($r.Reasons -like "$side - *").Count -gt 0 -and
+                @($r.Reasons -like "$partner - *").Count -eq 0) "name $side as the source of $case"
+        }
+      }
     }
     # A reading needs positive support within the measured operation.
     $zero=New-CounterTrial 1 40 60 4
