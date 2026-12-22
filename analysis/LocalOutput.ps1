@@ -20,9 +20,10 @@ function Get-DefenderSyncRoots {
         # Work accounts use names such as Dropbox (Example).
         try { $mounts+=@([IO.Directory]::GetDirectories($env:USERPROFILE,'Dropbox (*')) } catch { Write-Debug 'Profile folder not listed.' }
     }
-    # Google Drive for desktop normally mounts its own volume.
+    # Google Drive for desktop normally mounts its own volume, shown as a fixed
+    # drive. Skip network drives: asking a disconnected one can take a long time.
     foreach ($volume in [IO.DriveInfo]::GetDrives()) {
-        try { if ($volume.IsReady -and $volume.VolumeLabel -like 'Google Drive*') { $mounts+=$volume.Name } }
+        try { if ($volume.DriveType -in 'Fixed','Removable' -and $volume.IsReady -and $volume.VolumeLabel -like 'Google Drive*') { $mounts+=$volume.Name } }
         catch { Write-Debug 'Volume label not readable.' }
     }
     # Ignore values that are not absolute local paths.
