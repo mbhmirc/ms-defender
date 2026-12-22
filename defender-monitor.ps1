@@ -75,9 +75,9 @@ try {
     $open.Enabled=$false
     $record.Enabled=$admin
     if (-not $admin) { $record.Text='Recording requires elevation' }
-    $open.add_Click({ if (Test-Path -LiteralPath $page) { Invoke-Item -LiteralPath $page } })
+    $open.add_Click({ if (Test-Path -LiteralPath $page) { Open-ReportFile -Path $page -Administrator $admin } })
     $record.add_Click({ Start-MonitorCapture })
-    $last.add_Click({ if ($state.Latest) { Invoke-Item -LiteralPath $state.Latest } })
+    $last.add_Click({ if ($state.Latest) { Open-ReportFile -Path $state.Latest -Administrator $admin } })
     $quit.add_Click({
         $state.Exit=$true
         if ($state.Capture) { Show-MonitorMessage 'Exiting when the active recording finishes.' }

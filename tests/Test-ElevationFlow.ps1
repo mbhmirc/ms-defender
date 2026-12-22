@@ -57,6 +57,23 @@ Check-Flow ($request.StartAt.Kind -eq [DateTimeKind]::Local -and $request.StartA
 $local=[datetime]'2099-01-02T23:30:00'
 Check-Flow ((Resolve-ScheduledStart -ExplicitStart $local -ExplicitStartSpecified $true).StartAt.Ticks -eq $local.Ticks) 'keep an offset-free start as local time'
 
+# An elevated run hands the report to Explorer, which opens it in the desktop session.
+$script:started=$null
+function Start-Process { param([string]$FilePath,[string]$ArgumentList) $script:started="$FilePath|$ArgumentList" }
+try {
+    $page='C:\Synthetic reports\report, one.html'
+    Open-ReportFile -Path $page -Administrator $true
+    $explorer=[IO.Path]::Combine($env:SystemRoot,'explorer.exe')
+    Check-Flow ($script:started -ieq "$explorer|`"$page`"") "elevated report opens through Explorer, got [$script:started]"
+    Open-ReportFile -Path $page -Administrator $false
+    Check-Flow ($script:started -ceq "$page|") "normal report opens directly, got [$script:started]"
+}
+finally { Remove-Item -LiteralPath function:Start-Process }
+foreach ($name in 'defender.ps1','defender-monitor.ps1') {
+    $source=[IO.File]::ReadAllText((Join-Path $repo $name))
+    Check-Flow ($source -match 'Open-ReportFile -Path' -and $source -notmatch 'Invoke-Item|Start-Process \$htmlFile') "$name opens reports through the helper"
+}
+
 $parent=(Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd([IO.Path]::DirectorySeparatorChar)
 $leaf='elevation-flow-'+[guid]::NewGuid().ToString('N')
 $dir=[IO.Directory]::CreateDirectory((Join-Path $parent $leaf)).FullName

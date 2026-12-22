@@ -67,6 +67,22 @@ function Get-ScriptFolderWarning {
     return "These scripts run as administrator, but non-administrators can change files in $Path ($($names -join ', ')). Move the folder to a place that only administrators can change, such as C:\Program Files."
 }
 
+# File associations include per-user entries that any process of the user can change.
+# When elevated, the desktop's own Explorer opens the report without the administrator token.
+function Open-ReportFile {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [bool]$Administrator = (Test-IsAdministrator)
+    )
+
+    if ($Administrator) {
+        $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
+        Start-Process -FilePath $explorer -ArgumentList ('"{0}"' -f $Path)
+        return
+    }
+    Start-Process -FilePath $Path
+}
+
 # Relaunch with a console host.  Other hosts, such as the ISE, cannot run -File.
 function Get-PowerShellHostExecutable {
     $currentProcess = Get-Process -Id $PID -ErrorAction SilentlyContinue

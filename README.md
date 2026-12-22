@@ -276,7 +276,7 @@ Capture and analyse performance during a workload.  Requires elevation.
 | `-SyntheticWorkloadMode` | `string` | `Mixed` | Selects the synthetic workload type used with `-ValidateLoad`: `Mixed`, `PowerShell`, or `NativeExe`. Use `NativeExe` to exercise attribution to a compiled process. |
 | `-ValidateExclusions` | `switch` | off | Creates a temporary exclusion inside a new administrator-only folder, checks discovery methods, and verifies cleanup.  Warns about test exclusions and administrator-only folders left by earlier runs. |
 | `-VerboseCAB` | `switch` | off | Print more details from the parsed support CAB. |
-| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically. |
+| `-NoOpenReport` | `switch` | off | Prevents the generated HTML report from opening automatically.  An elevated run opens the report through Windows Explorer, in your normal desktop session. |
 | `-AIMode` | `switch` | off | Generates an AI export JSON and review prompt alongside the normal report outputs. |
 
 ### [`defender-single-run.ps1`](defender-single-run.ps1)

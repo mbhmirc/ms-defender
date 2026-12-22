@@ -1954,7 +1954,7 @@ Write-Host ""
 
 # Open HTML report in default browser
 if (-not $NoOpenReport) {
-    try { Start-Process $htmlFile } catch {}
+    try { Open-ReportFile -Path $htmlFile } catch {}
 }
 
 # ETL trace is kept for deeper analysis -- uncomment below to auto-clean:
