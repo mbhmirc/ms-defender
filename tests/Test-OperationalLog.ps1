@@ -200,11 +200,15 @@ $privacy=[IO.Directory]::CreateDirectory((Join-Path $dir 'policy-names')).FullNa
     'Old value: HKLM\SOFTWARE\Microsoft\Windows Defender\Signature Updates\MpAiModelsVersion = 1.2.3',
     'New value: HKLM\SOFTWARE\Microsoft\Windows Defender\Signature Updates\MpAiModelsVersion = 1.2.4',$sep,
     (New-TestHeader 5007),
-    'Old value: Default\CustomVersion = 192.0.2.1','New value: Default\CustomVersion = 192.0.2.2',$sep
+    'Old value: Default\CustomVersion = 192.0.2.1','New value: Default\CustomVersion = 192.0.2.2',$sep,
+    (New-TestHeader 5007),
+    'Old value: ',
+    'New value: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\ASROnlyExclusions\payroll.exe = 0x0',$sep
 ))
 $typed=Read-ExportTest (Import-MsDefenderSupportBundle $privacy (Join-Path $dir 'typed') -IncludeOperationalLog)
 $fields=$typed.SupportBundle.OperationalLog.Changes
-Check-Export (($fields.Result -join ',') -ceq 'Same key,Changed version,Changed version,Same key' -and ($fields|ConvertTo-Json -Depth 10) -notmatch '192\.0\.2\.') 'only known version fields can carry dotted values'
+Check-Export (($fields.Result -join ',') -ceq 'Same key,Changed version,Changed version,Same key,Withheld' -and ($fields|ConvertTo-Json -Depth 10) -notmatch '192\.0\.2\.') 'only known version fields can carry dotted values'
+Check-Export (($typed|ConvertTo-Json -Depth 24) -notmatch 'payroll' -and $typed.CABIntelligence.ChangeHistory[-1].Setting -ceq 'Withheld') 'ASR-only exclusion entries withheld from recorded changes'
 $boundaries=[IO.Directory]::CreateDirectory((Join-Path $dir 'boundaries')).FullName
 $saved=Join-Path $boundaries 'MPOperationalEvents.txt'
 $sequence=[Collections.Generic.List[string]]::new()

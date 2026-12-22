@@ -108,10 +108,20 @@ $guard='Windows Defender Exploit Guard\ASR'
     '    ExploitGuard_ASR_ASROnlyExclusions [REG_DWORD] : 1'
     '[Features]'
     '    TPExclusions [REG_DWORD] : 1'
+    '[Policy Manager]'
+    '    ASROnlyExclusions [REG_SZ] : C:\Sample\tool.exe'
 ),[Text.Encoding]::Unicode)
-$asrRows=(Read-RegistryTest (Import-MsDefenderSupportBundle -Path $asr -OutputPath (Join-Path $dir 'asr-only'))).SupportBundle.Registry.Values
-Check-Registry ((@($asrRows.State) -join ',') -ceq 'Withheld,Withheld,Withheld,Read,Read' -and ($asrRows|ConvertTo-Json) -notmatch 'tool|build|link') 'ASR-only exclusion entries withheld'
+$asrImport=Import-MsDefenderSupportBundle -Path $asr -OutputPath (Join-Path $dir 'asr-only')
+$asrRows=(Read-RegistryTest $asrImport).SupportBundle.Registry.Values
+Check-Registry ((@($asrRows.State) -join ',') -ceq 'Withheld,Withheld,Withheld,Read,Read,Withheld' -and ($asrRows|ConvertTo-Json) -notmatch 'tool|build|link') 'ASR-only exclusion entries withheld'
 Check-Registry ($asrRows[3].Name -ceq 'ExploitGuard_ASR_ASROnlyExclusions' -and $asrRows[4].Name -ceq 'TPExclusions') 'exclusion policy switches remain'
+Check-Registry ($asrRows[5].Name -ceq 'ASROnlyExclusions') 'the setting that holds the list stays visible'
+# Reports saved before these entries were withheld must still open.
+$earlier=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($asrImport.JsonReport))
+$first=$earlier.SupportBundle.Registry.Values[0]
+$first.Key="$guard\ASROnlyExclusions";$first.Name='tool.exe';$first.State='Read';$first.Value='0';$first.Comparison='No match'
+$reopened=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved registry' } ($earlier|ConvertTo-Json -Depth 24)
+Check-Registry ($reopened.SupportBundle.Registry.Values.Count -eq 6) 'earlier saved report still opens'
 $basic=Read-RegistryTest (Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'light'))
 Check-Registry (-not $basic.SupportBundle.PSObject.Properties['Registry']) 'small profile'
 $deep=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'deep') -DeepArchive

@@ -94,7 +94,7 @@ namespace DefenderEvidence
                     characters+=value.Length;
                 } else name=null;
             } else if (category.IsMatch(name)) name=null;
-            if (name=="Withheld" || !Reportable(name)) {name="Withheld";Withheld++;}
+            if (name=="Withheld" || !Reportable(name) || RegistryHistory.AsrEntry(name)) {name="Withheld";Withheld++;}
             Fields.Add(new ChangeField{
                 SourceId=source.Id,Line=Line,EventLine=current.Line,EventIndex=Events.Count,Timestamp=current.Timestamp,
                 Setting=name,Source=side.Groups[2].Success?"Policy registry":"Local registry",

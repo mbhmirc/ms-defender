@@ -24,7 +24,11 @@ namespace DefenderEvidence
         static readonly Regex location=Pattern(@"^Current configuration options for location ""([^""]{1,32})""$");
         static readonly Regex label=Pattern(@"^(?:[a-z][a-z0-9 _.-]{0,90}|[0-9]{1,8}|\(default\))$");
         static readonly Regex segment=Pattern(@"^[a-z][a-z0-9 _.-]{0,90}$");
-        static readonly Regex sensitive=Pattern(@"password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|(?:asr|attacksurfacereduction)only(?:perrule)?exclusions)(?:\\|$)");
+        static readonly Regex sensitive=Pattern(@"password|secret|token|keymaterial|credential|tenantid|deviceid|userid|username|(?:^|\\)(?:exclusions?|paths|processes|extensions|ipaddresses|users|allowedapplications|protectedfolders|attacksurfacereductiononlyexclusions)(?:\\|$)");
+        // Names below an ASR-only list are the exclusions themselves. New imports
+        // withhold them, while saved reports that already hold them stay readable.
+        static readonly Regex asrList=Pattern(@"(?:^|\\)(?:asr|attacksurfacereduction)only(?:perrule)?exclusions\\");
+        internal static bool AsrEntry(string path) {return asrList.IsMatch(path);}
         static readonly Regex value=Pattern(@"^(.+?)[ \t]+\[(REG_[A-Z0-9_]{1,28})\][ \t]*:[ \t]*(.*)$");
         static readonly Regex decimalValue=Pattern(@"^([0-9]{1,20})(?:[ \t]*\(0x([0-9a-f]{1,16})\))?$");
         static readonly Regex hexValue=Pattern(@"^0x([0-9a-f]{1,16})$");
@@ -140,7 +144,7 @@ namespace DefenderEvidence
                 string path=text.Substring(1,close-1);
                 if (Hive(path) && store!=Outside) {store=Outside;storeLine=Line;}
                 if (store==null || Hive(path)!=(store==Outside)) {source.Ignored++;return;}
-                key=KeyAllowed(path,store==Outside)?path:null;
+                key=KeyAllowed(path,store==Outside) && !AsrEntry(path+@"\")?path:null;
                 keyLine=Line;
                 text=text.Substring(close+1).TrimStart();
                 if (text=="") return;
