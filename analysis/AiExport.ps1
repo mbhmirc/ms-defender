@@ -13,8 +13,8 @@ function Get-AiTextPattern([string[]]$Identity,[string]$ProfilePath) {
     }
     $parts=@('(?<sid>S-1-(?:5-21|12-1)(?:-[0-9]+)+)'
         '(?<=(?:'+($roots -join '|')+')[\\/]+)(?<user>[^\\/"<>|:*?\r\n]+)'
-        '(?<=(?:^|[\s"''=(@])[\\/]{2})(?<server>[^\\/\s"<>|:*?.][^\\/\s"<>|:*?]*)(?=[\\/])'
-        '(?<=[\\/]Device[\\/]Mup[\\/](?:;[^\\/]+[\\/])*)(?<server>[^;\\/"<>|:*?][^\\/"<>|:*?]*)')
+        '(?<=(?:^|[^\\/\w:]|\w\w:)[\\/]{2})(?<server>[^\\/\s"<>|:*?.][^\\/\s"<>|:*?]*)(?=[\\/])'
+        '(?<=[\\/](?:Device[\\/](?:Mup|[a-z]+Redirector)|[?.]{1,2}[\\/]UNC)[\\/](?:;[^\\/]+[\\/])*)(?<server>[^;\\/"<>|:*?][^\\/"<>|:*?]*)')
     if ($names.Count) { $parts+='(?<![A-Za-z0-9])(?<identity>'+($names -join '|')+')(?![A-Za-z0-9])' }
     [regex]::new(($parts -join '|'),[Text.RegularExpressions.RegexOptions]'IgnoreCase,CultureInvariant')
 }

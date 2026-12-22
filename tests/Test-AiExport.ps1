@@ -58,6 +58,15 @@ Check-Ai ($items[0] -ceq 'C:\Users\<user-1>\a.obj' -and $items[2] -clike '\Devic
 Check-Ai ($items[1] -ceq 'C:\$Recycle.Bin\<sid>\x.obj' -and $items[3] -ceq 'C:\Users\Public\shared.txt' -and $items[4] -ceq 'D:\synthuserdata\Build\ok.obj') 'shared and unrelated names stay readable'
 Check-Ai ($read.ExclusionSuggestions[0].Value -ceq 'C:\Users\<user-1>\cache\*.obj' -and $read.ExclusionSuggestions[0].Fallbacks[0] -match '<user-2>\\tool') "different accounts keep different aliases, got [$($read.ExclusionSuggestions | ConvertTo-Json -Compress)]"
 Check-Ai ($read.SuppressedCandidates[0].Evidence -ceq '\\<server-1>\share\a.tmp' -and $read.SuppressedCandidates[0].Commands[0] -match 'E:\\Profiles\\<user-1>\\a\.exe') 'server names and a moved profile folder are replaced'
+$shapes=[regex](Get-AiTextPattern @() '')
+foreach ($remote in '\\?\UNC\fileserver\share\a.txt','\??\UNC\fileserver\share\a.txt','\Device\Mup\;LanmanRedirector\;Z:000\fileserver\share\a.txt',
+    '\Device\LanmanRedirector\fileserver\share\a.txt','[\\fileserver\share\a.txt]','a.txt;\\fileserver\share\a.txt','Folder:\\fileserver\share\a.txt') {
+    $clean=Protect-AiText $remote $shapes @{}
+    Check-Ai ($clean -ceq $remote.Replace('fileserver','<server-1>')) "server name replaced in every UNC form, got [$clean]"
+}
+foreach ($local in 'C:\\Build\\a.txt','\\?\C:\Build\a.txt','\\.\pipe\name') {
+    Check-Ai ((Protect-AiText $local $shapes @{}) -ceq $local) "local path left alone: $local"
+}
 $found=$read.ExclusionDiscovery
 Check-Ai ($found.PathsCount -eq 2 -and $found.ProcessesCount -eq 0 -and $null -eq $found.ExtensionsCount -and $null -eq $found.IpAddressesCount) 'exclusions are counts and unknown lists stay unknown'
 Check-Ai ($null -eq $found.PSObject.Properties['Paths'] -and $read.WithheldCandidates -eq 1) 'exclusion entries are absent'
