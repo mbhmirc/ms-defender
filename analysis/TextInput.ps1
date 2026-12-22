@@ -61,7 +61,7 @@ function Get-DefenderFileHint([string]$Path) {
         $buf=[byte[]]::new(512)
         $size=$file.Read($buf,0,$buf.Length)
         $prefix=[Text.Encoding]::ASCII.GetString($buf,0,$size)
-        $kind=switch -Regex ($prefix) {
+        $kind=switch -Regex -CaseSensitive ($prefix) {
             '^SQLite format 3\x00' { 'SQLite';break }
             '^MSCF' { 'Cabinet';break }
             '^PK\x03\x04' { 'ZIP';break }

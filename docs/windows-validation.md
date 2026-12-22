@@ -8,7 +8,9 @@ Run from the repository root in an elevated Windows PowerShell session with acti
 
 ```powershell
 .\tests\Invoke-WindowsValidation.ps1 -ProbeOnly
+$run = $null
 $run = .\tests\Invoke-WindowsValidation.ps1 -Mode Mixed,NativeExe,PowerShell -IncludeCustomScan
+$run.Status
 Invoke-Item -LiteralPath $run.Report
 ```
 
@@ -16,9 +18,13 @@ The default is one 30-second Mixed recording and a replay of ordinary events. Th
 
 A new directory under `%LOCALAPPDATA%\Defender2\runs` contains the summary page, JSON, traces, event files, reports, logs and an integrity manifest. Keep this directory private. Use `-OutputRoot` to choose another private local directory outside the repository and cloud sync. A live test can take several minutes per capture, including Defender's support collection and two trace replays.
 
+Each capture runs `MpCmdRun.exe -GetFiles` and replaces the existing `MpSupportFiles.cab`.  [Copy a CAB you need to keep](../README.md#capture-a-real-workload) before you start.
+
 - **Passed** requires successful requested tests, active protection at both checks, matching readouts of Defender status and visible preferences, a retained log marker and no selected configuration or protection events in the interval.
 - **Review required** means the test ran but the protection checks disagree or the event window is incomplete. Automatic policy refreshes can occur during a run. Compare the endpoint and management records before assigning a cause.
 - **Incomplete** identifies a failed step. The script keeps a local error log and stops additional recordings after a workload failure. Passed parts remain available for review. A failed prerequisite can stop the run before the directory exists.
+
+Every completed run returns its object, so `$run.Report`, `$run.Directory` and `$run.ManifestSha256` also work for **Review required** and **Incomplete**. Those two outcomes write an error and set exit code 1 as well. A failed prerequisite throws before there is a result. Clear `$run` first, as above, so an earlier run is never rechecked by mistake.
 
 The protection check compares field hashes in memory and saves counts, without preference values. The output root must be a private local path. A directory junction or other reparse point in the path is refused. The log check reads the original marker again to verify that the same record is still present. It checks events 5000, 5001, 5004, 5007, 5010, 5012 and 5013 between two channel records. The result describes what was observable in that window. It cannot rule out every transient change. The script never writes preferences or exclusions.
 
@@ -106,6 +112,18 @@ A second run can explicitly request an on-demand scan of the new project tree.  
 
 This control also requires a Defender 1000 start event for the project and a 1001 completion with the same scan ID.  A completed folder scan alone cannot satisfy file attribution.
 
+### Optional support CAB check
+
+`Test-CabStructure.ps1` compares an imported support CAB with a separate `expand.exe` extraction. It checks the file count, every setting source, the scalar values and the digest. Run it after a Defender platform update or a change to the CAB reader. The combined run and the offline suite do not include it.
+
+**It replaces the existing `MpSupportFiles.cab`**, so it refuses to start without `-ReplaceSupportCab`. [Copy a CAB you need to keep](../README.md#capture-a-real-workload) first. It needs an elevated session, changes no Defender settings and removes its extracted copy.
+
+```powershell
+.\tests\Test-CabStructure.ps1 -ReplaceSupportCab
+```
+
+The output holds counts and coverage only. A failure names the stage, not the values.
+
 ## 3. Optional live EICAR check
 
 **This can trigger endpoint security alerts and automated incident handling.**  Use an authorised test endpoint.  The script requires active real-time protection and logging.  It retrieves the [official EICAR test file](https://www.eicar.org/download-anti-malware-testfile/) over HTTPS, verifies its length and SHA-256 and writes it as text in a unique temporary directory.  It never executes the file.
@@ -127,7 +145,7 @@ The default wait is 75 seconds.  For a separate on-demand control, `.\tests\Test
 
 ## Keep the evidence private
 
-Capture results stay under `tests\results\capture_<GUID>` by default.  Open the full HTML locally and check **Generated workload**.  Detailed endpoint and support reports show **Defender detections and responses** when records are available.  Full reports, transcripts, AI exports, recordings, CABs and EVTX files may contain sensitive host data.  Share only verdicts and aggregate counts.  Keep failures and inconclusive results visible in any comparison.
+Capture results stay under `%LOCALAPPDATA%\Defender2\runs\capture_<GUID>` by default.  `-OutputRoot` can name another private local folder.  The checkout, known sync folders and network paths are refused.  Open the full HTML locally and check **Generated workload**.  Detailed endpoint and support reports show **Defender detections and responses** when records are available.  Full reports, transcripts, AI exports, recordings, CABs and EVTX files may contain sensitive host data.  Share only verdicts and aggregate counts.  Keep failures and inconclusive results visible in any comparison.
 
 The older `defender-test.ps1` and `defender-validation-loop.ps1`, their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`, and any `-ValidateExclusions` run can change exclusions.  The module commands ask for confirmation first.  They are outside this procedure.
 

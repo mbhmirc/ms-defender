@@ -303,6 +303,7 @@ function Measure-MsDefenderWorkload {
         $OutputPath=Resolve-ValidationOutput $OutputPath $script:RepositoryRoot
         $log=New-DefenderTrialLog $WorkloadId $TrialTarget $TrialFolder
     } elseif ($TrialFolder -or $RecordTrials) {throw 'TrialFolder and RecordTrials require TrialTarget.'}
+    $logging=[bool]$log
     $source=if ($BaselineReport) { Read-DefenderEvidenceInput $BaselineReport }
     $inputs=Get-DefenderInputFingerprint $InputPath
     $hash=[Security.Cryptography.SHA256]::Create()
@@ -337,7 +338,7 @@ function Measure-MsDefenderWorkload {
                 $watch.Stop()
                 if ($log) { $lastTrial=Read-TrialSystemClock }
                 if ($global:LASTEXITCODE -ne 0) { throw "Workload returned exit code $LASTEXITCODE." }
-                if ($log) { Add-DefenderTrial $log $firstTrial $lastTrial $watch.ElapsedTicks ($i -lt 0) }
+                if ($logging) { $logging=Add-DefenderTrial $log $firstTrial $lastTrial $watch.ElapsedTicks ($i -lt 0) }
                 if ($i -ge 0) { $durations.Add([math]::Max(0.0001,$watch.Elapsed.TotalMilliseconds)) }
             }
         } finally {
@@ -348,7 +349,7 @@ function Measure-MsDefenderWorkload {
                 if ($capture) { $recording=Stop-DefenderTrialRecording $capture }
             }
         }
-        if ($durations.Count -ne $Iterations -or ($log -and $log.Trials.Count -ne $Iterations+$Warmup)) {
+        if ($durations.Count -ne $Iterations -or ($logging -and $log.Trials.Count -ne $Iterations+$Warmup)) {
             throw 'Incomplete workload repetitions. No timing report was produced.'
         }
         $final=Get-MeasurementProtectionPoint $windows $mac
@@ -388,7 +389,10 @@ function Measure-MsDefenderWorkload {
         $report.ReportMetadata | Add-Member NoteProperty InputSha256 $inputs.Sha256
     }
     $saved=Save-DefenderReport $report $OutputPath 'DefenderPerf_Benchmark' -PrivateOutput:([bool]$log)
-    if ($log) { Save-DefenderTrialLog $log $saved $recording }
+    if ($log) {
+        if (-not $logging) { $log=Limit-DefenderTrialLog $log }
+        Save-DefenderTrialLog $log $saved $recording
+    }
     if ($source) {
         $baseline=$source.Report
         $check=Get-DefenderVerification $baseline $report $MinCpuImprovementPoints $MinCpuImprovementPct $MaxRamIncreasePoints

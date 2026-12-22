@@ -75,7 +75,7 @@
       if(!redacted)columns.push(col('Observed leader','ObservedLeader'),numCol('Leader CPU seconds','ObservedLeaderSeconds'),
         numCol('Observed Defender rank','ObservedDefenderRank'),col('Continuous leader','Leader'),pctCol('Leader CPU','LeaderCpu'),numCol('Continuous Defender rank','DefenderRank'));
       columns.push(numCol('Observed frames','ObservedFrames'),pctCol('Observed coverage','ObservedCoveragePct'),col('Evidence','State'),pctCol('Time covered','CoveragePct'),numCol('Paired','Pairs'),numCol('Readings','Readings'),
-        numCol('Before recording','OutsideWindow'),numCol('CPU conflicts','Incompatible'),numCol('Group CPU conflicts','GroupConflicts'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
+        numCol('Before recording','OutsideWindow'),numCol('Too close together','Clustered'),numCol('CPU conflicts','Incompatible'),numCol('Group CPU conflicts','GroupConflicts'),numCol('Valid groups','GroupFrames'),numCol('Rejected groups','InvalidGroups'),
         numCol('Valid lists','ProcessFrames'),numCol('Rejected lists','InvalidProcesses'),timeCol('Largest gap','LongestGapMs'),
         timeCol('Window','DurationMs'),numCol('Logical processors','Cores'),pctCol('Warning threshold','Warning'));
       replace(scores,grid('Worker capacity',rows,columns,{
@@ -118,7 +118,7 @@
           timeCol('Covered','CoveredMs'),pctCol('Host CPU','HostCpu'),pctCol('Defender CPU','DefenderCpu'),
           pctCol('Busy CPU share','CpuSharePct'),pctCol('Sampler CPU','ObserverCpu'),pctCol('Unassigned CPU','UnassignedCpu'),
           ...['Defender','Citrix','FSLogix','Office','Browsers','Windows','Other'].map(k=>pctCol(k+' group',k)),
-          col('Included in observed work',r=>r.Observed?'Yes':'No'),col('CPU evidence',r=>r.OutsideWindow?'Starts before recording':r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
+          col('Included in observed work',r=>r.Observed?'Yes':'No'),col('CPU evidence',r=>r.OutsideWindow?'Starts before recording':r.Clustered?'Too close to previous':r.Paired?'Paired':'Not paired'),col('Group evidence',r=>r.CpuConflict?'CPU conflict':r.HasGroups?'Present':'Unavailable'),
           col('Process totals',r=>r.FamilyConflict?'CPU conflict':r.HasProcesses?'Checked':'Unavailable'));
         replace(detailBox,grid(section,rows,cols,{filters:[['Reading hosts',r=>r.Host]],
           sub:'The recorded values can cover different intervals. A blank indicates missing or incompatible evidence.'}));

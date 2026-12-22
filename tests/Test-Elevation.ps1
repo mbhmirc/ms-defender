@@ -128,6 +128,14 @@ exit $Code
     foreach ($name in $values.Keys) { $parameters[$name]=$values[$name] }
     & (Get-Module MSDefender) { param($Path,$Parameters) Invoke-MsDefenderScript -ScriptPath $Path -Parameters $Parameters } $child $parameters
     Test-Echo (Read-Echo) 'module shim'
+    # A ZIP install is not on PATH, so the shim must start its host by full path.
+    $oldPath=$env:PATH
+    try {
+        $env:PATH=''
+        & (Get-Module MSDefender) { param($Path,$Parameters) Invoke-MsDefenderScript -ScriptPath $Path -Parameters $Parameters } $child $parameters
+    }
+    finally { $env:PATH=$oldPath }
+    Test-Echo (Read-Echo) 'module shim without PATH'
 
     # Embedded quotes: the relaunch line keeps them in both editions.  Windows PowerShell 5.1
     # wraps some quoted values a second time, so its native path refuses them instead of splitting.
@@ -161,7 +169,11 @@ exit $Code
         }
     }
 } finally {
-    if ($lingerId) { Stop-Process -Id $lingerId -Force -ErrorAction SilentlyContinue }
+    if ($lingerId) {
+        Stop-Process -Id $lingerId -Force -ErrorAction SilentlyContinue
+        # Stopping is asynchronous, and the process holds its working folder until it has gone.
+        Wait-Process -Id $lingerId -Timeout 15 -ErrorAction SilentlyContinue
+    }
     $env:MSDEFENDER_ELEVATION_ECHO=$oldEcho
     $made=Get-Item -LiteralPath $dir -Force
     if ($made.Parent.FullName -ne $parent -or $made.Name -ne $leaf -or ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -195,7 +207,8 @@ try {
     $script:fakeHostPath='C:\Windows\System32\WindowsPowerShell\v1.0\powershell_ise.exe'
     $relaunchHost=Get-PowerShellHostExecutable
     Check-Elevation ((Split-Path -Leaf $relaunchHost) -ieq $consoleName) "relaunch an ISE session with $consoleName, got [$relaunchHost]"
-    foreach ($console in 'C:\Tools\PowerShell\7\pwsh.exe','C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe') {
+    # pwsh has no extension on macOS and Linux.
+    foreach ($console in '/usr/local/microsoft/powershell/7/pwsh','C:\Tools\PowerShell\7\pwsh.exe','C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe') {
         $script:fakeHostPath=$console
         Check-Elevation ((Get-PowerShellHostExecutable) -ceq $console) "keep the console host [$console]"
     }

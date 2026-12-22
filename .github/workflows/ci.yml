@@ -48,6 +48,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/test_dashboard.py --fixtures tests/results/ci
 
+      # The pages hold synthetic fixtures only.
+      - name: Upload browser failure evidence
+        if: failure() && matrix.shell == 'pwsh'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-failure-${{ matrix.shell }}
+          path: tests/results/browser
+          if-no-files-found: ignore
+
       - name: Upload fixture verdicts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

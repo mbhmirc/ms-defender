@@ -17,16 +17,31 @@ function New-DefenderTrialLog([string]$Name,[string]$Target,[string]$Folder) {
 
 function Read-TrialSystemClock { [DefenderEvidence.TrialClock]::Read() }
 
+# True when the trial was logged. A completed operation over one hour cannot
+# be a trial, so the caller stops logging but keeps its own measurements.
 function Add-DefenderTrial($Log,[long]$First,[long]$Last,[long]$Ticks,[bool]$Warmup,[int]$SeriesId=1,[int]$Cycle=0) {
     $id=1+$Log.Trials.Count
-    if ($Last -le $First -or $Ticks -le 0 -or $Last-$First -gt [timespan]::TicksPerHour -or
-        $Ticks -gt $Log.Frequency*3600L -or ($id -gt 1 -and $First -lt [long]$Log.Trials[$id-2].EndFileTime)) {
-        throw 'Trial clock moved backwards or exceeded one hour for this operation.'
+    if ($Last -le $First -or $Ticks -le 0 -or ($id -gt 1 -and $First -lt [long]$Log.Trials[$id-2].EndFileTime)) {
+        throw 'Trial clock moved backwards for this operation.'
+    }
+    if ($Last-$First -gt [timespan]::TicksPerHour -or $Ticks -gt $Log.Frequency*3600L) {
+        Write-Warning "An operation took more than one hour. The trial log stops after $($Log.Trials.Count) trials. Timings are still recorded."
+        return $false
     }
     $Log.Trials.Add([pscustomobject]@{
         Ordinal=$id;SeriesId=$SeriesId;Cycle=if ($Cycle) {$Cycle} else {$id};Warmup=$Warmup;StartFileTime=[string]$First;EndFileTime=[string]$Last
         ElapsedQpc=$Ticks;ExitCode=0
     })
+    $true
+}
+
+# A log that stopped early keeps only the series with a timed trial. Logging
+# stops in order, so those series still have consecutive IDs from 1.
+function Limit-DefenderTrialLog($Log) {
+    $timed=@($Log.Trials | Where-Object {-not $_.Warmup} | ForEach-Object {$_.SeriesId} | Sort-Object -Unique)
+    if (-not $timed.Count) {return}
+    $Log.Series=@($Log.Series | Where-Object {$timed -contains $_.Id})
+    $Log
 }
 
 function Get-TrialRecorderTools {
@@ -112,6 +127,11 @@ function Stop-DefenderTrialRecording($Capture) {
 }
 
 function Save-DefenderTrialLog($Log,$Benchmark,[string]$Recording) {
+    if (-not $Log) {
+        Write-Warning 'No timed trial could be logged. Any recording is kept without a trial report.'
+        if ($Recording) {$Benchmark | Add-Member NoteProperty TrialRecording $Recording}
+        return
+    }
     $folder=Resolve-ValidationOutput ([IO.Path]::GetDirectoryName($Benchmark.JsonReport)) $script:RepositoryRoot
     $path=Resolve-PrivateEvidenceFile ([IO.Path]::ChangeExtension($Benchmark.JsonReport,'.trials.json'))
     $body=ConvertTo-Json -InputObject $Log -Depth 6 -Compress

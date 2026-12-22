@@ -266,8 +266,10 @@ function Read-DefenderDevicePolicy {
                     foreach ($ref in $refs) { [void]$parameters.Add($ref) }
                     $unknown=$entry.SelectSingleNode('*[not(self::Type or self::AccessMask or self::Options or self::Sid or self::ComputerSid or self::Parameters)]|@*[name()!="Id"]|*[not(self::Parameters)]/@*|text()[normalize-space()]')
                     $known=$action -cin 'Allow','Deny','AuditDenied','AuditAllowed' -and -not ($bits -or -not $mask -or $unknown)
+                    # On Allow, 8 keeps file evidence and 16 records file information.
                     if ($entry.SelectSingleNode('Options') -and
-                        (($action -cin 'Allow','Deny' -and $options -notin '0','4') -or
+                        (($action -ceq 'Allow' -and $options -notin '0','4','8','16') -or
+                        ($action -ceq 'Deny' -and $options -notin '0','4') -or
                         ($action -ceq 'AuditAllowed' -and $options -notin '0','1','2') -or
                         ($action -ceq 'AuditDenied' -and $options -notin '0','1','2','3'))) { $known=$false }
                     foreach ($identity in $entry.SelectNodes('Sid|ComputerSid')) {

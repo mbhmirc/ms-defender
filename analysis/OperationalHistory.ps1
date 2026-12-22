@@ -35,7 +35,7 @@ function Get-DefenderOperationalHistory {
     $conflicts=0
     $headers=0
     $limited=$false
-    $header='^(?<stamp>\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T]\d{1,2}:\d\d:\d\d(?:\.\d{1,7})?(?: [AP]M|Z)?)\tMicrosoft-Windows-Windows Defender\t[^\t]*\t[^\t]*\t[^\t]*\t(?<id>\d{1,5})\t'
+    $header='^(?<stamp>[0-9]{1,4}([-/.])[0-9]{1,2}\1[0-9]{1,4}[ T][0-9]{1,2}([:.])[0-9]{2}\2[0-9]{2}(?:\.[0-9]{1,7})?(?: [AP]M|Z)?)\tMicrosoft-Windows-Windows Defender\t[^\t]*\t[^\t]*\t[^\t]*\t(?<id>[0-9]{1,5})\t'
     foreach ($log in $Logs) {
         $counter=@{}
         $line=0
@@ -52,7 +52,7 @@ function Get-DefenderOperationalHistory {
                 $line++
                 $s=$raw.Replace([string][char]0,'').Trim()
                 if ($s.StartsWith('************')) { $event=$null;continue }
-                if ($s -match '^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ T]') {
+                if ($s -match '^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}[ T]') {
                     $event=$null
                     if ($s -notmatch $header) { continue }
                     $id=[int]$Matches['id']
@@ -110,15 +110,15 @@ function Get-DefenderOperationalHistory {
                     if ($v -match '^(?:[a-z0-9._-]{1,32}:[a-z0-9._-]{1,32}/)?EICAR(?:[._!:/-][a-z0-9.!:_/-]{1,60})?$') { $value='EICAR' }
                 } elseif ($field -eq 'ID' -and $event.Area -eq 'Detection') {
                     $key='ThreatId'
-                    if ($v -match '^\d{1,10}$') { $value=[long]$v }
+                    if ($v -match '^[0-9]{1,10}$') { $value=[long]$v }
                 } elseif ($field -eq 'Error Code') {
                     $key='ErrorCode'
-                    if ($v -match '^(0x[a-f0-9]{1,8}|\d{1,10})$') { $value=$v }
+                    if ($v -match '^(0x[a-f0-9]{1,8}|[0-9]{1,10})$') { $value=$v }
                 } elseif (($field -eq 'Current security intelligence Version' -and $event.Area -eq 'Intelligence') -or
                     ($field -eq 'Current engine Version' -and $event.Area -eq 'Engine') -or
                     ($field -eq 'Product Version' -and $event.Area -eq 'Platform')) {
                     $key='Version'
-                    if ($v -match '^\d{1,10}(?:\.\d{1,10}){1,4}$') { $value=$v }
+                    if ($v -match '^[0-9]{1,10}(?:\.[0-9]{1,10}){1,4}$') { $value=$v }
                 }
                 if (-not $key) { continue }
                 if ($seen.ContainsKey($key)) {

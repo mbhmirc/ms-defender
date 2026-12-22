@@ -16,6 +16,8 @@ function Get-AnalyzerTarget($State,[string]$Address) {
     if ($Address.Length -gt 2048 -or $Address -notmatch '\Ahttps?://[^\s\\@<>"\x00-\x1f]+\z' -or
         -not [uri]::TryCreate($Address,[UriKind]::Absolute,[ref]$uri) -or
         -not $uri.Host -or $uri.UserInfo) { $State.Rejected++;return }
+    # A valid address always precedes a new row. Do not name one that is dropped.
+    if ($State.Remaining -le 0) { return '' }
     if (-not $State.Aliases.ContainsKey($Address)) {
         $State.Aliases[$Address]='Target '+($State.Aliases.Count+1)
     }
@@ -42,7 +44,7 @@ function Read-AnalyzerConnectivity($State,[string]$Path,[string]$SourceFile,[str
         while ($null -ne ($raw=$reader.ReadLine())) {
             $lineNumber++
             $chars+=$raw.Length
-            if ($lineNumber -gt 250000 -or $chars -gt 8MB -or $State.Remaining -le 0) { $State.Limited=$true;$complete=$false;break }
+            if ($lineNumber -gt 250000 -or $chars -gt 8MB) { $State.Limited=$true;$complete=$false;break }
             if ($raw.Length -gt 4096 -or $raw.IndexOf([char]0) -ge 0) {
                 if ($test) { $State.Rejected++ }
                 $test=$null
@@ -68,7 +70,8 @@ function Read-AnalyzerConnectivity($State,[string]$Path,[string]$SourceFile,[str
                 $section=''
                 $test=$null
                 $target=Get-AnalyzerTarget $State $address
-                if (-not $target) {continue}
+                if ($null -eq $target) {continue}
+                if (-not $target) { $State.Limited=$true;$complete=$false;break }
                 $test=[pscustomobject]@{
                     Test=($State.Tests.Count+1);Target=$target;Context=$context
                     SourceFile=$SourceFile;SourceHash=$SourceHash;Line=$lineNumber
@@ -79,6 +82,7 @@ function Read-AnalyzerConnectivity($State,[string]$Path,[string]$SourceFile,[str
                 continue
             }
             if ($test -and $line -match '^([1-9])\s*-\s*([^:]{1,100}):\s*(.{0,1024})$') {
+                if ($State.Remaining -le 0) { $State.Limited=$true;$complete=$false;break }
                 $number=[int]$Matches[1]
                 $key=$Matches[2].Trim()
                 $message=$Matches[3].Trim()
@@ -106,6 +110,7 @@ function Read-AnalyzerConnectivity($State,[string]$Path,[string]$SourceFile,[str
             $test=$null
             if ($section -eq 'Health' -and
                 $line -match '^(Firewall|Auto-Update|Anti-Virus|Anti-Spyware|Internet Settings|User Account Control|WSC Service)\s*:\s*WSC_SECURITY_PROVIDER_HEALTH_(GOOD|NOTMONITORED|POOR|SNOOZE|UNKNOWN)$') {
+                if ($State.Remaining -le 0) { $State.Limited=$true;$complete=$false;break }
                 $State.SecurityCenter.Add([pscustomobject]@{
                     Area=$Matches[1];Health=$health[$Matches[2]]
                     Line=$lineNumber;SourceFile=$SourceFile;SourceHash=$SourceHash
@@ -121,7 +126,8 @@ function Read-AnalyzerConnectivity($State,[string]$Path,[string]$SourceFile,[str
                     elseif ($line -match '^The issuer for (\S+) was fetched but was not expected\s*:$') {'Unexpected issuer'}
                     else {continue}
                 $target=Get-AnalyzerTarget $State $Matches[1]
-                if (-not $target) {continue}
+                if ($null -eq $target) {continue}
+                if (-not $target) { $State.Limited=$true;$complete=$false;break }
                 $State.Certificates.Add([pscustomobject]@{
                     Target=$target;Observation=$observation;Line=$lineNumber;SourceFile=$SourceFile;SourceHash=$SourceHash
                 })

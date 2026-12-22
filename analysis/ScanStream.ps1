@@ -1,9 +1,10 @@
+. (Join-Path $PSScriptRoot 'ReaderSource.ps1')
 function Initialize-ScanReader {
-    if (-not ('DefenderEvidence.ScanReader' -as [type])) {
+    $files=@(foreach ($part in 'NativeScanReader.cs','NativeFileReader.cs','NativeIoNames.cs') { Join-Path $PSScriptRoot $part })
+    if (-not (Test-DefenderReaderLoaded 'DefenderEvidence.ScanReader' ScanReader $files)) {
         $code='#define LIVE_READER'+[environment]::NewLine+
-            [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeScanReader.cs'))+
-            [environment]::NewLine+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeFileReader.cs'))+
-            [environment]::NewLine+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeIoNames.cs'))
+            (@(foreach ($file in $files) { [IO.File]::ReadAllText($file) }) -join [environment]::NewLine)+
+            (Get-DefenderReaderStamp ScanReader $files)
         $options=@{}
         if($PSVersionTable.PSVersion.Major -lt 6) { $options.ReferencedAssemblies=@('System','System.Core') }
         Add-Type -TypeDefinition $code -ErrorAction Stop @options

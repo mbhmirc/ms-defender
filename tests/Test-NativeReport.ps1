@@ -62,6 +62,11 @@ $module=Get-Module MSDefender
 $parent=(Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd([IO.Path]::DirectorySeparatorChar)
 $leaf='single-check-'+[guid]::NewGuid().ToString('N')
 $dir=[IO.Directory]::CreateDirectory((Join-Path $parent $leaf)).FullName
+# The wrapper sets session-wide encodings. Restore them so that later tests in
+# the same session still notice a missing -Encoding.
+$savedDefaults=$global:PSDefaultParameterValues.Clone()
+$savedConsole=[Console]::OutputEncoding
+$savedPipe=$global:OutputEncoding
 try {
     $source=[IO.File]::ReadAllText((Join-Path $repo 'defender-single-run.ps1'))
     $stub=$source -replace '(?s)if \(-not \(Test-IsAdministrator\)\) \{.*?\r?\n\}', ''
@@ -78,7 +83,7 @@ try {
         $target=Join-Path $dir "out-$code"
         & $test -OutputRoot $target -NoOpenReport *> $null
         $exit=$global:LASTEXITCODE
-        $summary=Get-Content (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
+        $summary=Get-Content -LiteralPath (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
         if ($code -and ($summary.ExitCode -ne $code -or $exit -ne $code)) {throw 'Wrapper lost the audit failure code.'}
         if (-not $code -and (-not $summary.ExitCode -or -not $exit)) {throw 'Missing report was marked successful.'}
     }
@@ -86,7 +91,7 @@ try {
     $target=Join-Path $dir 'positive'
     & $test -OutputRoot $target -NoOpenReport *> $null
     if ($global:LASTEXITCODE -ne 0) { throw 'A completed audit should succeed.' }
-    $summary=Get-Content (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
+    $summary=Get-Content -LiteralPath (Join-Path $target 'run_summary.json') -Raw -Encoding UTF8|ConvertFrom-Json
     if ($summary.ExitCode -or -not $summary.JsonReport) { throw 'Expected fresh report in the summary.' }
     $refused=$false
     try { & $test -OutputRoot (Join-Path $app 'inside') -NoOpenReport *> $null } catch { $refused=$true }
@@ -94,6 +99,11 @@ try {
     if (-not (Get-Acl -LiteralPath $target).AreAccessRulesProtected) { throw 'New output folder should have a private DACL.' }
     Write-Host '[PASS] Single-run success, audit failure, missing report and private output checks.'
 } finally {
+    $global:PSDefaultParameterValues.Clear()
+    foreach ($key in $savedDefaults.Keys) { $global:PSDefaultParameterValues[$key]=$savedDefaults[$key] }
+    # A host without a console cannot set this. The wrapper ignores that as well.
+    try { [Console]::OutputEncoding=$savedConsole } catch { }
+    $global:OutputEncoding=$savedPipe
     $made=Get-Item -LiteralPath $dir -Force
     if ($made.Parent.FullName -ne $parent -or $made.Name -ne $leaf -or ($made.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Unexpected single-run fixture directory.'

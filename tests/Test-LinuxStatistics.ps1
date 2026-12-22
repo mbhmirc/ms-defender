@@ -17,7 +17,7 @@ function Save-LinuxText([string]$Content,[string]$FileName,[string]$Format='Mdat
     [IO.File]::WriteAllText($file,$Content)
     $out=Import-MsDefenderPerformanceReport -Path $file -Format $Format -OutputPath $dir -TopN 2 -SourceHost 'sample-device'
     $data=Get-Content -Raw -Encoding UTF8 -LiteralPath $out.JsonReport|ConvertFrom-Json
-    Confirm-Linux ($data.SourceInfo.Sha256 -ceq (Get-FileHash $file).Hash) "hash $FileName"
+    Confirm-Linux ($data.SourceInfo.Sha256 -ceq (Get-FileHash -LiteralPath $file).Hash) "hash $FileName"
     Confirm-Linux ($data.PerformanceImpactTable.Count -eq 0 -and $null -eq $data.PSObject.Properties['ExclusionSuggestions']) 'no synthetic timings or recommendations'
     Copy-Item -LiteralPath $out.JsonReport -Destination (Join-Path $OutputRoot "$FileName.json") -Force
     Copy-Item -LiteralPath $out.HtmlReport -Destination (Join-Path $OutputRoot "$FileName.html") -Force
@@ -115,7 +115,7 @@ foreach ($enc in [Text.UTF8Encoding]::new($true,$true),[Text.UnicodeEncoding]::n
     [Text.UnicodeEncoding]::new($true,$true,$true),[Text.UTF32Encoding]::new($false,$true,$true),[Text.UTF32Encoding]::new($true,$true,$true)) {
     [IO.File]::WriteAllText($encodingSource,$sample,$enc)
     $out=Import-MsDefenderPerformanceReport -Path $encodingSource -Format MdatpEbpf -OutputPath $dir
-    $decoded=Get-Content $out.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
+    $decoded=Get-Content -LiteralPath $out.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
     Confirm-Linux ($decoded.Mdatp.Rows[0].Source -ceq $unicodeName) "strict Unicode $($enc.CodePage)"
     $prefix=$enc.GetPreamble()+$enc.GetBytes('Top initiator paths:'+[char]10+'/input/')
     $suffix=$enc.GetBytes(' : 3'+[char]10+'Top syscall ids:'+[char]10+'0 : 7')
@@ -140,12 +140,12 @@ function Confirm-LinuxSaved($Value,[bool]$Expected,[string]$Case) {
     catch { if ($_.Exception.Message -like '*Invalid mdatp*') {$ok=$false} else { throw } }
     Confirm-Linux ($ok -eq $Expected) $Case
 }
-$record=Get-Content (Join-Path $OutputRoot 'linux-ebpf.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$record=Get-Content -LiteralPath (Join-Path $OutputRoot 'linux-ebpf.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $list=$record.Mdatp.SyscallRows
 $record.Mdatp.PSObject.Properties.Remove('SyscallRows')
 $record.Mdatp|Add-Member NoteProperty syscallRows $list
 Confirm-LinuxSaved $record $false 'mis-cased syscall table'
-$record=Get-Content (Join-Path $OutputRoot 'linux-structured.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$record=Get-Content -LiteralPath (Join-Path $OutputRoot 'linux-structured.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $record.Mdatp.Rows[0].Source='/a|/b'
 $record.Mdatp.Groups[0].Source='/b'
 $record.Mdatp.Groups[0].Identity='Path|/a'
@@ -168,7 +168,7 @@ $record.Mdatp.Rows[0].PSObject.Properties.Remove('Line')
 Confirm-LinuxSaved $record $true 'legacy hot source export'
 $record.Mdatp.Count=1000
 Confirm-LinuxSaved $record $false 'legacy hot source totals'
-$record=Get-Content (Join-Path $OutputRoot 'linux-structured.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$record=Get-Content -LiteralPath (Join-Path $OutputRoot 'linux-structured.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $record.SourceInfo.Format='MdatpStatistics'
 $record.Mdatp.Metric='Real-time scans'
 $record.Mdatp.ReportedEvents=$null
@@ -196,7 +196,7 @@ $corrupt=@(
     @('linux-structured','Rows.0.Auth',9),@('linux-structured','Rows.0.PidCount',-1),@('linux-structured','InputKind','Hot text')
 )
 foreach ($case in $corrupt) {
-    $record=Get-Content (Join-Path $OutputRoot ($case[0]+'.json')) -Raw -Encoding UTF8|ConvertFrom-Json
+    $record=Get-Content -LiteralPath (Join-Path $OutputRoot ($case[0]+'.json')) -Raw -Encoding UTF8|ConvertFrom-Json
     $keys=$case[1].Split('.')
     $item=$record.Mdatp
     if ($keys.Count -gt 1) { $item=$item.($keys[0])[[int]$keys[1]] }

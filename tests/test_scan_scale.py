@@ -112,7 +112,8 @@ def verify(report):
 
 def browser_check(report, channel):
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel=channel, headless=True)
+        target = {"executable_path": channel} if Path(channel).is_absolute() else {"channel": channel}
+        browser = pw.chromium.launch(headless=True, **target)
         page = browser.new_page(offline=True, accept_downloads=True)
         errors, requests = [], []
         page.on("pageerror", errors.append)
@@ -145,7 +146,7 @@ if __name__ == "__main__":
         raise RuntimeError("Enable Python assertions for the test.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shell", default="pwsh", help="PowerShell executable for the import")
-    parser.add_argument("--channel", default="chrome", help="Installed Playwright browser channel")
+    parser.add_argument("--channel", default="chrome", help="Installed Playwright browser channel or absolute browser path")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="DefenderScale_") as name:
         work = Path(name)

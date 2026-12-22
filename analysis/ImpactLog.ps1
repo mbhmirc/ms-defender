@@ -1,9 +1,9 @@
 # MPLog uses both single-line counts and older name/impact blocks. These
 # estimates are independent observations. They are never added to ETL time.
 function New-ImpactBuffer([int]$Limit=25000,[int]$CharacterLimit=8000000) {
-    $pattern='^ProcessImageName\s*[:=]\s*(?<image>.*?),\s*(?:Pid\s*:\s*(?<pid>\d{1,10}),\s*)?'+
-        'TotalTime\s*:\s*(?<total>\d{1,16}),\s*Count\s*:\s*(?<count>\d{1,16}),\s*MaxTime\s*:\s*(?<max>\d{1,16}),\s*'+
-        'MaxTimeFile\s*:\s*(?<target>.*),\s*Estimated\s*Impact\s*:\s*(?<percent>\d{1,3})\s*%$'
+    $pattern='^ProcessImageName\s*[:=]\s*(?<image>.*?),\s*(?:Pid\s*:\s*(?<pid>[0-9]{1,10}),\s*)?'+
+        'TotalTime\s*:\s*(?<total>[0-9]{1,16}),\s*Count\s*:\s*(?<count>[0-9]{1,16}),\s*MaxTime\s*:\s*(?<max>[0-9]{1,16}),\s*'+
+        'MaxTimeFile\s*:\s*(?<target>.*),\s*Estimated\s*Impact\s*:\s*(?<percent>[0-9]{1,3})\s*%$'
     [pscustomobject]@{
         Rows=[Collections.Generic.List[object]]::new()
         Remaining=$CharacterLimit
@@ -65,7 +65,7 @@ function Add-ImpactObservation($Buffer,[string]$Text,[string]$Stamp,[string]$Fil
         $Buffer.Pending=$null
         if (-not $entry) {return}
         $percent=$null
-        if ($value -match '^(\d{1,3})\s*%$' -and [int]$Matches[1] -le 100) { $percent=[int]$Matches[1] }
+        if ($value -match '^([0-9]{1,3})\s*%$' -and [int]$Matches[1] -le 100) { $percent=[int]$Matches[1] }
         elseif ($value -notin 'High','Medium','Low') { $stats.Rejected++;return }
         $entry['EstimatedImpact']=$value
         $entry['ImpactPercent']=$percent

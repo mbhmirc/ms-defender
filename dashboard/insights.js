@@ -68,6 +68,16 @@
     if(!impacts(r).length && startPage(r)!=='overview' && !r.FleetErrors) return key==='exclusions' && !!r.ExclusionDiscovery;
     return true;
   }
+  // The folder of a file, cut to a depth below its drive or share. The root is one unit:
+  // C:, \\server\share, \\?\C: or \\?\UNC\server\share.
+  function folderAt(path,depth) {
+    const full=path.replace(/[\\/]/g,'\\');
+    const prefix=(/^\\\\[?.]\\UNC\\/i.exec(full)||/^\\\\(?:[?.]\\)?/.exec(full)||[''])[0];
+    const parts=full.slice(prefix.length).split(/\\+/);parts.pop();
+    const share=prefix==='\\\\'||/UNC\\$/i.test(prefix);
+    const kept=parts.slice(0,depth+(share?2:1)).join('\\');
+    return kept&&prefix+kept;
+  }
   let refreshTimer,refreshListener;
   function stopRefresh(){
     clearTimeout(refreshTimer);refreshTimer=null;
@@ -267,8 +277,7 @@
         if(row.Category!==(category==='Folder'&&!redacted?'File':category) || !lower(row.Item).includes(search.value.toLowerCase().trim())) continue;
         let name=text(row.Item);
         if(category==='Folder'&&!redacted) {
-          const parts=name.split(/[\\/]+/);parts.pop();
-          name=parts.slice(0,depth+1).join('\\')||'Unresolved';
+          name=folderAt(name,depth)||'Unresolved';
         }
         const key=stream?name:lower(name);
         if(!groups.has(key)) groups.set(key,{name,source:[],policy:stream?null:policy(name)});

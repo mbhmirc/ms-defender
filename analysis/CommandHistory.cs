@@ -83,7 +83,12 @@ namespace DefenderEvidence
             }
         }
         static readonly Regex header=Pattern(@"^MpCmdRun:\s*Command Line:\s*(.*)$");
-        static readonly Regex executable=Pattern(@"^(?:""(?:[^""]*[\\/])?MpCmdRun\.exe""|(?:[^\s""]*[\\/])?MpCmdRun\.exe)\s+[-/]?([A-Za-z]+)(?:\s|$)");
+        // cmd.exe records the name as typed, so the extension is optional. An
+        // unquoted path may contain spaces, but it must be rooted and may not
+        // run past a switch, another program name or a second drive.
+        static readonly Regex executable=Pattern(@"^(?:""(?:[^""]*[\\/])?MpCmdRun(?:\.exe)?""|"+
+            @"(?:[^\s""]*[\\/]|(?:[A-Za-z]:[\\/]|\\\\)(?:(?!\s[-/]|\.(?:exe|com|cmd|bat)\s)[^"":])*[\\/])?MpCmdRun(?:\.exe)?)"+
+            @"\s+[-/]?([A-Za-z]+)(?:\s|$)");
         static readonly Regex start=Pattern(@"^(?:MpCmdRun:\s*)?Start Time:\s*(.*)$");
         static readonly Regex finish=Pattern(@"(?:(?:^|(?<=[\s.]))MpCmdRun:\s*|^)End Time:\s*(.*)$");
         static readonly Regex high=Pattern(@"\b0x[8-9a-f][0-9a-f]{7}\b");

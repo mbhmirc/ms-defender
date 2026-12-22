@@ -45,12 +45,14 @@
     Also collect local event and firewall details for the endpoint view.
 .PARAMETER ReportPath
     Directory where reports are saved. Defaults to %LOCALAPPDATA%\Defender2\reports.
-    The checkout, OneDrive and network paths are refused. New folders are
+    The checkout, known sync folders and network paths are refused. New folders are
     created for SYSTEM, Administrators and the current user only.
 
 .PARAMETER StartAt
     Exact future date and time to begin the run. Use this when you want a
-    one-off scheduled start such as 2026-04-03 23:30.
+    one-off scheduled start such as 2026-04-03T23:30.  Text is read as
+    ISO 8601 or month/day/year, never day/month/year, whatever the regional
+    settings.  A UTC value is converted to local time.
 
 .PARAMETER StartAtTime
     Daily time-of-day to begin the run in the local time zone, using the next
@@ -144,8 +146,18 @@ param(
 )
 
 Set-StrictMode -Version Latest
+# Any refusal below ends the run through the script-wide trap, which closes the
+# transcript. Define that state and function first so the refusal is what shows.
+$script:transcriptStarted = $false
+function Close-RunTranscript {
+    if (-not $script:transcriptStarted) { return }
+
+    try { Stop-Transcript | Out-Null } catch { }
+    $script:transcriptStarted = $false
+}
 if ($IncludeProcesses -and $NoResourceSampling) { throw 'IncludeProcesses requires resource sampling.' }
 if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles requires ValidateLoad.' }
+. (Join-Path $PSScriptRoot 'ElevationHelpers.ps1')
 . (Join-Path $PSScriptRoot 'Resolve-ScheduledStart.ps1')
 . (Join-Path $PSScriptRoot 'defender-report-lib.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Bundle.ps1')
@@ -153,6 +165,7 @@ if ($ScanGeneratedFiles -and -not $ValidateLoad) { throw 'ScanGeneratedFiles req
 . (Join-Path $PSScriptRoot 'analysis/TraceProfile.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Diagnostics.ps1')
 . (Join-Path $PSScriptRoot 'analysis/LocalOutput.ps1')
+. (Join-Path $PSScriptRoot 'analysis/AiExport.ps1')
 . (Join-Path $PSScriptRoot 'analysis/Firewall.ps1')
 . (Join-Path $PSScriptRoot 'analysis/ExclusionValidation.ps1')
 . (Join-Path $PSScriptRoot 'dashboard\Export-Dashboard.ps1')
@@ -167,7 +180,6 @@ $ReportPath = New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScript
 
 $script:sessionId = (Get-Date).ToString('yyyyMMdd_HHmmss_fff',[Globalization.CultureInfo]::InvariantCulture)
 $script:transcriptFile = Join-Path $ReportPath "DefenderPerf_$($script:sessionId).transcript.log"
-$script:transcriptStarted = $false
 
 # ===============================================================================
 #  HELPERS
@@ -185,13 +197,6 @@ function Write-OK([string]$msg) { Write-Host "  [OK]   $msg" -ForegroundColor Gr
 function Write-Warn([string]$msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
 function Write-Bad([string]$msg) { Write-Host "  [FAIL] $msg" -ForegroundColor Red }
 function Write-Info([string]$msg) { Write-Host "  [info] $msg" -ForegroundColor Gray }
-
-function Close-RunTranscript {
-    if (-not $script:transcriptStarted) { return }
-
-    try { Stop-Transcript | Out-Null } catch { }
-    $script:transcriptStarted = $false
-}
 
 function Exit-Script([int]$Code) {
     Close-RunTranscript
@@ -533,13 +538,16 @@ catch {
 }
 
 try {
-    Start-Transcript -Path $script:transcriptFile -Force | Out-Null
+    Start-Transcript -LiteralPath $script:transcriptFile -Force | Out-Null
     $script:transcriptStarted = $true
     Write-Info "Full PowerShell transcript: $script:transcriptFile"
 }
 catch {
     Write-Warn "Could not start transcript logging: $($_.Exception.Message)"
 }
+
+$folderWarning = Get-ScriptFolderWarning -Path $PSScriptRoot
+if ($folderWarning) { Write-Warn $folderWarning }
 
 if ($script:scheduledStartAt) {
     $script:scheduledWaitSeconds = Wait-UntilScheduledStart -StartAt $script:scheduledStartAt -Mode $script:scheduleMode -InputText $script:scheduleInput
@@ -1004,65 +1012,50 @@ if ($prefs) {
     }
 }
 
-# Method 2: Direct registry read
+# Method 2: Direct registry read, then the Group Policy registry location.
+# Each list is read on its own. A missing or empty key is an empty list. A list
+# that cannot be read is recorded and does not discard the others.
 if ($exclusionSource -eq 'none') {
     Write-Info "Trying direct registry read..."
-    $regBase = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
-    try {
-        $regPaths = @((Get-ItemProperty "$regBase\Paths" -ErrorAction Stop).PSObject.Properties |
-            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-            ForEach-Object { $_.Name })
-        $regProcs = @((Get-ItemProperty "$regBase\Processes" -ErrorAction Stop).PSObject.Properties |
-            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-            ForEach-Object { $_.Name })
-        $regExts = @((Get-ItemProperty "$regBase\Extensions" -ErrorAction Stop).PSObject.Properties |
-            Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-            ForEach-Object { Normalize-Extension $_.Name } |
-            Where-Object { $_ } |
-            Select-Object -Unique)
-
-        if (($regPaths.Count + $regProcs.Count + $regExts.Count) -gt 0) {
-            $discoveredExcl.Paths = @($regPaths | Where-Object { $_ })
-            $discoveredExcl.Processes = @($regProcs | Where-Object { $_ })
-            $discoveredExcl.Extensions = @($regExts | Where-Object { $_ })
-            $exclusionSource = 'Registry'
-            Write-OK  "Exclusions found in registry ($($regPaths.Count) paths, $($regProcs.Count) procs, $($regExts.Count) exts)"
-        }
-        else {
-            Write-Warn "Registry exclusion keys exist but are empty"
-        }
-    }
-    catch {
-        Write-Warn "Registry keys inaccessible (access denied or not present)"
-    }
-
-    # Also check the Group Policy registry location
-    if ($exclusionSource -eq 'none') {
-        $gpBase = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
-        try {
-            $gpPaths = @((Get-ItemProperty "$gpBase\Paths" -ErrorAction Stop).PSObject.Properties |
-                Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                ForEach-Object { $_.Name })
-            $gpProcs = @((Get-ItemProperty "$gpBase\Processes" -ErrorAction Stop).PSObject.Properties |
-                Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                ForEach-Object { $_.Name })
-            $gpExts = @((Get-ItemProperty "$gpBase\Extensions" -ErrorAction Stop).PSObject.Properties |
-                Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
-                ForEach-Object { Normalize-Extension $_.Name } |
-                Where-Object { $_ } |
-                Select-Object -Unique)
-
-            if (($gpPaths.Count + $gpProcs.Count + $gpExts.Count) -gt 0) {
-                $discoveredExcl.Paths = @($gpPaths | Where-Object { $_ })
-                $discoveredExcl.Processes = @($gpProcs | Where-Object { $_ })
-                $discoveredExcl.Extensions = @($gpExts | Where-Object { $_ })
-                $exclusionSource = 'GroupPolicy-Registry'
-                Write-OK  "Exclusions found in GP registry ($($gpPaths.Count) paths, $($gpProcs.Count) procs, $($gpExts.Count) exts)"
+    $discoveryEvidence['RegistryLists'] = [ordered]@{}
+    foreach ($store in 'Registry', 'GroupPolicy-Registry') {
+        $regBase = if ($store -eq 'Registry') { 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions' }
+            else { 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions' }
+        $regLists = [ordered]@{}
+        $regStatus = [ordered]@{}
+        foreach ($name in 'Paths', 'Processes', 'Extensions') {
+            $regLists[$name] = @()
+            try {
+                $regKey = Get-ItemProperty "$regBase\$name" -ErrorAction Stop
+                $regLists[$name] = @(if ($regKey) {
+                    $regKey.PSObject.Properties |
+                        Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' } |
+                        ForEach-Object { if ($name -eq 'Extensions') { Normalize-Extension $_.Name } else { $_.Name } } |
+                        Where-Object { $_ } |
+                        Select-Object -Unique
+                })
+                $regStatus[$name] = if ($regLists[$name].Count) { 'Reported' } else { 'Empty' }
             }
+            catch [System.Management.Automation.ItemNotFoundException] { $regStatus[$name] = 'Missing' }
+            catch { $regStatus[$name] = 'Unreadable' }
         }
-        catch {
-            Write-Info "No Group Policy exclusion keys found"
+        $discoveryEvidence.RegistryLists[$store] = $regStatus
+        $regUnread = @($regStatus.Keys | Where-Object { $regStatus[$_] -eq 'Unreadable' })
+        $regFound = $regLists.Paths.Count + $regLists.Processes.Count + $regLists.Extensions.Count
+        $regPlace = if ($store -eq 'Registry') { 'registry' } else { 'GP registry' }
+
+        if ($regFound -gt 0) {
+            foreach ($name in 'Paths', 'Processes', 'Extensions') { $discoveredExcl[$name] = $regLists[$name] }
+            $exclusionSource = $store
+            Write-OK  "Exclusions found in $regPlace ($($regLists.Paths.Count) paths, $($regLists.Processes.Count) procs, $($regLists.Extensions.Count) exts)"
+            if ($regUnread.Count) { Write-Warn "Could not read from ${regPlace}: $($regUnread -join ', ')" }
+            break
         }
+        if ($store -ne 'Registry') { Write-Info "No Group Policy exclusions found" }
+        elseif ($regUnread.Count -or $regStatus.Values -notcontains 'Empty') {
+            Write-Warn "Registry keys inaccessible (access denied or not present)"
+        }
+        else { Write-Warn "Registry exclusion keys exist but are empty" }
     }
 }
 
@@ -1074,7 +1067,7 @@ if ($exclusionSource -eq 'none') {
 
     if ($cabPath -and (Test-Path -LiteralPath $cabPath)) {
         try {
-            Write-OK  "Using CAB snapshot: $cabPath ($([math]::Round((Get-Item $cabPath).Length / 1MB, 1)) MB)"
+            Write-OK  "Using CAB snapshot: $cabPath ($([math]::Round((Get-Item -LiteralPath $cabPath).Length / 1MB, 1)) MB)"
 
             # Extract to temp directory
             $extractDir = Join-Path $env:TEMP "DefenderCAB_$([guid]::NewGuid().ToString('N'))"
@@ -1284,7 +1277,7 @@ try {
             New-MpPerformanceRecording -RecordTo $etlFile -Seconds $RecordingSeconds -ErrorAction Stop
             $recordingSucceeded = $true
             Write-OK "Recording completed successfully"
-            $etlSize = (Get-Item $etlFile -ErrorAction SilentlyContinue).Length
+            $etlSize = (Get-Item -LiteralPath $etlFile -ErrorAction SilentlyContinue).Length
             if ($etlSize) { Write-Info "File size  : $([math]::Round($etlSize / 1MB, 2)) MB" }
         }
         catch {
@@ -1389,6 +1382,7 @@ $jsonData = [ordered]@{
     Endpoint = $endpoint
     ReportMetadata     = [ordered]@{
         SchemaVersion      = 3
+        ModuleVersion      = Get-DefenderModuleVersion
         RecordingStartUnixMs = $traceStartMs
         LogicalProcessors  = $logicalProcessors
         SampleIntervalSeconds = $SampleIntervalSeconds
@@ -1742,137 +1736,12 @@ Write-OK "Updated JSON report: $jsonFile"
 if ($AIMode) {
     Write-Section "5b - Generating AI Handoff Artifacts"
 
-    $aiExportData = [ordered]@{
-        HandoffVersion      = 1
-        Purpose             = 'Validate whether Microsoft Defender Antivirus exclusion suggestions from this run are appropriate, narrow enough, supported by real workload evidence, and aligned to MDAV performance tuning rather than broader MDE policy problems.'
-        OperationalContext  = [ordered]@{
-            PreferredUsage              = 'Run during a real workload or performance issue, especially on servers where exclusions should be avoided unless evidence clearly supports a narrow change.'
-            NoActionIsValid             = $true
-            ServerBias                  = 'Bias toward no exclusion on servers unless a narrow, defensible recommendation is strongly supported by evidence.'
-            SyntheticWorkloadPresent    = [bool]$ValidateLoad
-            RealWorkloadEvidencePreferred = $true
-        }
-        ReferenceGuidance   = [ordered]@{
-            UseExclusionGuidanceSources = $true
-            MicrosoftDocsPriority       = 'Use Microsoft documentation in ExclusionGuidance.Sources for syntax, platform behavior, scope, and feature support.'
-            CloudbrothersPriority       = 'Use the Cloudbrothers reference in ExclusionGuidance.Sources for practical exclusion-scope guidance, caution principles, and real-world Defender tuning judgment.'
-            ConflictHandling            = 'If the run evidence conflicts with the reference guidance, call out the conflict explicitly instead of smoothing it over.'
-        }
-        ReviewRules         = @(
-            'Treat exclusions as a last resort.'
-            'A valid outcome is that no Microsoft Defender Antivirus exclusion should be recommended from this run.'
-            'Prefer evidence gathered during a real workload issue over synthetic validation activity.'
-            'If the run contains synthetic workload evidence, do not promote synthetic-only candidates into live exclusions.'
-            'On servers, bias toward avoiding exclusions unless the evidence strongly supports a narrow and defensible recommendation.'
-            'Prefer exact third-party process paths over broader controls when the issue is process-specific.'
-            'Prefer contextual exclusions when supported and the exact process path is trusted.'
-            'When one extension in one safe folder is the issue, prefer file-pattern path exclusions such as C:\App\Cache\*.cache over excluding the whole folder.'
-            'Use full folder exclusions only when multiple relevant file types in one safe folder justify that broader scope.'
-            'Do not propose global extension exclusions.'
-            'Do not recommend process or contextual exclusions for Windows or other system binaries.'
-            'Do not recommend exclusions based solely on Windows/system processes, system folders, temporary validation paths, or synthetic-only evidence.'
-            'If the issue is really automated investigation, ASR, CFA, or indicator related, say MDAV exclusions are the wrong control.'
-            'Protect excluded folders with restrictive ACLs and avoid local admin merge in managed environments.'
-        )
-        ReportMetadata      = $jsonData.ReportMetadata
-        ExclusionValidation = $jsonData.ExclusionValidationDetails
-        ExclusionDiscovery  = $jsonData.ExclusionDiscovery
-        ExclusionGuidance   = $jsonData.ExclusionGuidance
-        CABIntelligence     = [ordered]@{
-            EffectiveConfig      = Get-Prop $cabIntel 'EffectiveConfig'
-            PlatformVersions     = Get-Prop $cabIntel 'PlatformVersions'
-            HealthState          = Get-Prop $cabIntel 'HealthState'
-            NetworkProtection    = Get-Prop $cabIntel 'NetworkProtection'
-            DeviceControl        = Get-Prop $cabIntel 'DeviceControl'
-            MPLogHighlights      = Get-Prop $cabIntel 'MPLogHighlights'
-            SignatureUpdateStub  = Get-Prop $cabIntel 'SignatureUpdateStub'
-            ScanSkips            = Get-Prop $cabIntel 'ScanSkips'
-            RecentDetections     = Get-Prop $cabIntel 'RecentDetections'
-        }
-        ResourceSummary = $resourceSummary
-        ResourcePressure = $pressure
-        ExclusionSuggestions = $jsonData.ExclusionSuggestions
-        SuppressedCandidates = $jsonData['SuppressedCandidates']
-        TopScanContexts      = @($script:topScanContexts | Select-Object -First 12)
-        ExtensionHotspots    = @($script:extensionHotspots | Select-Object -First 12)
-        PerformanceImpact    = @($script:impactTableRows | Sort-Object DurationMs -Descending | Select-Object -First 25 | ForEach-Object {
-                [ordered]@{
-                    Category   = $_.Category
-                    Item       = $_.Item
-                    Duration   = $_.Duration
-                    DurationMs = $_.DurationMs
-                    Count      = $_.Count
-                    Impact     = $_.Impact
-                }
-            })
-    }
-
-    $aiPrompt = @"
-# Defender AI Review Prompt
-
-Use the attached AI export JSON as the source of truth for this run.
-
-Primary objective:
-Validate whether each Microsoft Defender Antivirus exclusion suggestion is appropriate for the actual purpose of this tool: diagnosing Defender performance hotspots during a real workload issue and proposing the narrowest safe MDAV-compatible fix only when justified.
-
-Review rules:
-1. Treat exclusions as a last resort.
-2. A valid conclusion is that no Microsoft Defender Antivirus exclusion should be recommended from this run.
-3. Reject suggestions that are broader than the evidence supports.
-4. Prefer a contextual file-pattern candidate when supported. Do not propose global extension exclusions.
-5. Do not recommend process or contextual exclusions for Windows/system binaries or Windows/system folders.
-6. If synthetic workload data is present, use the whole run for validation only.
-7. On servers, bias toward avoiding exclusions unless the evidence strongly supports a narrow and defensible recommendation.
-8. If the underlying issue is better solved by Defender for Endpoint automation exclusions, indicators, ASR configuration, CFA configuration, or some non-MDAV control, say so explicitly.
-9. For every accepted MDAV exclusion, explain why the scope is narrow enough and cite the exact supporting evidence from the export.
-10. If the export only supports investigation and not an exclusion, say that explicitly.
-
-Reference guidance:
-11. Use `ExclusionGuidance.Sources` from the export as review references.
-12. Prioritize Microsoft documentation for syntax, platform behavior, and feature scope.
-13. Use the Cloudbrothers reference for practical exclusion-scope judgment and caution principles.
-14. If the export evidence conflicts with the guidance sources, say so explicitly.
-
-Return format:
-## Executive Verdict
-State one of:
-- No MDAV exclusion recommended
-- MDAV exclusion may be justified
-- Better solved by non-MDAV control
-
-## Findings
-## Validated Exclusions
-## Rejected Or Unsafe Suggestions
-## Better Non-MDAV Controls
-## Open Questions
-
-For each accepted or rejected suggestion, include:
-- verdict
-- confidence (`high`, `medium`, or `low`)
-- evidence cited from the export
-- whether the evidence came from real workload behavior, synthetic validation activity, or both
-
-When proposing PowerShell:
-- Use only concrete paths present in the export.
-- Prefer `Add-MpPreference -ExclusionPath 'C:\Folder\*.ext'` over excluding the whole folder when the evidence is extension-specific.
-- Use exact process paths only.
-- Do not invent commands when the correct answer is to make no exclusion change.
-
-Reference sources from the export:
-$((@($jsonData.ExclusionGuidance.Sources) -join "`n"))
-
-Attached export file:
-$aiExportFile
-
-Main report JSON:
-$jsonFile
-
-HTML report:
-$htmlFile
-"@
+    Write-Warn 'The AI export holds file, folder and process paths from this scan. It leaves out the computer name, account names, report locations and existing exclusion entries. Review both files before you share them.'
+    $aiExportData = New-DefenderAiExport $jsonData
+    $aiPrompt = New-DefenderAiPrompt ([IO.Path]::GetFileName($aiExportFile)) @($jsonData.ExclusionGuidance.Sources)
 
     try {
-        $aiExportData | ConvertTo-Json -Depth 15 | Out-File -FilePath $aiExportFile -Encoding UTF8 -Force
+        $aiExportData | ConvertTo-Json -Depth 15 | Out-File -LiteralPath $aiExportFile -Encoding UTF8 -Force
         Write-OK "AI export saved   : $aiExportFile"
     }
     catch {
@@ -1880,7 +1749,7 @@ $htmlFile
     }
 
     try {
-        $aiPrompt | Out-File -FilePath $aiPromptFile -Encoding UTF8 -Force
+        $aiPrompt | Out-File -LiteralPath $aiPromptFile -Encoding UTF8 -Force
         Write-OK "AI prompt saved   : $aiPromptFile"
     }
     catch {
@@ -1948,7 +1817,7 @@ Write-Host ""
 
 # Open HTML report in default browser
 if (-not $NoOpenReport) {
-    try { Start-Process $htmlFile } catch {}
+    try { Open-ReportFile -Path $htmlFile } catch {}
 }
 
 # ETL trace is kept for deeper analysis -- uncomment below to auto-clean:

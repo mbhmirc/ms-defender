@@ -82,6 +82,7 @@ function Measure-MsDefenderBuildTimings {
     $previous=Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
     $old=if ($previous) {$previous.Value}
     $last=0L
+    $logging=[bool]$log
     try {
         if ($RecordTrials) { $capture=Start-DefenderTrialRecording $folder }
         for ($pass=1;$pass -le $Repeat;$pass++) {
@@ -105,7 +106,7 @@ function Measure-MsDefenderBuildTimings {
                 if ($last -le $first -or $last-$origin -gt 7L*[timespan]::TicksPerDay) {
                     throw 'Build clock did not advance or the pass exceeded seven days.'
                 }
-                if ($log) { Add-DefenderTrial $log $first $last $watch.ElapsedTicks $false $item.Id $pass }
+                if ($logging) { $logging=Add-DefenderTrial $log $first $last $watch.ElapsedTicks $false $item.Id $pass }
                 $start=[datetime]::FromFileTimeUtc($first).ToString('o',$culture)
                 $end=[datetime]::FromFileTimeUtc($last).ToString('o',$culture)
                 $elapsed=([decimal]($last-$first)/10000000).ToString('0.#######',$culture)
@@ -120,7 +121,7 @@ function Measure-MsDefenderBuildTimings {
             else {Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue}
         }
     }
-    if ($lines.Count -ne $steps.Count*$Repeat -or ($log -and $log.Trials.Count -ne $lines.Count)) {
+    if ($lines.Count -ne $steps.Count*$Repeat -or ($logging -and $log.Trials.Count -ne $lines.Count)) {
         throw 'Incomplete build sequence. No timing report was produced.'
     }
     $null=Resolve-ValidationOutput $folder $script:RepositoryRoot
@@ -132,7 +133,10 @@ function Measure-MsDefenderBuildTimings {
     } finally {$stream.Dispose()}
     $saved=Import-MsDefenderBuildTimings -Path $csv -OutputPath $folder
     $saved | Add-Member NoteProperty TimingCsv $csv
-    if ($log) {Save-DefenderTrialLog $log $saved $recording}
+    if ($log) {
+        if (-not $logging) {$log=Limit-DefenderTrialLog $log}
+        Save-DefenderTrialLog $log $saved $recording
+    }
     $saved
 }
 

@@ -52,7 +52,7 @@ function Get-DefenderAsrEvidence {
         if ([string]::IsNullOrWhiteSpace($id)) { $missing++;continue }
         $value=if ($i -lt $actions.Count) { [string]$actions[$i] } else { $null }
         $mode=switch ([string]$value) {
-            '0' {'Disabled'} '1' {'Block'} '2' {'Audit'} '6' {'Warn'} default {'Unknown'}
+            '0' {'Disabled'} '1' {'Block'} '2' {'Audit'} '5' {'Not configured'} '6' {'Warn'} default {'Unknown'}
         }
         if (-not $names.Contains($id)) { $names[$id]='Unrecognised rule' }
         $reported.Add([pscustomobject]@{ RuleId=$id;Rule=$names[$id];Action=$mode;Index=$i })

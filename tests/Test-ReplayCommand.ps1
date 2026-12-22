@@ -44,14 +44,16 @@ function Get-MpPerformanceReport {
     }
 }
 $opts=@{OutputPath=$out;TopN=2;Nested=1;ScanLimit=8;MinDurationMs=1;RecordingSeconds=20;SourceHost='Local test'}
-$before=Get-Module -Name MSDefender
+# Earlier tests in the same session import the full module. Remove it so the
+# isolation checks always run. The module is imported again further down.
+Get-Module -Name MSDefender -All | Remove-Module -Force
+Confirm-ReplayCommand (!(Get-Module -Name MSDefender) -and
+    !(Get-Command -Name Get-DefenderNativeReport -ListImported -ErrorAction SilentlyContinue)) 'start without the full module'
 $single=& $entry -Path $first @opts
 Confirm-ReplayCommand ($seen.Count -eq 1 -and $seen[0] -ceq $first -and [IO.File]::Exists($single.HtmlReport)) 'one trace'
-if (!$before) {
-    Confirm-ReplayCommand ($providerCommands.Count -eq 1 -and $providerCommands[0] -eq 'Get-DefenderNativeReport') 'standalone loads only the requested reader'
-    Confirm-ReplayCommand (!(Get-Module -Name MSDefender)) 'no implicit full module import'
-    Confirm-ReplayCommand (!(Get-Command -Name Get-DefenderNativeReport -ListImported -ErrorAction SilentlyContinue)) 'no leaked functions'
-}
+Confirm-ReplayCommand ($providerCommands.Count -eq 1 -and $providerCommands[0] -eq 'Get-DefenderNativeReport') 'standalone loads only the requested reader'
+Confirm-ReplayCommand (!(Get-Module -Name MSDefender)) 'no implicit full module import'
+Confirm-ReplayCommand (!(Get-Command -Name Get-DefenderNativeReport -ListImported -ErrorAction SilentlyContinue)) 'no leaked functions'
 $view=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($single.JsonReport))
 Confirm-ReplayCommand ($view.ReportMetadata.PrivateOutput -and $view.ReportMetadata.TopN -eq 2 -and
     $view.ReportMetadata.RecordDuration -eq 20 -and $view.ReportMetadata.ComputerName -ceq 'Local test') 'scope and private marker'

@@ -99,7 +99,7 @@ $raw=[IO.File]::ReadAllText($one.JsonReport)
 $report=ConvertFrom-Json -InputObject $raw
 $index=$report.SupportBundle.ServiceLogs
 $s=$index.Sources[0]
-Check-ServiceLog ($s.Sha256 -eq (Get-FileHash $main).Hash -and $s.Verified -and $s.Status -eq 'Parsed' -and $s.Lines -eq 50) 'one saved source, exact lines and digest'
+Check-ServiceLog ($s.Sha256 -eq (Get-FileHash -LiteralPath $main).Hash -and $s.Verified -and $s.Status -eq 'Parsed' -and $s.Lines -eq 50) 'one saved source, exact lines and digest'
 Check-ServiceLog ($s.Malformed -eq 1 -and $s.LongLines -eq 1) 'separate corruption and bounded lines'
 $byLine=@{}
 $next=1

@@ -94,7 +94,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     Confirm-Workload ((($expanded.Matches | ForEach-Object Rank) -join ',') -eq '1,2,7' -and $expanded.Matches[2].OffsetMs -eq 199.26) 'sub-millisecond origin at a half-open workload boundary'
     Confirm-Workload ($expanded.Rejected.OtherTarget -eq 2 -and $expanded.Rejected.OutsideWindow -eq 2 -and $expanded.Rejected.Skipped -eq 1) 'unlisted sibling, duplicate leaf, outside window and skipped records'
     Confirm-Workload ($r.LoadEvidence.MatchedCount -eq 1 -and $r.LoadEvidence.Examined -eq 1 -and $expanded.TotalMs -eq 4.2) 'deep results never overwrite initial ranking'
-    Confirm-Workload ($null -eq (Get-Prop $r WorkloadInventory) -and -not [IO.File]::ReadAllText($first.HtmlReport).Contains($inventory.PathHashes[0]) -and -not [IO.File]::ReadAllText($joined.HtmlReport).Contains($private)) 'no raw manifest pass-through'
+    Confirm-Workload ($null -eq (Get-Prop $r WorkloadInventory) -and -not [IO.File]::ReadAllText($first.HtmlReport).Contains($inventory.PathHashes[0]) -and [IO.File]::ReadAllText($joined.HtmlReport) -notmatch 'unseen-private') 'no raw manifest pass-through'
     Copy-Item -LiteralPath $joined.HtmlReport -Destination (Join-Path $Root 'verified-workload.html') -Force
     Copy-Item -LiteralPath $joined.JsonReport -Destination (Join-Path $Root 'verified-workload.json') -Force
     # Export an actual inventory-linked investigation. Retain the independent

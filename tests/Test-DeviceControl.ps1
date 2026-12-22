@@ -47,10 +47,10 @@ $rules=@'
 [IO.File]::WriteAllText($groupPath,$groups.Replace('PolicyGroups','Groups'))
 $opts=@{Format='DeviceControl';OutputPath=$root;Path=$rulePath;GroupPath=$groupPath}
 $report=Import-MsDefenderPolicy @opts
-$model=Get-Content $report.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
+$model=Get-Content -LiteralPath $report.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
 $dc=$model.Endpoint.DeviceControlPolicy
 Confirm-Device ($dc.Sources.Count -eq 2 -and $dc.Rules.Count -eq 2 -and $dc.Groups.Count -eq 4 -and $dc.Descriptors.Count -eq 6 -and $dc.Entries.Count -eq 3) 'rules and groups from separate files'
-Confirm-Device ($dc.Sources[0].SourceHash -eq (Get-FileHash $rulePath).Hash -and $dc.Groups[0].SourceHash -eq (Get-FileHash $groupPath).Hash) 'exact input hashes'
+Confirm-Device ($dc.Sources[0].SourceHash -eq (Get-FileHash -LiteralPath $rulePath).Hash -and $dc.Groups[0].SourceHash -eq (Get-FileHash -LiteralPath $groupPath).Hash) 'exact input hashes'
 Confirm-Device ($null -eq $dc.Groups[-1].Name -and $null -eq $dc.Entries[1].Sid -and $null -eq $dc.Entries[2].Options) 'missing optional fields remain null on every PowerShell version'
 Confirm-Device ($dc.Groups[-1].Type -eq 'File' -and $dc.Groups[-1].MatchType -eq 'MatchAny') 'parameter group match attribute'
 Confirm-Device ($dc.Rules[0].Included.Count -eq 2 -and $dc.Rules[0].Excluded.Count -eq 1 -and $dc.Rules[0].Unresolved.Count -eq 0) 'conjunction and exclusion kept distinct'
@@ -78,7 +78,7 @@ $separate=Import-MsDefenderPolicy -Format DeviceControl -Path $rulePath -OutputP
 $compareDir=Join-Path $root 'compare'
 & (Join-Path $PSScriptRoot '../defender-compare.ps1') -BaselineReport $report.JsonReport -CurrentReport $changed.JsonReport -OutputPath $compareDir -NoOpenReport 6>$null
 $comparisonFile=(Get-ChildItem -LiteralPath $compareDir -Filter '*.json').FullName
-$comparison=Get-Content $comparisonFile -Raw -Encoding UTF8|ConvertFrom-Json
+$comparison=Get-Content -LiteralPath $comparisonFile -Raw -Encoding UTF8|ConvertFrom-Json
 $updates=$comparison.ConfigurationReview.Changes
 Confirm-Device ($updates.Count -eq 6 -and $comparison.CABIntelligenceChanges.Count -eq 0) 'six policy changes without file churn'
 Confirm-Device (($updates|Where-Object Setting -eq 'Action').Current -eq '"AuditAllowed"' -and
@@ -129,8 +129,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $bundle=Join-Path $root 'device.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($cab,$bundle)
 $package=Import-MsDefenderSupportBundle -Path $bundle -OutputPath $root
-$z=Get-Content $package.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
-Confirm-Device ($z.CABIntelligence.DeviceControlPolicy.Entries.Count -eq 3 -and $z.CABIntelligence.DeviceControlPolicy.Sources[0].SourceHash -eq (Get-FileHash $log).Hash) 'support bundle source'
+$z=Get-Content -LiteralPath $package.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
+Confirm-Device ($z.CABIntelligence.DeviceControlPolicy.Entries.Count -eq 3 -and $z.CABIntelligence.DeviceControlPolicy.Sources[0].SourceHash -eq (Get-FileHash -LiteralPath $log).Hash) 'support bundle source'
 Copy-Item -LiteralPath $package.HtmlReport -Destination (Join-Path $OutputRoot 'device-bundle.html') -Force
 $worksheet=Export-MsDefenderWorkbook -ReportPath $report.JsonReport,$package.JsonReport -OutputPath (Join-Path $root 'device.xlsx')
 $zip=[IO.Compression.ZipArchive]::new([IO.File]::OpenRead($worksheet.FullName),[IO.Compression.ZipArchiveMode]::Read)
@@ -142,7 +142,7 @@ try {
     }
 } finally {$zip.Dispose()}
 $partial=Import-MsDefenderPolicy -Format DeviceControl -Path $rulePath -OutputPath $root
-$unresolved=(Get-Content $partial.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).Endpoint.DeviceControlPolicy
+$unresolved=(Get-Content -LiteralPath $partial.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).Endpoint.DeviceControlPolicy
 Confirm-Device ($unresolved.MissingGroups -eq 5 -and $unresolved.Groups.Count -eq 0) 'missing groups including parameters'
 foreach ($invalid in @(
     'text without a known policy'
@@ -159,7 +159,10 @@ foreach ($invalid in @(
     [IO.File]::WriteAllText($log,$invalid)
     $refused=$false
     try {Import-MsDefenderPolicy -Path $log -Format DeviceControl -OutputPath $root | Out-Null}
-    catch { $refused=$true }
+    catch {
+        $refused=$_.Exception.Message -match 'device (policy|group identifier|access mask)|policy identifier'
+        if (!$refused) {throw}
+    }
     Confirm-Device $refused 'invalid input cannot yield an apparent match'
     [IO.File]::Open($log,'Open','ReadWrite','None').Dispose()
 }
@@ -282,7 +285,17 @@ foreach ($bad in 'order','mask','unknown','operation','entry','identity','parame
     catch { $rejected=$_.Exception.Message -like 'Invalid device policy*' }
     Confirm-Device $rejected "reject altered $bad"
 }
+foreach ($evidence in '8','16') {
+    [IO.File]::WriteAllText($accessLog,$access.Replace('<Type>Allow</Type><AccessMask>9</AccessMask>',"<Type>Allow</Type><AccessMask>18</AccessMask><Options>$evidence</Options>"))
+    $snapshot=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
+    $model=& $module {param($p) Read-DefenderReport $p} $snapshot.JsonReport
+    $v=$model.Endpoint.DeviceControlPolicy
+    Confirm-Device ($v.Unparsed -eq 0 -and $v.Entries[0].EntryKnown -and $v.Entries[0].Options -ceq $evidence) "Allow with file evidence option $evidence"
+}
+Copy-Item -LiteralPath $snapshot.HtmlReport -Destination (Join-Path $OutputRoot 'device-evidence.html') -Force
 $unknowns=@(
+    $access.Replace('<Type>Deny</Type><AccessMask>11</AccessMask><Options>4</Options>','<Type>Deny</Type><AccessMask>11</AccessMask><Options>8</Options>')
+    $access.Replace('<Type>AuditAllowed</Type><AccessMask>9</AccessMask><Options>2</Options>','<Type>AuditAllowed</Type><AccessMask>9</AccessMask><Options>8</Options>')
     $access.Replace('<VID>0751','<VID>XYZ1')
     $access.Replace('<Network MatchType="MatchAny">','<Network MatchType="Other">')
     $access.Replace('<Sid>S-1-5-21-1-2-3-444</Sid>','<Sid/>')
@@ -306,14 +319,14 @@ $null=Export-MsDefenderWorkbook -ReportPath $preview.JsonReport -OutputPath (Joi
 foreach($extra in '<Rules/>','<Rules />','<PolicyGroups/>','<Groups></Groups>') {
     [IO.File]::WriteAllText($accessLog,($access+[Environment]::NewLine+$extra))
     $refused=$false
-    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$true}
+    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$_.Exception.Message -like 'Multiple device policy snapshots*'}
     Confirm-Device $refused 'contradictory empty snapshot rejected'
 }
 [IO.File]::WriteAllText($accessLog,('<Groups/>'+$access.Substring($access.IndexOf('<Rules>'))))
 $empty=Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root
 $model=& $module {param($p) Read-DefenderReport $p} $empty.JsonReport
 Confirm-Device ($model.Endpoint.DeviceControlPolicy.GroupsCollected -and -not $model.Endpoint.DeviceControlPolicy.Groups.Count) 'real empty group document is distinguishable'
-$old=Get-Content $partial.JsonReport -Raw -Encoding utf8|ConvertFrom-Json
+$old=Get-Content -LiteralPath $partial.JsonReport -Raw -Encoding utf8|ConvertFrom-Json
 $old.Endpoint.DeviceControlPolicy.GroupsCollected=$true
 $refused=$false
 try { $null=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved device policy' } ($old|ConvertTo-Json -Depth 20) }
@@ -409,7 +422,7 @@ Copy-Item -LiteralPath $hardware.HtmlReport -Destination (Join-Path $OutputRoot 
 foreach ($large in $blank.Replace('MatchAny',('a'*2049)),$blank.Replace('MatchType=',('Type="'+('b'*2049)+'" MatchType='))) {
     [IO.File]::WriteAllText($accessLog,$large)
     $refused=$false
-    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$true}
+    try {Import-MsDefenderPolicy -Format DeviceControl -Path $accessLog -OutputPath $root|Out-Null} catch {$refused=$_.Exception.Message -like 'Device group attribute limit*'}
     Confirm-Device $refused 'oversized attributes rejected on input'
 }
 Write-Host "[PASS] $checks device control scope, masks, referenced groups and offline import checks."

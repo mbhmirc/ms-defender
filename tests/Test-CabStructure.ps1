@@ -1,7 +1,18 @@
 #Requires -Version 5.1
-# Disposable Windows smoke test. Never log the CAB, policy values or identifiers.
+<#
+.SYNOPSIS
+    Compare a fresh Defender support CAB import with an independent extraction.
+.DESCRIPTION
+    Runs MpCmdRun.exe -GetFiles, which replaces an existing MpSupportFiles.cab.
+    Copy a CAB you need to keep first. Requires -ReplaceSupportCab and an
+    elevated session. Changes no Defender settings and removes its own copy.
+    Never log the CAB, policy values or identifiers.
+.EXAMPLE
+    .\tests\Test-CabStructure.ps1 -ReplaceSupportCab
+#>
 [CmdletBinding()]
-param([string]$OutputRoot=$env:TEMP)
+param([string]$OutputRoot=$env:TEMP,[switch]$ReplaceSupportCab)
+if (-not $ReplaceSupportCab) { throw 'This live check replaces the existing MpSupportFiles.cab. Copy a CAB you need to keep, then pass -ReplaceSupportCab.' }
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'validation/LocalOutput.ps1')
@@ -39,8 +50,10 @@ try {
     $independent=Join-Path $owned.FullName 'reference'
     [void][IO.Directory]::CreateDirectory($independent)
     & $expand $cab.FullName '-F:*' $independent *> $null
-    if ($LASTEXITCODE) { throw 'Missing effective settings file.' }
+    if ($LASTEXITCODE) { throw 'Independent extraction failed.' }
+    $stage='effective settings file'
     $spec=Get-ChildItem -LiteralPath $independent -File -Recurse -Filter MPSupportEffectiveConfig.json | Select-Object -First 1
+    if (-not $spec) { throw 'Missing effective settings file.' }
     $source=Get-Content -LiteralPath $spec.FullName -Raw | ConvertFrom-Json
     $stage='projection'
     if ($s.Files.Count -ne @(Get-ChildItem -LiteralPath $independent -File -Recurse).Count) { throw 'Incomplete archive inventory.' }

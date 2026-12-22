@@ -47,7 +47,7 @@ $report=$raw|ConvertFrom-Json
 $q=$report.IoTrace
 $s=$q.Summary
 Check-FileIo ($report.ReportMetadata.Kind -eq 'FileIo' -and -not $report.PerformanceImpactTable -and $null -eq $report.ReportMetadata.RecordDuration) 'I/O wall time stays separate from scan time and coverage'
-Check-FileIo ($s.Origin -eq 'AvProfiler 1' -and $s.SourceHash -eq (Get-FileHash $file -Algorithm SHA256).Hash -and $s.ImportedGroups -eq 1) 'source digest and verified group linkage'
+Check-FileIo ($s.Origin -eq 'AvProfiler 1' -and $s.SourceHash -eq (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -and $s.ImportedGroups -eq 1) 'source digest and verified group linkage'
 Check-FileIo ($s.Retained -eq 7 -and $s.TotalUs -eq 559 -and $s.P50Us -eq 31 -and $s.P95Us -eq 300 -and $s.P99Us -eq 300) 'nearest ranks include zero and failed requests'
 Check-FileIo ($s.Errors -eq 1 -and $s.Warnings -eq 1 -and $s.Informational -eq 1 -and $s.Success -eq 4 -and $s.MissingPaths -eq 1 -and $s.MissingNames -eq 1) 'NTSTATUS classes and sparse identity'
 Check-FileIo ($q.Rows.Count -eq 7 -and $q.Rows[2].StatusCode -eq '0xC0000001' -and $q.Rows[3].Status -eq 'Warning' -and
@@ -84,7 +84,12 @@ function Reject-FileIo([string]$InputJson,[string]$Case) {
     if ($InputJson -ceq $body) {throw "Invalid test fixture $Case"}
     [IO.File]::WriteAllText($file,$InputJson,$utf8)
     $failed=$false
-    try { Import-MsDefenderFileIo @options|Out-Null } catch { $failed=$true }
+    # The reader must refuse the content itself, not fail to reach it.
+    try { Import-MsDefenderFileIo @options|Out-Null }
+    catch {
+        $failed=$_.Exception.Message -match 'Expected an AvProfiler v1 summary|Expected a complete, well-formed JSON|Invalid or inconsistent file operation field|Reference value |Expected a finite nonnegative number|reference budget'
+        if (!$failed) {throw}
+    }
     Check-FileIo $failed $Case
 }
 Reject-FileIo ($body+'x') 'unexpected trailing content'
@@ -139,16 +144,18 @@ Check-FileIo ($readSmall.Summary.ImportedGroups -eq 3) 'validate imported groups
 $outside=$short.Replace('"P95LatencyMicroseconds":81','"P95LatencyMicroseconds":80')
 [IO.File]::WriteAllText($file,$outside,$utf8)
 $failed=$false
-try { Import-MsDefenderFileIo @options -TopN 1 | Out-Null } catch { $failed=$true }
+try { Import-MsDefenderFileIo @options -TopN 1 | Out-Null } catch { $failed=$_.Exception.Message -like '*Process summary*' }
 Check-FileIo $failed 'corruption beyond the requested rank still rejected'
 [IO.File]::WriteAllText($file,$body,$utf8)
 foreach ($bad in @(@{Create=1;Read=1;Write=1;Delete=0;Count=4},@{Create=1;Read=1},@{Create=-1;Read=1;Write=1;Delete=0},@{Create='5';Read=1;Write=1;Delete=0},@{Create=1;Read=1;Write=1;Delete=0;Unknown=0})) {
     $failed=$false
-    try { Import-MsDefenderFileIo @options -BaselineUs $bad|Out-Null } catch { $failed=$true }
+    try { Import-MsDefenderFileIo @options -BaselineUs $bad|Out-Null }
+    catch { $failed=$_.Exception.Message -match '\A(Supply Create, Read, Write and Delete baselines|Invalid Create baseline\.)' }
     Check-FileIo $failed 'invalid reference rejected'
 }
 $blocked=$false
-try {Import-MsDefenderFileIo -Path '\\invalid\source\file.json' -OutputPath $folder|Out-Null} catch {$blocked=$true}
+try {Import-MsDefenderFileIo -Path '\\invalid\source\file.json' -OutputPath $folder|Out-Null}
+catch {$blocked=$_.Exception.Message -like 'Use a private local filesystem path*'}
 Check-FileIo $blocked 'network input rejected'
 Reject-FileIo ($empty.Replace('"RawEvents"','"rawEvents"').Replace('[]','[{}]')) 'wrong-case nonempty events cannot bypass validation'
 Reject-FileIo ($body.Replace('"RawEvents"','"raWEveNts"').Replace('"Write"','"bogus"')) 'wrong-case event key cannot bypass field checks'

@@ -8,8 +8,11 @@ Review the codebase for correctness, safety, robustness, and recommendation qual
 
 ## Focus Areas
 
-- Main recommendation logic in `defender.ps1`
-- Shared logic in `defender-report-lib.ps1`
+- Recommendation logic, timing, context and CAB parsing in `defender-report-lib.ps1`
+- Live collection, CAB snapshots and exclusion validation in `defender.ps1`
+- Importers, replay, comparison and collectors in `analysis\*.ps1`
+- Native readers in `analysis\*.cs`, which must compile as C# 5 in Windows PowerShell 5.1
+- Offline report code in `dashboard\*.js` and `dashboard\Export-Dashboard.ps1`, including escaping, redaction and the no-network rule
 - Module wrappers in `MSDefender\MSDefender.psm1`
 - Workload helper behavior in `defender-workload.ps1` and `defender-workload-helper.cs`, including temporary compilation and cleanup
 - Compare mode and fixture test support

@@ -36,7 +36,7 @@ foreach ($name in 'Get-MsDefenderVersionReference','Compare-MsDefenderVersion') 
     [IO.File]::WriteAllText($file,$page)
     $reference=Get-MsDefenderVersionReference -Path $file
     Confirm-Release ($reference.Origin -ceq 'Saved HTML' -and $reference.Schema -eq 1) 'origin'
-    Confirm-Release ($reference.Bytes -eq (Get-Item $file).Length -and $reference.Sha256 -ceq (Get-FileHash $file).Hash) 'exact bytes'
+    Confirm-Release ($reference.Bytes -eq (Get-Item -LiteralPath $file).Length -and $reference.Sha256 -ceq (Get-FileHash -LiteralPath $file).Hash) 'exact bytes'
     Confirm-Release ($reference.ReadUnixMs -gt 0 -and $reference.ReadUnixMs -le [datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) 'read clock'
     Confirm-Release ($reference.Released -ceq '2/29/2024 7:58:23 PM') 'display time as published'
     Confirm-Release ($reference.Engine -ceq '1.1.21001.5' -and $reference.Platform -ceq '4.18.23333.9' -and $reference.Intelligence -ceq '1.300.101.0') 'four part versions'

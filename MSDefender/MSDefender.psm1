@@ -24,18 +24,7 @@ foreach ($scriptPath in $script:EntryScripts.Values) {
 foreach ($component in 'Resources','Mac','History','Verification','Diagnostics','Firewall','FirewallRules','Preferences','Mdatp','TraceProfile','EngineTime','ScanStream','RecordingPicker','ScanBatch','ScanBreakdown','TrialTrace','TrialCapture','DeveloperBaseline','BuildTimings','Workstation','WorkstationCapture','JsonReader','WatchHistory','WatchRecording','FileIo','LiveFileIo','TraceLink','Fleet','Exposure','Remediation','Response','BuildProfile','Workbook','Review','Artifacts','Bundle','SupportEvidence') {
     . (Join-Path $script:RepositoryRoot "analysis/$component.ps1")
 }
-
-function Get-MsDefenderHostExecutable {
-    if ($PSVersionTable.PSEdition -eq 'Desktop') {
-        return 'powershell.exe'
-    }
-    # PowerShell 7 has no .exe suffix on Linux and macOS.
-    if ($env:OS -ne 'Windows_NT') {
-        return 'pwsh'
-    }
-
-    return 'pwsh.exe'
-}
+Assert-DefenderReaderVersion
 
 function ConvertTo-MsDefenderScriptArguments {
     param(
@@ -78,7 +67,7 @@ function Invoke-MsDefenderScript {
         [Parameter()][hashtable]$Parameters = @{}
     )
 
-    $hostExecutable = Get-MsDefenderHostExecutable
+    $hostExecutable = Get-PowerShellHostExecutable
     $scriptArguments = @(ConvertTo-MsDefenderScriptArguments -Parameters $Parameters)
 
     $nativeArguments = @(ConvertTo-NativeCommandArguments -Arguments (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath) + $scriptArguments))

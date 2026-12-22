@@ -127,6 +127,13 @@ try {
     .\tests\Test-InvariantCulture.ps1
     .\tests\Test-ValidationSafety.ps1
     .\tests\Test-LabCommandGuards.ps1
+    .\tests\Test-ElevationFlow.ps1
+    .\tests\Test-AiExport.ps1
+    .\tests\Test-RegistryExclusions.ps1
+    .\tests\Test-LiteralReportText.ps1
+    .\tests\Test-ReaderRefresh.ps1
+    .\tests\Test-RefusalReasons.ps1
+    .\tests\Test-PressureCores.ps1
     .\defender-monitor.ps1 -SelfTest
     .\examples\New-SampleDashboard.ps1
     # Tests start children that fail on purpose. Report success to a session.

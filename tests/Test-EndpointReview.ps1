@@ -45,6 +45,8 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $snapshot=Get-DefenderAsrEvidence $inconsistent -IncludeEntries
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $driver).Action -eq 'Warn') 'blank identifier does not shift later actions'
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $office).Action -eq 'Conflicting') 'contradictory duplicate assignments'
+    $unset=Get-DefenderAsrEvidence @{AttackSurfaceReductionRules_Ids=@($office);AttackSurfaceReductionRules_Actions=@(5)}
+    Confirm-Posture ($unset.Reported[0].Action -eq 'Not configured' -and ($unset.Rules | Where-Object RuleId -eq $office).Action -eq 'Not configured') 'action 5 is an explicit not configured state'
     Confirm-Posture (($snapshot.Rules | Where-Object RuleId -eq $custom).Action -eq 'Unknown' -and $snapshot.MissingIds -eq 1 -and $snapshot.ExtraActions -eq 1) 'invalid mode and unmatched arrays'
     Confirm-Posture ($snapshot.RuleExceptions.Count -eq 0 -and $snapshot.ExceptionState -eq 'Length mismatch' -and $snapshot.ExceptionValues -eq 3 -and $null -eq $snapshot.Rules[0].ExceptionRows) 'unequal exclusion lists never paired'
     $explicit=Get-DefenderAsrEvidence @{AttackSurfaceReductionRules_RuleSpecificExclusions_Id=@();AttackSurfaceReductionRules_RuleSpecificExclusions=@()} -IncludeEntries
@@ -91,5 +93,32 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $endpoint.Readiness=$server
     $endpoint.Status.AMRunningMode='Passive mode'
     Write-DefenderDashboard -Reports @($report) -OutputPath (Join-Path $Root 'server-passive.html') -Force | Out-Null
+    # Sensor and data-access messages can hold device IDs, URLs and user names.
+    # Every Windows read below is replaced with synthetic records.
+    & {
+        function Get-ItemPropertyValue { throw 'Not available' }
+        function Get-CimInstance { throw 'Not available' }
+        function Get-Service { }
+        function Read-DefenderActivity { throw 'Not available' }
+        function Read-MitigationEvents { [pscustomobject]@{Selection=[pscustomobject]@{Unavailable=$false}} }
+        function Get-MitigationEventReview { [pscustomobject]@{Rows=@()} }
+        function Get-NetFirewallProfile { throw 'Not available' }
+        function Get-DefenderFirewallPreview { throw 'Not available' }
+        function Get-WinEvent {
+            param($LogName,$MaxEvents,$ErrorAction)
+            foreach ($id in 5,5,67) {
+                [pscustomobject]@{Id=$id;LevelDisplayName='Warning';TimeCreated=[datetime]'2026-03-15T12:00:00'
+                    Message="private-text-$LogName https://sensor.example.invalid/device-1"}
+            }
+        }
+        $private=Get-DefenderEndpointEvidence -Status $attention -Preferences $prefs -Detailed -FullFirewallPolicy
+        foreach ($source in 'Sense','DLP') {
+            $rows=@($private.Events | Where-Object Source -eq $source)
+            Confirm-Posture ($rows.Count -eq 3 -and @($rows | Where-Object Id -eq 5).Count -eq 2 -and
+                @($rows | Where-Object { $_.Level -ne 'Warning' -or $_.When -ne '2026-03-15 12:00:00' }).Count -eq 0) "$source keeps event ID, level, time and count"
+            Confirm-Posture (@($rows | Where-Object { $_.Message -match 'private-text|sensor\.example' }).Count -eq 0) "$source message text is not collected"
+        }
+        Confirm-Posture (@($private.Events | Where-Object { $_.Source -eq 'Antivirus' -and $_.Message -match 'private-text' }).Count -eq 3) 'Antivirus messages are kept'
+    }
     Write-Host "[PASS] $($checks.Count) endpoint modes, rule assignments, event coverage and platform checks."
 } $OutputRoot

@@ -204,6 +204,36 @@ foreach ($name in 'test.pcap','ConvertedTrace.pcapng') {
     Check ((Member "NetTraces/$name").Signals -eq 'Interfaces 1, packets 1, captured bytes 4') "packet header $name"
 }
 Check ((Member 'NetTraces/broken.pcapng').Status -eq 'Unreadable or malformed') 'truncated capture rejected'
+$prefixes=[ordered]@{'mzone=1'='Text-like prefix';'REGFILE notes'='Text-like prefix';'pml_notes'='Text-like prefix'
+    "MZ$([char]0x90)"='Windows executable';'regf0000'='Registry hive';'PML_0000'='Process Monitor'}
+foreach ($prefix in $prefixes.Keys) {
+    $probe=Join-Path $OutputRoot ('prefix-'+[guid]::NewGuid().ToString('N')+'.bin')
+    [IO.File]::WriteAllText($probe,$prefix)
+    try { $hint=& (Get-Module MSDefender) { param($p) Get-DefenderFileHint $p } $probe }
+    finally { Remove-Item -LiteralPath $probe -Force }
+    Check ($hint -eq $prefixes[$prefix]) "file magic is case-sensitive for $prefix"
+}
+# Three one-byte packets against a limit of two, then exactly three.
+$many=[byte[]]::new(24+3*17)
+[Array]::Copy($pcap,$many,24)
+foreach ($i in 0..2) { $many[24+17*$i+8]=1;$many[24+17*$i+12]=1 }
+$probe=Join-Path $OutputRoot ('packets-'+[guid]::NewGuid().ToString('N')+'.pcap')
+[IO.File]::WriteAllBytes($probe,$many)
+try {
+    $bounded=& (Get-Module MSDefender) { param($p) try { Get-NetworkCaptureSummary $p 2 } catch { $_.Exception.Message };Get-NetworkCaptureSummary $p 3 } $probe
+} finally { Remove-Item -LiteralPath $probe -Force }
+Check ($bounded[0] -eq 'Block limit reached. At least: Interfaces 1, packets 2, captured bytes 2') 'packet limit keeps bounded counts'
+Check ($bounded[1] -eq 'Interfaces 1, packets 3, captured bytes 3') 'exact packet limit is complete'
+# The import marks such a capture Truncated. A small limit stands in for the real one.
+$capture=New-TestArchive (,@('NetTraces/many.pcap',$many))
+& (Get-Module MSDefender) {
+    $script:captureReader=${function:Get-NetworkCaptureSummary}
+    ${function:script:Get-NetworkCaptureSummary}={ param([string]$Path) & $script:captureReader $Path 2 }
+}
+try { $large=Import-MsDefenderSupportBundle -Path $capture -OutputPath $dir -SourceHost 'demo' }
+finally { & (Get-Module MSDefender) { ${function:script:Get-NetworkCaptureSummary}=$script:captureReader } }
+$large=@((Get-Content -LiteralPath $large.JsonReport -Raw -Encoding UTF8 | ConvertFrom-Json).SupportBundle.Files | Where-Object File -eq 'NetTraces/many.pcap')
+Check ($large.Count -eq 1 -and $large[0].Status -eq 'Truncated' -and $large[0].Signals -like 'Block limit reached*packets 2,*') 'a capture over the limit is truncated, not malformed'
 foreach ($name in 'FullSenseClient.etl','perf.blg','EventLogs/Example.evtx') {
     Check ((Member $name).Status -in 'Unreadable or malformed','Requires Windows','Requires Import-Counter') "missing platform or invalid $name"
 }
@@ -233,13 +263,13 @@ $conflict=New-TestArchive @(
     @('RegOnboardingInfoPolicy.json','{"orgId":"first"}')
 )
 $conflicting=Import-MsDefenderSupportBundle -Path $conflict -OutputPath $dir
-$contradiction=Get-Content $conflicting.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$contradiction=Get-Content -LiteralPath $conflicting.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($null -eq $contradiction.CABIntelligence.EffectiveConfig -and $contradiction.SupportBundle.Files[0].Status -eq 'Conflicting snapshots') 'no arbitrary choice of effective config'
 Check ($null -eq $contradiction.SupportBundle.OnboardingOrgMatches) 'ambiguous organisation stays unknown'
 Check ($contradiction.CABIntelligence.PolicySummary.ChangeEvents -eq 0) 'incidental 5007 ignored'
 $broken=New-TestArchive @(@('MDEClientAnalyzer.xml',$evil),@('MPSupportEffectiveConfig.json','{broken'),@('diagerr.xml',$evil))
 $partial=Import-MsDefenderSupportBundle -Path $broken -OutputPath $dir
-$data=Get-Content $partial.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$data=Get-Content -LiteralPath $partial.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($data.SupportBundle.Files[0].Status -eq 'Unreadable or malformed' -and $data.SupportBundle.ParseWarnings -ge 1) 'DTD and malformed JSON rejected'
 Check ($data.SupportBundle.Files[2].Status -eq 'Unreadable or malformed') 'no DTD fallback'
 Check ($null -eq $data.SupportBundle.OnboardingOrgMatches) 'absent organisation stays unknown'
@@ -252,7 +282,7 @@ Test-Blocked (,@('ArcLogs.zip',[IO.File]::ReadAllBytes($unsafeZip))) 'Unsafe'
 if ($env:OS -eq 'Windows_NT') {
     $clipped=New-TestArchive @(@('large.evtx',[byte[]]::new(1MB+1)),@('empty.evtx',''),@('other.txt','Sample'))
     $capture=Import-MsDefenderSupportBundle -Path $clipped -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
-    $info=(Get-Content $capture.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json).SupportBundle
+    $info=(Get-Content -LiteralPath $capture.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json).SupportBundle
     Check ($info.Activity.Limited -and $info.Activity.Selections.Count -eq 2) 'skipped event logs limit operational coverage'
     Check ($info.MitigationActivity.Limited -and $info.MitigationActivity.Selections.Count -eq 2) 'skipped event logs limit mitigation coverage'
     foreach ($review in $info.Activity,$info.MitigationActivity) {
@@ -264,7 +294,7 @@ if ($env:OS -eq 'Windows_NT') {
 }
 $large=New-TestArchive @(@('large.dmp',[byte[]]::new(1MB+1)),@('safe.txt','Error'))
 $small=Import-MsDefenderSupportBundle -Path $large -OutputPath $dir -MaxFileMB 1 -MaxTotalMB 1
-$l=Get-Content $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
+$l=Get-Content -LiteralPath $small.JsonReport -Raw -Encoding utf8 | ConvertFrom-Json
 Check ($l.SupportBundle.Files[0].Status -eq 'Over limit' -and $l.SupportBundle.Files[1].Status -eq 'Analysed') 'oversize dump not staged'
 Test-Blocked (,@('MPRegistry.txt','a',0xa1ff0000)) 'Links'
 Test-Blocked (,@('MPRegistry.txt',('f'*(1MB+1)))) 'budget'

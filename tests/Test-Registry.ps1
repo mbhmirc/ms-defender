@@ -86,7 +86,7 @@ $index=$first.SupportBundle.Registry
 $rows=$index.Values
 $s=$index.Sources[0]
 Check-Registry ($index.Format -eq 'RegistryIndex/1' -and $rows.Count -eq 27 -and $s.Attempts -eq $rows.Count) 'every typed value, including withheld labels'
-Check-Registry ($s.LongLines -eq 1 -and $s.Verified -and $s.Lines -eq $lines.Count -and $s.Status -eq 'Parsed' -and $s.Sha256 -eq (Get-FileHash $main).Hash) 'source digest and line bounds'
+Check-Registry ($s.LongLines -eq 1 -and $s.Verified -and $s.Lines -eq $lines.Count -and $s.Status -eq 'Parsed' -and $s.Sha256 -eq (Get-FileHash -LiteralPath $main).Hash) 'source digest and line bounds'
 Check-Registry ($rows[0].Comparison -eq 'No match' -and $null -eq $rows[0].SettingIndex -and $rows[0].Line -eq 4 -and $rows[0].StoreLine -eq 2 -and $rows[0].KeyLine -eq 3) 'saved positions and single log'
 Check-Registry (($rows[0..13].State -join ',') -ceq 'Read,Unset,Withheld,Conflict,Empty,Unset,Read,Invalid,Invalid,Read,Unsupported,Withheld,Clipped,Read') 'types and evidence states'
 Check-Registry ($rows[6].Value -ceq '18446744073709551615' -and $rows[9].Value -ceq '4294967295' -and $rows[9].Name -eq '8465') 'full width unsigned values'
@@ -94,6 +94,34 @@ Check-Registry ($rows[15].Value -ceq '2' -and $rows[21].Line -eq $rows[21].KeyLi
 Check-Registry (($index|ConvertTo-Json -Depth 10) -notmatch 'Private|956705|Secret|Password|Credential|Unscoped') 'no path, free text, secret or missing context'
 Check-Registry (@($rows|Where-Object {$_.State -ne 'Read' -and $null -ne $_.Value}).Count -eq 0) 'only numeric results retained'
 Check-Registry ($rows[-2].Comparison -eq 'Outside policy' -and $null -eq $rows[-1].Name) 'non-Defender stores isolated'
+$asr=Join-Path ([IO.Directory]::CreateDirectory((Join-Path $dir 'asr')).FullName) 'MPRegistry.txt'
+$guard='Windows Defender Exploit Guard\ASR'
+[IO.File]::WriteAllLines($asr,[string[]]@(
+    'Current configuration options for location "system policy"'
+    "[$guard\ASROnlyExclusions]"
+    '    tool.exe [REG_DWORD] : 0'
+    "[$guard\ASROnlyPerRuleExclusions]"
+    '    build.exe [REG_DWORD] : 0'
+    "[$guard\AttackSurfaceReductionOnlyPerRuleExclusions]"
+    '    link.exe [REG_DWORD] : 0'
+    "[$guard]"
+    '    ExploitGuard_ASR_ASROnlyExclusions [REG_DWORD] : 1'
+    '[Features]'
+    '    TPExclusions [REG_DWORD] : 1'
+    '[Policy Manager]'
+    '    ASROnlyExclusions [REG_SZ] : C:\Sample\tool.exe'
+),[Text.Encoding]::Unicode)
+$asrImport=Import-MsDefenderSupportBundle -Path $asr -OutputPath (Join-Path $dir 'asr-only')
+$asrRows=(Read-RegistryTest $asrImport).SupportBundle.Registry.Values
+Check-Registry ((@($asrRows.State) -join ',') -ceq 'Withheld,Withheld,Withheld,Read,Read,Withheld' -and ($asrRows|ConvertTo-Json) -notmatch 'tool|build|link') 'ASR-only exclusion entries withheld'
+Check-Registry ($asrRows[3].Name -ceq 'ExploitGuard_ASR_ASROnlyExclusions' -and $asrRows[4].Name -ceq 'TPExclusions') 'exclusion policy switches remain'
+Check-Registry ($asrRows[5].Name -ceq 'ASROnlyExclusions') 'the setting that holds the list stays visible'
+# Reports saved before these entries were withheld must still open.
+$earlier=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($asrImport.JsonReport))
+$first=$earlier.SupportBundle.Registry.Values[0]
+$first.Key="$guard\ASROnlyExclusions";$first.Name='tool.exe';$first.State='Read';$first.Value='0';$first.Comparison='No match'
+$reopened=& $module { param($text) ConvertFrom-DefenderReportJson $text 'saved registry' } ($earlier|ConvertTo-Json -Depth 24)
+Check-Registry ($reopened.SupportBundle.Registry.Values.Count -eq 6) 'earlier saved report still opens'
 $basic=Read-RegistryTest (Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'light'))
 Check-Registry (-not $basic.SupportBundle.PSObject.Properties['Registry']) 'small profile'
 $deep=Import-MsDefenderSupportBundle -Path $src -OutputPath (Join-Path $dir 'deep') -DeepArchive

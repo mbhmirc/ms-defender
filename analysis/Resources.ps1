@@ -134,6 +134,8 @@ function Get-MsDefenderResourceSample {
     if ($env:OS -ne 'Windows_NT') { throw 'Resource sampling requires Windows or macOS.' }
     if ($IncludeProcesses) { return Get-WindowsIntervalSample @{} }
     $query = @{ ErrorAction='Stop'; OperationTimeoutSec=5 }
+    # Stamp before the queries. Their latency varies, the schedule does not.
+    $at = [datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()
     $cpu = $memory = $processes = $null
     try { $cpu = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -Property PercentProcessorTime @query).PercentProcessorTime } catch { Write-Verbose $_ }
     try { $memory = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory @query } catch { Write-Verbose $_ }
@@ -144,7 +146,15 @@ function Get-MsDefenderResourceSample {
         }
         $processes = @(Get-CimInstance @params @query)
     } catch { Write-Verbose $_ }
-    ConvertTo-DefenderSample -AtMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds()) -Cores (Get-DefenderLogicalProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
+    ConvertTo-DefenderSample -AtMs $at -Cores (Get-DefenderLogicalProcessorCount) -Cpu $cpu -Memory $memory -Processes $processes -Detail:$Detail -IncludeProcesses:$IncludeProcesses
+}
+
+# Milliseconds to wait for the next tick on a T0+k*period schedule. After a
+# slow read, start at once and return to the schedule at the first tick that
+# is more than half a period away, so readings never cluster.
+function Get-DefenderSamplerDelay([long]$StartedMs,[long]$ElapsedMs,[long]$PeriodMs) {
+    $next=[long][math]::Ceiling($StartedMs/[double]$PeriodMs+0.6)*$PeriodMs
+    [int][math]::Max(0,$next-$ElapsedMs)
 }
 
 function Start-DefenderSampler {
@@ -169,10 +179,12 @@ function Start-DefenderSampler {
                 }
             }
         }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $period = $Interval*1000L
         while ($true) {
-            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $started = $clock.ElapsedMilliseconds
             Get-MsDefenderResourceSample -Detail:$Full -IncludeProcesses:$IncludeFamilies | ConvertTo-Json -Compress -Depth 6
-            Start-Sleep -Milliseconds ([math]::Max(50, $Interval*1000 - [int]$clock.ElapsedMilliseconds))
+            Start-Sleep -Milliseconds (Get-DefenderSamplerDelay $started $clock.ElapsedMilliseconds $period)
         }
     } -ArgumentList (Join-Path $PSScriptRoot 'Resources.ps1'),$IntervalSeconds,([bool]$Detail),([bool]$IncludeProcesses) -ErrorAction Stop
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -312,7 +324,7 @@ function Resolve-DefenderReviewPressure {
     $status=[string](Get-Prop $Pressure Status)
     $minimumMs=Get-ValidCounter (Get-Prop $Pressure MinimumTargetMs)
     $minimumShare=Get-ValidCounter (Get-Prop $Pressure MinimumTargetShare) -Percent
-    [pscustomobject]@{
+    $out=[ordered]@{
         Status=if ([string]::IsNullOrWhiteSpace($status)) { 'Unknown' } else { $status }
         CoveragePct=Get-ValidCounter (Get-Prop $Pressure CoveragePct) -Percent
         CoverageMet=(Get-Prop $Pressure CoverageMet) -eq $true
@@ -321,6 +333,18 @@ function Resolve-DefenderReviewPressure {
         MinimumTargetShare=if ($null -ne $minimumShare -and $minimumShare -gt $floor.MinimumTargetShare) { $minimumShare } else { $floor.MinimumTargetShare }
         MinimumTargetMs=if ($null -ne $minimumMs -and $minimumMs -gt $floor.MinimumTargetMs) { $minimumMs } else { $floor.MinimumTargetMs }
     }
+    # Keep the per-core reason for the status. A report saved before these fields
+    # existed has no processor count and keeps the shape it had.
+    $cores=Get-ValidCounter (Get-Prop $Pressure Cores)
+    if ($null -ne $cores -and $cores -ge 1 -and $cores -le 65536 -and $cores -eq [math]::Floor($cores)) {
+        $out.Cores=[int]$cores
+        foreach ($name in 'MeanThresholdCores','PeakThresholdCores') {
+            $limit=Get-ValidCounter (Get-Prop $Pressure $name)
+            $out[$name]=if ($null -ne $limit -and $limit -gt 0) { $limit } else { $null }
+        }
+        foreach ($name in 'DefenderCpuMeanCores','DefenderCpuPeakCores') { $out[$name]=Get-ValidCounter (Get-Prop $Pressure $name) }
+    }
+    [pscustomobject]$out
 }
 
 function Select-DefenderReviewCandidates {

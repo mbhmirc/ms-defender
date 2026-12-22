@@ -65,6 +65,10 @@ $global:LASTEXITCODE=0
     function Read-TrialSystemClock {
         $state.Clock++
         if ($state.Mode -eq 'Backwards' -and $state.Clock -eq 2) {return $state.Epoch}
+        # LongN makes every reading from number N one hour and a tick later.
+        if ($state.Mode -match '^Long(\d+)$' -and $state.Clock -ge [int]$Matches[1]) {
+            return $state.Epoch+($state.Clock*1000L)+[timespan]::TicksPerHour
+        }
         $state.Epoch+($state.Clock*1000L)
     }
     function Get-TrialRecorderTools { [pscustomobject]@{Recorder='unused';Profile='unused'} }
@@ -223,6 +227,29 @@ $global:LASTEXITCODE=0
             $pair.StartUnixNs -ceq [string](([long]$trial.StartFileTime-116444736000000000L)*100L) -and
             $pair.EndUnixNs -ceq [string](([long]$trial.EndFileTime-116444736000000000L)*100L)) "clock identity $i"
     }
+    # A step over an hour cannot be a trial. Keep every timing and the trials
+    # already logged, and stop the trial log there.
+    foreach ($case in @(@('Long8',2,3),@('Long4',1,1),@('Long2',0,0))) {
+        $output=@(Start-PlanCase $plan $options $case[0] 3>&1)
+        $warned=@($output|Where-Object {$_ -is [Management.Automation.WarningRecord]})
+        $long=@($output|Where-Object {$_ -isnot [Management.Automation.WarningRecord]})[0]
+        Confirm-Recording (@($warned|Where-Object {"$_" -like '*one hour*'}).Count -eq 1) "warn once for $($case[0])"
+        Confirm-Recording (($state.Events -join '') -ceq 'ABABAB' -and ($state.History -join ',') -ceq 'Start,Stop' -and
+            [IO.File]::Exists($long.TrialRecording)) "finish the sequence $($case[0])"
+        $measured=[DefenderEvidence.BuildTimings]::Restore([IO.File]::ReadAllText($long.JsonReport))
+        Confirm-Recording ($measured.Steps.Count -eq 6 -and [IO.File]::Exists($long.TimingCsv)) "keep every timing $($case[0])"
+        if ($case[2]) {
+            $linked=[DefenderEvidence.ScanBreakdown]::Restore([IO.File]::ReadAllText($long.TrialJson)).TrialLink
+            Confirm-Recording ($linked.Series.Count -eq $case[1] -and $linked.Trials.Count -eq $case[2]) "keep earlier trials $($case[0])"
+        } else {
+            Confirm-Recording ($null -eq $long.PSObject.Properties['TrialPath']) 'no empty trial log'
+        }
+    }
+    $output=@(Invoke-LedgerCase Long6 $options 3>&1)
+    $warned=@($output|Where-Object {$_ -is [Management.Automation.WarningRecord]})
+    $long=@($output|Where-Object {$_ -isnot [Management.Automation.WarningRecord]})[0]
+    Confirm-Recording ($state.Calls -eq 4 -and @($warned|Where-Object {"$_" -like '*one hour*'}).Count -eq 1 -and
+        ([IO.File]::ReadAllText($long.TrialPath)|ConvertFrom-Json).Trials.Count -eq 2) 'long repetition keeps the benchmark'
     $tooMany=[ordered]@{}
     foreach ($n in 1..65) {$tooMany.Add('x'+$n,{$state.Events.Add('X')})}
     foreach ($case in @(
