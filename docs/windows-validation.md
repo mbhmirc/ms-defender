@@ -127,7 +127,7 @@ The default wait is 75 seconds.  For a separate on-demand control, `.\tests\Test
 
 ## Keep the evidence private
 
-Capture results stay under `tests\results\capture_<GUID>` by default.  Open the full HTML locally and check **Generated workload**.  Detailed endpoint and support reports show **Defender detections and responses** when records are available.  Full reports, transcripts, AI exports, recordings, CABs and EVTX files may contain sensitive host data.  Share only verdicts and aggregate counts.  Keep failures and inconclusive results visible in any comparison.
+Capture results stay under `%LOCALAPPDATA%\Defender2\runs\capture_<GUID>` by default.  `-OutputRoot` can name another private local folder.  The checkout, OneDrive and network paths are refused.  Open the full HTML locally and check **Generated workload**.  Detailed endpoint and support reports show **Defender detections and responses** when records are available.  Full reports, transcripts, AI exports, recordings, CABs and EVTX files may contain sensitive host data.  Share only verdicts and aggregate counts.  Keep failures and inconclusive results visible in any comparison.
 
 The older `defender-test.ps1` and `defender-validation-loop.ps1`, their module commands `Test-MsDefenderPerformanceAudit` and `Invoke-MsDefenderValidationLoop`, and any `-ValidateExclusions` run can change exclusions.  The module commands ask for confirmation first.  They are outside this procedure.
 
