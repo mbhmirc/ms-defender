@@ -95,7 +95,7 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     $task={ Write-Output 'do-not-serialize-098' }
     $one=Measure-MsDefenderWorkload -WorkloadId demo -OutputPath $dir -Iterations 3 -Workload $task
     $two=Measure-MsDefenderWorkload -WorkloadId demo -OutputPath $dir -Iterations 3 -Workload $task -BaselineReport $one.JsonReport
-    Check ((Test-Path $two.VerificationPath) -and (Test-Path $two.HtmlReport)) 'benchmark files'
+    Check ((Test-Path -LiteralPath $two.VerificationPath) -and (Test-Path -LiteralPath $two.HtmlReport)) 'benchmark files'
     Check (-not ([IO.File]::ReadAllText($two.JsonReport).Contains('do-not-serialize-098'))) 'no script source or output'
     Reject {Measure-MsDefenderWorkload -WorkloadId bad -OutputPath $dir -Workload {throw 'Failed operation'}} 'Failed operation'
     if ($env:OS -eq 'Windows_NT') {
@@ -143,7 +143,7 @@ $dir=[IO.Directory]::CreateDirectory((Join-Path $OutputRoot ([guid]::NewGuid().T
     Check ($data.TopScanContexts[0].StartUnixMs -eq $sample.AtMs) 'alignment clock'
     $invalid=Join-Path $dir 'hidden-missing.json'
     $fleet=Invoke-MsDefenderFleet -ReportPath $replay.JsonReport,$window.JsonReport,$invalid -OutputPath $dir -Redact
-    Check ($fleet.Failed -eq 1 -and $fleet.Received -eq 2 -and (Test-Path $fleet.HtmlReport)) 'partial fleet'
+    Check ($fleet.Failed -eq 1 -and $fleet.Received -eq 2 -and (Test-Path -LiteralPath $fleet.HtmlReport)) 'partial fleet'
     Check ([IO.File]::ReadAllText($fleet.HtmlReport) -notmatch 'hidden-machine|hidden-missing|frxsvc|1767268800000') 'no path, name, timestamp or groups in shared output'
     Reject {Invoke-MsDefenderFleet -ReportPath $invalid -OutputPath $dir} 'No reports received'
 

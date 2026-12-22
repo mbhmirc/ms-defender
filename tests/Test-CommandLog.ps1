@@ -93,7 +93,7 @@ foreach ($cab in $direct,$saved.CABIntelligence) {
     $runs=@($log.Attempts|Where-Object SourceId -eq $s.Id)
     $prev=@($log.Attempts|Where-Object SourceId -eq $b.Id)
     Check-CommandLog ($runs.Count -eq 12 -and $prev.Count -eq 2 -and $s.Lines -eq $lines.Count -and $s.LongLines -eq 1) 'precise log boundaries'
-    Check-CommandLog ($s.Sha256 -eq (Get-FileHash $main).Hash -and $s.Verified -and $b.Sha256 -eq (Get-FileHash $back).Hash) 'single-handle hashes'
+    Check-CommandLog ($s.Sha256 -eq (Get-FileHash -LiteralPath $main).Hash -and $s.Verified -and $b.Sha256 -eq (Get-FileHash -LiteralPath $back).Hash) 'single-handle hashes'
     $a=$runs[0]
     Check-CommandLog ($a.HeaderLine -eq 3 -and $a.StartLine -eq 4 -and $a.EndLine -eq 8 -and $a.Command -eq 'SignatureUpdate' -and $a.Level -eq 'Error') 'three markers and header'
     Check-CommandLog ($a.Start -eq '2026-03-08 01:22:30' -and $a.End -eq '2026-03-08 01:23:15' -and $a.Clock -eq 'Local' -and $a.Seconds -eq 45 -and $a.DetailLines -eq 4) 'German date markers and appended footer'
@@ -119,7 +119,7 @@ foreach ($cab in $direct,$saved.CABIntelligence) {
 }
 $one=Import-MsDefenderSupportBundle -Path $main -OutputPath (Join-Path $dir 'single') -IncludeLogContext
 $local=Get-Content -LiteralPath $one.JsonReport -Raw -Encoding UTF8|ConvertFrom-Json
-Check-CommandLog ($local.CABIntelligence.CommandHistory.Attempts.Count -eq 12 -and $local.ReportMetadata.SourceSha256 -eq (Get-FileHash $main).Hash) 'isolated single-log input'
+Check-CommandLog ($local.CABIntelligence.CommandHistory.Attempts.Count -eq 12 -and $local.ReportMetadata.SourceSha256 -eq (Get-FileHash -LiteralPath $main).Hash) 'isolated single-log input'
 Check-CommandLog (($local|ConvertTo-Json -Depth 20) -notmatch 'DEADBEEF|TOPSECRET|C:\\\\Secret') 'log context does not capture command arguments'
 $dup=[IO.Directory]::CreateDirectory((Join-Path $src 'copy')).FullName
 [IO.File]::Copy($main,(Join-Path $dup 'MpCmdRun-System.log'))

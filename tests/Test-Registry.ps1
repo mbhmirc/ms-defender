@@ -86,7 +86,7 @@ $index=$first.SupportBundle.Registry
 $rows=$index.Values
 $s=$index.Sources[0]
 Check-Registry ($index.Format -eq 'RegistryIndex/1' -and $rows.Count -eq 27 -and $s.Attempts -eq $rows.Count) 'every typed value, including withheld labels'
-Check-Registry ($s.LongLines -eq 1 -and $s.Verified -and $s.Lines -eq $lines.Count -and $s.Status -eq 'Parsed' -and $s.Sha256 -eq (Get-FileHash $main).Hash) 'source digest and line bounds'
+Check-Registry ($s.LongLines -eq 1 -and $s.Verified -and $s.Lines -eq $lines.Count -and $s.Status -eq 'Parsed' -and $s.Sha256 -eq (Get-FileHash -LiteralPath $main).Hash) 'source digest and line bounds'
 Check-Registry ($rows[0].Comparison -eq 'No match' -and $null -eq $rows[0].SettingIndex -and $rows[0].Line -eq 4 -and $rows[0].StoreLine -eq 2 -and $rows[0].KeyLine -eq 3) 'saved positions and single log'
 Check-Registry (($rows[0..13].State -join ',') -ceq 'Read,Unset,Withheld,Conflict,Empty,Unset,Read,Invalid,Invalid,Read,Unsupported,Withheld,Clipped,Read') 'types and evidence states'
 Check-Registry ($rows[6].Value -ceq '18446744073709551615' -and $rows[9].Value -ceq '4294967295' -and $rows[9].Name -eq '8465') 'full width unsigned values'

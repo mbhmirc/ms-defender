@@ -65,8 +65,8 @@ $export=Import-MsDefenderTrialTrace -Path $raw -TrialPath $trial -OutputPath $di
 $text=[IO.File]::ReadAllText($export.JsonReport)
 $tree=($text|ConvertFrom-Json).ScanBreakdown
 $link=$tree.TrialLink
-Confirm-Trial ($tree.Scope.Format -ceq 'TrialRaw' -and $tree.Scope.Sha256 -ceq (Get-FileHash $raw).Hash -and
-    $link.Source.Sha256 -ceq (Get-FileHash $trial).Hash -and $link.Source.Bytes -eq (Get-Item $trial).Length) 'source identities'
+Confirm-Trial ($tree.Scope.Format -ceq 'TrialRaw' -and $tree.Scope.Sha256 -ceq (Get-FileHash -LiteralPath $raw).Hash -and
+    $link.Source.Sha256 -ceq (Get-FileHash -LiteralPath $trial).Hash -and $link.Source.Bytes -eq (Get-Item -LiteralPath $trial).Length) 'source identities'
 Confirm-Trial ($link.Source.KnownFamilies -eq 1 -and $link.Source.Listed -eq 5 -and $link.Source.ReportedCount -eq 5 -and
     $link.Source.CountCheck -ceq 'Reported counts match') 'count coverage'
 Confirm-Trial ($link.Series.Count -eq 2 -and $link.Trials.Count -eq 5 -and $link.Links.Count -eq 6 -and
@@ -90,7 +90,8 @@ Confirm-Trial ($row.Count -eq 3 -and $row.Warmups -eq 1 -and $row.Covered -eq 1 
 Confirm-Trial ($null -eq $link.Summary[1].RepeatMedianTicks -and $link.Summary[1].Covered -eq 0) 'single observation'
 Confirm-Trial ($link.Links[0].ScanId -eq 1 -and $link.Links[0].OverlapTicks -eq 90000 -and $link.Links[0].Target -and
     $link.Links[1].Caller -and $link.Links[1].Folder -and $link.Links[4].ScanId -eq 2) 'deterministic rank link'
-Confirm-Trial (-not $text.Contains($dir)) 'no source parent path'
+# Saved text escapes backslashes, so look for the unique folder name.
+Confirm-Trial ($text.IndexOf([IO.Path]::GetFileName($dir),[StringComparison]::OrdinalIgnoreCase) -lt 0) 'no source parent path'
 foreach($ext in 'json','html'){
     Copy-Item -LiteralPath ([IO.Path]::ChangeExtension($export.JsonReport,$ext)) -Destination (Join-Path $OutputRoot "launch.$ext") -Force
 }

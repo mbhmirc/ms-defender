@@ -327,7 +327,7 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     $all=$paths+@((Join-Path $folder 'missing-secret.json'))
     $run=Invoke-MsDefenderFleet -ReportPath $all -OutputPath $folder -IncludeWorkbook -Compact -ShareWarningPct 20
     Assert-FleetValue ($run.Received -eq 6 -and $run.Failed -eq 1 -and $run.Measured -eq 4 -and $run.Review -eq 1) 'summary returns latest eligible hosts'
-    $file=Get-Content $run.Manifest -Raw -Encoding utf8|ConvertFrom-Json
+    $file=Get-Content -LiteralPath $run.Manifest -Raw -Encoding utf8|ConvertFrom-Json
     Assert-FleetValue ($file.Profile.Workers.Count -eq 6 -and $file.Profile.Hosts -eq 5 -and $file.Profile.ShareWarningPct -eq 20 -and
         $file.Profile.Workers[2].Processes.Count -eq 4 -and $file.Failed.Count -eq 1) 'saved manifest contains the worker evidence'
     $html=[IO.File]::ReadAllText($run.HtmlReport)

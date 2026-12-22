@@ -192,13 +192,21 @@ foreach ($mode in 'Size','Clock','Date','Reverse') {
         Clock { $row.ModifiedUtc='2001-02-13T04:05:06.0000000Z' }
         Date { $row.ModifiedUtc='2001-02-31T04:05:06.0000000Z';$other.ModifiedUtc=$row.ModifiedUtc }
         Reverse {
+            # Keep both inventories the same length so that only the sensor
+            # check can notice an onboarding document missing from the bundle.
             $third=$other.PSObject.Copy()
             $third.File='other/'+$current
             $copy.CABIntelligence.Manifest.Files+=$third
+            $listed=$row.PSObject.Copy()
+            $listed.File=$third.File
+            $listed.Parser='Unsupported'
+            # A leftover null reference would be refused for its own sake.
+            $listed.PSObject.Properties.Remove('SensorSourceId')
+            $copy.SupportBundle.Files+=$listed
         }
     }
     $caught=$false
-    try { $null=Open-Sensor ($copy|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$true }
+    try { $null=Open-Sensor ($copy|ConvertTo-Json -Depth 40 -Compress) } catch { $caught=$_.Exception.Message -like '*sensor identity*' }
     Check-Sensor $caught ('inconsistent source '+$mode)
 }
 foreach ($stub in 'Withheld','REDACTED','not-applicable','not-configured','NOT_ASSIGNED') {

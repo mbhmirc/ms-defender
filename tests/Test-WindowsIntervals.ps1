@@ -249,7 +249,7 @@ Check-Interval ($trimmed.Count -eq 5 -and $trimmed[0].AtMs -eq $points[1].AtMs) 
 $path=Join-Path $folder 'time.json'
 $doc|ConvertTo-Json -Depth 10 -Compress|Set-Content -LiteralPath $path -Encoding UTF8
 $run=Invoke-MsDefenderFleet -ReportPath $path -OutputPath $folder -IncludeWorkbook
-$manifest=Get-Content $run.Manifest -Raw -Encoding UTF8|ConvertFrom-Json
+$manifest=Get-Content -LiteralPath $run.Manifest -Raw -Encoding UTF8|ConvertFrom-Json
 $worker=$manifest.Profile.Workers[0]
 Check-Interval ($worker.Summary.State -eq 'Measured' -and $worker.Summary.CpuSharePct -eq 40 -and $worker.Summary.ProcessFrames -eq 6) 'synchronized readings usable in fleet'
 Check-Interval ($worker.Summary.DefenderPrivateMiB -eq 280 -and $worker.Summary.PrivateSharePct -gt 60 -and $worker.Summary.PrivateSharePct -lt 65) 'private share of reported working sets'

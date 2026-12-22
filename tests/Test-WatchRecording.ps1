@@ -13,9 +13,14 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
         if (-not $Pass) {throw "Recording check failed for $Test"}
         $checks.Add($Test)
     }
-    function Reject-Recorded([string]$Case,[scriptblock]$Operation) {
+    function Reject-Recorded([string]$Case,[scriptblock]$Operation,
+        [string]$Expected='Invalid window history\.|well-formed JSON|native measurement') {
         $rejected=$false
-        try { & $Operation | Out-Null } catch { $rejected=$true }
+        try { & $Operation | Out-Null }
+        catch {
+            $rejected=$_.Exception.Message -match $Expected
+            if (!$rejected) {throw}
+        }
         Check-Recorded $rejected "reject $Case"
     }
     function New-Cost([string]$Path,[long]$Count,[uint64]$Total,[uint64]$Max,$Folder) {
@@ -59,7 +64,7 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
     $c=Join-Path $Folder 'cpu.jsonl'
     [IO.File]::WriteAllText($a,(ConvertTo-Json -InputObject $window -Compress -Depth 20),$utf)
     [IO.File]::WriteAllText($b,(ConvertTo-Json -InputObject $zero -Compress -Depth 20),$utf)
-    Check-Recorded ((Get-RecordedTraceDigest $b) -ceq (Get-FileHash $b -Algorithm SHA256).Hash) 'hash the opened bytes without a utility module dependency'
+    Check-Recorded ((Get-RecordedTraceDigest $b) -ceq (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash) 'hash the opened bytes without a utility module dependency'
     $builder.Read($b,$false)
     $snapshot=$builder.Finish(5,5,5)
     $builder.Read($a,$false)
@@ -109,10 +114,10 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
         }
         Reject-Recorded $case {New-RecordedWatchWindow -Native $bad @argsWindow}
     }
-    Reject-Recorded 'local timestamps' {New-RecordedWatchWindow -Native $raw -StartUtc $start.ToLocalTime() -EndUtc $start.AddSeconds(10) -RecordSeconds 5 -TraceBytes 1 -TraceHash ('B'*64)}
-    Reject-Recorded 'shorter interval' {Assert-RecordedSchedule 3 30 10 5}
-    Reject-Recorded 'excessive span' {Assert-RecordedSchedule 5000 30 3600 60}
-    Reject-Recorded 'sample budget' {Assert-RecordedSchedule 3360 30 180 1}
+    Reject-Recorded 'local timestamps' {New-RecordedWatchWindow -Native $raw -StartUtc $start.ToLocalTime() -EndUtc $start.AddSeconds(10) -RecordSeconds 5 -TraceBytes 1 -TraceHash ('B'*64)} '\AInvalid bounds or trace identity'
+    Reject-Recorded 'shorter interval' {Assert-RecordedSchedule 3 30 10 5} '\AIntervalSeconds must cover'
+    Reject-Recorded 'excessive span' {Assert-RecordedSchedule 5000 30 3600 60} 'up to seven days'
+    Reject-Recorded 'sample budget' {Assert-RecordedSchedule 3360 30 180 1} 'longer sampling interval'
     Assert-RecordedSchedule 3360 30 180 5
     Write-DefenderDashboard -Reports @($report) -OutputPath (Join-Path $Root 'watch-recorded.html') -Force|Out-Null
     $report.ReportMetadata|Add-Member NoteProperty SnapshotMs ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds())
@@ -161,7 +166,7 @@ $module=Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') 
         $before=[IO.File]::ReadAllText((Join-Path $first '001.json'))
         Reject-Recorded 'interrupted window JSON' {Write-RecordedText $first '002.json' '{"schema":' -Builder $batch}
         Reject-Recorded 'interrupted CPU journal' {Write-RecordedText $cpu '002.jsonl' '{"t":' -Builder $batch -Journal}
-        Reject-Recorded 'existing window' {Write-RecordedText $first '001.json' '{}' }
+        Reject-Recorded 'existing window' {Write-RecordedText $first '001.json' '{}' } '\ARefusing to overwrite'
         [IO.File]::WriteAllText((Join-Path $first 'interrupted.tmp'),'{"schema":',$utf)
         Check-Recorded ($before -ceq [IO.File]::ReadAllText((Join-Path $first '001.json')) -and
             -not (Test-Path -LiteralPath (Join-Path $first '002.json')) -and

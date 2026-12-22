@@ -137,7 +137,7 @@ $primary=(Read-ExportTest $one).SupportBundle.OperationalLog
 $s=$primary.Sources[0]
 $ev=$primary.Events
 $ch=$primary.Changes
-Check-Export ($primary.Format -ceq 'OperationalIndex/1' -and $primary.Sources.Count -eq 1 -and $s.Lines -eq $lines.Count -and $s.Verified -and $s.Sha256 -ceq (Get-FileHash $file).Hash) 'BOM-less UTF16LE and content digest'
+Check-Export ($primary.Format -ceq 'OperationalIndex/1' -and $primary.Sources.Count -eq 1 -and $s.Lines -eq $lines.Count -and $s.Verified -and $s.Sha256 -ceq (Get-FileHash -LiteralPath $file).Hash) 'BOM-less UTF16LE and content digest'
 Check-Export ($ev.Count -eq 16 -and $s.Attempts -eq $ev.Count -and $ch.Count -eq 6 -and $s.Ignored -eq 6) 'complete source coverage'
 Check-Export ($ev[0].Line -eq 2 -and $ev[0].LastLine -eq 6 -and $ev[0].Pid -eq 7 -and $ev[0].Tid -eq 9 -and $ev[0].Boundary -eq 'Separator') 'valid header and span'
 Check-Export (($ev[0..6].Clock -join ',') -ceq 'Month first,Ambiguous,Day first,UTC,Offset,Invalid,ISO') 'do not assume a locale or time zone'
