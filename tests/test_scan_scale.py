@@ -116,6 +116,7 @@ def browser_check(report, channel):
         page = browser.new_page(offline=True, accept_downloads=True)
         errors, requests = [], []
         page.on("pageerror", errors.append)
+        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.on("request", lambda r: requests.append(r.url) if r.url.startswith(("http:", "https:")) else None)
         page.goto(report.with_suffix(".html").as_uri())
         page.locator("nav").get_by_text("Scan timing", exact=True).click()
@@ -137,7 +138,8 @@ def browser_check(report, channel):
         page.get_by_role("button", name="Full recording", exact=True).click()
         expect(timing).to_contain_text("80,000 measured")
         browser.close()
-        assert not errors and not requests
+        assert not errors, errors
+        assert not requests, requests
 
 
 if __name__ == "__main__":
