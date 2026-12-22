@@ -375,6 +375,43 @@ Check-Window ($script.Parameters.ContainsKey('IncludeCustomScan') -and $script.P
 $gates=Get-Content -LiteralPath $entry -Raw -Encoding UTF8
 Check-Window ($gates -notmatch '\b(Add|Remove|Set)-MpPreference\b|ValidateExclusions|defender-test\.ps1|validation-loop') 'no policy mutation or exclusion tests'
 Check-Window ($gates -match 'if \(\$Eicar\)' -and $gates -notmatch '\$Eicar\s*=\s*\$true') 'live test requires opt-in'
+# The caller keeps $run.Report and the digest for every outcome. Run only the
+# statements after the final try block, with stand-in results and no Defender.
+$tree=[Management.Automation.Language.Parser]::ParseInput($gates,[ref]$null,[ref]$null)
+$body=@($tree.EndBlock.Statements)
+$lastTry=-1
+for ($i=0;$i -lt $body.Count;$i++) { if ($body[$i] -is [Management.Automation.Language.TryStatementAst]) {$lastTry=$i} }
+Check-Window ($lastTry -ge 0 -and $lastTry -lt $body.Count-1) 'result statements after the validation run'
+$ending=(@($body[($lastTry+1)..($body.Count-1)]|ForEach-Object { $_.Extent.Text }) -join "`n")
+$called=@([Management.Automation.Language.Parser]::ParseInput($ending,[ref]$null,[ref]$null).FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)|
+    ForEach-Object { $_.GetCommandName() }|Where-Object { $_ -ne 'Write-Error' })
+Check-Window (-not $called.Count) 'result statements call only Write-Error'
+$tail=Join-Path $dir 'result-tail.ps1'
+[IO.File]::WriteAllText($tail,@'
+param([string]$State)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$summary=[pscustomobject]@{Status=$State}
+$dir='C:\Synthetic\run';$page='C:\Synthetic\run\index.html';$digest='a'*64;$verification=[pscustomobject]@{Files=3}
+'@+"`n"+$ending)
+foreach ($state in 'Passed','Review required','Incomplete') {
+    $run='stale';$problem=$null
+    try { $run=& $tail -State $state 2>&1 } catch { $problem=$_ }
+    $errorRows=@($run|Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+    $value=@($run|Where-Object { $_ -isnot [Management.Automation.ErrorRecord] })
+    Check-Window ($null -eq $problem -and $value.Count -eq 1 -and $value[0] -isnot [string] -and $value[0].Status -eq $state -and
+        $value[0].Directory -eq 'C:\Synthetic\run' -and $value[0].Report -like '*index.html' -and $value[0].ManifestSha256 -eq 'a'*64) "caller receives the result object when $state"
+    Check-Window ($errorRows.Count -eq [int]($state -ne 'Passed')) "error reported only when not passed ($state)"
+    $shell=Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') {'powershell.exe'} elseif ($env:OS -eq 'Windows_NT') {'pwsh.exe'} else {'pwsh'})
+    $previous=$ErrorActionPreference
+    try {
+        $ErrorActionPreference='Continue'
+        $null=& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tail -State $state 2>&1
+        $code=$LASTEXITCODE
+    } finally { $ErrorActionPreference=$previous }
+    Check-Window ($code -eq [int]($state -ne 'Passed')) "process exit code when $state"
+}
+$global:LASTEXITCODE=0
 # Saved event fields reconstructed from the control archive. These checks
 # must never read a live log or follow a project path from an event.
 . (Join-Path $PSScriptRoot 'validation/ReplayEvidence.ps1')
