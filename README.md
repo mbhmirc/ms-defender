@@ -41,6 +41,7 @@ The tool supports Microsoft Defender Antivirus performance tuning.  It does not 
   ```powershell
   Get-ChildItem -Recurse | Unblock-File
   ```
+- **After an update, start a new PowerShell session.**  PowerShell cannot replace compiled readers that a session has already loaded.  Importing or using an updated copy in the same session stops with **Restart PowerShell to load the updated readers**.
 
 ## Capture a real workload
 

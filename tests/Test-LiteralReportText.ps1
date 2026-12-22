@@ -7,9 +7,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     Write-Host '[SKIP] Windows PowerShell keeps JSON timestamps as text and has no System.Text.Json fallback.'
     return
 }
-if (!('DefenderEvidence.LiteralReportText' -as [type])) {
-    Add-Type -Path (Join-Path $PSScriptRoot '../dashboard/LiteralReportText.cs') -ErrorAction Stop
-}
+. (Join-Path $PSScriptRoot '../dashboard/Export-Dashboard.ps1')
+Initialize-DefenderLiteralText
 $checks=0
 function Confirm-Literal([bool]$Pass,[string]$Label) {
     if (!$Pass) {throw "Literal report text failed for $Label"}

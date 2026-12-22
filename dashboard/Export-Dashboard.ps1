@@ -37,6 +37,26 @@ function Test-PlatformReplayFields($Report) {
     $false
 }
 
+function Initialize-DefenderLiteralText {
+    . (Join-Path $PSScriptRoot '../analysis/ReaderSource.ps1')
+    $file=Join-Path $PSScriptRoot 'LiteralReportText.cs'
+    if (Test-DefenderReaderLoaded 'DefenderEvidence.LiteralReportText' LiteralReportText $file) { return }
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($file)+(Get-DefenderReaderStamp LiteralReportText $file)) -ErrorAction Stop
+}
+
+# The report checks below replace reader errors with a message about the report.
+# Find types from an older source first, so a valid report is never blamed.
+function Assert-DefenderReaderVersion {
+    if ('DefenderEvidence.FileIoTrace' -as [type]) {
+        . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
+        Initialize-DefenderJsonReader
+    }
+    if ('DefenderEvidence.SignatureHistory' -as [type]) {
+        . (Join-Path $PSScriptRoot '../analysis/DiagnosticLog.ps1')
+        Initialize-DefenderDiagnosticLog
+    }
+}
+
 function ConvertFrom-DefenderLiteralJson([string]$Text) {
     # Preserve timestamp spelling and precision on PowerShell editions that
     # otherwise turn incoming ISO strings into local DateTime values.
@@ -44,9 +64,7 @@ function ConvertFrom-DefenderLiteralJson([string]$Text) {
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind='String' }
     $report = ConvertFrom-Json -InputObject $text -ErrorAction Stop @options
     if ($PSVersionTable.PSVersion.Major -ge 7 -and -not $options.ContainsKey('DateKind')) {
-        if (-not ('DefenderEvidence.LiteralReportText' -as [type])) {
-            Add-Type -Path (Join-Path $PSScriptRoot 'LiteralReportText.cs') -ErrorAction Stop
-        }
+        Initialize-DefenderLiteralText
         [DefenderEvidence.LiteralReportText]::Restore($report,$Text)
     }
     return ,$report
@@ -55,6 +73,7 @@ function ConvertFrom-DefenderLiteralJson([string]$Text) {
 function ConvertFrom-DefenderReportJson {
     param([string]$Text,[string]$Path)
     if (-not $text -or $text.TrimStart()[0] -ne '{') { throw "Expected a report object in $Path" }
+    Assert-DefenderReaderVersion
     $report=ConvertFrom-DefenderLiteralJson $Text
     Assert-DefenderVersionHeader $report
     $fields = $report.PSObject.Properties

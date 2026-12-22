@@ -1,8 +1,10 @@
 # Saved benchmark evidence. Host CPU and memory are evaluated together
 # and separately from the wall time of the measured task.
+. (Join-Path $PSScriptRoot 'ReaderSource.ps1')
 function Initialize-BenchmarkWindow {
-    if ('DefenderEvidence.BenchmarkWindow' -as [type]) { return }
-    $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BenchmarkWindow.cs'))
+    $file=Join-Path $PSScriptRoot 'BenchmarkWindow.cs'
+    if (Test-DefenderReaderLoaded 'DefenderEvidence.BenchmarkWindow' BenchmarkWindow $file) { return }
+    $code=[IO.File]::ReadAllText($file)+(Get-DefenderReaderStamp BenchmarkWindow $file)
     if ($PSVersionTable.PSVersion.Major -ge 7) {
         Add-Type -TypeDefinition $code -CompilerOptions '/optimize+' -ErrorAction Stop
     } else {
