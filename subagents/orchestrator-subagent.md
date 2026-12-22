@@ -17,7 +17,7 @@ Keep work moving during unattended periods without requiring UAC, admin approval
 
 ## Required Work Each Hour
 
-1. Run `pwsh -NoProfile -File .\tests\Invoke-OfflineChecks.ps1`.  It parses every script, runs the offline fixtures and every offline `tests/Test-*.ps1` script it lists.  `Test-MsDefenderOfflineFixtures` alone covers only the first of these.
+1. Run `pwsh -NoProfile -File .\tests\Invoke-OfflineChecks.ps1`.  It parses every script, runs the offline fixtures and every offline `tests/Test-*.ps1` script it lists.  `Test-MsDefenderOfflineFixtures` alone runs only the offline fixtures.
 2. Run the same file with `powershell -NoProfile -ExecutionPolicy Bypass -File` for Windows PowerShell 5.1.
 3. If Python, Playwright and Chrome are already installed, run `python tests/test_dashboard.py --fixtures tests/results/ci`.  Otherwise report the browser checks as not run.
 4. Review compare outputs from the latest offline run.
