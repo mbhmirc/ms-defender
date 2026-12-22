@@ -46,7 +46,11 @@ function Initialize-DefenderLiteralText {
 
 # The report checks below replace reader errors with a message about the report.
 # Find types from an older source first, so a valid report is never blamed.
+# Loading the reader scripts costs far more than reading a small report, so
+# check once per load. A reader compiled later still has its own first-use check.
+$script:DefenderReadersChecked=$false
 function Assert-DefenderReaderVersion {
+    if (Get-Variable -Name DefenderReadersChecked -Scope Script -ValueOnly -ErrorAction Ignore) { return }
     if ('DefenderEvidence.FileIoTrace' -as [type]) {
         . (Join-Path $PSScriptRoot '../analysis/JsonReader.ps1')
         Initialize-DefenderJsonReader
@@ -59,6 +63,7 @@ function Assert-DefenderReaderVersion {
     $null=Test-DefenderReaderLoaded 'DefenderProvider.SavedReader' PlatformReader (Get-DefenderReaderFile PlatformReader)
     $null=Test-DefenderReaderLoaded 'DefenderReplay.ScanBreakdown' ReplayProjection (Get-DefenderReaderFile ReplayProjection)
     $null=Test-DefenderReaderLoaded 'DefenderEvidence.SingleGzipStream' SingleGzip (Get-DefenderReaderFile SingleGzip)
+    $script:DefenderReadersChecked=$true
 }
 
 function ConvertFrom-DefenderLiteralJson([string]$Text) {

@@ -2,12 +2,12 @@
 # A loaded C# type cannot be replaced. Each case needs its own process, so the
 # parent only starts the same shell again. Synthetic types and copies only.
 [CmdletBinding()]
-param([ValidateSet('Import','Report','Diagnostics','Platform','Replay','Gzip','Source')][string]$Case)
+param([ValidateSet('Import','Report','Diagnostics','Platform','Replay','Gzip','Once','Source')][string]$Case)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if (!$Case) {
     $shell=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    foreach ($name in 'Import','Report','Diagnostics','Platform','Replay','Gzip','Source') {
+    foreach ($name in 'Import','Report','Diagnostics','Platform','Replay','Gzip','Once','Source') {
         & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Case $name
         if ($LASTEXITCODE) {throw "Reader refresh failed for $name"}
     }
@@ -38,6 +38,16 @@ if ($Case -eq 'Import') {
     Add-Type -TypeDefinition ('namespace '+$older[0]+' { public static class '+$older[1]+' {} }')
     $why=Get-RefreshError { Import-Module $module -Force }
     Confirm-Refresh ($why -like $expected) "older $Case reader at import: $why"
+} elseif ($Case -eq 'Once') {
+    # History and fleet views read many reports. Load the check only once.
+    . (Join-Path $root 'defender-report-lib.ps1')
+    . (Join-Path $root 'dashboard/Export-Dashboard.ps1')
+    $text='{"ReportMetadata":{"ComputerName":"Synthetic"},"PerformanceImpactTable":[]}'
+    $point=Set-PSBreakpoint -Command Test-DefenderReaderLoaded -Action {}
+    $null=ConvertFrom-DefenderReportJson $text 'synthetic.json'
+    $hits=$point.HitCount
+    foreach ($n in 1..3) { $null=ConvertFrom-DefenderReportJson $text 'synthetic.json' }
+    Confirm-Refresh ($hits -gt 0 -and $point.HitCount -eq $hits) "one check for several reports: $hits then $($point.HitCount)"
 } elseif ($Case -eq 'Report') {
     # The standalone scripts load the exporter without the module.
     . (Join-Path $root 'defender-report-lib.ps1')
