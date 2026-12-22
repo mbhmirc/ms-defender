@@ -200,7 +200,8 @@ foreach ($mode in 'Size','Clock','Date','Reverse') {
             $listed=$row.PSObject.Copy()
             $listed.File=$third.File
             $listed.Parser='Unsupported'
-            $listed.SensorSourceId=$null
+            # A leftover null reference would be refused for its own sake.
+            $listed.PSObject.Properties.Remove('SensorSourceId')
             $copy.SupportBundle.Files+=$listed
         }
     }
