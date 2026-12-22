@@ -94,7 +94,7 @@ The registry field view has separate limits of 20,000 headers, 20,000 fields or 
 
 ### Review a Windows Device Control request
 
-Use `Import-MsDefenderPolicy -Format DeviceControl -Path .\rules.xml -GroupPath .\groups.xml -OutputPath $private` for two files from one export. Omit `-GroupPath` for a log with the full XML. The reader accepts raw, once-encoded and twice-encoded group and rule blocks. Different snapshots need separate reports. Keep the report private because policies can include identity and network information.
+Use `Import-MsDefenderPolicy -Format DeviceControl -Path .\rules.xml -GroupPath .\groups.xml -OutputPath $out` for two files from one export. Omit `-GroupPath` for a log with the full XML. The reader accepts raw, once-encoded and twice-encoded group and rule blocks. Different snapshots need separate reports. Keep the report private because policies can include identity and network information.
 
 1. In **Device control**, enter the known device type and properties. A vendor and product pair can be written as `0751_55E0`, `0751:55E0` or `VID_0751&PID_55E0`. Policy descriptors can leave one half open. Select `PrimaryId` to establish which operations apply. The vendor, product, combined field and recognizable USB hardware, instance and device identifiers must agree. The simulator never interprets a typed wildcard as a confirmed device identifier.
 2. Open **Additional conditions** for file, network, VPN, print job and identity facts. A supplied SID or object ID can confirm a positive match. An unlisted group stays unknown. The simulator makes no device, directory or network queries.
