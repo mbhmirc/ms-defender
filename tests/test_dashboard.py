@@ -4604,6 +4604,19 @@ def insights(page, root):
     page.get_by_role("button", name="View in scan stream").click()
     expect(page.locator("main")).to_contain_text("36 selected")
     expect(page.locator("main")).not_to_contain_text("builder.exe")
+    # A share folder keeps the same name when the treemap opens its requests.
+    shares = json.loads((root / "stream.json").read_text(encoding="utf-8-sig"))
+    for request in shares["TraceStream"]["Rows"]:
+        request["Path"] = "\\\\fs01\\builds\\out\\obj\\a.obj"
+    page.locator("#files").set_input_files({"name": "shares.json", "mimeType": "application/json",
+                                           "buffer": json.dumps(shares).encode()})
+    page.locator("nav").get_by_text("Treemap", exact=True).click()
+    page.get_by_label("Group by").select_option("Folder")
+    page.get_by_label("Folder depth").select_option("2")
+    page.locator(".tile").first.click()
+    page.get_by_role("button", name="View in scan stream").click()
+    expect(page.get_by_role("table", name="Completed requests").locator("tbody tr").first).to_be_visible()
+    expect(page.locator("main")).to_contain_text("\\\\fs01\\builds\\out\\obj")
     page.goto((root / "stream-live.html").as_uri())
     expect(page.locator("main")).to_contain_text("Live")
     toggle = page.get_by_role("button", name="Pause live updates")
