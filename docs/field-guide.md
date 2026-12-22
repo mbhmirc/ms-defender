@@ -443,6 +443,30 @@ Open the printed `index.html` path while the command runs. Select an interval or
 - Unless `-NoCounters` is set, the live reader also samples system resources and reports the change in kernel and user time for the whole engine process. The CPU clock has its own measured interval. It includes activity outside the files in the stream. CPU markers represent sampled peaks within the corresponding start-time bins. Empty bins have no inferred CPU value.
 - Redacted HTML and workbook exports replace names with aliases, use relative offsets and drop process, request and activity IDs, file hashes and absolute timestamps. The private originals stay in the output directory. Review the aliases and timings before sharing.
 
+### Stop a leftover trace session
+
+The live readers and `-RecordTrials` stop their own trace session on a normal exit, an error or Ctrl+C. They cannot do that if the PowerShell process is killed or its console window is closed. The session then keeps running until it is stopped or Windows restarts, and it can make a later recording fail.
+
+First check that no live reader or trial recording is still running in another window. Then list the leftovers from an elevated prompt.
+
+```powershell
+logman query -ets | Select-String 'DefenderEvidence-','DefenderTrials-'
+```
+
+A live reader session is named `DefenderEvidence-` followed by 32 hexadecimal digits. Stop it by its full name. Its events were only in memory, so there is no file to keep.
+
+```powershell
+logman stop 'DefenderEvidence-<32 digits>' -ets
+```
+
+A trial recording belongs to Windows Performance Recorder. Its session name contains the instance name, `DefenderTrials-` followed by 32 hexadecimal digits. Pass only that part to `wpr`. This discards the unfinished recording.
+
+```powershell
+wpr -cancel -instancename 'DefenderTrials-<32 digits>'
+```
+
+Run the list command again to confirm. Do not stop sessions with other names. They can belong to Windows, Defender or another tool.
+
 ### Measure developer operations
 
 `Measure-MsDefenderDeveloperBaseline` runs a fixed, opt-in Windows workload. Allow enough time for two protection reads and for 50 short command processes. Use a private local folder outside the repository and cloud sync.
@@ -595,7 +619,7 @@ $run.TrialHtml
 
 `-TrialTarget` adds a separate `.trials.json` file with [UTC boundaries](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime) and [performance-counter ticks](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps). By default the target's parent is the folder to match. For a build, pass `-TrialFolder` with the exact output tree. Both must be drive-qualified paths below the root. Use `-InputPath` for all relevant input files if comparing two runs. A target path is a matching rule and does not establish file identity.
 
-`-RecordTrials` uses [Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) in file mode with the installed Defender `Scans.Light` profile. It starts before the first warm-up, uses a dedicated session name and stops after sampling. A failed start cannot cancel another session. A failed workload can leave a private recording. Without `-RecordTrials`, recording and scan analysis are skipped.
+`-RecordTrials` uses [Windows Performance Recorder](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) in file mode with the installed Defender `Scans.Light` profile. It starts before the first warm-up, uses a dedicated session name and stops after sampling. A failed start cannot cancel another session. If the PowerShell process is killed, [stop the leftover session](#stop-a-leftover-trace-session). A failed workload can leave a private recording. Without `-RecordTrials`, recording and scan analysis are skipped.
 
 Check **Capture** in a benchmark or the elapsed-time comparison. `Standard` uses the original timer, `Clock` adds wall-clock boundaries and `Scans.Light` also records. Use the same mode for both measurements. Changing it withholds timing and host verdicts. Two older reports without this field remain comparable on the other checks and display `Unspecified`.
 
