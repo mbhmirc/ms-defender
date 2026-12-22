@@ -98,6 +98,11 @@ $portable = @(
     'Test-RecommendationApi'
     'Test-InvariantCulture'
     'Test-LabCommandGuards'
+    'Test-RegistryExclusions'
+    'Test-LiteralReportText'
+    'Test-ReaderRefresh'
+    'Test-RefusalReasons'
+    'Test-PressureCores'
 )
 
 # Offline tests that are not run off Windows, with the Windows facility each needs.
@@ -112,6 +117,8 @@ $windowsOnly = @(
     'Test-FixtureCleanup'      # an open file must block deletion of its folder
     'Test-CpuGate'             # processor groups read from Win32_ComputerSystem
     'Test-ValidationSafety'    # WindowsIdentity and the temporary Defender exclusion
+    'Test-ElevationFlow'       # WindowsIdentity for the current user's SID and the elevation check
+    'Test-AiExport'            # the audit's AI export splits the profile folder with Windows path rules
 )
 
 # A test added to the offline gate must be sorted into one of the lists above.
