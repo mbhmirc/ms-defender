@@ -168,6 +168,7 @@ $page = Export-MsDefenderDashboard -ReportPath $inputPath -OutputPath $target -F
 $html = [IO.File]::ReadAllText($page.FullName)
 $model = Read-Payload $page.FullName
 Add-TestResult 'Untrusted text round-trips without creating HTML' (-not $html.Contains('<img src=x') -and $model.Reports[0].PerformanceImpactTable[0].Item -ceq $hostile)
+Add-TestResult 'Embedded text cannot close a script element' ([regex]::Matches($html,'(?i)</script').Count -eq [regex]::Matches([IO.File]::ReadAllText((Join-Path $Root 'dashboard/index.html')),'(?i)</script').Count)
 Add-TestResult 'No network dependencies' ($html.Contains("connect-src 'none'") -and $html -notmatch '<script\s+src=|<link\s+')
 $scriptText = [regex]::Match($html,'<script>(.*?)</script>','Singleline').Groups[1].Value.Replace("`r`n","`n")
 $sha = [Security.Cryptography.SHA256]::Create()

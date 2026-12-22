@@ -62,8 +62,11 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
         throw 'CSP or embedded code mismatch'
     }
     $text=[regex]::Match($page,'<script id="report-data" type="application/json">(.*?)</script>','Singleline').Groups[1].Value
+    # A lazy match stops at the first end tag, so look for a nested one in the whole page.
+    $endTags=[regex]::Matches([IO.File]::ReadAllText((Join-Path $assets 'index.html')),'(?i)</script').Count
+    if ($endTags -lt 2 -or [regex]::Matches($page,'(?i)</script').Count -ne $endTags -or !$text.Contains('\u003c/script\u003e')) {throw 'Unescaped end tag in the embedded data'}
     $data=ConvertFrom-Json -InputObject $text
-    if ($data.Reports[0].PerformanceImpactTable[0].Item -cne $hostile -or $text.Contains('</script>')) {throw 'Nested template replacement'}
+    if ($data.Reports[0].PerformanceImpactTable[0].Item -cne $hostile) {throw 'Nested template replacement'}
     if (!$page.Contains([Net.WebUtility]::HtmlEncode($hostile)) -or
         !$page.Contains('<td>Other</td><td>Missing fields</td><td></td><td>0</td>') -or
         !$page.Contains('<td></td><td></td><td></td><td>3</td>')) {throw 'Changed HTML fallback'}
@@ -77,5 +80,5 @@ Import-Module (Join-Path $PSScriptRoot '../MSDefender/MSDefender.psd1') -Force
     if ($demoCode -cne $code -or !$demo.Contains("script-src 'sha256-$hash'") -or $demoStyle -cne $css) {
         throw 'docs/demo.html is out of date. Regenerate it from examples/New-SampleDashboard.ps1 output with Export-MsDefenderDashboard -Redact.'
     }
-    Write-Host "[PASS] $($checks+4) script assembly, fallback and published preview checks."
+    Write-Host "[PASS] $($checks+5) script assembly, fallback and published preview checks."
 } $folder
