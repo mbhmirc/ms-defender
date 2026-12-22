@@ -420,7 +420,7 @@
             (f,v)=>v==='At review'?f.AtComparison:v==='At baseline'?f.AtBaseline:f.State===v],
           ['Review signals',f=>f.Priority,'',Object.keys(flags),(f,v)=>flags[v](f)],
           ['Severities',d=>d.Severity],...deviceFilters(r.Findings)],
-        inputs:[['Minimum age in days',(f,v)=>/^\d+$/.test(v)&&f.AgeDays>=Number(v)]],printLimit:250});
+        inputs:[['Minimum age in days',(f,v)=>/^\d+$/.test(v)&&f.AgeDays>=Number(v)]],printLimit:250,printColumns:8});
     }
     function scopeView() {
       const area=el('div','review-evidence');
@@ -505,7 +505,7 @@
           col('Update','Update'),col('Update ID','UpdateId'),col('Vendor','Vendor'),col('Device ID','DeviceId'),col('Identity','Identity'),
           ...assets.slice(1),numCol('Input','Input'),numCol('Row','Row')],
           {sub:skip?'Enter a whole number of days starting at zero.':fmt(rows.length)+' open findings on '+
-            fmt(new Set(rows.map(reviewKey)).size)+' devices in the retained worklist.',printLimit:250});
+            fmt(new Set(rows.map(reviewKey)).size)+' devices in the retained worklist.',printLimit:250,printColumns:8});
         list.replaceChildren(queue);
       }
       refresh();

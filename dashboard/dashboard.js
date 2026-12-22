@@ -179,8 +179,23 @@
   const openCol=(title,key,open,cls='')=>col(title,key,(v,row)=>button(text(v),()=>open(row),'link'),false,cls);
   const collator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
   const printable=new Set();
+  // Search text for one row: its primitive values, never property names or bare literals.
+  function searchText(row,cols) {
+    const parts=[];
+    const add=(value,shown)=>{
+      if(value==null) return;
+      if(typeof value==='object') {
+        if(typeof value.toJSON==='function') add(value.toJSON());
+        else for(const key of Object.keys(value)) add(value[key]);
+      } else if(typeof value==='string'||typeof value==='number'||shown&&typeof value==='boolean') parts.push(String(value));
+    };
+    // A true or false that the table prints as a word can still be found.
+    cols.forEach(c=>add(c.value(row),!c.render));
+    add(row);
+    return [...new Set(parts)].join('\n').toLowerCase();
+  }
   function grid(title,rows,cols,options={}) {
-    const {sub,filters=[],query='',size=12,compact=false,action,sort,desc=true}=options;
+    const {sub,filters=[],query='',size=12,compact=false,action,sort,desc=true,printLimit=1000,printColumns}=options;
     const table=el('table'), thead=el('thead'), tbody=el('tbody'), pager=el('div','pager');
     table.setAttribute('aria-label',title);
     table.append(thead,tbody);
@@ -204,6 +219,12 @@
     const output=button('CSV',()=>csv(active,cols,title),'','download');
     output.title='Export all filtered rows';
     const controls=el('div','filters',search,...fields.map(f=>f.control),...inputs.map(f=>f.control),output);
+    const found=new Map();
+    const matching=(row,needle)=>{
+      let words=found.get(row);
+      if(words===undefined) {words=searchText(row,cols);found.set(row,words);}
+      return words.includes(needle);
+    };
     let shown=null;
     const views=options.columnSets;
     if(views) {
@@ -242,7 +263,7 @@
       const needle=search.value.toLowerCase().trim();
       const queries=inputs.map(f=>[f.matches,f.control.value.toLowerCase().trim()]).filter(pair=>pair[1]);
       active=rows.filter(row=>(!queries.length||queries.every(([matches,q])=>matches(row,q)))&&fields.every(({control,fn,matches})=>!control.value||(matches?matches(row,control.value):control.value===text(fn(row)))) &&
-        (!needle||cols.some(c=>lower(c.value(row)).includes(needle))||lower(row).includes(needle)));
+        (!needle||matching(row,needle)));
       options.onFiltered?.(active);
       headers.forEach(([th,b],i)=>{
         if(views)th.hidden=!!shown&&!shown.has(cols[i].title);
@@ -299,13 +320,18 @@
     search.oninput=reset;
     if(!compact&&!options.skipPrint) {
       const printNotice=hint('');
-      printNotice.hidden=true;if(options.printLimit)root.prepend(printNotice);
+      printNotice.hidden=true;if(rows.length>printLimit||printColumns)root.prepend(printNotice);
+      if(printColumns) root.classList.add('print-columns');
       const updatePrint=printing=>{
         if(!root.isConnected)return;
-        const limited=printing&&options.printLimit&&active.length>options.printLimit;
-        printNotice.hidden=!limited;
-        if(limited)printNotice.textContent='Print includes the first '+fmt(options.printLimit)+' of '+fmt(active.length)+' filtered rows. Use CSV for all filtered rows.';
-        if(printing)draw(limited?active.slice(0,options.printLimit):active);
+        const limited=printing&&active.length>printLimit;
+        const width=headers.filter(([th])=>!th.hidden).length,narrowed=printing&&width>printColumns;
+        printNotice.hidden=!limited&&!narrowed;
+        printNotice.textContent=[
+          limited?'Print includes the first '+fmt(printLimit)+' of '+fmt(active.length)+' filtered rows. Use CSV for all filtered rows.':'',
+          narrowed?'Print includes the first '+fmt(printColumns)+' of '+fmt(width)+' displayed columns. Use CSV for all columns.':''
+        ].filter(Boolean).join(' ');
+        if(printing)draw(limited?active.slice(0,printLimit):active);
         else update();
       };
       printable.add(updatePrint);root.dispose=()=>printable.delete(updatePrint);
