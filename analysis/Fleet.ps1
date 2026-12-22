@@ -35,6 +35,8 @@ function Invoke-MsDefenderFleet {
             param($Root,$Seconds,$Limit,$Detailed,$Families)
             $ErrorActionPreference='Stop'
             $stage='Preflight'
+            $folder=$null;$trace=$null
+            $reply=[pscustomobject]@{Body=$null;Stage=$null;Removed=$true}
             try {
                 $scriptFile=Join-Path $Root 'defender.ps1'
                 if (-not (Test-Path -LiteralPath $scriptFile -PathType Leaf)) { throw 'Project missing' }
@@ -52,12 +54,35 @@ function Invoke-MsDefenderFleet {
                 if ($LASTEXITCODE) { throw 'Capture failed' }
                 $stage='Read report'
                 $file=Get-ChildItem -LiteralPath $folder -File -Filter 'DefenderPerf_*.json' | Select-Object -First 1
-                [pscustomobject]@{Body=[IO.File]::ReadAllText($file.FullName);Stage='Complete'}
-            } catch { [pscustomobject]@{Body=$null;Stage=$stage} }
+                $reply.Body=[IO.File]::ReadAllText($file.FullName)
+                $stage='Complete'
+                # The recording is in TEMP, beside the folder. Remove it only
+                # when the report names a recording directly under TEMP.
+                try {
+                    $trace=[string](ConvertFrom-Json $reply.Body).ReportMetadata.RecordingFile
+                    $parent=[IO.Path]::GetDirectoryName($trace)
+                    if ([IO.Path]::GetFileName($trace) -notmatch '\ADefenderPerf_[0-9_]+\.etl\z' -or
+                        $parent -notin $temp.TrimEnd('\'),$env:TEMP.TrimEnd('\')) { $trace=$null }
+                } catch { $trace=$null }
+            } catch { $reply.Body=$null }
+            finally {
+                # The report, transcript and recording hold private paths. Leave
+                # none of them on the server, including after a failed capture.
+                foreach ($item in $folder,$trace) {
+                    if (-not $item -or -not (Test-Path -LiteralPath $item)) { continue }
+                    try { Remove-Item -LiteralPath $item -Recurse -Force -ErrorAction Stop }
+                    catch { $reply.Removed=$false }
+                }
+            }
+            $reply.Stage=$stage
+            $reply
         }
         $results=@(Invoke-Command -Session $Session -ThrottleLimit $ThrottleLimit -ScriptBlock $collect -ArgumentList $RemoteRoot,$RecordingSeconds,$TopN,([bool]$IncludeDiagnostics),([bool]$IncludeProcesses) -ErrorAction SilentlyContinue)
         foreach ($s in $Session) {
             $r=$results | Where-Object { $_.PSComputerName -eq $s.ComputerName } | Select-Object -First 1
+            if ($r -and (Get-Prop $r Removed) -eq $false) {
+                Write-Warning "Private files remain on $($s.ComputerName). Remove DefenderAudit_* and DefenderPerf_*.etl from the TEMP folder of the session account."
+            }
             if (-not $r -or -not $r.Body) {
                 $failures.Add([pscustomobject]@{Server=$s.ComputerName;Stage=if (-not $r) { 'Connection' } elseif ($r.Stage -is [string] -and $r.Stage -cin @('Preflight','Capture','Read report')) { $r.Stage } else { 'Invalid response' }})
             } else {

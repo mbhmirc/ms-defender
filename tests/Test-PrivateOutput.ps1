@@ -111,7 +111,10 @@ try {
         'param([int]$RecordingSeconds,[int]$TopN,[string]$ReportPath,[switch]$IncludeDiagnostics,[switch]$NoOpenReport,[switch]$IncludeProcesses)'
         ". '$guard'"
         '$ReportPath=New-PrivateOutputDirectory -Path $ReportPath -Repository $PSScriptRoot'
-        '[IO.File]::WriteAllText((Join-Path $ReportPath ''DefenderPerf_1.json''),''{"Synthetic":true}'')'
+        '$trace=Join-Path (Get-Item -LiteralPath $env:TEMP).FullName $(if ($TopN -eq 7) {''unrelated.etl''} else {''DefenderPerf_1.etl''})'
+        '[IO.File]::WriteAllText($trace,''trace'')'
+        '$global:WorkerReport=''{"ReportMetadata":{"RecordingFile":''+(ConvertTo-Json $trace)+''}}'''
+        'if ($TopN -ne 6) { [IO.File]::WriteAllText((Join-Path $ReportPath ''DefenderPerf_1.json''),$global:WorkerReport) }'
     ) -join "`r`n"))
     $workerTemp=[IO.Directory]::CreateDirectory((Join-Path $dir 'Worker Temp Folder')).FullName
     $shortTemp=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($workerTemp).ShortPath
@@ -120,11 +123,22 @@ try {
         $env:TEMP=$shortTemp
         function Get-Service { [pscustomobject]@{Status='Running'} }
         $worker=& $collect $workerRoot 10 5 $false $false
+        $workerBody=$global:WorkerReport
+        $leftAfterRead=@([IO.Directory]::GetFileSystemEntries($workerTemp))
+        $noReport=& $collect $workerRoot 10 6 $false $false
+        $leftAfterFailure=@([IO.Directory]::GetDirectories($workerTemp))
+        $otherTrace=& $collect $workerRoot 10 7 $false $false
+        $leftOther=@([IO.Directory]::GetFileSystemEntries($workerTemp,'unrelated.etl'))
     } finally {
         $env:TEMP=$savedTemp
         Remove-Item Function:\Get-Service -ErrorAction SilentlyContinue
+        Remove-Variable WorkerReport -Scope Global -ErrorAction SilentlyContinue
     }
-    Check-Output ($worker.Stage -ceq 'Complete' -and $worker.Body -ceq '{"Synthetic":true}') "fleet worker captures with a short TEMP path [$shortTemp], got stage [$($worker.Stage)]"
+    Check-Output ($worker.Stage -ceq 'Complete' -and $worker.Body -ceq $workerBody) "fleet worker captures with a short TEMP path [$shortTemp], got stage [$($worker.Stage)]"
+    Check-Output (-not $leftAfterRead.Count) 'fleet worker removes its report folder and recording'
+    Check-Output ($noReport.Stage -ceq 'Read report' -and -not $leftAfterFailure.Count) 'fleet worker removes its report folder after a failure'
+    Check-Output ($otherTrace.Stage -ceq 'Complete' -and $leftOther.Count -eq 1) 'fleet worker keeps files it does not own'
+    Check-Output ($worker.Removed -eq $true -and $otherTrace.Removed -eq $true) 'fleet worker reports the cleanup'
 }
 finally {
     $env:LOCALAPPDATA=$savedLocal
